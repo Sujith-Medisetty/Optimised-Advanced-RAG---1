@@ -1,0 +1,45 @@
+"""Shared HTTP helper for managed services (parsers, embedders, rerankers): retries on 429/5xx/timeouts."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+
+RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+def request_with_retries(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    max_retries: int = 3,
+    backoff_seconds: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send a request, retrying transient failures with exponential backoff.
+
+    Returns the final response (which may still be an error status; callers decide). Raises the last
+    transport error if every attempt failed to connect.
+    """
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = client.request(method, url, **kwargs)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+        else:
+            if resp.status_code not in RETRY_STATUS or attempt == max_retries:
+                return resp
+            retry_after = resp.headers.get("Retry-After")
+            if retry_after and retry_after.isdigit():
+                sleep(float(retry_after))
+                continue
+        if attempt < max_retries:
+            sleep(backoff_seconds * (2**attempt))
+    assert last_exc is not None
+    raise last_exc

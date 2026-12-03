@@ -1,0 +1,457 @@
+"""Build the whole system from configuration, and index folders into it.
+
+  EMBEDDER   hashing | voyage        RERANKER  lexical | voyage | cohere | none
+  INDEX_BACKEND  qdrant | memory     MANIFEST_BACKEND  sqlite | postgres
+
+Indexing is two phases per file so work can run in parallel without risking the index:
+  prepare  (thread-safe, parallelisable): change check, parse, secrets handling, chunking, symbol extraction
+  apply    (always one at a time):        diff against what is stored, embed only new text, write, commit
+A file is skipped without even being hashed when its size and modification time match what was indexed.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+import uuid
+from collections import deque
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from fnmatch import fnmatch
+from pathlib import Path
+
+from rag import tables
+from rag.code.pychunk import FileSymbols, analyze_python, chunk_plain_code
+from rag.code.symbols import SymbolIndex
+from rag.config import Settings
+from rag.discovery.classify import classify
+from rag.discovery.scanner import FileRecord, sha256_file, walk
+from rag.embedding.hashing import HashingEmbedder
+from rag.embedding.ratelimit import RateLimitedEmbedder
+from rag.embedding.voyage import VoyageEmbedder
+from rag.index.base import VectorIndex
+from rag.index.memory import InMemoryIndex
+from rag.index.qdrant_index import QdrantIndex
+from rag.index.text import SparseEncoder
+from rag.ingest.chunker import Chunk
+from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, ingest_config
+from rag.ingest.sync import UpdateReport
+from rag.ingest.writer import IndexWriter
+from rag.interfaces import Embedder, ParserError
+from rag.parsing.cache import ParseCache, parse_with_cache
+from rag.parsing.factory import build_router
+from rag.parsing.router import ParserRouter
+from rag.search.rerank import CohereReranker, LexicalReranker, Reranker, VoyageReranker
+from rag.search.searcher import SearchConfig, Searcher
+from rag.security import secrets
+from rag.store.manifest import DocMeta, Manifest, SqliteStore
+from rag.store.postgres import PostgresStore
+from rag.trace import JsonlTracer
+
+_DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
+MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
+MAX_TEXT_FILE_BYTES = 4_000_000  # code/config files above this are skipped (generated or minified files)
+
+
+# ----------------------------------------------------------------------------------- builders
+def build_embedder(s: Settings) -> Embedder:
+    inner: Embedder
+    if s.embedder == "hashing":
+        inner = HashingEmbedder(dimension=s.hashing_dimension)
+    elif s.embedder == "voyage":
+        inner = VoyageEmbedder(
+            s.voyage_api_key, s.voyage_embed_model, output_dimension=s.voyage_output_dimension,
+            base_url=s.voyage_base_url, batch_size=s.voyage_batch_size, max_retries=s.parser_max_retries,
+        )
+    else:
+        raise ValueError(f"unknown EMBEDDER {s.embedder!r} (use 'hashing' or 'voyage')")
+    return RateLimitedEmbedder(inner, s.embed_max_rpm) if s.embed_max_rpm > 0 else inner
+
+
+def build_reranker(s: Settings) -> Reranker | None:
+    if s.reranker == "none":
+        return None
+    if s.reranker == "lexical":
+        return LexicalReranker()
+    if s.reranker == "voyage":
+        return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model)
+    if s.reranker == "cohere":
+        return CohereReranker(s.cohere_api_key, s.cohere_rerank_model)
+    raise ValueError(f"unknown RERANKER {s.reranker!r} (use lexical, voyage, cohere or none)")
+
+
+def build_index(s: Settings, dimension: int) -> VectorIndex:
+    if s.index_backend == "memory":
+        return InMemoryIndex(dimension)
+    if s.index_backend == "qdrant":
+        if s.qdrant_url:
+            return QdrantIndex(dimension, s.qdrant_collection, url=s.qdrant_url, api_key=s.qdrant_api_key)
+        return QdrantIndex(dimension, s.qdrant_collection, path=str(s.qdrant_path or s.data_dir / "qdrant"))
+    raise ValueError(f"unknown INDEX_BACKEND {s.index_backend!r} (use 'qdrant' or 'memory')")
+
+
+def search_config(s: Settings) -> SearchConfig:
+    return SearchConfig(
+        candidates=s.search_candidates, fuse_k=s.search_fuse_k, dense_weight=s.search_dense_weight,
+        sparse_weight=s.search_sparse_weight, rerank_candidates=s.search_rerank_candidates, top_k=s.search_top_k,
+        expand=s.search_expand, group_duplicates=s.search_group_duplicates, min_rerank_score=s.search_min_rerank_score,
+    )
+
+
+@dataclass
+class App:
+    settings: Settings
+    embedder: Embedder
+    index: VectorIndex
+    manifest: Manifest
+    cache: object
+    writer: IndexWriter
+    searcher: Searcher
+    router: ParserRouter
+    ingest: IngestConfig
+    parse_cache: ParseCache
+    store: SqliteStore  # local SQLite: symbol index (and manifest/cache unless Postgres is configured)
+    symbols: SymbolIndex
+    pg: PostgresStore | None = None
+
+    def close(self) -> None:
+        close = getattr(self.index, "close", None)
+        if callable(close):
+            close()
+        self.store.close()
+        if self.pg is not None:
+            self.pg.close()
+
+
+def build_app(s: Settings, ephemeral: bool = False) -> App:
+    """`ephemeral=True` keeps everything in memory (used to evaluate a document set without touching disk)."""
+    embedder = build_embedder(s)
+    index = build_index(s.model_copy(update={"index_backend": "memory"}) if ephemeral else s, embedder.dimension)
+    store = SqliteStore(":memory:" if ephemeral else (s.store_path or s.data_dir / "store.sqlite"))
+    pg: PostgresStore | None = None
+    manifest: Manifest = store.manifest
+    cache: object = store.cache
+    if s.manifest_backend == "postgres" and not ephemeral:
+        pg = PostgresStore(s.database_url)
+        manifest, cache = pg.manifest, pg.cache
+    elif s.manifest_backend not in ("sqlite", "postgres"):
+        raise ValueError(f"unknown MANIFEST_BACKEND {s.manifest_backend!r} (use 'sqlite' or 'postgres')")
+    encoder = SparseEncoder()
+    writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s))  # type: ignore[arg-type]
+    tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
+    searcher = Searcher(index, embedder, encoder, build_reranker(s), search_config(s), tracer)
+    parse_dir = s.data_dir / "parse_cache"
+    return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s), ingest_config(s),
+               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, SymbolIndex(store), pg)
+
+
+# ---------------------------------------------------------------------------------- helpers
+def doc_id_for(path: Path) -> str:
+    return uuid.uuid5(_DOC_NS, str(path.resolve())).hex
+
+
+def title_of(markdown: str, path: Path) -> str:
+    m = re.search(r"^\s{0,3}#\s+(.+?)\s*#*\s*$", markdown, re.MULTILINE)
+    return m.group(1).strip() if m else path.stem.replace("_", " ").replace("-", " ")
+
+
+def meta_rules_for(path: Path, rules: dict[str, dict[str, str]]) -> dict[str, str]:
+    posix = path.resolve().as_posix()
+    for pattern, meta in rules.items():
+        if fnmatch(posix, pattern) or fnmatch(posix, "*/" + pattern):
+            return meta
+    return {}
+
+
+def rel_path(path: Path, repo_root: str | None, roots: Iterable[Path]) -> str:
+    """Name shown in citations: relative to the repository (keeping its folder name), else to the indexed root."""
+    p = path.resolve()
+    if repo_root:
+        return p.relative_to(Path(repo_root).resolve().parent).as_posix()
+    best: Path | None = None
+    for r in roots:
+        rr = r.resolve()
+        if rr in p.parents and (best is None or len(rr.parts) > len(best.parts)):
+            best = rr
+    return p.relative_to(best.parent if best else p.parent).as_posix()
+
+
+def pipeline_versions(app: App) -> dict[str, str]:
+    base = f"{app.ingest.chunker.fingerprint}|{app.embedder.model}:{app.embedder.version}"
+    return {
+        "doc": f"{base}|{app.ingest.normalize!r}",
+        "data": f"{base}|{app.ingest.normalize!r}|table=1",
+        "code": f"{base}|pychunk=1",
+    }
+
+
+_SOURCE_KIND = {"doc": "doc", "data": "data", "code_python": "code", "config": "code"}
+
+
+# ------------------------------------------------------------------------------------ results
+@dataclass
+class IndexRun:
+    seen: int = 0
+    indexed: int = 0
+    unchanged: int = 0
+    skipped: dict[str, int] = field(default_factory=dict)
+    failed: list[tuple[str, str]] = field(default_factory=list)
+    pruned: int = 0
+    kept: int = 0
+    added: int = 0
+    removed: int = 0
+    embedded: int = 0
+    cache_hits: int = 0
+    secrets_redacted: int = 0
+    secrets_skipped: int = 0
+    seconds: float = 0.0
+
+    def absorb(self, r: UpdateReport) -> None:
+        self.kept += r.kept
+        self.added += r.added
+        self.removed += r.removed
+        self.embedded += r.embedded
+        self.cache_hits += r.cache_hits + r.reembedded_in_place
+
+    def skip(self, reason: str) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+
+
+@dataclass
+class Prepared:
+    path: Path
+    doc_id: str
+    outcome: str  # index | unchanged | touch | remove | skip
+    meta: DocMeta | None = None
+    chunks: list[Chunk] = field(default_factory=list)
+    symbols: FileSymbols | None = None
+    note: str = ""
+    redacted: int = 0
+
+
+@dataclass
+class Failed:
+    path: Path
+    error: str
+
+
+# ----------------------------------------------------------------------------------- prepare
+def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str]) -> Prepared:
+    s = app.settings
+    path = Path(rec.path)
+    doc_id = doc_id_for(path)
+    source_kind = _SOURCE_KIND[rec.kind]
+    pv = versions[source_kind]
+    rules = meta_rules_for(path, s.doc_meta_rules)
+    acl = tuple(x.strip() for x in rules.get("acl_groups", "").split(",") if x.strip())
+    existing = app.manifest.get_doc(doc_id)
+    dirty = app.manifest.is_dirty(doc_id)
+
+    def same_settings(m: DocMeta) -> bool:
+        return (m.product, m.doc_version, m.acl_groups, m.source_kind, m.pipeline_version) == (
+            rules.get("product"), rules.get("doc_version"), acl, source_kind, pv)
+
+    if existing and not dirty and same_settings(existing[0]) and (existing[0].size, existing[0].mtime_ns) == (
+            rec.size, rec.mtime_ns):
+        return Prepared(path, doc_id, "unchanged")  # not even hashed
+    file_hash = sha256_file(path)
+    if existing and not dirty and same_settings(existing[0]) and existing[0].file_hash == file_hash:
+        return Prepared(path, doc_id, "touch", replace(existing[0], size=rec.size, mtime_ns=rec.mtime_ns))
+
+    parser, parser_version = "", ""
+    symbols: FileSymbols | None = None
+    shown = rel_path(path, rec.repo_root, roots)
+    if source_kind == "doc":
+        doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
+        text, parser, parser_version = doc.markdown, doc.parser, doc.parser_version
+    elif source_kind == "data":
+        if not tables.supports(path):
+            return Prepared(path, doc_id, "skip", note="data format not supported")
+        try:
+            text, parser, parser_version = tables.summarize(path), "table-summary", "1"
+        except Exception as exc:  # openpyxl / csv raise many types
+            raise ParserError(f"cannot read table {path.name}: {exc}") from exc
+    else:
+        if rec.size > MAX_TEXT_FILE_BYTES:
+            return Prepared(path, doc_id, "skip", note="file too large (generated or minified?)")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        parser, parser_version = "source", "1"
+
+    redacted = 0
+    if s.secrets_action != "off":
+        findings = secrets.scan(text)
+        if findings and s.secrets_action == "skip":
+            kinds = ",".join(sorted({f.kind for f in findings}))
+            return Prepared(path, doc_id, "remove", note=f"secrets ({kinds})", redacted=len(findings))
+        if findings:
+            text, found = secrets.redact(text)
+            redacted = len(found)
+
+    if source_kind in ("doc", "data"):
+        chunks = chunk_markdown(text, app.ingest)
+        title = title_of(text, path)
+    elif rec.kind == "code_python":
+        chunks, symbols = analyze_python(text, shown, app.ingest.chunker)
+        symbols.path = str(path.resolve())
+        title = shown
+    else:
+        chunks = chunk_plain_code(text, shown, app.ingest.chunker, rec.ext.lstrip(".") or "text")
+        title = shown
+    if not chunks:
+        return Prepared(path, doc_id, "skip", note="empty after parsing")
+    meta = DocMeta(
+        doc_id, str(path.resolve()), title, rec.ext.lstrip(".") or "txt", rules.get("product"),
+        rules.get("doc_version"), acl, file_hash, parser, parser_version, pv, source_kind, rec.size, rec.mtime_ns,
+    )
+    return Prepared(path, doc_id, "index", meta, chunks, symbols, redacted=redacted)
+
+
+def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str]) -> Prepared | Failed:
+    try:
+        return prepare(app, rec, roots, versions)
+    except (ParserError, OSError) as exc:
+        return Failed(Path(rec.path), str(exc))
+    except Exception as exc:  # a malformed file must never abort a whole run
+        return Failed(Path(rec.path), f"{type(exc).__name__}: {exc}")
+
+
+# ------------------------------------------------------------------------------------- apply
+def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str, str], None] | None) -> None:
+    if isinstance(p, Failed):
+        run.failed.append((str(p.path), p.error))
+        return
+    if p.outcome == "unchanged":
+        run.unchanged += 1
+    elif p.outcome == "touch" and p.meta is not None:
+        app.manifest.commit(p.meta, app.manifest.chunks(p.doc_id))
+        run.unchanged += 1
+    elif p.outcome == "remove":
+        app.writer.remove(p.doc_id)
+        app.symbols.remove_file(str(p.path.resolve()))
+        run.secrets_skipped += 1
+        run.skip(p.note)
+    elif p.outcome == "skip":
+        run.skip(p.note)
+    elif p.meta is not None:
+        run.absorb(app.writer.sync(p.meta, p.chunks))
+        if p.symbols is not None:
+            app.symbols.replace_file(p.symbols)
+        run.secrets_redacted += p.redacted
+        run.indexed += 1
+        if on_file:
+            on_file(str(p.path), "indexed")
+
+
+# ----------------------------------------------------------------------------------- driver
+def index_paths(
+    app: App,
+    roots: Iterable[Path],
+    prune: bool = False,
+    on_file: Callable[[str, str], None] | None = None,
+    workers: int | None = None,
+) -> IndexRun:
+    """Index every supported file under `roots`: docs, Python code, config, and tables."""
+    started = time.perf_counter()
+    root_list = [Path(r).expanduser() for r in roots]
+    n_workers = max(1, workers if workers is not None else app.settings.index_workers)
+    versions = pipeline_versions(app)
+    run = IndexRun()
+    seen_ids: set[str] = set()
+
+    consecutive = {"failures": 0}
+
+    def handle(result: Prepared | Failed) -> None:
+        run.seen += 1
+        before = len(run.failed)
+        try:
+            apply(app, result, run, on_file)
+        except Exception as exc:  # a write error (disk full, index hiccup) fails THIS file, not the whole run
+            run.failed.append((str(result.path), f"{type(exc).__name__}: {exc}"))
+        consecutive["failures"] = consecutive["failures"] + 1 if len(run.failed) > before else 0
+        if consecutive["failures"] >= MAX_CONSECUTIVE_FAILURES:
+            raise RuntimeError(
+                f"aborting: {MAX_CONSECUTIVE_FAILURES} files in a row failed (is the index or database down?). "
+                f"Last error: {run.failed[-1][1]}")
+
+    own_data = str(app.settings.data_dir.resolve()) + os.sep  # never index the system's own state
+
+    def eligible(rec: FileRecord) -> bool:
+        if rec.path.startswith(own_data):
+            return False
+        if rec.kind == "excluded":
+            run.skip("excluded")
+            return False
+        seen_ids.add(doc_id_for(Path(rec.path)))
+        return True
+
+    records = walk(root_list, app.settings.ragignore_path)
+    if n_workers == 1:
+        for rec in records:
+            if eligible(rec):
+                handle(_safe_prepare(app, rec, root_list, versions))
+    else:
+        window: deque[Future[Prepared | Failed]] = deque()
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            for rec in records:
+                if not eligible(rec):
+                    continue
+                window.append(pool.submit(_safe_prepare, app, rec, root_list, versions))
+                while len(window) >= n_workers * 4:  # bounded memory; results are applied in order
+                    handle(window.popleft().result())
+            while window:
+                handle(window.popleft().result())
+
+    if prune:
+        prefixes = tuple(str(r.resolve()) for r in root_list)
+        for doc_id in app.manifest.doc_ids():
+            state = app.manifest.get_doc(doc_id)
+            if doc_id not in seen_ids and state and state[0].source_path.startswith(prefixes):
+                app.writer.remove(doc_id)
+                app.symbols.remove_file(state[0].source_path)
+                run.pruned += 1
+    run.seconds = time.perf_counter() - started
+    return run
+
+
+def index_one(app: App, path: Path, roots: Iterable[Path] | None = None) -> IndexRun:
+    """Index (or refresh) a single file. Used by workers and watchers that react to one change event."""
+    path = Path(path).expanduser()
+    st = path.stat()
+    kind, _ = classify(path)
+    run = IndexRun()
+    if kind == "excluded":
+        run.skip("excluded")
+        return run
+    repo = next((str(p) for p in [path.parent, *path.parents] if (p / ".git").exists()), None)
+    rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns, repo_root=repo)
+    run.seen = 1
+    apply(app, _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app)), run, None)
+    return run
+
+
+def watch(
+    app: App,
+    roots: Iterable[Path],
+    interval: float,
+    stop: Callable[[], bool],
+    on_run: Callable[[IndexRun], None],
+    prune: bool = True,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Poll for changes. Each pass is cheap when nothing changed (no file is hashed unless its size or
+    modification time moved). Returns the number of passes made."""
+    root_list = list(roots)
+    passes = 0
+    while True:
+        on_run(index_paths(app, root_list, prune=prune))
+        passes += 1
+        if stop():
+            return passes
+        waited = 0.0
+        while waited < interval and not stop():
+            sleep(min(0.25, interval - waited))
+            waited += 0.25
+        if stop():
+            return passes

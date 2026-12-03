@@ -1,0 +1,295 @@
+"""Step 3 of ingestion: pack units into chunks.
+
+Rules (all deterministic; the same Markdown always gives the same chunks):
+  * A heading starts a new section. A chunk NEVER crosses a section boundary, so an edit cannot ripple
+    into another section.
+  * Units are packed into chunks of roughly `target_tokens` (never above `max_tokens`).
+  * Cut points are CONTENT-DEFINED: after a chunk has reached `min_tokens`, we cut after a unit whose own
+    hash says so (probability proportional to its size). Cuts depend on the text, not on a running offset,
+    so after an edit the cut points downstream fall where they did before and unchanged chunks stay
+    identical (the same idea backup tools use to survive insertions).
+  * Oversized units are split first: paragraphs by sentence, pipe tables by row groups with the header
+    repeated, code by line groups inside the same fence, lists by item.
+  * Overlap is minimal and only for oversized paragraphs: the trailing whole sentence(s) of the previous
+    fragment, about `overlap_ratio` of the target. It is stored separately and is never part of the text,
+    the content hash, or the embedding, so editing one chunk can never change its neighbour's hash.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+
+from rag.ingest.units import Unit
+
+TokenCounter = Callable[[str], int]
+
+
+def approx_tokens(text: str) -> int:
+    """~4 characters per token. Replace with the embedding model's tokenizer when known."""
+    return max(1, (len(text) + 3) // 4)
+
+
+@dataclass(frozen=True)
+class ChunkerConfig:
+    target_tokens: int = 500
+    max_tokens: int = 800
+    min_tokens: int = 120
+    overlap_ratio: float = 0.12
+    merge_tail: bool = True
+    version: str = "1"
+    counter_name: str = "approx4"
+    count: TokenCounter = field(default=approx_tokens, compare=False, hash=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not 0 < self.min_tokens <= self.target_tokens <= self.max_tokens:
+            raise ValueError("need 0 < min_tokens <= target_tokens <= max_tokens")
+
+    @property
+    def fingerprint(self) -> str:
+        """Part of the pipeline version: changing any rule is a deliberate re-index."""
+        return (
+            f"chunker={self.version}|t={self.target_tokens}|m={self.max_tokens}|n={self.min_tokens}"
+            f"|o={self.overlap_ratio}|tail={int(self.merge_tail)}|tok={self.counter_name}"
+        )
+
+
+@dataclass(frozen=True)
+class Chunk:
+    ordinal: int
+    text: str
+    kinds: tuple[str, ...]
+    section_path: tuple[str, ...]
+    content_hash: str
+    tokens: int
+    page_start: int | None
+    page_end: int | None
+    start_line: int
+    end_line: int
+    language: str | None = None
+    overlap_before: str = ""  # context from the previous fragment; NOT hashed, NOT embedded
+    symbol: str | None = None  # code track: qualified name, e.g. "PaymentService.refund"
+    symbol_kind: str | None = None  # function | method | class | module
+
+
+def content_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# -------------------------------------------------------------------------------- sentences
+_ABBREV = {
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "no", "fig",
+    "inc", "ltd", "co", "approx", "cf", "al", "vol", "pp", "ch", "sec", "dept", "est",
+}
+_BOUNDARY = re.compile(r"(?<=[.!?])[\"')\]”’»]*\s+(?=[\"'(\[“‘«]?[A-Z0-9])")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Heuristic sentence splitter (abbreviations and initials are protected). Used only as a fallback
+    for paragraphs larger than the chunk limit."""
+    sentences: list[str] = []
+    start = 0
+    for m in _BOUNDARY.finditer(text):
+        before = text[start:m.start()]
+        last_word = re.split(r"\s+", before.strip())[-1].rstrip(".").lower() if before.strip() else ""
+        if last_word in _ABBREV or re.fullmatch(r"[a-z]", last_word):
+            continue
+        end = m.start() + len(m.group().rstrip())  # keep closing quotes/brackets with the sentence
+        sentences.append(text[start:end].strip())
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return [s for s in sentences if s]
+
+
+# --------------------------------------------------------------------- splitting oversized units
+def _hard_split(text: str, limit_tokens: int, cfg: ChunkerConfig) -> list[str]:
+    """Last resort for a single run of text with no usable boundary: split on words."""
+    words = text.split(" ")
+    parts: list[str] = []
+    cur: list[str] = []
+    for w in words:
+        trial = " ".join([*cur, w])
+        if cur and cfg.count(trial) > limit_tokens:
+            parts.append(" ".join(cur))
+            cur = [w]
+        else:
+            cur.append(w)
+    if cur:
+        parts.append(" ".join(cur))
+    return parts
+
+
+def _split_paragraph(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
+    sentences: list[str] = []
+    for s in split_sentences(u.text):
+        sentences.extend(_hard_split(s, cfg.max_tokens, cfg) if cfg.count(s) > cfg.max_tokens else [s])
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    for s in sentences:
+        if cur and cfg.count(" ".join([*cur, s])) > cfg.target_tokens:
+            groups.append(cur)
+            cur = [s]
+        else:
+            cur.append(s)
+    if cur:
+        groups.append(cur)
+    overlap_budget = int(cfg.target_tokens * cfg.overlap_ratio)
+    out: list[Unit] = []
+    for i, g in enumerate(groups):
+        overlap = ""
+        if i > 0 and overlap_budget > 0:
+            taken: list[str] = []
+            for s in reversed(groups[i - 1]):
+                if cfg.count(" ".join([s, *taken])) > overlap_budget:
+                    break
+                taken.insert(0, s)
+            overlap = " ".join(taken)
+        out.append(replace(u, text=" ".join(g), overlap_before=overlap))
+    return out
+
+
+def _split_by_lines(
+    lines: list[str], header: list[str], footer: list[str], cfg: ChunkerConfig
+) -> list[str]:
+    groups: list[list[str]] = []
+    cur: list[str] = []
+    fixed = cfg.count("\n".join(header + footer)) if (header or footer) else 0
+    for ln in lines:
+        trial = "\n".join([*cur, ln])
+        if cur and fixed + cfg.count(trial) > cfg.target_tokens:
+            groups.append(cur)
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        groups.append(cur)
+    return ["\n".join([*header, *g, *footer]) for g in groups]
+
+
+def _split_table(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
+    lines = u.text.split("\n")
+    pipe = len(lines) > 2 and re.match(r"^\s*\|?\s*:?-{2,}", lines[1]) is not None
+    header, rows = (lines[:2], lines[2:]) if pipe else ([], lines)
+    return [replace(u, text=t) for t in _split_by_lines(rows, header, [], cfg)]
+
+
+def _split_code(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
+    lines = u.text.split("\n")
+    fenced = len(lines) >= 2 and re.match(r"^\s{0,3}(`{3,}|~{3,})", lines[0]) is not None
+    if not fenced:
+        return [replace(u, text=t) for t in _split_by_lines(lines, [], [], cfg)]
+    header, footer, body = [lines[0]], [lines[-1]], lines[1:-1]
+    return [replace(u, text=t) for t in _split_by_lines(body, header, footer, cfg)]
+
+
+def _split_list(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
+    items: list[str] = []
+    for ln in u.text.split("\n"):
+        if re.match(r"^([-*+]|\d{1,9}[.)])\s+", ln) or not items:
+            items.append(ln)
+        else:
+            items[-1] += "\n" + ln
+    return [replace(u, text=t) for t in _split_by_lines(items, [], [], cfg)]
+
+
+def explode(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
+    """Return the unit unchanged if it fits; otherwise split it into pieces that each fit."""
+    if cfg.count(u.text) <= cfg.max_tokens:
+        return [u]
+    if u.kind == "table":
+        return _split_table(u, cfg)
+    if u.kind == "code":
+        return _split_code(u, cfg)
+    if u.kind == "list":
+        return _split_list(u, cfg)
+    if u.kind in ("paragraph", "quote", "html", "heading"):
+        if "\n\n" in u.text:
+            pieces = [p for p in u.text.split("\n\n") if p.strip()]
+            return [
+                x for p in pieces for x in explode(replace(u, text=p, overlap_before=""), cfg)
+            ]
+        return _split_paragraph(u, cfg)
+    return _split_paragraph(u, cfg)
+
+
+# ---------------------------------------------------------------------------- content-defined cuts
+def _cut_here(u: Unit, tokens: int, cfg: ChunkerConfig) -> bool:
+    """Deterministic pseudo-random decision based only on the unit's own text."""
+    span = max(1, cfg.target_tokens - cfg.min_tokens)
+    probability = min(1.0, tokens / span)
+    h = int.from_bytes(hashlib.sha256(u.text.encode("utf-8")).digest()[:8], "big")
+    return (h % 1_000_000) < probability * 1_000_000
+
+
+def _pack_section(units: list[Unit], cfg: ChunkerConfig) -> list[list[Unit]]:
+    groups: list[list[Unit]] = []
+    cur: list[Unit] = []
+    cur_tokens = 0
+    for u in units:
+        t = cfg.count(u.text)
+        only_headings = all(x.kind == "heading" for x in cur)
+        if cur and cur_tokens + t > cfg.max_tokens and not only_headings:
+            groups.append(cur)
+            cur, cur_tokens = [], 0
+        cur.append(u)
+        cur_tokens += t
+        if cur_tokens >= cfg.min_tokens and u.kind != "heading" and _cut_here(u, t, cfg):
+            groups.append(cur)
+            cur, cur_tokens = [], 0
+    if cur:
+        groups.append(cur)
+    if cfg.merge_tail and len(groups) > 1:
+        tail_tokens = sum(cfg.count(x.text) for x in groups[-1])
+        prev_tokens = sum(cfg.count(x.text) for x in groups[-2])
+        if tail_tokens < cfg.min_tokens and prev_tokens + tail_tokens <= cfg.max_tokens:
+            groups[-2].extend(groups[-1])
+            groups.pop()
+    return groups
+
+
+def _sections(units: list[Unit]) -> list[list[Unit]]:
+    sections: list[list[Unit]] = []
+    for u in units:
+        if u.kind == "heading" or not sections:
+            sections.append([u])
+        else:
+            sections[-1].append(u)
+    return sections
+
+
+def chunk_units(units: list[Unit], cfg: ChunkerConfig | None = None) -> list[Chunk]:
+    cfg = cfg or ChunkerConfig()
+    chunks: list[Chunk] = []
+    sections = _sections(units)
+    has_body = any(any(u.kind != "heading" for u in sec) for sec in sections)
+    for section in sections:
+        if has_body and all(u.kind == "heading" for u in section):
+            # A heading with no body of its own (e.g. a chapter title directly above a subsection) would
+            # be a one-line chunk of pure noise. Its text lives on in the section path of every chunk below.
+            continue
+        pieces = [p for u in section for p in explode(u, cfg)]
+        for group in _pack_section(pieces, cfg):
+            text = "\n\n".join(u.text for u in group)
+            pages = [u.page for u in group if u.page is not None]
+            langs = {u.language for u in group if u.language}
+            chunks.append(
+                Chunk(
+                    ordinal=len(chunks),
+                    text=text,
+                    kinds=tuple(dict.fromkeys(u.kind for u in group)),
+                    section_path=group[0].section_path,
+                    content_hash=content_hash(text),
+                    tokens=cfg.count(text),
+                    page_start=min(pages) if pages else None,
+                    page_end=max(pages) if pages else None,
+                    start_line=min(u.start_line for u in group),
+                    end_line=max(u.end_line for u in group),
+                    language=next(iter(langs)) if len(langs) == 1 else None,
+                    overlap_before=group[0].overlap_before,
+                )
+            )
+    return chunks

@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from rag.config import Settings
+from rag.discovery.scanner import PdfProbe
+from rag.interfaces import ParsedDocument, ParserError
+from rag.parsing.azure_di import AzureDocIntelParser
+from rag.parsing.cache import ParseCache, parse_with_cache
+from rag.parsing.factory import build_router
+from rag.parsing.http import request_with_retries
+from rag.parsing.llamaparse import LlamaParseParser
+from rag.parsing.plain import PlainTextParser
+from rag.parsing.router import ParserRouter, RouterConfig
+
+
+class FakeParser:
+    def __init__(self, name: str, exts: set[str], fail: bool = False, version: str = "1") -> None:
+        self.name, self.version, self._exts, self._fail = name, version, exts, fail
+        self.calls = 0
+
+    def supports(self, path: Path) -> bool:
+        return path.suffix.lower() in self._exts
+
+    def parse(self, path: Path) -> ParsedDocument:
+        self.calls += 1
+        if self._fail:
+            raise ParserError(f"{self.name} exploded")
+        return ParsedDocument(f"# parsed by {self.name}", self.name, self.version, pages=3)
+
+
+def _probe(has_text: bool, pages: int = 10):  # type: ignore[no-untyped-def]
+    return lambda _p: PdfProbe(pages, 7, 7 if has_text else 0, 1000.0 if has_text else 0.0)
+
+
+def _router(cfg: RouterConfig, probe=None, **parsers: FakeParser) -> ParserRouter:  # type: ignore[no-untyped-def]
+    reg = {"plain": PlainTextParser(), **parsers}
+    return ParserRouter(reg, cfg, probe=probe or _probe(True))
+
+
+PDF = Path("/data/report.pdf")
+
+
+# --------------------------------------------------------------------------------------- routing
+def test_default_parser_is_used_for_normal_pdf() -> None:
+    r = _router(RouterConfig(default="docling"), docling=FakeParser("docling", {".pdf"}))
+    d = r.decide(PDF)
+    assert d.parser == "docling" and d.chain == ("docling",)
+
+
+def test_text_formats_never_leave_the_machine() -> None:
+    r = _router(
+        RouterConfig(default="azure", by_ext={}),
+        azure=FakeParser("azure", {".pdf", ".md"}),
+    )
+    assert r.decide(Path("/data/notes.md")).parser == "plain"
+
+
+def test_scanned_pdf_goes_to_hard_parser() -> None:
+    r = _router(
+        RouterConfig(default="docling", hard="azure"), probe=_probe(False),
+        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+    )
+    d = r.decide(PDF)
+    assert d.parser == "azure" and "no text layer" in d.reason
+
+
+def test_scanned_pdf_stays_local_when_hard_routing_is_off() -> None:
+    r = _router(
+        RouterConfig(default="docling", hard="azure", hard_if_scanned=False), probe=_probe(False),
+        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+    )
+    assert r.decide(PDF).parser == "docling"
+
+
+def test_cost_guard_keeps_huge_scans_off_the_paid_parser() -> None:
+    r = _router(
+        RouterConfig(default="docling", hard="azure", managed_max_pages=500),
+        probe=_probe(False, pages=1300),
+        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+    )
+    d = r.decide(PDF)
+    assert d.parser == "docling" and "exceeds managed limit" in d.reason
+
+
+def test_extension_rule_overrides_default() -> None:
+    r = _router(
+        RouterConfig(default="docling", by_ext={".docx": "azure"}),
+        docling=FakeParser("docling", {".docx"}), azure=FakeParser("azure", {".docx"}),
+    )
+    assert r.decide(Path("/x/a.docx")).parser == "azure"
+
+
+def test_path_rule_beats_extension_rule() -> None:
+    r = _router(
+        RouterConfig(default="docling", by_ext={".pdf": "llamaparse"}, force={"*/finance/*": "azure"}),
+        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+        llamaparse=FakeParser("llamaparse", {".pdf"}),
+    )
+    assert r.decide(Path("/data/finance/q3.pdf")).parser == "azure"
+    assert r.decide(Path("/data/hr/policy.pdf")).parser == "llamaparse"
+
+
+def test_unavailable_parser_in_config_is_skipped_and_warned() -> None:
+    r = _router(
+        RouterConfig(default="docling", hard="azure"), probe=_probe(False),
+        docling=FakeParser("docling", {".pdf"}),  # azure not registered (no credentials)
+    )
+    assert r.decide(PDF).parser == "docling"
+    assert any("azure" in w for w in r.config_warnings())
+
+
+def test_unsupported_file_type_reports_no_parser() -> None:
+    r = _router(RouterConfig(default="docling"), docling=FakeParser("docling", {".pdf"}))
+    d = r.decide(Path("/x/archive.zip"))
+    assert d.chain == () and "NO parser" in d.reason
+    with pytest.raises(ParserError):
+        r.parse(Path("/x/archive.zip"))
+
+
+# -------------------------------------------------------------------------------------- fallback
+def test_falls_back_when_chosen_parser_fails() -> None:
+    bad, good = FakeParser("azure", {".pdf"}, fail=True), FakeParser("docling", {".pdf"})
+    r = _router(
+        RouterConfig(default="azure", fallback=("docling",)), azure=bad, docling=good
+    )
+    doc = r.parse(PDF)
+    assert doc.parser == "docling" and bad.calls == 1 and good.calls == 1
+
+
+def test_all_parsers_failing_raises_with_every_reason() -> None:
+    r = _router(
+        RouterConfig(default="azure", fallback=("docling",)),
+        azure=FakeParser("azure", {".pdf"}, fail=True),
+        docling=FakeParser("docling", {".pdf"}, fail=True),
+    )
+    with pytest.raises(ParserError) as exc:
+        r.parse(PDF)
+    assert "azure" in str(exc.value) and "docling" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------------------- cache
+def test_cache_hit_skips_the_parser(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF fake")
+    p = FakeParser("docling", {".pdf"})
+    r = _router(RouterConfig(default="docling"), docling=p)
+    cache = ParseCache(tmp_path / "cache")
+    doc1, hit1 = parse_with_cache(r, cache, f)
+    doc2, hit2 = parse_with_cache(r, cache, f)
+    assert (hit1, hit2) == (False, True) and p.calls == 1
+    assert doc1.markdown == doc2.markdown
+
+
+def test_changed_file_bytes_miss_the_cache(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    p = FakeParser("docling", {".pdf"})
+    r = _router(RouterConfig(default="docling"), docling=p)
+    cache = ParseCache(tmp_path / "cache")
+    f.write_bytes(b"one")
+    parse_with_cache(r, cache, f)
+    f.write_bytes(b"two")
+    _, hit = parse_with_cache(r, cache, f)
+    assert not hit and p.calls == 2
+
+
+def test_parser_version_change_busts_the_cache(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"same bytes")
+    cache = ParseCache(tmp_path / "cache")
+    v1 = FakeParser("docling", {".pdf"}, version="ocr=0")
+    parse_with_cache(_router(RouterConfig(default="docling"), docling=v1), cache, f)
+    v2 = FakeParser("docling", {".pdf"}, version="ocr=1")
+    _, hit = parse_with_cache(_router(RouterConfig(default="docling"), docling=v2), cache, f)
+    assert not hit and v2.calls == 1
+
+
+# ------------------------------------------------------------------------- retries (HTTP helper)
+def test_request_with_retries_recovers_from_transient_errors() -> None:
+    codes = iter([503, 429, 200])
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(next(codes))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    sleeps: list[float] = []
+    resp = request_with_retries(client, "GET", "http://x", sleep=sleeps.append)
+    assert resp.status_code == 200 and len(sleeps) == 2
+
+
+def test_request_with_retries_gives_up_and_returns_last_response() -> None:
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
+    resp = request_with_retries(client, "GET", "http://x", max_retries=2, sleep=lambda _: None)
+    assert resp.status_code == 503
+
+
+# -------------------------------------------------------------------------- Azure (mocked HTTP)
+def _azure_client(final: dict[str, object]) -> tuple[httpx.Client, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+    polls = {"n": 0}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        if req.method == "POST":
+            return httpx.Response(202, headers={"Operation-Location": "https://az.test/op/1"})
+        polls["n"] += 1
+        if polls["n"] < 2:
+            return httpx.Response(200, json={"status": "running"})
+        return httpx.Response(200, json=final)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def test_azure_returns_markdown_and_page_count(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF")
+    client, seen = _azure_client(
+        {"status": "succeeded", "analyzeResult": {"content": "# Hello", "pages": [{}, {}]}}
+    )
+    p = AzureDocIntelParser(
+        "https://az.test", "secret", client=client, sleep=lambda _: None,
+        query_params={"features": "ocrHighResolution"},
+    )
+    doc = p.parse(f)
+    assert doc.markdown == "# Hello" and doc.pages == 2 and doc.parser == "azure"
+    post = seen[0]
+    assert post.url.params["outputContentFormat"] == "markdown"
+    assert post.url.params["features"] == "ocrHighResolution"
+    assert post.headers["Ocp-Apim-Subscription-Key"] == "secret"
+    assert "features=ocrHighResolution" in p.version  # config change busts the cache
+
+
+def test_azure_failure_becomes_parser_error(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF")
+    client, _ = _azure_client({"status": "failed", "error": {"code": "InvalidContent"}})
+    p = AzureDocIntelParser("https://az.test", "k", client=client, sleep=lambda _: None)
+    with pytest.raises(ParserError, match="failed"):
+        p.parse(f)
+
+
+def test_azure_requires_credentials() -> None:
+    with pytest.raises(ValueError):
+        AzureDocIntelParser("", "")
+
+
+# --------------------------------------------------------------------- LlamaParse (mocked HTTP)
+def test_llamaparse_upload_poll_and_result(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF")
+    state = {"polls": 0}
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        if req.url.path.endswith("/upload"):
+            return httpx.Response(200, json={"id": "job-1"})
+        if req.url.path.endswith("/result/markdown"):
+            return httpx.Response(200, json={"markdown": "# Parsed"})
+        state["polls"] += 1
+        return httpx.Response(200, json={"status": "PENDING" if state["polls"] < 2 else "SUCCESS"})
+
+    p = LlamaParseParser(
+        "key", options={"parse_mode": "parse_page_with_agent"},
+        client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None,
+    )
+    doc = p.parse(f)
+    assert doc.markdown == "# Parsed" and doc.parser == "llamaparse"
+    assert b"parse_page_with_agent" in seen[0].content  # option passed through as a form field
+    assert seen[0].headers["Authorization"] == "Bearer key"
+
+
+def test_llamaparse_error_status(tmp_path: Path) -> None:
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/upload"):
+            return httpx.Response(200, json={"id": "j"})
+        return httpx.Response(200, json={"status": "ERROR"})
+
+    p = LlamaParseParser(
+        "k", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None
+    )
+    with pytest.raises(ParserError):
+        p.parse(f)
+
+
+# ----------------------------------------------------------------- settings -> router (the .env)
+def test_env_configures_router_and_registers_only_usable_parsers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for k, v in {
+        "PARSER_DEFAULT": "docling",
+        "PARSER_HARD": "azure",
+        "PARSER_FALLBACK": "docling, llamaparse",
+        "PARSER_BY_EXT": '{".docx": "azure"}',
+        "PARSER_FORCE": '{"*/finance/*": "azure"}',
+        "PARSER_MANAGED_MAX_PAGES": "500",
+        "AZURE_DOCINTEL_ENDPOINT": "https://az.test",
+        "AZURE_DOCINTEL_KEY": "k",
+        "AZURE_DOCINTEL_QUERY_PARAMS": '{"features": "ocrHighResolution"}',
+        "SOURCE_PATHS": "/a/b, /c/d",
+    }.items():
+        monkeypatch.setenv(k, v)
+    s = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert s.parser_fallback == ["docling", "llamaparse"]
+    assert [str(p) for p in s.source_paths] == ["/a/b", "/c/d"]
+    router = build_router(s)
+    assert set(router._parsers) == {"plain", "docling", "azure"}  # no llamaparse key set
+    assert router.decide(Path("/x/finance/a.pdf")).parser == "azure"
+    assert any("llamaparse" in w for w in router.config_warnings())

@@ -1,0 +1,180 @@
+"""Qdrant index: dense vectors + sparse (BM25-style, IDF applied by Qdrant) vectors in one collection.
+
+Works against a server (`url=`) or fully embedded on disk / in memory (`path=`), with identical behaviour,
+so the same code runs on a laptop and in production. Point ids are the chunk UUIDs.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from qdrant_client import QdrantClient
+from qdrant_client import models as m
+
+from rag.index.base import PUBLIC, ChunkRecord, Hit, SearchFilter
+from rag.index.text import SparseVector
+
+DENSE, SPARSE = "dense", "sparse"
+KEYWORD_FIELDS = ("doc_id", "product", "doc_version", "doc_type", "kinds", "language", "path_prefixes",
+                  "acl_groups", "content_hash", "source_kind", "symbol")
+
+
+def _pid(chunk_id: str) -> str:
+    return str(uuid.UUID(chunk_id))
+
+
+def _cid(point_id: Any) -> str:
+    return uuid.UUID(str(point_id)).hex
+
+
+def _flt(f: SearchFilter | None) -> m.Filter | None:
+    if f is None or f.is_empty():
+        return None
+    must: list[m.Condition] = []
+
+    def any_of(key: str, values: Sequence[str] | None) -> None:
+        if values is not None:
+            must.append(m.FieldCondition(key=key, match=m.MatchAny(any=list(values))))
+
+    any_of("doc_id", f.doc_ids)
+    any_of("product", f.products)
+    any_of("doc_version", f.doc_versions)
+    any_of("doc_type", f.doc_types)
+    any_of("kinds", f.kinds)
+    any_of("source_kind", f.source_kinds)
+    any_of("language", f.languages)
+    if f.path_prefix is not None:
+        must.append(m.FieldCondition(key="path_prefixes", match=m.MatchValue(value=f.path_prefix.rstrip("/"))))
+    if f.acl_groups is not None:
+        any_of("acl_groups", [PUBLIC, *f.acl_groups])
+    return m.Filter(must=must)
+
+
+class QdrantIndex:
+    def __init__(
+        self,
+        dimension: int,
+        collection: str = "chunks",
+        url: str | None = None,
+        api_key: str | None = None,
+        path: str | None = None,
+        client: QdrantClient | None = None,
+    ) -> None:
+        self.dimension = dimension
+        self._collection = collection
+        self._remote = client is not None or bool(url)
+        if client is not None:
+            self._c = client
+        elif url:
+            self._c = QdrantClient(url=url, api_key=api_key or None)
+        else:
+            self._c = QdrantClient(path=path) if path else QdrantClient(":memory:")
+        self._ensure_collection()
+
+    def _ensure_collection(self) -> None:
+        if self._c.collection_exists(self._collection):
+            info = self._c.get_collection(self._collection)
+            params = info.config.params.vectors
+            size = params[DENSE].size if isinstance(params, dict) else getattr(params, "size", None)
+            if size != self.dimension:
+                raise ValueError(
+                    f"collection '{self._collection}' has {size}-dim vectors but the embedder produces "
+                    f"{self.dimension}. Use a new collection (or re-index) when changing embedding model."
+                )
+            return
+        self._c.create_collection(
+            self._collection,
+            vectors_config={DENSE: m.VectorParams(size=self.dimension, distance=m.Distance.COSINE)},
+            sparse_vectors_config={SPARSE: m.SparseVectorParams(modifier=m.Modifier.IDF)},
+        )
+        if self._remote:  # payload indexes keep filtered search fast on a server (embedded mode ignores them)
+            for field_name in KEYWORD_FIELDS:
+                self._c.create_payload_index(self._collection, field_name, m.PayloadSchemaType.KEYWORD)
+
+    # ------------------------------------------------------------------------------ writes
+    def upsert(self, records: Sequence[ChunkRecord]) -> None:
+        points = []
+        for r in records:
+            if len(r.dense) != self.dimension:
+                raise ValueError(f"vector has {len(r.dense)} dims, index expects {self.dimension}")
+            payload = {**r.payload, "chunk_id": r.chunk_id, "doc_id": r.doc_id, "ordinal": r.ordinal,
+                       "text": r.text}
+            points.append(m.PointStruct(
+                id=_pid(r.chunk_id),
+                vector={DENSE: list(r.dense),
+                        SPARSE: m.SparseVector(indices=list(r.sparse.indices), values=list(r.sparse.values))},
+                payload=payload,
+            ))
+        for i in range(0, len(points), 256):
+            self._c.upsert(self._collection, points[i:i + 256], wait=True)
+
+    def update_payload(self, updates: Mapping[str, Mapping[str, Any]]) -> None:
+        for cid, partial in updates.items():
+            self._c.set_payload(self._collection, dict(partial), points=[_pid(cid)], wait=True)
+
+    def delete(self, chunk_ids: Sequence[str]) -> None:
+        if chunk_ids:
+            self._c.delete(self._collection, m.PointIdsList(points=[_pid(c) for c in chunk_ids]), wait=True)
+
+    # ------------------------------------------------------------------------------- reads
+    @staticmethod
+    def _hit(point: Any, score: float | None = None) -> Hit:
+        p = dict(point.payload or {})
+        text = p.pop("text", "")
+        doc_id = p.pop("doc_id", "")
+        ordinal = int(p.get("ordinal", 0))
+        p.pop("chunk_id", None)
+        s = score if score is not None else getattr(point, "score", 0.0)
+        return Hit(_cid(point.id), doc_id, ordinal, text, float(s or 0.0), p)
+
+    def search_dense(self, vector: Sequence[float], flt: SearchFilter | None, limit: int) -> list[Hit]:
+        res = self._c.query_points(self._collection, query=list(vector), using=DENSE, query_filter=_flt(flt),
+                                   limit=limit, with_payload=True)
+        return [self._hit(p) for p in res.points]
+
+    def search_sparse(self, vector: SparseVector, flt: SearchFilter | None, limit: int) -> list[Hit]:
+        if not vector.indices:
+            return []
+        res = self._c.query_points(
+            self._collection,
+            query=m.SparseVector(indices=list(vector.indices), values=list(vector.values)),
+            using=SPARSE, query_filter=_flt(flt), limit=limit, with_payload=True,
+        )
+        return [self._hit(p) for p in res.points if (p.score or 0) > 0]
+
+    def get(self, chunk_ids: Sequence[str]) -> list[Hit]:
+        if not chunk_ids:
+            return []
+        pts = self._c.retrieve(self._collection, [_pid(c) for c in chunk_ids], with_payload=True)
+        return [self._hit(p, 0.0) for p in pts]
+
+    def _scroll(self, flt: m.Filter, with_payload: bool = True) -> list[Any]:
+        out: list[Any] = []
+        offset = None
+        while True:
+            pts, offset = self._c.scroll(self._collection, scroll_filter=flt, limit=512, offset=offset,
+                                         with_payload=with_payload)
+            out.extend(pts)
+            if offset is None:
+                return out
+
+    def neighbors(self, doc_id: str, ordinals: Sequence[int]) -> list[Hit]:
+        if not ordinals:
+            return []
+        flt = m.Filter(must=[
+            m.FieldCondition(key="doc_id", match=m.MatchValue(value=doc_id)),
+            m.FieldCondition(key="ordinal", match=m.MatchAny(any=[int(o) for o in ordinals])),
+        ])
+        return sorted((self._hit(p, 0.0) for p in self._scroll(flt)), key=lambda h: h.ordinal)
+
+    def chunk_ids(self, doc_id: str) -> set[str]:
+        flt = m.Filter(must=[m.FieldCondition(key="doc_id", match=m.MatchValue(value=doc_id))])
+        return {_cid(p.id) for p in self._scroll(flt, with_payload=False)}
+
+    def count(self) -> int:
+        return int(self._c.count(self._collection, exact=True).count)
+
+    def close(self) -> None:
+        self._c.close()

@@ -1,0 +1,161 @@
+"""Configuration loaded from environment / .env. Secrets live only in .env."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _split_csv_str(v: str) -> list[str]:
+    return [p.strip() for p in v.split(",") if p.strip()]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # --- sources / storage -------------------------------------------------------------------
+    source_paths: Annotated[list[Path], NoDecode] = []
+    data_dir: Path = Path("./data")
+    ragignore_path: Path | None = None
+
+    database_url: str = "postgresql://rag:rag@localhost:5432/rag"
+    qdrant_url: str = ""  # empty = embedded store (see QDRANT_PATH); set e.g. http://localhost:6333 for a server
+    temporal_address: str = "localhost:7233"
+
+    # --- chunking ---------------------------------------------------------------------------
+    chunk_target_tokens: int = 500
+    chunk_max_tokens: int = 800
+    chunk_min_tokens: int = 120
+    chunk_overlap_ratio: float = 0.12  # only used when a single oversized paragraph must be split
+    chunk_merge_tail: bool = True
+    chunker_version: str = "1"  # bump to force a deliberate re-index after changing chunking rules
+
+    # --- normalization (turning parser output into canonical Markdown) -----------------------
+    normalize_dehyphenate: bool = True
+    normalize_join_wrapped_lines: bool = True
+    normalize_drop_html_comments: bool = True
+    normalize_strip_repeated_lines: bool = True  # running headers/footers and page numbers
+    normalize_repeat_min_count: int = 8
+    normalize_merge_across_breaks: bool = True
+
+    # --- diff / safety valve -----------------------------------------------------------------
+    diff_max_changed_ratio: float = 0.5  # more than this share changed -> clean full re-index
+    diff_max_edit_distance: int = 3000
+
+    embed_price_per_mtok: float = 0.12
+
+    # --- embeddings --------------------------------------------------------------------------
+    # "hashing" = offline lexical stand-in (no network); "voyage" = Voyage AI.
+    embedder: str = "hashing"
+    hashing_dimension: int = 512
+    voyage_api_key: str = ""
+    voyage_embed_model: str = ""
+    voyage_output_dimension: int | None = None
+    voyage_base_url: str = "https://api.voyageai.com/v1"
+    voyage_batch_size: int = 64
+
+    # --- reranking ---------------------------------------------------------------------------
+    # "lexical" = offline stand-in; "voyage" | "cohere" = managed cross-encoders; "none" = skip reranking.
+    reranker: str = "lexical"
+    voyage_rerank_model: str = ""
+    cohere_api_key: str = ""
+    cohere_rerank_model: str = ""
+
+    # --- vector index ------------------------------------------------------------------------
+    # "qdrant" uses QDRANT_URL when set (server), otherwise an embedded on-disk store at QDRANT_PATH.
+    # "memory" keeps everything in RAM (tests / experiments).
+    index_backend: str = "qdrant"
+    qdrant_api_key: str = ""
+    qdrant_path: Path | None = None  # default: <DATA_DIR>/qdrant
+    qdrant_collection: str = "chunks"
+    store_path: Path | None = None  # manifest + embedding cache; default: <DATA_DIR>/store.sqlite
+
+    # --- search ------------------------------------------------------------------------------
+    search_candidates: int = 60
+    search_fuse_k: int = 60
+    search_dense_weight: float = 1.0
+    search_sparse_weight: float = 1.0
+    search_rerank_candidates: int = 40
+    search_top_k: int = 8
+    search_expand: int = 1
+    search_group_duplicates: bool = True
+    # Abstain when the best rerank score is below this. Scores are model-specific: tune on the golden set.
+    search_min_rerank_score: float | None = None
+
+    # --- indexing behaviour ------------------------------------------------------------------
+    index_workers: int = 1  # parallel preparation (hash/parse/chunk); writes stay serialized
+    embed_max_rpm: int = 0  # cap on embedding API requests per minute (0 = unlimited)
+    secrets_action: str = "redact"  # redact | skip | off  (what to do when a credential is found)
+    watch_interval_seconds: float = 30.0
+    trace_path: Path | None = None  # append every search (query, results, latency) here as JSON lines
+    # Who the agent tools act as. Unset = trusted (no permission filtering); "" = anonymous; "a,b" = member of a, b.
+    tool_acl_groups: str | None = None
+    manifest_backend: str = "sqlite"  # sqlite | postgres (postgres uses DATABASE_URL)
+
+    # --- per-document metadata rules ---------------------------------------------------------
+    # JSON: path glob -> metadata. First match wins. e.g.
+    #   {"*/api-guide-v1.md": {"doc_version": "v1", "product": "orderflow"}, "*/hr/*": {"acl_groups": "hr,admin"}}
+    doc_meta_rules: dict[str, dict[str, str]] = {}
+
+    # --- parsing: routing --------------------------------------------------------------------
+    # Which parser handles a file by default. "docling" is local and free.
+    parser_default: str = "docling"
+    # Parser used for "hard" documents (e.g. scanned PDFs). Empty = none; "azure" or "llamaparse".
+    parser_hard: str = ""
+    # Tried in order if the chosen parser fails. e.g. PARSER_FALLBACK=docling
+    parser_fallback: Annotated[list[str], NoDecode] = []
+    # Force a parser by file extension. JSON, e.g. {".docx": "azure", ".html": "docling"}
+    parser_by_ext: dict[str, str] = {}
+    # Force a parser by path glob. JSON, e.g. {"*/finance/*": "azure"}
+    parser_force: dict[str, str] = {}
+    # Send PDFs that have no text layer to PARSER_HARD (if set).
+    parser_hard_if_scanned: bool = True
+    # Cost guard: documents with more pages than this are NOT sent to a managed parser. 0 = no limit.
+    parser_managed_max_pages: int = 0
+
+    # --- parsing: shared behaviour -----------------------------------------------------------
+    parser_timeout_seconds: float = 900.0
+    parser_poll_interval_seconds: float = 3.0
+    parser_max_retries: int = 3
+
+    # --- parsing: Docling (local) ------------------------------------------------------------
+    docling_do_ocr: bool = False
+    docling_do_table_structure: bool = True
+    docling_device: str = "auto"  # auto | cpu | mps | cuda
+    docling_num_threads: int = 4
+
+    # --- parsing: Azure Document Intelligence (managed) --------------------------------------
+    azure_docintel_endpoint: str = ""
+    azure_docintel_key: str = ""
+    azure_docintel_model: str = "prebuilt-layout"
+    azure_docintel_api_version: str = "2024-11-30"
+    azure_docintel_query_params: dict[str, str] = {}  # extra query params, e.g. {"features": "..."}
+
+    # --- parsing: LlamaParse (managed) -------------------------------------------------------
+    llamaparse_api_key: str = ""
+    llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
+    llamaparse_options: dict[str, str] = {}  # form fields passed on upload, e.g. the parse mode
+
+    @field_validator("source_paths", mode="before")
+    @classmethod
+    def _split_paths(cls, v: object) -> object:
+        if isinstance(v, str):
+            return [Path(p).expanduser() for p in _split_csv_str(v)]
+        return v
+
+    @field_validator("parser_fallback", mode="before")
+    @classmethod
+    def _split_fallback(cls, v: object) -> object:
+        return _split_csv_str(v) if isinstance(v, str) else v
+
+    @field_validator("ragignore_path", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: object) -> object:
+        return None if v in ("", None) else v
+
+
+def load_settings() -> Settings:
+    return Settings()

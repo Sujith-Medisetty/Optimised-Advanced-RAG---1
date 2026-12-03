@@ -1,0 +1,184 @@
+"""Step 5: apply a document update to the real index (and manifest), writing only what changed.
+
+Order of operations is chosen so a crash at ANY point is harmless:
+  1. work out the plan and all new chunk IDs (deterministic: a retry computes the same ones)
+  2. embed whatever is new (the cache makes this free for text seen before)
+  3. upsert new/re-embedded chunks      (idempotent)
+  4. patch metadata of kept chunks      (idempotent)
+  5. delete removed chunks              (idempotent)
+  6. commit the manifest                (one transaction: the atomic swap; also clears the dirty mark)
+The document is marked dirty just before step 3. If anything fails before step 6 the manifest still describes
+the previous version and the mark stays set; the NEXT sync of that document first repairs the index from the
+manifest (deleting strays, restoring and refreshing points), so even a different update converges
+correctly. During steps 3-5 a reader can briefly see old and new variants of an edited chunk side by
+side, but never a chunk go missing.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
+
+from rag.index.base import PUBLIC, ChunkRecord, VectorIndex, path_prefixes
+from rag.index.text import SparseEncoder
+from rag.ingest.chunker import Chunk
+from rag.ingest.diff import DiffPolicy, plan_update
+from rag.ingest.hashing import embedding_key, embedding_text
+from rag.ingest.sync import StoredChunk, UpdateReport
+from rag.interfaces import Embedder
+from rag.store.manifest import DocMeta, Manifest
+
+_NAMESPACE = uuid.UUID("6f1c5f6e-2b0a-4a63-9a53-0d6f2f1e7d11")
+
+
+class VectorCache(Protocol):
+    def get(self, key: str) -> list[float] | None: ...
+    def put(self, key: str, vector: list[float]) -> None: ...
+
+
+def chunk_payload(meta: DocMeta, c: StoredChunk) -> dict[str, Any]:
+    """Everything stored next to a chunk's vectors. Pure function of (document metadata, chunk)."""
+    return {
+        "doc_title": meta.title, "source_path": meta.source_path,
+        "path_prefixes": path_prefixes(meta.source_path),
+        "product": meta.product, "doc_version": meta.doc_version, "doc_type": meta.doc_type,
+        "acl_groups": list(meta.acl_groups) or [PUBLIC],
+        "section_path": list(c.section_path), "section": " > ".join(c.section_path),
+        "kinds": list(c.kinds), "language": c.language,
+        "page_start": c.page_start, "page_end": c.page_end,
+        "start_line": c.start_line, "end_line": c.end_line,
+        "content_hash": c.content_hash, "overlap_before": c.overlap_before, "ordinal": c.ordinal,
+        "source_kind": meta.source_kind, "symbol": c.symbol, "symbol_kind": c.symbol_kind,
+    }
+
+
+class IndexWriter:
+    def __init__(
+        self,
+        index: VectorIndex,
+        manifest: Manifest,
+        cache: VectorCache,
+        embedder: Embedder,
+        encoder: SparseEncoder | None = None,
+        policy: DiffPolicy | None = None,
+    ) -> None:
+        self.index, self.manifest, self.cache, self.embedder = index, manifest, cache, embedder
+        self.encoder = encoder or SparseEncoder()
+        self.policy = policy or DiffPolicy()
+
+    # ---------------------------------------------------------------------------------- helpers
+    def _key(self, c: Any, title: str) -> str:
+        return embedding_key(c, title, self.embedder.model, self.embedder.version)
+
+    def _embed_missing(self, items: Mapping[str, str]) -> tuple[int, int]:
+        """Ensure every key in `items` (key -> text) is in the cache. Returns (embedded, cache_hits)."""
+        todo = {k: t for k, t in items.items() if self.cache.get(k) is None}
+        if todo:
+            vectors = self.embedder.embed_documents(list(todo.values()))
+            if len(vectors) != len(todo):
+                raise RuntimeError("embedder returned the wrong number of vectors")
+            for k, v in zip(todo, vectors, strict=True):
+                self.cache.put(k, list(v))
+        return len(todo), len(items) - len(todo)
+
+    def _record(self, meta: DocMeta, c: StoredChunk) -> ChunkRecord:
+        vec = self.cache.get(c.embed_key)
+        if vec is None:
+            raise RuntimeError(f"missing vector for chunk {c.chunk_id}")
+        return ChunkRecord(
+            chunk_id=c.chunk_id, doc_id=meta.doc_id, ordinal=c.ordinal, text=c.text, dense=vec,
+            sparse=self.encoder.encode_document(embedding_text(c, meta.title)),
+            payload=chunk_payload(meta, c),
+        )
+
+    # -------------------------------------------------------------------------------------- sync
+    def sync(self, meta: DocMeta, chunks: Sequence[Chunk], *, force_full: bool = False) -> UpdateReport:
+        if self.manifest.is_dirty(meta.doc_id):
+            self.repair(meta.doc_id, deep=True)  # an earlier update was interrupted
+        state = self.manifest.get_doc(meta.doc_id)
+        old_meta, old_version = state if state else (None, 0)
+        old = self.manifest.chunks(meta.doc_id)
+        new_version = old_version + 1
+        keys = [self._key(c, meta.title) for c in chunks]
+
+        if force_full:
+            plan = plan_update([], [c.content_hash for c in chunks])
+            keep_map: dict[int, int] = {}
+            removed_idx = list(range(len(old)))
+            reason, full = "forced", True
+        else:
+            plan = plan_update([c.content_hash for c in old], [c.content_hash for c in chunks], self.policy)
+            keep_map = {j: i for i, j in plan.keep}
+            removed_idx = list(plan.remove)
+            reason, full = plan.reason, plan.full_reindex
+        added = list(plan.add)
+
+        stored: list[StoredChunk] = []
+        for j, c in enumerate(chunks):
+            cid = (old[keep_map[j]].chunk_id if j in keep_map
+                   else uuid.uuid5(_NAMESPACE, f"{meta.doc_id}|{new_version}|{j}|{c.content_hash}").hex)
+            stored.append(StoredChunk(cid, c.content_hash, keys[j], c.text, c.section_path, c.kinds, c.ordinal,
+                                      c.page_start, c.page_end, c.start_line, c.end_line, c.overlap_before,
+                                      c.language, c.symbol, c.symbol_kind))
+
+        in_place = [j for j, i in keep_map.items() if old[i].embed_key != keys[j]]
+        need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
+        embedded, hits = self._embed_missing(need)
+
+        records = [self._record(meta, stored[j]) for j in [*added, *in_place]]
+        updates: dict[str, dict[str, Any]] = {}
+        for j, i in keep_map.items():
+            if j in in_place:
+                continue
+            new_p = chunk_payload(meta, stored[j])
+            old_p = chunk_payload(old_meta or meta, old[i])
+            diff = {k: v for k, v in new_p.items() if old_p.get(k) != v}
+            if diff:
+                updates[stored[j].chunk_id] = diff
+
+        # steps 3-6 (see module docstring)
+        if records or updates or removed_idx:
+            self.manifest.mark_dirty(meta.doc_id)
+        if records:
+            self.index.upsert(records)
+        if updates:
+            self.index.update_payload(updates)
+        removed_ids = [old[i].chunk_id for i in removed_idx]
+        if removed_ids:
+            self.index.delete(removed_ids)
+        self.manifest.commit(meta, stored)
+        return UpdateReport(
+            kept=len(keep_map), added=len(added), removed=len(removed_ids), embedded=embedded,
+            cache_hits=hits, reembedded_in_place=len(in_place), full_reindex=full, reason=reason,
+        )
+
+    def remove(self, doc_id: str) -> int:
+        """Delete a document everywhere. Index first, manifest last, so a crash can be retried."""
+        old = self.manifest.chunks(doc_id)
+        ids = [c.chunk_id for c in old]
+        if ids:
+            self.index.delete(ids)
+        stray = self.index.chunk_ids(doc_id)
+        if stray:
+            self.index.delete(sorted(stray))
+        self.manifest.remove(doc_id)
+        return len(ids)
+
+    def repair(self, doc_id: str, deep: bool = False) -> tuple[int, int]:
+        """Make the index match the manifest: delete stray points and restore missing ones from the cache.
+        With deep=True every chunk is rewritten from the manifest (vectors, keyword vectors and payloads), which
+        also heals points that exist but are stale. Returns (strays_deleted, missing_restored)."""
+        expected = {c.chunk_id: c for c in self.manifest.chunks(doc_id)}
+        actual = self.index.chunk_ids(doc_id)
+        strays = sorted(actual - set(expected))
+        if strays:
+            self.index.delete(strays)
+        missing = [expected[cid] for cid in sorted(set(expected) - actual)]
+        state = self.manifest.get_doc(doc_id)
+        rewrite = list(expected.values()) if deep else missing
+        if rewrite and state:
+            meta = state[0]
+            self._embed_missing({c.embed_key: embedding_text(c, meta.title) for c in rewrite})
+            self.index.upsert([self._record(meta, c) for c in rewrite])
+        return len(strays), len(missing)

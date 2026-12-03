@@ -1,0 +1,184 @@
+"""The agent's toolbox: what an LLM can ask the knowledge base. Each method returns plain JSON-serialisable data
+(and `{"error": ...}` instead of raising), so any agent framework, or the MCP server, can use them directly.
+
+Safety rules enforced here, not left to the model:
+  * permissions: every search carries the caller's groups, and file/table tools refuse documents the caller
+    may not see (groups=None means a trusted internal caller with no restriction)
+  * file access: only files that are in the index can be read, never arbitrary paths
+  * tables: SELECT only, row-limited
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from rag import tables
+from rag.app import App
+from rag.index.base import SearchFilter
+from rag.search.searcher import Citation, SearchResponse
+
+MAX_READ_LINES = 400
+
+
+class Tools:
+    def __init__(self, app: App, groups: tuple[str, ...] | None = None) -> None:
+        self.app = app
+        self.groups = groups
+
+    # ------------------------------------------------------------------------------- helpers
+    def _visible(self, acl: tuple[str, ...]) -> bool:
+        return self.groups is None or not acl or bool(set(acl) & set(self.groups))
+
+    def _doc_by_path(self, path: str) -> tuple[Any, int] | None:
+        """Find an indexed document by absolute path or by a unique path suffix."""
+        wanted = path.replace("\\", "/")
+        matches = []
+        for doc_id in self.app.manifest.doc_ids():
+            state = self.app.manifest.get_doc(doc_id)
+            if state and (state[0].source_path == wanted or state[0].source_path.endswith("/" + wanted.lstrip("/"))):
+                matches.append(state)
+        if len(matches) == 1 and self._visible(matches[0][0].acl_groups):
+            return matches[0]
+        return None
+
+    def _flt(self, **kw: Any) -> SearchFilter:
+        def tup(v: Any) -> tuple[str, ...] | None:
+            return None if v is None else (tuple(v) if isinstance(v, list | tuple) else (str(v),))
+
+        return SearchFilter(
+            products=tup(kw.get("product")), doc_versions=tup(kw.get("doc_version")),
+            source_kinds=tup(kw.get("source_kinds")), languages=tup(kw.get("language")),
+            path_prefix=kw.get("path_prefix"), acl_groups=self.groups,
+        )
+
+    @staticmethod
+    def _cite(c: Citation) -> dict[str, Any]:
+        d = asdict(c)
+        d["start_line"] = (c.start_line or 0) + 1 if c.start_line is not None else None  # 1-based for humans
+        return d
+
+    def _response(self, resp: SearchResponse) -> dict[str, Any]:
+        return {
+            "query": resp.query, "abstained": resp.abstained, "reason": resp.reason,
+            "results": [{
+                "chunk_id": r.chunk_id, "score": round(r.score, 4), "text": r.text,
+                "citation": self._cite(r.citation),
+                "also_found_in": [self._cite(c) for c in r.also_found_in],
+                "context_before": r.context_before, "context_after": r.context_after,
+            } for r in resp.results],
+        }
+
+    # --------------------------------------------------------------------------------- search
+    def search_docs(self, query: str, top_k: int = 6, product: str | None = None, doc_version: str | None = None,
+                    path_prefix: str | None = None) -> dict[str, Any]:
+        """Search documentation and data summaries (not source code). Returns chunks with citations."""
+        flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
+                        source_kinds=["doc", "data"])
+        return self._response(self.app.searcher.search(query, flt, top_k=top_k))
+
+    def search_code(self, query: str, top_k: int = 6, path_prefix: str | None = None,
+                    language: str | None = None) -> dict[str, Any]:
+        """Search source code and config files. Exact identifiers (function names, error codes) work well."""
+        flt = self._flt(path_prefix=path_prefix, language=language, source_kinds=["code"])
+        return self._response(self.app.searcher.search(query, flt, top_k=top_k))
+
+    # --------------------------------------------------------------------------- code structure
+    def find_symbol(self, name: str, exact: bool = True) -> dict[str, Any]:
+        """Where is a function/class/method defined? `name` may be qualified ("PaymentService.refund")."""
+        hits = [h.to_dict() for h in self.app.symbols.find_symbol(name, exact=exact)
+                if self._path_visible(h.path)]
+        return {"name": name, "definitions": hits}
+
+    def find_references(self, name: str, limit: int = 50) -> dict[str, Any]:
+        """Where is a name called or used? Matching is by name (not type-resolved), so check the context."""
+        hits = [h.to_dict() for h in self.app.symbols.find_references(name, limit=limit * 2)
+                if self._path_visible(h.path)][:limit]
+        return {"name": name, "references": hits,
+                "note": "matched by name, not resolved through types; same-named symbols may be unrelated"}
+
+    def _path_visible(self, path: str) -> bool:
+        found = self._doc_by_path(path)
+        return found is not None
+
+    def get_code_outline(self, path: str) -> dict[str, Any]:
+        """List the classes, functions and methods in an indexed Python file."""
+        found = self._doc_by_path(path)
+        if not found:
+            return {"error": f"{path!r} is not an indexed file you can access"}
+        return {"path": found[0].source_path,
+                "symbols": [h.to_dict() for h in self.app.symbols.outline(found[0].source_path)]}
+
+    # ------------------------------------------------------------------------------ documents
+    def get_document_outline(self, path: str) -> dict[str, Any]:
+        """The headings (section paths) of an indexed document, in order."""
+        found = self._doc_by_path(path)
+        if not found:
+            return {"error": f"{path!r} is not an indexed document you can access"}
+        seen: dict[tuple[str, ...], int] = {}
+        for c in self.app.manifest.chunks(found[0].doc_id):
+            seen.setdefault(c.section_path, c.ordinal)
+        return {"path": found[0].source_path, "title": found[0].title,
+                "sections": [{"section": " > ".join(sp), "first_chunk_ordinal": o} for sp, o in seen.items()]}
+
+    def list_documents(self, path_prefix: str | None = None, source_kind: str | None = None,
+                       limit: int = 50) -> dict[str, Any]:
+        """List indexed documents (optionally under a folder or of one kind: doc, code, data)."""
+        out = []
+        for doc_id in self.app.manifest.doc_ids():
+            state = self.app.manifest.get_doc(doc_id)
+            if not state:
+                continue
+            m = state[0]
+            if not self._visible(m.acl_groups):
+                continue
+            if path_prefix and not m.source_path.startswith(path_prefix):
+                continue
+            if source_kind and m.source_kind != source_kind:
+                continue
+            out.append({"path": m.source_path, "title": m.title, "kind": m.source_kind, "type": m.doc_type,
+                        "version": m.doc_version, "product": m.product, "indexed_version": state[1]})
+            if len(out) >= limit:
+                break
+        return {"documents": out, "truncated": len(out) >= limit}
+
+    def get_chunk_context(self, chunk_id: str, before: int = 1, after: int = 1) -> dict[str, Any]:
+        """Fetch a chunk plus its neighbours in the same document (for reading around a search hit)."""
+        got = self.app.index.get([chunk_id])
+        if not got:
+            return {"error": f"unknown chunk {chunk_id!r}"}
+        hit = got[0]
+        state = self.app.manifest.get_doc(hit.doc_id)
+        if state and not self._visible(state[0].acl_groups):
+            return {"error": f"unknown chunk {chunk_id!r}"}
+        ords = range(max(0, hit.ordinal - max(0, before)), hit.ordinal + max(0, after) + 1)
+        chunks = self.app.index.neighbors(hit.doc_id, list(ords))
+        return {"doc_id": hit.doc_id, "source_path": hit.payload.get("source_path"),
+                "chunks": [{"chunk_id": c.chunk_id, "ordinal": c.ordinal, "is_target": c.chunk_id == chunk_id,
+                            "section": c.payload.get("section"), "text": c.text} for c in chunks]}
+
+    def read_file_range(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
+        """Read lines of an INDEXED file (1-based, inclusive; at most 400 lines)."""
+        found = self._doc_by_path(path)
+        if not found:
+            return {"error": f"{path!r} is not an indexed file you can access"}
+        start = max(1, start_line)
+        end = min(end_line, start + MAX_READ_LINES - 1)
+        try:
+            lines = Path(found[0].source_path).read_text(encoding="utf-8", errors="replace").split("\n")
+        except OSError as exc:
+            return {"error": str(exc)}
+        window = lines[start - 1:end]
+        return {"path": found[0].source_path, "start_line": start, "end_line": start + len(window) - 1,
+                "total_lines": len(lines), "text": "\n".join(f"{start + i:>5}  {ln}" for i, ln in enumerate(window))}
+
+    def query_table(self, path: str, sql: str) -> dict[str, Any]:
+        """Run a read-only SQL SELECT over an indexed CSV/TSV/XLSX file. The table is named `t`."""
+        found = self._doc_by_path(path)
+        if not found or found[0].source_kind != "data":
+            return {"error": f"{path!r} is not an indexed data file you can access"}
+        try:
+            return {"path": found[0].source_path, **tables.query(Path(found[0].source_path), sql)}
+        except Exception as exc:  # sqlite3 errors: bad SQL, or a denied (non-SELECT) statement
+            return {"error": f"{type(exc).__name__}: {exc}"}

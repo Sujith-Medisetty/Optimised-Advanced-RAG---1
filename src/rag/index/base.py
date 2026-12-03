@@ -1,0 +1,114 @@
+"""The search-index contract: what a chunk looks like in the index, how to filter, and what an index can do.
+
+Two implementations satisfy it and run the SAME contract tests: an in-memory reference (always available,
+used by tests and small deployments) and Qdrant (embedded for local use, or a server for production).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from rag.index.text import SparseVector
+
+PUBLIC = "*"  # an acl_groups entry meaning "visible to everyone"
+
+
+@dataclass(frozen=True)
+class ChunkRecord:
+    chunk_id: str  # 32-char hex (a UUID); stable for the life of the chunk
+    doc_id: str
+    ordinal: int
+    text: str
+    dense: Sequence[float]
+    sparse: SparseVector
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    # Standard payload keys: doc_title, source_path, path_prefixes, product, doc_version, doc_type,
+    # acl_groups, section_path, section, kinds, language, page_start, page_end, start_line, end_line,
+    # content_hash, overlap_before
+
+
+@dataclass(frozen=True)
+class Hit:
+    chunk_id: str
+    doc_id: str
+    ordinal: int
+    text: str
+    score: float
+    payload: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SearchFilter:
+    """Every field that is set must match (AND); within a field any listed value matches (OR).
+
+    `acl_groups` is the CALLER's groups. A chunk is visible if its acl_groups contains "*" or any of the
+    caller's groups. Leave it None only for trusted internal callers (it disables the check).
+    """
+
+    doc_ids: tuple[str, ...] | None = None
+    products: tuple[str, ...] | None = None
+    doc_versions: tuple[str, ...] | None = None
+    doc_types: tuple[str, ...] | None = None
+    kinds: tuple[str, ...] | None = None
+    source_kinds: tuple[str, ...] | None = None  # doc | code | data
+    languages: tuple[str, ...] | None = None
+    path_prefix: str | None = None
+    acl_groups: tuple[str, ...] | None = None
+
+    def is_empty(self) -> bool:
+        return all(getattr(self, f) is None for f in self.__dataclass_fields__)
+
+
+def path_prefixes(path: str) -> list[str]:
+    """`/a/b/c.md` -> ['/a', '/a/b', '/a/b/c.md']: lets a prefix filter be an exact keyword match."""
+    parts = [p for p in path.split("/") if p]
+    current = "/" if path.startswith("/") else ""
+    out: list[str] = []
+    for i, part in enumerate(parts):
+        current = f"{current}{part}" if i == 0 else f"{current}/{part}"
+        out.append(current)
+    return out
+
+
+def matches(payload: Mapping[str, Any], doc_id: str, f: SearchFilter | None) -> bool:
+    """Reference implementation of the filter semantics (used by the in-memory index and by tests)."""
+    if f is None:
+        return True
+
+    def one_of(values: tuple[str, ...] | None, actual: Any) -> bool:
+        return values is None or actual in values
+
+    def any_of(values: tuple[str, ...] | None, actual: Any) -> bool:
+        return values is None or bool(set(values) & set(actual or ()))
+
+    if f.doc_ids is not None and doc_id not in f.doc_ids:
+        return False
+    return (
+        one_of(f.products, payload.get("product"))
+        and one_of(f.doc_versions, payload.get("doc_version"))
+        and one_of(f.doc_types, payload.get("doc_type"))
+        and any_of(f.kinds, payload.get("kinds"))
+        and one_of(f.source_kinds, payload.get("source_kind"))
+        and one_of(f.languages, payload.get("language"))
+        and (f.path_prefix is None or f.path_prefix.rstrip("/") in (payload.get("path_prefixes") or ()))
+        and (f.acl_groups is None or bool({PUBLIC, *f.acl_groups} & set(payload.get("acl_groups") or (PUBLIC,))))
+    )
+
+
+class VectorIndex(Protocol):
+    dimension: int
+
+    def upsert(self, records: Sequence[ChunkRecord]) -> None: ...
+    def update_payload(self, updates: Mapping[str, Mapping[str, Any]]) -> None:
+        """chunk_id -> partial payload to merge (used for kept chunks whose position/page changed)."""
+        ...
+
+    def delete(self, chunk_ids: Sequence[str]) -> None: ...
+    def search_dense(self, vector: Sequence[float], flt: SearchFilter | None, limit: int) -> list[Hit]: ...
+    def search_sparse(self, vector: SparseVector, flt: SearchFilter | None, limit: int) -> list[Hit]: ...
+    def get(self, chunk_ids: Sequence[str]) -> list[Hit]: ...
+    def neighbors(self, doc_id: str, ordinals: Sequence[int]) -> list[Hit]: ...
+    def chunk_ids(self, doc_id: str) -> set[str]: ...
+    def count(self) -> int: ...

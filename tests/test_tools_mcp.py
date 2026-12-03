@@ -1,0 +1,244 @@
+"""The agent toolbox and the MCP server, including a real stdio round trip with an MCP client."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag.app import App, build_app, index_paths
+from rag.config import Settings
+from rag.mcp_server import build_server, groups_from_setting
+from rag.tools import MAX_READ_LINES, Tools
+
+
+def cfg(tmp_path: Path, **kw: object) -> Settings:
+    base: dict[str, object] = {"data_dir": tmp_path / "data", "embedder": "hashing", "hashing_dimension": 128,
+                               "reranker": "lexical", "index_backend": "qdrant",
+                               "doc_meta_rules": {"*/hr/*": {"acl_groups": "hr", "product": "people"}}}
+    return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def world(tmp_path: Path):  # type: ignore[no-untyped-def]
+    root = tmp_path / "kb"
+    (root / "hr").mkdir(parents=True)
+    (root / "docs").mkdir()
+    (root / "data").mkdir()
+    (root / "docs" / "refunds.md").write_text(
+        "# Refund Policy\n\nPhysical goods can be refunded within 45 days of delivery.\n\n## Exceptions\n\n"
+        "Perishable goods are not refundable.\n")
+    (root / "hr" / "salaries.md").write_text("# Salary bands\n\nThe confidential salary band for staff is 50000.\n")
+    (root / "docs" / "payments.py").write_text(
+        'def retry_payment(order):\n    """Retry a failed payment."""\n    return next_delay(order)\n\n\n'
+        "def next_delay(order):\n    return 60\n\n\nclass Service:\n    def refund(self, order):\n"
+        "        return retry_payment(order)\n")
+    (root / "data" / "orders.csv").write_text("id,amount,status\n1,10,paid\n2,20,refunded\n3,30,paid\n")
+    app = build_app(cfg(tmp_path))
+    index_paths(app, [root])
+    yield app, root
+    app.close()
+
+
+def paths(res: dict[str, Any]) -> set[str]:
+    return {Path(r["citation"]["source_path"]).name for r in res["results"]}
+
+
+# ------------------------------------------------------------------------------------- search
+def test_search_docs_never_returns_code_and_search_code_never_returns_docs(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    t = Tools(app)
+    docs = t.search_docs("retry payment refund", top_k=10)
+    assert docs["results"] and not any(p.endswith(".py") for p in paths(docs))
+    code = t.search_code("retry payment refund", top_k=10)
+    assert code["results"] and all(p.endswith(".py") for p in paths(code))
+
+
+def test_results_are_json_serialisable_and_carry_one_based_lines(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    res = Tools(app).search_code("retry_payment")
+    json.dumps(res)
+    c = res["results"][0]["citation"]
+    assert c["start_line"] >= 1 and c["source_path"].endswith("payments.py") and c["section"].endswith("retry_payment")
+
+
+def test_data_summaries_are_found_by_search_docs(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    res = Tools(app).search_docs("table with id amount status columns")
+    assert any(p == "orders.csv" for p in paths(res))
+
+
+# ----------------------------------------------------------------------------- code navigation
+def test_symbol_tools(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    t = Tools(app)
+    defs = t.find_symbol("retry_payment")["definitions"]
+    assert [d["qualname"] for d in defs] == ["retry_payment"] and defs[0]["doc"] == "Retry a failed payment."
+    assert t.find_symbol("Service.refund")["definitions"][0]["kind"] == "method"
+    refs = t.find_references("retry_payment")
+    assert refs["note"] and {r["context"] for r in refs["references"]} >= {"Service.refund"}
+    outline = t.get_code_outline("docs/payments.py")
+    assert [s["qualname"] for s in outline["symbols"]] == ["retry_payment", "next_delay", "Service", "Service.refund"]
+    assert "error" in t.get_code_outline("docs/missing.py")
+
+
+def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    t = Tools(app)
+    out = t.get_document_outline("docs/refunds.md")
+    assert out["title"] == "Refund Policy" and [s["section"] for s in out["sections"]] == [
+        "Refund Policy", "Refund Policy > Exceptions"]
+    kinds = {d["kind"] for d in t.list_documents()["documents"]}
+    assert kinds == {"doc", "code", "data"}
+    assert {d["title"] for d in t.list_documents(source_kind="data")["documents"]} == {"orders.csv"}
+    assert t.list_documents(limit=1)["truncated"] is True
+
+
+def test_chunk_context_returns_neighbours(world) -> None:  # type: ignore[no-untyped-def]
+    app, root = world
+    (root / "docs" / "long.md").write_text("# Long\n\n" + "\n\n".join(
+        f"Paragraph {i} talks about subject {i * 13} with plenty of words in it." for i in range(400)))
+    index_paths(app, [root])
+    hit = Tools(app).search_docs("Paragraph 200 talks about subject 2600", top_k=1)["results"][0]
+    ctx = Tools(app).get_chunk_context(hit["chunk_id"], before=1, after=1)
+    assert [c["is_target"] for c in ctx["chunks"]].count(True) == 1 and len(ctx["chunks"]) == 3
+    assert [c["ordinal"] for c in ctx["chunks"]] == sorted(c["ordinal"] for c in ctx["chunks"])
+    assert "error" in Tools(app).get_chunk_context("0" * 32)
+
+
+# --------------------------------------------------------------------------------- file access
+def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> None:  # type: ignore[no-untyped-def]
+    app, root = world
+    t = Tools(app)
+    r = t.read_file_range("docs/payments.py", 1, 3)
+    assert r["start_line"] == 1 and r["end_line"] == 3 and "def retry_payment" in r["text"] and r["total_lines"] > 5
+    big = root / "docs" / "big.py"
+    big.write_text("\n".join(f"x{i} = {i}" for i in range(2000)))
+    index_paths(app, [root])
+    wide = t.read_file_range("docs/big.py", 1, 2000)
+    assert wide["end_line"] - wide["start_line"] + 1 == MAX_READ_LINES
+    for hostile in ("/etc/passwd", "../../../etc/passwd", str(root / "docs" / "nope.py"), "payments.py/../../x"):
+        assert "error" in t.read_file_range(hostile), hostile
+    secret = root.parent / "outside.txt"
+    secret.write_text("top secret")
+    assert "error" in t.read_file_range(str(secret))  # exists on disk but was never indexed
+
+
+def test_an_ambiguous_path_suffix_is_refused_not_guessed(world) -> None:  # type: ignore[no-untyped-def]
+    app, root = world
+    (root / "hr" / "payments.py").write_text("def x():\n    return 1\n")
+    (root / "docs" / "sub").mkdir()
+    (root / "docs" / "sub" / "payments.py").write_text("def y():\n    return 2\n")
+    index_paths(app, [root])
+    assert "error" in Tools(app).read_file_range("payments.py")  # three files end with payments.py
+    assert "text" in Tools(app).read_file_range("sub/payments.py")
+
+
+def test_query_table_runs_sql_and_refuses_everything_else(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    t = Tools(app)
+    r = t.query_table("data/orders.csv", "SELECT status, SUM(amount) FROM t GROUP BY status ORDER BY status")
+    assert r["rows"] == [["paid", 40], ["refunded", 20]]
+    assert "error" in t.query_table("data/orders.csv", "DROP TABLE t")
+    assert "error" in t.query_table("data/orders.csv", "SELECT nope FROM t")
+    assert "error" in t.query_table("docs/payments.py", "SELECT 1")  # not a data file
+    assert t.query_table("data/orders.csv", "SELECT COUNT(*) FROM t")["rows"] == [[3]]
+
+
+# ------------------------------------------------------------------------------- permissions
+def test_permissions_apply_to_every_tool(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    anon, member, trusted = Tools(app, ()), Tools(app, ("hr",)), Tools(app, None)
+    q = "confidential salary band"
+    assert all("salaries.md" not in p for p in paths(anon.search_docs(q)))
+    assert "salaries.md" in paths(member.search_docs(q)) and "salaries.md" in paths(trusted.search_docs(q))
+    assert "error" in anon.get_document_outline("hr/salaries.md") and "title" in member.get_document_outline("hr/salaries.md")
+    assert "error" in anon.read_file_range("hr/salaries.md") and "text" in member.read_file_range("hr/salaries.md")
+    assert "salaries.md" not in {Path(d["path"]).name for d in anon.list_documents()["documents"]}
+    assert "salaries.md" in {Path(d["path"]).name for d in member.list_documents()["documents"]}
+    chunk_id = member.search_docs(q)["results"][0]["chunk_id"]
+    assert "error" in anon.get_chunk_context(chunk_id) and "chunks" in member.get_chunk_context(chunk_id)
+    assert all("salaries" not in json.dumps(r) for r in anon.search_docs("salary", top_k=20)["results"])
+
+
+def test_acl_setting_parsing() -> None:
+    assert groups_from_setting(None) is None and groups_from_setting("") == ()
+    assert groups_from_setting(" hr , admin ") == ("hr", "admin")
+
+
+# ----------------------------------------------------------------------------------------- MCP
+def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    server = build_server(app)
+    tools = asyncio.run(server.list_tools())
+    names = {t.name for t in tools}
+    assert names == {"search_docs", "search_code", "find_symbol", "find_references", "get_code_outline",
+                     "get_document_outline", "list_documents", "get_chunk_context", "read_file_range", "query_table"}
+    assert all(t.description for t in tools)
+
+
+def test_mcp_tool_calls_return_the_same_data_as_the_python_api(world) -> None:  # type: ignore[no-untyped-def]
+    app, _ = world
+    server = build_server(app, groups=())
+    res = asyncio.run(server.call_tool("search_docs", {"query": "refund physical goods days"}))
+    data = json.loads(res.content[0].text)
+    assert data["results"][0]["citation"]["source_path"].endswith("refunds.md")
+    res = asyncio.run(server.call_tool("search_docs", {"query": "confidential salary band"}))
+    assert "salaries.md" not in res.content[0].text  # the server honours the caller's (anonymous) groups
+
+
+def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None:
+    """Spawn `rag mcp` as a subprocess and talk to it with the official MCP client: the real protocol."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    root = tmp_path / "kb"
+    root.mkdir()
+    (root / "a.md").write_text("# Refunds\n\nPhysical goods can be refunded within 45 days of delivery.\n")
+    (root / "p.py").write_text('def retry_payment(order):\n    """Retry."""\n    return 1\n')
+    env = {**os.environ, "DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "64",
+           "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": "", "TOOL_ACL_GROUPS": ""}
+    app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=64,
+                             reranker="lexical", index_backend="qdrant"))
+    index_paths(app, [root])
+    app.close()  # release the embedded store so the server process can open it
+
+    async def run() -> tuple[list[str], dict[str, Any], dict[str, Any], dict[str, Any]]:
+        params = StdioServerParameters(command=sys.executable, args=["-m", "rag.cli", "mcp"], env=env)
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            names = [t.name for t in (await session.list_tools()).tools]
+            search = json.loads((await session.call_tool("search_docs", {"query": "refund days"})).content[0].text)
+            sym = json.loads((await session.call_tool("find_symbol", {"name": "retry_payment"})).content[0].text)
+            bad = json.loads((await session.call_tool("read_file_range", {"path": "/etc/passwd"})).content[0].text)
+            return names, search, sym, bad
+
+    names, search, sym, bad = asyncio.run(run())
+    assert "search_docs" in names and len(names) == 10
+    assert search["results"][0]["citation"]["source_path"].endswith("a.md")
+    assert sym["definitions"][0]["qualname"] == "retry_payment"
+    assert "error" in bad
+
+
+def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from rag.cli import main
+
+    for k, v in {"DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "64",
+                 "INDEX_BACKEND": "memory"}.items():
+        monkeypatch.setenv(k, v)
+    assert main(["tool", "does_not_exist"]) == 2
+    assert main(["tool", "list_documents"]) == 0
+    assert json.loads(capsys.readouterr().out)["documents"] == []
+
+
+def test_the_tools_object_has_no_hidden_surface() -> None:
+    public = {n for n in dir(Tools) if not n.startswith("_")}
+    assert public == {"search_docs", "search_code", "find_symbol", "find_references", "get_code_outline",
+                      "get_document_outline", "list_documents", "get_chunk_context", "read_file_range",
+                      "query_table"}
+    assert isinstance(App, type)
