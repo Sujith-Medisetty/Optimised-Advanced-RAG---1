@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Callable
 
@@ -56,6 +57,11 @@ FACTORIES: dict[str, Factory] = {
     "memory": lambda: InMemoryIndex(DIM),
     "qdrant": lambda: QdrantIndex(DIM, collection=f"t{uuid.uuid4().hex[:8]}"),
 }
+
+
+if os.getenv("QDRANT_TEST_URL"):  # also run the whole contract against a real Qdrant server (payload indexes, filters)
+    FACTORIES["qdrant-server"] = lambda: QdrantIndex(DIM, collection=f"t{uuid.uuid4().hex[:8]}",
+                                                     url=os.environ["QDRANT_TEST_URL"])
 
 
 @pytest.fixture(params=sorted(FACTORIES))
