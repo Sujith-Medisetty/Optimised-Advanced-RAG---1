@@ -103,6 +103,20 @@ rag serve
   theirs**: account, saved keys, chats, personal files (also from the search index and disk); files they added for
   everyone stay. You cannot remove yourself or the last active admin. Email verification is not built in: in Open
   mode put the app behind something that checks emails if that matters to you.
+* **Failed files and rate limits.** A file that fails (a rate limit, a rejected key, a service outage) shows the reason
+  in plain words and a **Retry** button on Sources, on its Pipeline run, and inside the chat; **Retry failed** does
+  them all. Nothing is uploaded again: the stored file is used, and text and vectors already paid for are reused. Voyage
+  accounts without a payment method are limited to a few requests and tokens a minute (HTTP 429); the embedder reads
+  those limits from the error, spaces its calls out, sends smaller rounds and waits patiently instead of failing, and
+  says so in plain words if it still cannot get through. Search stays quick: a rate-limited rerank is skipped.
+* **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
+  seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
+  slows it. The Pipeline page and the file's row on Sources update by themselves, with no refresh. Vectors are saved
+  every few passages, so a restart or a failure keeps what was already embedded.
+* **Chat knows what is searchable.** Before answering it waits (a few minutes at most) for files attached to the
+  message and (up to 30 seconds) for the person's own files still being read, saying what it waits for. Files from
+  others that are still being read, or that failed, are never ignored silently: the answer says they are not ready,
+  and the chat shows them (with Retry for failed ones).
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking

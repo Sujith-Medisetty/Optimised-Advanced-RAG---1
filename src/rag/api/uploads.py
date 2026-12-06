@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from rag import credentials
+from rag import credentials, progress
 from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
@@ -59,6 +59,11 @@ def safe_filename(name: str) -> str:
     if not base or base in {".", ".."}:
         raise UploadError("the file needs a name")
     return base[:120]
+
+
+def tidy(message: str) -> str:
+    """Drop the technical class name our own plain-language errors carry."""
+    return re.sub(r"^(EmbeddingError|ParserError|RerankError): ", "", message)
 
 
 class UploadManager:
@@ -109,13 +114,13 @@ class UploadManager:
         return str(rec["owner_id"] or self.db.last_run_user(rec["id"]))
 
     def _enqueue(self, upload_id: str, filename: str, size: int, upload_ms: float | None = None,
-                 user_id: str = "") -> str:
+                 user_id: str = "", skip_note: str = "resumed after a restart") -> str:
         kind, plan = plan_for(filename)
         trace = StageTrace(plan)
         if upload_ms is not None:
             trace.record("upload", upload_ms, bytes=size)
         else:
-            trace.skip("upload", "resumed after a restart")
+            trace.skip("upload", skip_note)
         run_id = self.db.new_run(upload_id, filename, kind, trace.snapshot(), user_id)
         self._queue.put((upload_id, run_id))
         return run_id
@@ -202,6 +207,21 @@ class UploadManager:
         self.remove(source_id)
         return rec
 
+    def retry(self, upload_id: str, user_id: str) -> dict[str, Any]:
+        """Process a file that failed (rate limit, a bad key, a service outage) again. Nothing is uploaded again: the
+        stored file is used, parsed text and vectors already paid for are reused, so only what is missing is redone."""
+        rec = self.db.upload(upload_id)
+        if rec is None:
+            raise UploadError("no such file", 404)
+        if rec["status"] != "failed":
+            raise UploadError("Only files that failed can be retried.", 409)
+        if not Path(rec["stored_path"]).exists():
+            raise UploadError("The stored file is gone. Upload it again.", 410)
+        self.db.set_upload(upload_id, "queued", "retrying")
+        payer = self._payer(rec) if rec["space"] == "personal" else user_id
+        self._enqueue(upload_id, rec["filename"], rec["size"], user_id=payer or user_id, skip_note="retried")
+        return self.db.upload(upload_id) or rec
+
     def busy(self) -> int:
         return sum(1 for r in self.db.uploads() if r["status"] in ("queued", "indexing"))
 
@@ -248,6 +268,21 @@ class UploadManager:
             finally:
                 self._queue.task_done()
 
+    def _watch(self, trace: StageTrace, upload_id: str) -> Callable[..., None]:
+        """Where slow steps (parsing, embedding) report how far they are: the run's stage and the file's note."""
+        def sink(stage: str, **detail: Any) -> None:
+            trace.progress(stage, **detail)
+            live: dict[str, Any] = next((s["detail"] for s in trace.snapshot() if s["key"] == stage), {})
+            if live.get("total"):
+                text = f"Embedding {live.get('done', 0)} of {live['total']} passages"
+            else:
+                text = str(live.get("now") or "")
+            if live.get("waiting"):
+                text = f"{text} · {live['waiting']}" if text else str(live["waiting"])
+            if text:
+                self.db.set_upload(upload_id, "indexing", text)
+        return sink
+
     def _index(self, upload_id: str, run_id: str) -> None:
         rec, row = self.db.upload(upload_id), self.db.run(run_id)
         if rec is None or row is None:
@@ -263,21 +298,21 @@ class UploadManager:
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()
         try:
-            with credentials.using(self._creds(row.get("user_id", ""))):
+            with credentials.using(self._creds(row.get("user_id", ""))), progress.using(self._watch(trace, upload_id)):
                 irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace)
         except Exception as exc:
             trace.finish("an earlier step failed")
-            self.db.set_upload(upload_id, "failed", f"{type(exc).__name__}: {exc}")
+            self.db.set_upload(upload_id, "failed", tidy(f"{type(exc).__name__}: {exc}"))
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
-                               summary={"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]})
+                               summary={"outcome": "failed", "error": tidy(f"{type(exc).__name__}: {exc}")[:300]})
             return
         summary = {"kept": irun.kept, "added": irun.added, "removed": irun.removed, "embedded": irun.embedded,
                    "cache_hits": irun.cache_hits, "secrets_redacted": irun.secrets_redacted,
                    "seconds": round(time.perf_counter() - began, 2)}
         if irun.failed:
-            self.db.set_upload(upload_id, "failed", irun.failed[0][1])
+            self.db.set_upload(upload_id, "failed", tidy(irun.failed[0][1]))
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
-                               summary={**summary, "outcome": "failed", "error": irun.failed[0][1][:300]})
+                               summary={**summary, "outcome": "failed", "error": tidy(irun.failed[0][1])[:300]})
         elif irun.skipped:
             reason = next(iter(irun.skipped))
             self.db.set_upload(upload_id, "skipped", f"not indexed: {reason}", 0)

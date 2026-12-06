@@ -45,7 +45,10 @@ export type Usage = {
 export type ChatMsg = {
   id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; note?: string; sources?: Source[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
   mode?: "answer" | "no_model"; error?: string; streaming?: boolean;
+  /** files that were still being read, or had failed, when this answer was written */
+  pending?: { id: string; filename: string; status: string }[]; failedFiles?: FailedFile[];
 };
+export type FailedFile = { id: string; filename: string; note: string; can_retry: boolean; retried?: boolean };
 export type Conversation = { id: string; title: string; updated: number };
 
 export type SearchHit = {

@@ -149,6 +149,15 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   const load = useCallback(() => api<{ documents: Doc[] }>("/api/documents").then((r) => setDocs(r.documents)).catch(() => {}), []);
   useEffect(() => { void load(); }, [load]);
   usePoll(load, 1500, !!docs?.some((d) => d.status === "queued" || d.status === "indexing"));
+  const failedCount = (docs ?? []).filter((d) => d.status === "failed" && (d.space === "personal" || isAdmin)).length;
+  async function retry(d: Doc) {
+    try { await api(`/api/documents/${d.id}/retry`, { method: "POST" }); toast("ok", `Trying ${d.filename} again`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
+  }
+  async function retryAll() {
+    try { const r = await api<{ started: number }>("/api/documents/retry-failed", { method: "POST" }); toast("ok", `Trying ${r.started} file${r.started === 1 ? "" : "s"} again`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
+  }
 
   // search inside files: wait for a pause in typing, ignore answers to older questions
   useEffect(() => {
@@ -204,7 +213,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
         <PageHeader title="Sources" subtitle="Everything the assistant can answer from, in one place: your documents, tables and code. Search by file name or by what is inside."
-          actions={<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button>} />
+          actions={<div className="flex gap-2">{failedCount > 0 && <Button onClick={() => void retryAll()}><RefreshCw className="size-4" /> Retry {failedCount} failed</Button>}<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button></div>} />
 
         <div className="relative">
           <Search className="size-4 absolute left-3.5 top-3 text-muted pointer-events-none" />
@@ -266,6 +275,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
                             <div className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                               <Button size="icon" variant="ghost" onClick={() => go("pipeline", d.id)} aria-label={`Pipeline for ${d.filename}`} title="See its pipeline"><Workflow className="size-4" /></Button>
                               <a href={`/api/documents/${d.id}/file`} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface2 hover:text-fg transition-colors" aria-label={`Download ${d.filename}`} title="Download"><Download className="size-4" /></a>
+                              {(d.space === "personal" || isAdmin) && d.status === "failed" && <Button size="sm" variant="primary" onClick={() => void retry(d)} aria-label={`Retry ${d.filename}`} title="Process this file again (nothing is uploaded again)"><RefreshCw className="size-3.5" /> Retry</Button>}
                               {(d.space === "personal" || isAdmin) && d.status !== "queued" && d.status !== "indexing" && <Button size="icon" variant="ghost" onClick={() => setRepl(d)} aria-label={`Replace ${d.filename}`} title="Replace with a new version"><RefreshCw className="size-4" /></Button>}
                               {(d.space === "personal" || isAdmin) && <Button size="icon" variant="ghost" onClick={() => setDel(d)} aria-label={`Delete ${d.filename}`} title="Delete"><Trash2 className="size-4" /></Button>}
                             </div>

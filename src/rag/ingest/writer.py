@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from rag import progress
 from rag.index.base import PUBLIC, ChunkRecord, VectorIndex, path_prefixes
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
@@ -96,13 +97,20 @@ class IndexWriter:
     def _embed_missing(self, items: Mapping[str, str]) -> tuple[int, int]:
         """Ensure every key in `items` (key -> text) is in the cache. Returns (embedded, cache_hits)."""
         todo = list({k: t for k, t in items.items() if self.cache.get(k) is None}.items())
-        for i in range(0, len(todo), self.embed_batch):
-            batch = todo[i:i + self.embed_batch]
+        i = 0
+        if todo:
+            progress.report("embed", done=0, total=len(todo))
+        while i < len(todo):
+            # an embedder that has learned its account's limits asks for smaller rounds, so little is lost on failure
+            size = max(1, min(self.embed_batch, int(getattr(self.embedder, "preferred_batch", self.embed_batch))))
+            batch = todo[i:i + size]
             vectors = self.embedder.embed_documents([t for _, t in batch])
             if len(vectors) != len(batch):
                 raise RuntimeError("embedder returned the wrong number of vectors")
             for (k, _), v in zip(batch, vectors, strict=True):
                 self.cache.put(k, list(v))
+            i += len(batch)
+            progress.report("embed", done=i, total=len(todo), waiting=None)
         return len(todo), len(items) - len(todo)
 
     def _record(self, meta: DocMeta, c: StoredChunk) -> ChunkRecord:
@@ -160,6 +168,8 @@ class IndexWriter:
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
         with span(trace, "embed") as step:
             embedded, hits = self._embed_missing(need)
+            for transient in ("done", "total", "waiting"):
+                step.pop(transient, None)
             step.update(embedded=embedded, cache_hits=hits, model=type(self.embedder).__name__)
 
         records = [self._record(meta, stored[j]) for j in [*added, *in_place]]

@@ -33,6 +33,8 @@ export type ChatEvent =
   | { type: "conversation"; id: string }
   | ({ type: "model_call" } & Omit<ModelCall, "kind">)
   | { type: "attachments"; files: { id: string; filename: string; status: string }[] }
+  | { type: "processing"; waiting: boolean; files: { id: string; filename: string; status: string }[] }
+  | { type: "failed_files"; files: { id: string; filename: string; note: string; can_retry: boolean }[] }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string }
   | { type: "delta"; text: string }

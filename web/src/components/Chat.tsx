@@ -65,6 +65,14 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
 
   const patch = useCallback((id: string, fn: (m: ChatMsg) => ChatMsg) => setMsgs((all) => all.map((m) => (m.id === id ? fn(m) : m))), []);
 
+  async function retryFile(msgId: string, fileId: string) {
+    try {
+      await api(`/api/documents/${fileId}/retry`, { method: "POST" });
+      patch(msgId, (m) => ({ ...m, failedFiles: m.failedFiles?.map((f) => (f.id === fileId ? { ...f, retried: true } : f)) }));
+      toast("ok", "Trying again. Follow it on the Sources page, then ask your question again.");
+    } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not retry"); }
+  }
+
   async function send(text: string) {
     const question = text.trim();
     if (!question || busy) return;
@@ -81,6 +89,8 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
       switch (e.type) {
         case "conversation": if (!convId) { skipLoad.current = e.id; onConv(e.id); onConvsChanged(); } break;
         case "attachments": { const waiting = e.files.filter((f) => f.status === "queued" || f.status === "indexing"); patch(aid, (m) => ({ ...m, note: waiting.length ? `Reading ${waiting.map((f) => f.filename).join(", ")}…` : undefined })); break; }
+        case "processing": patch(aid, (m) => ({ ...m, pending: e.files, note: e.waiting && e.files.length ? `Waiting for ${e.files.map((f) => f.filename).join(", ")} to finish being read…` : m.note })); break;
+        case "failed_files": patch(aid, (m) => ({ ...m, failedFiles: e.files })); break;
         case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, text: e.action === "tools" ? "" : m.text, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
         case "compacted": patch(aid, (m) => ({ ...m, note: "Older messages were summarised to keep this chat fast." })); break;
         case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
@@ -162,7 +172,7 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
               </motion.div>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} />)}</div>
+            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={(f) => void retryFile(m.id, f.id)} />)}</div>
           )}
         </div>
 

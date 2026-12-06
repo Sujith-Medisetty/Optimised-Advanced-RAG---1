@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from rag import credentials
+from rag import credentials, progress
 from rag.interfaces import ParsedDocument, ParserError
 from rag.parsing.http import request_with_retries
 
@@ -67,6 +67,7 @@ class LlamaParseParser:
         if not key:
             raise ParserError("Add your LlamaParse API key in Settings (Your keys) to read this file.")
         headers = {"Authorization": f"Bearer {key}"}
+        progress.report("parse", now="Sending the file to LlamaParse")
         configuration = {**self._options, "tier": self._tier, "version": self._api_version}
         try:
             upload = request_with_retries(
@@ -86,7 +87,8 @@ class LlamaParseParser:
             raise ParserError("llamaparse upload returned no job id")
 
         url = f"{self._base}/api/v2/parse/{job_id}"
-        deadline = time.monotonic() + self._timeout
+        began = time.monotonic()
+        deadline = began + self._timeout
         while True:
             try:
                 status_resp = request_with_retries(
@@ -105,8 +107,12 @@ class LlamaParseParser:
                 raise ParserError(f"llamaparse job {job_id} {status.lower()}" + (f": {why}" if why else ""))
             if time.monotonic() > deadline:
                 raise ParserError(f"llamaparse job {job_id} timed out after {self._timeout}s")
+            label = {"PENDING": "waiting in LlamaParse's queue", "RUNNING": "LlamaParse is reading it"}.get(
+                status, f"LlamaParse status: {status.lower() or 'starting'}")
+            progress.report("parse", now=f"{label.capitalize()} ({int(time.monotonic() - began)} s so far)")
             self._sleep(self._poll)
 
+        progress.report("parse", now="Downloading the result")
         try:
             result = request_with_retries(
                 self._client, "GET", url, params={"expand": "markdown_full"}, headers=headers,

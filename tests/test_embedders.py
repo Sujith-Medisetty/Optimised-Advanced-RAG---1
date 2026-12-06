@@ -136,3 +136,67 @@ def test_output_dimension_is_part_of_the_version() -> None:
     a = VoyageEmbedder("k", "m", dimension=4, output_dimension=256, client=voyage_client())
     b = VoyageEmbedder("k", "m", dimension=4, output_dimension=512, client=voyage_client())
     assert a.version != b.version
+
+
+# ------------------------------------------------------- Voyage's low limits without a payment method (HTTP 429)
+FREE_TIER = ('{"detail":"You have not yet added your payment method in the billing page and will have reduced '
+             'rate limits of 3 RPM and 10K TPM. To unlock our standard rate limits, please add a payment method"}')
+
+
+class FreeTierVoyage:
+    """A fake Voyage that enforces 3 requests and 10K tokens per (simulated) minute, like an unpaid account."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.calls: list[tuple[float, int]] = []  # (time, tokens)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def handler(self, req: httpx.Request) -> httpx.Response:
+        texts = json.loads(req.content)["input"]
+        tokens = sum(max(1, len(t) // 4) for t in texts)
+        recent = [(t, n) for t, n in self.calls if self.now - t < 60]
+        if len(recent) >= 3 or sum(n for _, n in recent) + tokens > 10_000:
+            return httpx.Response(429, text=FREE_TIER)
+        self.calls.append((self.now, tokens))
+        return httpx.Response(200, json={"data": [{"index": i, "embedding": [1.0, 2.0]} for i in range(len(texts))],
+                                         "usage": {"total_tokens": tokens}})
+
+
+def test_voyage_adapts_to_3_rpm_and_10k_tpm_and_finishes_instead_of_failing() -> None:
+    fake = FreeTierVoyage()
+    e = VoyageEmbedder("k", "m", dimension=2, batch_size=64, client=httpx.Client(transport=httpx.MockTransport(fake.handler)),
+                       sleep=fake.sleep)
+    texts = ["word " * 400] * 40  # about 16,000 tokens in one go: far over the unpaid limit
+    vectors = e.embed_documents(texts)
+    assert len(vectors) == 40
+    assert e.preferred_batch < 64  # it learned to ask for smaller rounds
+    assert fake.now > 60  # and it spread the work over minutes instead of hammering the limit
+
+
+def test_voyage_gives_up_politely_when_the_limit_never_lifts() -> None:
+    e = VoyageEmbedder("k", "m", dimension=2, client=httpx.Client(transport=httpx.MockTransport(
+        lambda _r: httpx.Response(429, text=FREE_TIER))), sleep=lambda _: None)
+    with pytest.raises(EmbeddingError, match="payment method"):
+        e.embed_documents(["x"] * 5)
+    with pytest.raises(EmbeddingError, match="3 requests and 10K tokens"):
+        e.embed_query("x")  # a person is waiting: it stops sooner, with the same plain explanation
+
+
+def test_the_writer_follows_the_embedders_preferred_round_size() -> None:
+    from rag.embedding.ratelimit import RateLimitedEmbedder
+
+    class Small:
+        model, version, dimension, preferred_batch = "m", "v", 2, 3
+
+        def __init__(self) -> None:
+            self.sizes: list[int] = []
+
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            self.sizes.append(len(texts))
+            return [[0.0, 1.0] for _ in texts]
+
+    inner = Small()
+    wrapped = RateLimitedEmbedder(inner, 6000, sleep=lambda _: None)  # type: ignore[arg-type]
+    assert wrapped.preferred_batch == 3

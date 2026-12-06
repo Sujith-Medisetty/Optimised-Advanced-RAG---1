@@ -46,8 +46,9 @@ class StageTrace:
         with self._lock:
             s = self._get(key)
             s["status"] = "running"
+            detail: dict[str, Any] = {}
+            s["detail"] = detail  # the same dict the step fills in, so a watcher sees it while the step runs
         self._changed()
-        detail: dict[str, Any] = {}
         started = time.perf_counter()
         try:
             yield detail
@@ -59,6 +60,17 @@ class StageTrace:
             raise
         with self._lock:
             s.update(status="ok", ms=round((time.perf_counter() - started) * 1000, 1), detail=detail)
+        self._changed()
+
+    def progress(self, key: str, **detail: Any) -> None:
+        """Live facts about a step that is running (None removes a key). Shown to anyone watching the run."""
+        with self._lock:
+            live = self._get(key)["detail"]
+            for k, v in detail.items():
+                if v is None:
+                    live.pop(k, None)
+                else:
+                    live[k] = v
         self._changed()
 
     def record(self, key: str, ms: float, **detail: Any) -> None:

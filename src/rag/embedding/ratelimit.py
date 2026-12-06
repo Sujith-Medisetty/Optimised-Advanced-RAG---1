@@ -32,6 +32,10 @@ class RateLimitedEmbedder:
     def dimension(self) -> int:
         return self._inner.dimension
 
+    @property
+    def preferred_batch(self) -> int:
+        return int(getattr(self._inner, "preferred_batch", 1 << 30))
+
     def _throttle(self) -> None:
         with self._lock:
             now = self._clock()

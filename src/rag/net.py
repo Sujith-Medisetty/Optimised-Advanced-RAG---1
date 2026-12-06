@@ -21,6 +21,7 @@ def request_with_retries(
     backoff_seconds: float = 2.0,
     sleep: Callable[[float], None] = time.sleep,
     repeatable: bool = True,
+    retry_429: bool = True,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send a request, retrying transient failures with exponential backoff.
@@ -29,7 +30,8 @@ def request_with_retries(
     not take it (connection failed, or HTTP 429/503), never after a timeout or other 5xx, where it may be running.
 
     Returns the final response (which may still be an error status; callers decide). Raises the last
-    transport error if every attempt failed to connect.
+    transport error if every attempt failed to connect. `retry_429=False` hands a "too many requests" answer straight
+    back, for callers that pace themselves (they know the account's limits better than a fixed backoff does).
     """
     last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
@@ -41,6 +43,8 @@ def request_with_retries(
             last_exc = exc
         else:
             retryable = RETRY_STATUS if repeatable else {429, 503}
+            if not retry_429:
+                retryable = retryable - {429}
             if resp.status_code not in retryable or attempt == max_retries:
                 return resp
             retry_after = resp.headers.get("Retry-After")

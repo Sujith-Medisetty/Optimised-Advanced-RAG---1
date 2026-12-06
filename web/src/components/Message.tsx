@@ -1,10 +1,10 @@
-import { AlertTriangle, Check, ChevronRight, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, RefreshCw, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMsg, Step, TimelineItem } from "../types";
-import { Badge, Spinner, cx, ease, fmtCost, fmtMs, fmtNum } from "../ui";
+import type { ChatMsg, FailedFile, Step, TimelineItem } from "../types";
+import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
 function withCitations(text: string) {
@@ -135,7 +135,7 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
   );
 }
 
-export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void }) {
+export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (f: FailedFile) => void }) {
   const text = useMemo(() => withCitations(m.text), [m.text]);
   const [openSteps, setOpenSteps] = useState(false);
   const live = !!m.streaming;
@@ -161,6 +161,12 @@ export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite
         )}
         <Timeline m={m} open={live ? (m.timeline?.length ?? 0) > 0 : openSteps} live={live} />
         {m.mode === "no_model" && <div className="mb-2"><Badge tone="warn">No language model connected</Badge></div>}
+        {!m.streaming && (m.pending?.length ?? 0) > 0 && <div className="mb-2 flex gap-2 items-start rounded-xl bg-warnsoft text-warn px-3.5 py-2.5 text-sm"><Spinner className="size-3.5 mt-1 shrink-0" /><span><span className="font-medium">Still being read: </span>{m.pending!.map((f) => f.filename).join(", ")}. This answer does not include {m.pending!.length > 1 ? "them" : "it"} yet. Ask again when {m.pending!.length > 1 ? "they are" : "it is"} ready.</span></div>}
+        {(m.failedFiles?.length ?? 0) > 0 && <div className="mb-2 space-y-1.5">{m.failedFiles!.map((f) => (
+          <div key={f.id} role="alert" className="flex flex-wrap gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1"><span className="font-medium">{f.filename} could not be read.</span> {f.note}</span>
+            {f.can_retry && (f.retried ? <Badge tone="accent">Trying again…</Badge> : <Button size="sm" onClick={() => onRetry(f)}><RefreshCw className="size-3.5" /> Retry</Button>)}
+          </div>))}</div>}
         {m.error && <div role="alert" className="flex gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />{m.error}</div>}
         {m.text ? (
           <div className="prose-answer">

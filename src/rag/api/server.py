@@ -5,6 +5,7 @@ SameSite cookies). Permissions are enforced by the same Tools the MCP server use
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -193,6 +194,18 @@ def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 ATTACHMENT_WAIT_S = 240.0  # how long a chat message waits for its attached files to be read
+OWN_FILES_WAIT_S = 30.0  # ... and for the person's other files that are still being added (no long stalls)
+BUSY = ("queued", "indexing")
+
+
+def safe_name(name: str) -> str:
+    """A file name as shown to the model: short, one line, nothing that reads like an instruction."""
+    return re.sub(r"[^\w .,()+-]", "", name)[:60] or "file"
+
+
+def names(recs: list[dict[str, Any]], limit: int = 6) -> str:
+    shown = ", ".join(safe_name(r["filename"]) for r in recs[:limit])
+    return shown + (f" and {len(recs) - limit} more" if len(recs) > limit else "")
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -355,6 +368,36 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(exc.status, str(exc)) from exc
         return {"document": upload_json(rec)}
 
+    def key_gap(c: Ctx, user: User, filename: str) -> None:
+        if gap := c.prefs.missing_keys(user, blocking_only=True, filename=filename):
+            raise HTTPException(400, f"Add your {gap[0]['label']} in Settings first: this workspace uses it to read "
+                                     "and embed your files, and it is charged to you, not to anyone else.")
+
+    @api.post("/api/documents/retry-failed")
+    def retry_failed(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        """Process every failed file this person may change, again."""
+        c = ctx_of(request)
+        started = 0
+        for rec in [r for r in c.db.uploads() if r["status"] == "failed" and can_see(r, user) and can_change(r, user)]:
+            key_gap(c, user, rec["filename"])
+            try:
+                c.uploads.retry(rec["id"], user.id)
+                started += 1
+            except UploadError:
+                continue
+        return {"started": started}
+
+    @api.post("/api/documents/{doc_id}/retry", status_code=202)
+    def retry_document(doc_id: str, request: Request, user: User = Depends(current_user),
+                       _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        rec = own_or_admin(c, doc_id, user)
+        key_gap(c, user, rec["filename"])
+        try:
+            return {"document": upload_json(c.uploads.retry(doc_id, user.id))}
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
     @api.get("/api/documents/{doc_id}/file")
     def download(doc_id: str, request: Request, user: User = Depends(current_user)) -> FileResponse:
         c = ctx_of(request)
@@ -490,17 +533,49 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 c.db.add_message(conv, "user", {"text": body.message, "attachments": attached})
                 yield sse({"type": "conversation", "id": conv})
                 waited = 0.0
-                while body.attachments and waited < ATTACHMENT_WAIT_S:  # let attached files finish being read
-                    recs = [r for r in (c.db.upload(i) for i in body.attachments) if r]
-                    yield sse({"type": "attachments", "files": [{"id": r["id"], "filename": r["filename"],
-                                                                 "status": r["status"]} for r in recs]})
-                    if not any(r["status"] in ("queued", "indexing") for r in recs):
-                        break
+                attached_ids = set(body.attachments)
+
+                def busy_now() -> list[dict[str, Any]]:
+                    """Files this answer may depend on that are still being read: the attached ones, and for a short
+                    while the person's own other files (they probably just added them)."""
+                    out = [r for r in (c.db.upload(i) for i in attached_ids) if r and r["status"] in BUSY]
+                    if waited < OWN_FILES_WAIT_S:
+                        out += [r for r in c.db.uploads() if r["owner_id"] == user.id and r["status"] in BUSY
+                                and r["id"] not in attached_ids]
+                    return out
+
+                while (waiting := busy_now()) and waited < ATTACHMENT_WAIT_S:
+                    recs = [r for r in (c.db.upload(i) for i in attached_ids) if r]
+                    if recs:
+                        yield sse({"type": "attachments", "files": [{"id": r["id"], "filename": r["filename"],
+                                                                     "status": r["status"]} for r in recs]})
+                    yield sse({"type": "processing", "waiting": True, "files": [
+                        {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in waiting]})
                     time.sleep(0.4)
                     waited += 0.4
+                if body.attachments:  # the final state of the attached files (ready, failed, or still not done)
+                    yield sse({"type": "attachments", "files": [
+                        {"id": r["id"], "filename": r["filename"], "status": r["status"]}
+                        for r in (c.db.upload(i) for i in body.attachments) if r]})
                 problems = [f"{r['filename']} could not be read ({r['note'] or r['status']})"
                             for r in (c.db.upload(i) for i in body.attachments) if r and r["status"] != "ready"]
+                still = [r for r in c.db.uploads() if r["status"] in BUSY and can_see(r, user)]
+                broken = [r for r in c.db.uploads() if r["status"] == "failed" and can_see(r, user)
+                          and (r["id"] in attached_ids or r["owner_id"] == user.id)]
+                if still or broken:  # tell the person, and the model, what is not searchable right now
+                    yield sse({"type": "processing", "waiting": False, "files": [
+                        {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in still]})
+                    yield sse({"type": "failed_files", "files": [
+                        {"id": r["id"], "filename": r["filename"], "note": r["note"],
+                         "can_retry": can_change(r, user)} for r in broken[:8]]})
                 note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
+                if still:
+                    note += (f"\n[Still being processed and NOT searchable yet: {names(still)}. If the question could "
+                             "depend on them, answer from what is available, say plainly that those files are not "
+                             "ready, and suggest asking again when they finish.]")
+                if broken:
+                    note += (f"\n[Failed to process and NOT searchable: {names(broken)}. Mention it if relevant; the "
+                             "person can press Retry on them.]")
                 files = FileTools(c.db, c.uploads, user, [a["id"] for a in attached])
                 trace: dict[str, dict[str, Any]] = {}
                 final: dict[str, Any] | None = None

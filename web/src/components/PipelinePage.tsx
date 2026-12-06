@@ -1,9 +1,9 @@
-import { AlertTriangle, Check, ChevronDown, CircleDashed, Code2, FileSpreadsheet, FileText, Loader2, Minus, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, CircleDashed, Code2, FileSpreadsheet, FileText, Loader2, Minus, RefreshCw, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Lane, Overview, Run, RunsResponse, Stage } from "../types";
-import { Badge, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll } from "../ui";
+import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
 
 const KIND: Record<Run["kind"], { label: string; icon: typeof FileText }> = {
   document: { label: "Document", icon: FileText }, table: { label: "Table", icon: FileSpreadsheet },
@@ -20,7 +20,13 @@ function outcome(run: Run): string {
   if (run.status === "failed") return s.error ?? "A step failed";
   if (run.status === "skipped") return `Not indexed: ${s.reason ?? "nothing to index"}`;
   if (run.status === "queued") return "Waiting for its turn";
-  if (run.status === "running") return "In progress";
+  if (run.status === "running") {
+    const live = run.stages.find((x) => x.status === "running");
+    const d = live?.detail ?? {};
+    if (live && typeof d.total === "number") return `${live.label}: ${fmtNum(Number(d.done ?? 0))} of ${fmtNum(d.total)} passages${d.waiting ? ` · ${d.waiting}` : ""}`;
+    if (live && (d.now || d.waiting)) return `${live.label}: ${d.now ?? d.waiting}`;
+    return live ? `${live.label}…` : "In progress";
+  }
   if (s.outcome === "unchanged") return "Nothing changed, so nothing was re-processed";
   const total = s.chunks ?? 0;
   if ((s.kept ?? 0) > 0 || (s.removed ?? 0) > 0) return `${fmtNum(s.kept ?? 0)} of ${fmtNum(total)} passages reused · ${fmtNum(s.embedded ?? 0)} re-embedded${s.removed ? ` · ${s.removed} removed` : ""}`;
@@ -91,11 +97,22 @@ function Waterfall({ run }: { run: Run }) {
 
 function Detail({ stage }: { stage: Stage | undefined }) {
   if (!stage) return null;
-  const entries = Object.entries(stage.detail ?? {});
+  const detail = stage.detail ?? {};
+  const total = typeof detail.total === "number" ? detail.total : 0;
+  const done = Number(detail.done ?? 0);
+  const entries = Object.entries(detail).filter(([k]) => !["done", "total", "waiting", "now"].includes(k));
+  const live = stage.status === "running";
   return (
     <motion.div key={stage.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="mt-4 rounded-xl bg-surface2/70 border border-line px-4 py-3">
       <div className="flex items-center gap-2 text-sm font-medium">{stage.label}<Badge tone={stage.status === "ok" ? "ok" : stage.status === "failed" ? "bad" : stage.status === "running" ? "accent" : "neutral"}>{stage.status === "ok" ? "done" : stage.status}</Badge>{stage.ms != null && <span className="text-xs text-muted tabular font-normal">{fmtMs(stage.ms)}</span>}</div>
-      {entries.length === 0 ? <p className="text-xs text-muted mt-1.5">{stage.status === "pending" ? "Has not run yet." : "No extra detail for this step."}</p> : (
+      {live && total > 0 && (
+        <div className="mt-2.5" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={`${stage.label} progress`}>
+          <div className="flex justify-between text-xs text-muted mb-1"><span>{fmtNum(done)} of {fmtNum(total)} passages</span><span className="tabular">{Math.round((done / total) * 100)}%</span></div>
+          <div className="h-2 rounded-full bg-line overflow-hidden"><div className="h-full rounded-full bg-accent transition-all duration-500" style={{ width: `${Math.max(3, (done / total) * 100)}%` }} /></div>
+        </div>
+      )}
+      {live && Boolean(detail.now || detail.waiting) && <p className="mt-2 text-[13px] text-muted flex items-center gap-1.5"><Loader2 className="size-3.5 spin shrink-0" />{String(detail.waiting ?? detail.now)}</p>}
+      {entries.length === 0 ? <p className="text-xs text-muted mt-1.5">{live ? "Working on it…" : stage.status === "pending" ? "Has not run yet." : "No extra detail for this step."}</p> : (
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-[13px]">
           {entries.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{prettyKey(k)}</dt><dd className={cx("tabular break-words", k === "error" && "text-bad")}>{prettyVal(v)}</dd></div>)}
         </dl>
@@ -104,7 +121,7 @@ function Detail({ stage }: { stage: Stage | undefined }) {
   );
 }
 
-function RunCard({ run, open, onToggle }: { run: Run; open: boolean; onToggle: () => void }) {
+function RunCard({ run, open, onToggle, onRetry }: { run: Run; open: boolean; onToggle: () => void; onRetry: (run: Run) => void }) {
   const K = KIND[run.kind];
   const failedKey = run.stages.find((s) => s.status === "failed")?.key;
   const [sel, setSel] = useState<string>(failedKey ?? (run.stages.find((s) => s.key === "diff") ? "diff" : run.stages[0]?.key) ?? "");
@@ -126,6 +143,7 @@ function RunCard({ run, open, onToggle }: { run: Run; open: boolean; onToggle: (
           {open && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="overflow-hidden">
               <div className="px-4 pb-4 pt-1 border-t border-line">
+                {run.status === "failed" && <div className="pt-3 flex flex-wrap items-center gap-3 text-sm"><span className="text-bad flex-1 min-w-48">{outcome(run)}</span><Button size="sm" variant="primary" onClick={() => onRetry(run)}><RefreshCw className="size-3.5" /> Retry this file</Button></div>}
                 <div className="pt-4"><StageGraph run={run} selected={sel} onSelect={setSel} /></div>
                 <Waterfall run={run} />
                 <AnimatePresence mode="wait"><Detail stage={run.stages.find((s) => s.key === sel)} /></AnimatePresence>
@@ -177,6 +195,11 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
   const [openId, setOpenId] = useState<string | null>(null);
   const [first, setFirst] = useState(true);
 
+  const toast = useToast();
+  async function retryRun(run: Run) {
+    try { await api(`/api/documents/${run.upload_id}/retry`, { method: "POST" }); toast("ok", `Trying ${run.filename} again`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
+  }
   const load = useCallback(() => api<RunsResponse>("/api/pipeline/runs?limit=80").then((r) => { setData(r); setFirst(false); }).catch(() => {}), []);
   useEffect(() => { void load(); api<{ lanes: Lane[] }>("/api/pipeline/blueprint").then((r) => setLanes(r.lanes)).catch(() => {}); }, [load]);
   const live = !!data && (data.counts.running > 0 || data.counts.queued > 0);
@@ -217,7 +240,7 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
               {first ? <div className="mt-5 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px]" />)}</div> : runs.length === 0 ? (
                 <Card className="mt-5"><Empty icon={<AlertTriangle className="size-5" />} title="No runs yet" hint="Add a file on the Sources page and its steps will appear here as they happen." /></Card>
               ) : (
-                <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} />)}</AnimatePresence></ul>
+                <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} onRetry={(run) => void retryRun(run)} />)}</AnimatePresence></ul>
               )}
               <Card className="mt-6 px-4 py-3 flex items-start gap-3 text-[13px] text-muted"><Code2 className="size-4 mt-0.5 shrink-0" /><span><b className="text-fg">Source code has no runs.</b> It is never ingested, so there is nothing to wait for. See “How it works”.</span></Card>
             </motion.div>

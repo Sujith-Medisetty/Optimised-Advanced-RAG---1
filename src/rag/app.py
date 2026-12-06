@@ -431,6 +431,7 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     if source_kind == "doc":
         with span(trace, "parse") as step:
             doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
+            step.pop("now", None)
             step.update(parser=doc.parser, characters=len(doc.markdown))
         text, parser, parser_version = doc.markdown, doc.parser, doc.parser_version
         if parser != "plain" and rec.size and not text.strip():

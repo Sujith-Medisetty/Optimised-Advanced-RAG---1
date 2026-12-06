@@ -75,8 +75,9 @@ class _RestReranker:
             raise RerankError(f"Add your {self._key_name.split('_')[0].title()} API key in Settings (Your keys) "
                               "so results can be reranked.")
         try:
+            # a person is waiting: when rate limited, fail fast and let the search keep its fused order
             resp = request_with_retries(
-                self._client, "POST", f"{self._base}{path}", json=body,
+                self._client, "POST", f"{self._base}{path}", json=body, retry_429=False,
                 headers={"Authorization": f"Bearer {key}"}, max_retries=self._retries, sleep=self._sleep,
             )
         except httpx.HTTPError as exc:
