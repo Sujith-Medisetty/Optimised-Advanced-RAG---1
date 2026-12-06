@@ -197,12 +197,19 @@ def test_unknown_component_names_fail_with_a_helpful_message(tmp_path: Path) -> 
         build_app(settings(tmp_path, embedder="voyage", voyage_embed_model="m"))
 
 
-def test_changing_the_embedding_dimension_is_refused_instead_of_corrupting_the_index(tmp_path: Path, corpus: Path) -> None:
+def test_changing_the_embedding_setup_uses_a_new_index_and_asks_for_a_re_index(tmp_path: Path, corpus: Path) -> None:
     app = build_app(settings(tmp_path, hashing_dimension=128))
     index_paths(app, [corpus])
+    old_collection = app.collection
+    assert not app.reindex_pending
     app.close()
-    with pytest.raises(ValueError, match="128-dim|128"):
-        build_app(settings(tmp_path, hashing_dimension=256))
+    other = build_app(settings(tmp_path, hashing_dimension=256))  # the old vectors are not reused or corrupted
+    assert other.collection != old_collection and other.reindex_pending
+    assert other.manifest.doc_ids() == []  # nothing is claimed to be indexed in the new, empty index
+    other.close()
+    again = build_app(settings(tmp_path, hashing_dimension=256))  # the same setup again is not "pending"
+    assert again.collection == other.collection and not again.reindex_pending
+    again.close()
 
 
 # ------------------------------------------------------------------------------ evaluation gate

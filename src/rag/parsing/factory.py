@@ -14,7 +14,9 @@ from rag.parsing.router import ParserRouter, RouterConfig
 from rag.security.secrets import upload_blocker
 
 
-def build_parsers(s: Settings) -> dict[str, Parser]:
+def build_parsers(s: Settings, deferred: bool = False) -> dict[str, Parser]:
+    """`deferred` (the web app): Azure and LlamaParse are always available and use the key of the person each file
+    belongs to, instead of one key from the server's settings."""
     parsers: dict[str, Parser] = {
         "plain": PlainTextParser(),
         "docling": DoclingParser(
@@ -25,7 +27,7 @@ def build_parsers(s: Settings) -> dict[str, Parser]:
             num_threads=s.docling_num_threads,
         ),
     }
-    if s.azure_docintel_endpoint and s.azure_docintel_key:
+    if deferred or (s.azure_docintel_endpoint and s.azure_docintel_key):
         parsers["azure"] = AzureDocIntelParser(
             endpoint=s.azure_docintel_endpoint,
             api_key=s.azure_docintel_key,
@@ -35,8 +37,9 @@ def build_parsers(s: Settings) -> dict[str, Parser]:
             timeout_seconds=s.parser_timeout_seconds,
             poll_interval_seconds=s.parser_poll_interval_seconds,
             max_retries=s.parser_max_retries,
+            defer_key=deferred,
         )
-    if s.llamaparse_api_key:
+    if deferred or s.llamaparse_api_key:
         parsers["llamaparse"] = LlamaParseParser(
             api_key=s.llamaparse_api_key,
             base_url=s.llamaparse_base_url,
@@ -44,11 +47,12 @@ def build_parsers(s: Settings) -> dict[str, Parser]:
             timeout_seconds=s.parser_timeout_seconds,
             poll_interval_seconds=s.parser_poll_interval_seconds,
             max_retries=s.parser_max_retries,
+            defer_key=deferred,
         )
     return parsers
 
 
-def build_router(s: Settings) -> ParserRouter:
+def build_router(s: Settings, deferred: bool = False) -> ParserRouter:
     cfg = RouterConfig(
         default=s.parser_default,
         hard=s.parser_hard,
@@ -59,4 +63,4 @@ def build_router(s: Settings) -> ParserRouter:
         managed_max_pages=s.parser_managed_max_pages,
     )
     blocker = upload_blocker if s.secrets_action != "off" else None
-    return ParserRouter(build_parsers(s), cfg, upload_blocker=blocker)
+    return ParserRouter(build_parsers(s, deferred), cfg, upload_blocker=blocker)

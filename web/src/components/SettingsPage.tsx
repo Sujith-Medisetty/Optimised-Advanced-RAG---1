@@ -1,9 +1,9 @@
-import { Check, Eye, EyeOff, FolderPlus, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Eye, EyeOff, FolderPlus, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import type { Me, SettingItem, SettingsView } from "../types";
-import { Badge, Button, Card, PageHeader, Segmented, Skeleton, ease, useToast } from "../ui";
+import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, ease, useToast } from "../ui";
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
@@ -19,6 +19,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
   const [models, setModels] = useState<Record<string, string[]>>({});
   const [loadingModels, setLoadingModels] = useState(false);
+  const [confirm, setConfirm] = useState<string | null>(null); // the server asked before re-embedding every file
 
   const load = useCallback(() => api<SettingsView>("/api/settings").then(setView).catch((e) => toast("bad", e.message)), [toast]);
   useEffect(() => { void load(); }, [load]);
@@ -26,7 +27,8 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
 
   const items = scope === "user" ? view?.user : view?.workspace;
   const get = (i: SettingItem) => (i.key in draft ? draft[i.key] : i.value ?? i.default ?? "");
-  const provider = String(items?.find((i) => i.key === (scope === "user" ? "model_provider" : "shared_provider")) ? get(items!.find((i) => i.key === (scope === "user" ? "model_provider" : "shared_provider"))!) : "anthropic");
+  const providerItem = view?.user.find((i) => i.key === "model_provider");
+  const provider = String(providerItem ? get(providerItem) : "anthropic");
   const dirty = Object.keys(draft).length > 0;
   const groups = useMemo(() => {
     const out: [string, SettingItem[]][] = [];
@@ -34,13 +36,20 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     return out;
   }, [items]);
 
-  async function save() {
+  async function save(confirmReindex = false) {
     setSaving(true);
     try {
-      const r = await api<{ settings: SettingsView }>(`/api/settings/${scope}`, { method: "PUT", json: { values: draft } });
-      setView(r.settings); setDraft({}); setShown({}); toast("ok", "Saved"); onSaved();
-    } catch (e) { toast("bad", e instanceof Error ? e.message : "Could not save"); }
-    finally { setSaving(false); }
+      const r = await api<{ settings: SettingsView; reindexed: number }>(`/api/settings/${scope}`, { method: "PUT", json: { values: draft, confirm_reindex: confirmReindex } });
+      setView(r.settings); setDraft({}); setShown({}); setConfirm(null);
+      toast("ok", r.reindexed ? `Saved. Embedding ${r.reindexed} file${r.reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved"); onSaved();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) setConfirm(e.message);
+      else toast("bad", e instanceof Error ? e.message : "Could not save");
+    } finally { setSaving(false); }
+  }
+  async function reindexNow() {
+    try { const r = await api<{ files: number }>("/api/settings/reindex", { method: "POST" }); toast("ok", `Embedding ${r.files} file${r.files === 1 ? "" : "s"} again`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not start"); }
   }
   async function reveal(i: SettingItem) {
     if (i.key in shown) { setShown(({ [i.key]: _, ...rest }) => rest); return; }
@@ -49,26 +58,19 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   }
   async function loadModels() {
     setLoadingModels(true);
-    const keyItem = items?.find((i) => i.kind === "secret" && /api_key$/.test(i.key) && i.key.includes(scope === "user" ? "api_key" : "shared"));
     try {
-      const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: { scope, provider, api_key: keyItem && typeof draft[keyItem.key] === "string" ? draft[keyItem.key] : undefined, base_url: draft[scope === "user" ? "base_url" : "shared_base_url"] as string | undefined } });
+      const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: { provider, api_key: typeof draft.api_key === "string" ? draft.api_key : undefined, base_url: draft.base_url as string | undefined } });
       setModels((m) => ({ ...m, [scope]: r.models })); toast("ok", `${r.models.length} models available`);
     } catch (e) { toast("bad", e instanceof Error ? e.message : "Could not load models"); }
     finally { setLoadingModels(false); }
   }
-  async function importEnv() {
-    try { const r = await api<{ moved: string[] }>("/api/settings/import-environment", { method: "POST" }); toast("ok", r.moved.length ? `Moved ${r.moved.length} key${r.moved.length > 1 ? "s" : ""} into encrypted settings. You can now delete them from .env.` : "Nothing to move"); void load(); onSaved(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not move keys"); }
-  }
-
-  const modelKey = scope === "user" ? "model_name" : "shared_model";
-  const envLeft = view?.workspace?.filter((i) => i.source === "environment") ?? [];
+  const modelKey = "model_name";
 
   // a plain function, not a component: a component defined here would be rebuilt on every keystroke and lose focus
   function renderRow(i: SettingItem) {
-    if (i.key === "base_url" || i.key === "shared_base_url") { if (provider !== "openai_compatible") return null; }
+    if (i.key === "base_url") { if (provider !== "openai_compatible") return null; }
     const v = get(i);
-    const label = <div className="sm:w-56 shrink-0"><div className="text-sm font-medium">{i.label}</div>{i.help && <div className="text-xs text-muted mt-0.5 leading-snug">{i.help}</div>}</div>;
+    const label = <div className="sm:w-56 shrink-0"><div className="text-sm font-medium">{i.label}{i.needed_for && !i.set && <span className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[10px]">needed</Badge></span>}{i.reindex && <span title="Changing this embeds every file again" className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[10px]">re-embeds files</Badge></span>}</div>{i.help && <div className="text-xs text-muted mt-0.5 leading-snug">{i.help}</div>}</div>;
     let control: React.ReactNode;
     if (i.kind === "secret") {
       const typed = typeof draft[i.key] === "string" ? (draft[i.key] as string) : null;
@@ -78,25 +80,26 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
         <div className="flex items-center gap-2 w-full">
           <div className="relative flex-1">
             <input type={typed !== null || plain ? "text" : "password"} autoComplete="off" spellCheck={false} data-1p-ignore className={`${field} pr-10 font-mono`} value={display}
-              placeholder={i.set ? (i.source === "environment" ? "Set in the server's .env" : `•••••••• saved ${i.hint ?? ""}`) : "Paste your key"}
+              placeholder={i.set ? `•••••••• saved ${i.hint ?? ""}` : "Paste your key"}
               onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
-            {i.set && i.source !== "environment" && typed === null && (
+            {i.set && typed === null && (
               <button type="button" onClick={() => void reveal(i)} className="absolute right-1.5 top-1/2 -translate-y-1/2 size-7 grid place-items-center rounded-md text-muted hover:text-fg hover:bg-surface2 cursor-pointer" aria-label={plain ? `Hide ${i.label}` : `Show ${i.label}`} title={plain ? "Hide" : "Show"}>
                 {plain ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>)}
           </div>
           {i.set && i.source === "saved" && <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => setDraft({ ...draft, [i.key]: "" })} aria-label={`Remove ${i.label}`}><Trash2 className="size-4" /></Button>}
-          {i.source === "environment" && <Badge tone="warn">from .env</Badge>}
           {typed === "" && <Badge tone="bad">will be removed</Badge>}
         </div>);
     } else if (i.kind === "choice") {
-      control = <select className={field} value={String(v)} disabled={!i.editable} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })}>{i.choices.map((c) => <option key={c} value={c}>{PROVIDER_NAMES[c] ?? c[0].toUpperCase() + c.slice(1)}</option>)}</select>;
+      control = <select className={field} value={String(v)} disabled={!i.editable} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })}>{i.choices.map((c) => <option key={c} value={c}>{i.labels[c] ?? PROVIDER_NAMES[c] ?? c[0].toUpperCase() + c.slice(1)}</option>)}</select>;
     } else if (i.kind === "bool") {
       control = <label className="inline-flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" className="size-4 accent-[var(--accent)]" checked={Boolean(v)} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.checked })} />{Boolean(v) ? "On" : "Off"}</label>;
     } else if (i.kind === "number") {
-      control = <input type="number" className={`${field} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step="any" value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
+      control = <input type="number" className={`${field} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step={i.integer ? 1 : "any"} placeholder={i.default == null ? "default" : String(i.default)} value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
     } else if (i.kind === "list") {
       control = <RootList value={(v as string[]) ?? []} onChange={(list) => setDraft({ ...draft, [i.key]: list })} />;
+    } else if (i.kind === "map") {
+      control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["docling", "azure", "llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
       const isModel = i.key === modelKey;
       const list = `models-${scope}`;
@@ -113,21 +116,29 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8 pb-28">
-        <PageHeader title="Settings" subtitle={scope === "user" ? "Bring your own model and set how the assistant behaves for you. Your keys are encrypted and only you can reveal them." : "Shared by the whole workspace. Only admins can see or change these."}
+        <PageHeader title="Settings" subtitle={scope === "user" ? "Everyone brings their own keys: yours are encrypted, used only for your own questions and files, and nobody else (admins included) can see them." : "The rules for this workspace. Keys are never shared: each person adds their own under Mine."}
           actions={isAdmin ? <Segmented label="Settings group" value={scope} onChange={setScope} items={[{ id: "user", label: "Mine" }, { id: "workspace", label: "Workspace" }]} /> : undefined} />
         {!view ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-32" />)}</div> : (
           <div className="space-y-5">
             {scope === "user" && <Card className="p-4 flex items-start gap-3 text-sm"><span className="size-8 rounded-lg bg-accentsoft text-accent grid place-items-center shrink-0"><KeyRound className="size-4" /></span>
-              <div><div className="font-medium">{me.llm ? <>Chat is using <span className="font-mono">{me.model}</span> {me.model_source === "workspace" ? "(the workspace's shared model)" : "(your own key)"}</> : "No model yet"}</div>
-                <div className="text-muted text-xs mt-0.5">{me.llm ? "Add your own key below to use a different model for yourself." : me.model_hint}</div></div></Card>}
-            {scope === "workspace" && envLeft.length > 0 && <Card className="p-4 flex flex-wrap items-center gap-3 text-sm"><div className="flex-1 min-w-60"><div className="font-medium">{envLeft.length} key{envLeft.length > 1 ? "s are" : " is"} still in the server's .env file</div><div className="text-xs text-muted mt-0.5">Move {envLeft.length > 1 ? "them" : "it"} into the encrypted settings here (the values never reach your browser), then delete {envLeft.length > 1 ? "them" : "it"} from .env.</div></div><Button onClick={() => void importEnv()}>Move into settings</Button></Card>}
+              <div><div className="font-medium">{me.llm ? <>Chat is using <span className="font-mono">{me.model}</span> (your own key)</> : "No model yet"}</div>
+                <div className="text-muted text-xs mt-0.5">{me.llm ? "Change the key or model below at any time." : me.model_hint}</div></div></Card>}
+            {scope === "user" && me.missing_keys.length > 0 && <Card className="p-4 flex items-start gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0 mt-0.5" />
+              <div><div className="font-medium">This workspace needs {me.missing_keys.length === 1 ? "a key" : "keys"} from you</div>
+                <div className="text-xs text-muted mt-0.5">{me.missing_keys.map((k) => `${k.label} (${k.why})`).join(" · ")}. They are used only for your own files and questions, and billed to you.</div></div></Card>}
+            {scope === "workspace" && view.reindex_pending && <Card className="p-4 flex flex-wrap items-center gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0" /><div className="flex-1 min-w-60"><div className="font-medium">Files need to be embedded again</div><div className="text-xs text-muted mt-0.5">The embedding setup changed, so search finds nothing until files are processed with the new one. This uses your embedding provider.</div></div><Button variant="primary" onClick={() => void reindexNow()}>Re-index everything</Button></Card>}
+            {scope === "workspace" && groups.length > 1 && <div className="flex flex-wrap gap-1.5">{groups.map(([name]) => <button key={name} onClick={() => document.getElementById(`grp-${name}`)?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-7 px-2.5 rounded-full border border-line text-xs text-muted hover:text-fg hover:border-linestrong cursor-pointer transition-colors">{name}</button>)}</div>}
             {groups.map(([name, rows], gi) => (
               <motion.div key={`${scope}-${name}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: gi * 0.04 }}>
-                <h2 className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 px-1">{name}</h2>
+                <h2 id={`grp-${name}`} className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 px-1 scroll-mt-4">{name}</h2>
                 <Card className="px-4 sm:px-5 divide-y divide-line">{rows.map((i) => <Fragment key={i.key}>{renderRow(i)}</Fragment>)}</Card>
               </motion.div>))}
           </div>)}
       </div>
+      <Dialog open={confirm !== null} onClose={() => setConfirm(null)} title="Embed every file again?">
+        <p className="text-sm text-muted">{confirm}</p>
+        <div className="mt-5 flex justify-end gap-2"><Button onClick={() => setConfirm(null)}>Cancel</Button><Button variant="primary" onClick={() => void save(true)} disabled={saving}>{saving ? <Loader2 className="size-4 animate-spin" /> : null} Save and re-embed</Button></div>
+      </Dialog>
       <motion.div initial={false} animate={{ y: dirty ? 0 : 90, opacity: dirty ? 1 : 0 }} transition={ease} className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-none" aria-hidden={!dirty}>
         <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-line bg-surface shadow-lg px-4 py-2.5 text-sm">
           <span className="text-muted">{Object.keys(draft).length} unsaved change{Object.keys(draft).length > 1 ? "s" : ""}</span>
@@ -155,5 +166,26 @@ function RootList({ value, onChange }: { value: string[]; onChange: (v: string[]
         <Button size="sm" onClick={add} disabled={!text.trim()}><FolderPlus className="size-4" /> Add</Button>
       </div>
       <div className="text-xs text-muted">Folders are checked when you save. Code is read live, never copied or indexed.</div>
+    </div>);
+}
+
+function PairList({ value, onChange, keyHint, options }: { value: Record<string, string>; onChange: (v: Record<string, string>) => void; keyHint: string; options: string[] }) {
+  const [k, setK] = useState("");
+  const [p, setP] = useState(options[0]);
+  const add = () => { const key = k.trim(); if (key) onChange({ ...value, [key]: p }); setK(""); };
+  const entries = Object.entries(value);
+  return (
+    <div className="space-y-2">
+      {entries.length === 0 && <div className="text-xs text-muted">None. Files use the default parser.</div>}
+      {entries.map(([key, parser]) => (
+        <div key={key} className="flex items-center gap-2 rounded-lg border border-line bg-surface2/40 pl-3 pr-1 h-9 text-sm">
+          <span className="font-mono truncate flex-1" title={key}>{key}</span><span className="text-muted">→</span><span className="w-24">{parser}</span>
+          <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => { const { [key]: _, ...rest } = value; onChange(rest); }} aria-label={`Remove ${key}`}><X className="size-4" /></Button>
+        </div>))}
+      <div className="flex items-center gap-2">
+        <input className={`${field} font-mono`} value={k} placeholder={keyHint} spellCheck={false} onChange={(e) => setK(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        <select className={`${field} max-w-36`} value={p} onChange={(e) => setP(e.target.value)}>{options.map((o) => <option key={o}>{o}</option>)}</select>
+        <Button size="sm" onClick={add} disabled={!k.trim()}>Add</Button>
+      </div>
     </div>);
 }

@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from rag import credentials
 from rag.interfaces import ParsedDocument, ParserError
 from rag.parsing.http import request_with_retries
 
@@ -38,8 +39,9 @@ class AzureDocIntelParser:
         max_retries: int = 3,
         client: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        defer_key: bool = False,
     ) -> None:
-        if not endpoint or not api_key:
+        if (not endpoint or not api_key) and not defer_key:
             raise ValueError("Azure Document Intelligence needs an endpoint and an API key")
         self._endpoint = endpoint.rstrip("/")
         self._key = api_key
@@ -58,13 +60,17 @@ class AzureDocIntelParser:
         return path.suffix.lower() in SUPPORTED
 
     def parse(self, path: Path) -> ParsedDocument:
-        headers = {"Ocp-Apim-Subscription-Key": self._key}
+        endpoint = (credentials.get("azure_docintel_endpoint") or self._endpoint).rstrip("/")
+        key = credentials.get("azure_docintel_key") or self._key
+        if not endpoint or not key:
+            raise ParserError("Add your Azure Document Intelligence endpoint and key in Settings (Your keys).")
+        headers = {"Ocp-Apim-Subscription-Key": key}
         params = {
             "api-version": self._api_version,
             "outputContentFormat": "markdown",
             **self._extra,
         }
-        url = f"{self._endpoint}/documentintelligence/documentModels/{self._model}:analyze"
+        url = f"{endpoint}/documentintelligence/documentModels/{self._model}:analyze"
         try:
             resp = request_with_retries(
                 self._client, "POST", url, params=params, content=path.read_bytes(),
@@ -78,7 +84,7 @@ class AzureDocIntelParser:
         operation = resp.headers.get("Operation-Location")
         if not operation:
             raise ParserError("azure response had no Operation-Location header")
-        if urlparse(operation).netloc != urlparse(self._endpoint).netloc:
+        if urlparse(operation).netloc != urlparse(endpoint).netloc:
             raise ParserError("azure returned an Operation-Location on a different host; "
                               "refusing to send the API key there")
 

@@ -22,7 +22,7 @@ import re
 import time
 import types
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
@@ -32,6 +32,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
+from rag import credentials
 from rag.api.filetools import FileTools
 from rag.api.models import LLMError, build_chat_model, explain_error
 from rag.api.prompts import system_prompt
@@ -295,8 +296,9 @@ class Agent:
 
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
-            summary: str = "") -> Iterator[dict[str, Any]]:
-        """`history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
+            summary: str = "", creds: Mapping[str, str] | None = None) -> Iterator[dict[str, Any]]:
+        """`creds`: the asking person's own service keys (Voyage ...), used only while their tools run.
+        `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
         started = time.monotonic()
         try:
             model = self.llm or (self.factory(setup, None) if setup else None)
@@ -391,7 +393,8 @@ class Agent:
                 call = ToolCall(tc["id"] or f"call_{made}", tc["name"], dict(tc["args"]))
                 write({"type": "tool", "id": call.id, "name": call.name, "input": call.input})
                 t0 = time.monotonic()
-                result, payload = self._run_tool(tools, call, refs, files)
+                with credentials.using(creds or {}):
+                    result, payload = self._run_tool(tools, call, refs, files)
                 ms = int((time.monotonic() - t0) * 1000)
                 ok = "error" not in result
                 timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})

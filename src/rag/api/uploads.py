@@ -14,11 +14,14 @@ from __future__ import annotations
 import logging
 import queue
 import re
+import shutil
 import threading
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from rag import credentials
 from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
@@ -59,8 +62,13 @@ def safe_filename(name: str) -> str:
 
 
 class UploadManager:
-    def __init__(self, app: App, db: AppDB, root: Path, max_mb: int) -> None:
+    def __init__(self, app: App, db: AppDB, root: Path, max_mb: int,
+                 creds: Callable[[str], Mapping[str, str]] | None = None) -> None:
+        """`creds(user_id)`: that person's own service keys. A file is read and embedded with the keys of the person it
+        was uploaded for, never with anyone else's."""
         self.app, self.db = app, db
+        self._creds = creds or (lambda _uid: {})
+        self.quota_mb = 0
         self.root = root.resolve()
         self.max_bytes = max_mb * 1024 * 1024
         self._queue: queue.Queue[tuple[str, str] | None] = queue.Queue()
@@ -77,7 +85,7 @@ class UploadManager:
                 self.db.update_run(r["id"], status="failed")  # the app stopped before it finished
         for u in self.db.uploads():
             if u["status"] in ("queued", "indexing"):
-                self._enqueue(u["id"], u["filename"], u["size"])
+                self._enqueue(u["id"], u["filename"], u["size"], user_id=self._payer(u))
         self._thread.start()
 
     def stop(self) -> None:
@@ -96,14 +104,19 @@ class UploadManager:
         threading.Thread(target=wait, daemon=True).start()
         done.wait(timeout)
 
-    def _enqueue(self, upload_id: str, filename: str, size: int, upload_ms: float | None = None) -> str:
+    def _payer(self, rec: dict[str, Any]) -> str:
+        """Whose keys process this file again: its owner's, or for a shared file whoever last uploaded it."""
+        return str(rec["owner_id"] or self.db.last_run_user(rec["id"]))
+
+    def _enqueue(self, upload_id: str, filename: str, size: int, upload_ms: float | None = None,
+                 user_id: str = "") -> str:
         kind, plan = plan_for(filename)
         trace = StageTrace(plan)
         if upload_ms is not None:
             trace.record("upload", upload_ms, bytes=size)
         else:
             trace.skip("upload", "resumed after a restart")
-        run_id = self.db.new_run(upload_id, filename, kind, trace.snapshot())
+        run_id = self.db.new_run(upload_id, filename, kind, trace.snapshot(), user_id)
         self._queue.put((upload_id, run_id))
         return run_id
 
@@ -143,6 +156,8 @@ class UploadManager:
         """Add a NEW file (never replaces another, whatever its name) and queue it for indexing."""
         if space not in ("company", "personal"):
             raise UploadError("space must be company or personal")
+        if space == "personal" and self.quota_mb and self.db.personal_bytes(user_id) >= self.quota_mb * 1024 * 1024:
+            raise UploadError(f"You have used your {self.quota_mb} MB of storage. Delete a file first.", 413)
         began = time.perf_counter()
         name = safe_filename(filename)
         self._check_type(name)
@@ -153,10 +168,10 @@ class UploadManager:
             raise UploadError("invalid file name")
         size = self._write(dest, name, stream)
         rec = self.db.add_upload(upload_id, name, str(dest), space, user_id if space == "personal" else "", size)
-        self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000)
+        self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000, user_id)
         return rec
 
-    def replace(self, upload_id: str, filename: str, stream: Any) -> dict[str, Any]:
+    def replace(self, upload_id: str, filename: str, stream: Any, user_id: str = "") -> dict[str, Any]:
         """Put new content into an existing file. Only done on explicit request. The file keeps its identity and
         name; the index diffs the new text against the old and re-embeds only what changed."""
         rec = self.db.upload(upload_id)
@@ -172,19 +187,45 @@ class UploadManager:
         began = time.perf_counter()
         size = self._write(Path(rec["stored_path"]), rec["filename"], stream)
         self.db.replace_upload(upload_id, size)
-        self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000)
+        self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000,
+                      user_id or self._payer(rec))
         return self.db.upload(upload_id) or rec
 
-    def replace_from(self, target_id: str, source_id: str) -> dict[str, Any]:
+    def replace_from(self, target_id: str, source_id: str, user_id: str = "") -> dict[str, Any]:
         """Replace one file with the content of another already-uploaded file (used when a file is attached in chat),
         then drop the other file. Chunks that did not change are reused, and the embedding cache covers the rest."""
         target, source = self.db.upload(target_id), self.db.upload(source_id)
         if target is None or source is None:
             raise UploadError("no such file", 404)
         with Path(source["stored_path"]).open("rb") as handle:
-            rec = self.replace(target_id, source["filename"], handle)
+            rec = self.replace(target_id, source["filename"], handle, user_id)
         self.remove(source_id)
         return rec
+
+    def busy(self) -> int:
+        return sum(1 for r in self.db.uploads() if r["status"] in ("queued", "indexing"))
+
+    def reindex_all(self) -> int:
+        """Embed every file again (after the embedding setup changed). Parsed text is reused from the parse cache, so
+        only the embedding step is repeated."""
+        count = 0
+        for rec in self.db.uploads():
+            if rec["status"] in ("queued", "indexing"):
+                continue
+            self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))  # forget what the old setup indexed
+            self.db.set_upload(rec["id"], "queued", "embedding again with the new setup")
+            self._enqueue(rec["id"], rec["filename"], rec["size"], user_id=self._payer(rec))
+            count += 1
+        self.app.reindex_pending = False
+        return count
+
+    def remove_person_files(self, user_id: str) -> None:
+        """Delete a person's personal files from the search index and from disk (their rows are already gone)."""
+        folder = self.root / "personal" / user_id
+        for path in sorted(folder.rglob("*")) if folder.exists() else []:
+            if path.is_file():
+                self.app.writer.remove(doc_id_for(path))
+        shutil.rmtree(folder, ignore_errors=True)
 
     def remove(self, upload_id: str) -> None:
         rec = self.db.upload(upload_id)
@@ -222,7 +263,8 @@ class UploadManager:
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()
         try:
-            irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace)
+            with credentials.using(self._creds(row.get("user_id", ""))):
+                irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace)
         except Exception as exc:
             trace.finish("an earlier step failed")
             self.db.set_upload(upload_id, "failed", f"{type(exc).__name__}: {exc}")

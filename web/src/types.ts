@@ -1,6 +1,10 @@
-export type User = { id: string; email: string; name: string; role: "admin" | "user" };
-export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | "workspace" | null; model_hint: string | null; code: boolean; upload_max_mb: number };
-export type Health = { ok: boolean; llm: boolean; model: string | null; embedder: string; reranker: string; code: boolean; demo: boolean };
+export type User = { id: string; email: string; name: string; role: "admin" | "user"; disabled?: boolean };
+export type SignupMode = "closed" | "approval" | "open";
+export type MissingKey = { key: string; label: string; why: string };
+export type Person = User & { disabled: boolean; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
+export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
+export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number };
+export type Health = { ok: boolean; embedder: string; reranker: string; code: boolean; demo: boolean };
 
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
@@ -62,8 +66,9 @@ export function prettyPath(path: string) {
 
 export type SettingItem = {
   key: string; label: string; help: string; group: string; editable: boolean;
-  kind: "text" | "secret" | "number" | "choice" | "bool" | "list";
-  choices: string[]; default: unknown; lo: number | null; hi: number | null;
-  set: boolean; hint?: string; source?: "saved" | "environment" | "none"; value?: unknown;
+  kind: "text" | "secret" | "number" | "choice" | "bool" | "list" | "map";
+  choices: string[]; labels: Record<string, string>; integer: boolean; reindex: boolean;
+  default: unknown; lo: number | null; hi: number | null;
+  set: boolean; hint?: string; source?: "saved" | "none"; value?: unknown; needed_for?: string | null;
 };
-export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null };
+export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null; reindex_pending?: boolean; files?: number };

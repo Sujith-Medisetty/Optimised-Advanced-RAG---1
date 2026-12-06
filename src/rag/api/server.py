@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 
+from rag import credentials
 from rag.api import auth
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
@@ -27,13 +28,15 @@ from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import UploadError, UploadManager
 from rag.api.vault import load_box
-from rag.app import App, build_app
+from rag.app import App, build_app, embedding_identity
 from rag.config import Settings
+from rag.interfaces import EmbeddingError
 from rag.tools import Tools
 
 COOKIE = "rag_session"
 CSRF_HEADER = ("x-requested-with", "rag-ui")
 MAX_CHATS_AT_ONCE = 8
+SIGNUPS_PER_HOUR = 5  # per network address, so nobody can flood the approval list or fill the disk
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
 
@@ -50,6 +53,7 @@ class Ctx:
     limiter: auth.LoginLimiter
     chat_slots: threading.BoundedSemaphore
     owns_rag: bool
+    signup_limiter: auth.LoginLimiter | None = None
     demo: bool = False
     code_overview: CodeOverview | None = None
 
@@ -66,7 +70,8 @@ class ChatBody(BaseModel):
 
 
 class SettingsBody(BaseModel):
-    values: dict[str, Any] = Field(max_length=40)
+    values: dict[str, Any] = Field(max_length=60)
+    confirm_reindex: bool = False  # the person agreed that every file will be embedded again
 
 
 class RevealBody(BaseModel):
@@ -75,7 +80,6 @@ class RevealBody(BaseModel):
 
 
 class ModelsBody(BaseModel):
-    scope: str = "user"
     provider: str | None = None
     api_key: str | None = Field(default=None, max_length=600)
     base_url: str | None = Field(default=None, max_length=300)
@@ -83,6 +87,17 @@ class ModelsBody(BaseModel):
 
 class RenameBody(BaseModel):
     title: str = Field(min_length=1, max_length=80)
+
+
+class SignupBody(BaseModel):
+    email: str = Field(max_length=200)
+    name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=auth.MIN_PASSWORD, max_length=200)
+
+
+class PersonBody(BaseModel):
+    role: str | None = None
+    disabled: bool | None = None
 
 
 class NewUserBody(BaseModel):
@@ -102,16 +117,20 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         db = AppDB(settings.data_dir / "app.db")
         prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+        prefs.migrate_legacy()
         effective = settings if rag else settings.model_copy(update=prefs.workspace_overrides())
-        built = rag or build_app(effective)
+        prefs.set_policy(effective)
+        built = rag or build_app(effective, deferred=True)  # no shared service keys: each person's own are used
         root = settings.data_dir / "uploads"
-        mgr = UploadManager(built, db, root, settings.upload_max_mb)
+        mgr = UploadManager(built, db, root, settings.upload_max_mb, prefs.service_credentials)
+        mgr.quota_mb = int(prefs.workspace_value("member_storage_mb"))
         model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/", built.code is not None)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
-                            threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None, demo, CodeOverview())
+                            threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
+                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), demo, CodeOverview())
         mgr.start()
         if demo:
             from rag.api.demo import seed
@@ -140,7 +159,7 @@ def current_user(request: Request) -> User:
     c = ctx_of(request)
     uid = auth.read_token(c.secret, request.cookies.get(COOKIE))
     user = c.db.user_by_id(uid) if uid else None
-    if user is None:
+    if user is None or user.disabled:
         raise HTTPException(401, "Please sign in.")
     return user
 
@@ -163,7 +182,7 @@ def tools_for(c: Ctx, user: User) -> Tools:
 
 
 def user_json(u: User) -> dict[str, Any]:
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role}
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "disabled": u.disabled}
 
 
 def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
@@ -204,9 +223,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def health(request: Request) -> dict[str, Any]:
         c = ctx_of(request)
         s = c.settings
-        shared = c.prefs.shared_ready()
-        return {"ok": True, "llm": c.agent.llm is not None or shared is not None, "model": shared,
-                "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None, "demo": c.demo}
+        return {"ok": True, "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None,
+                "demo": c.demo}
 
     @api.post("/api/auth/login")
     def login(body: LoginBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
@@ -218,13 +236,56 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         ok = auth.verify_password(body.password, found[1]) if found else auth.verify_password(
             body.password, auth.hash_password("x"))  # same work for unknown emails: no user enumeration by timing
         if not found or not ok:
+            if not found and (req := c.db.signup_request_for(body.email)) and auth.verify_password(
+                    body.password, req["password_hash"]):  # only someone who knows the password learns the status
+                if req["status"] == "pending":
+                    raise HTTPException(403, "Your request is waiting for an admin to approve it.")
+                raise HTTPException(403, "Your request was declined. You can request access again.")
             c.limiter.fail(key)
             raise HTTPException(401, "Wrong email or password.")
+        if found[0].disabled:
+            raise HTTPException(403, "This account has been turned off. Ask an admin.")
         c.limiter.clear(key)
         token = auth.make_token(c.secret, found[0].id, c.settings.session_hours)
         response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
                             secure=c.settings.cookie_secure, path="/")
         return {"user": user_json(found[0])}
+
+    @api.get("/api/auth/options")
+    def auth_options(request: Request) -> dict[str, Any]:
+        """What the sign-in page offers (public)."""
+        return {"signup": ctx_of(request).prefs.workspace_value("signup_mode")}
+
+    @api.post("/api/auth/signup", status_code=201)
+    def signup(body: SignupBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
+        """Open mode creates the account at once; approval mode files a request for an admin to accept or reject."""
+        c = ctx_of(request)
+        mode = c.prefs.workspace_value("signup_mode")
+        if mode not in ("open", "approval"):
+            raise HTTPException(403, "Accounts here are created by an admin. Ask them to add you.")
+        who = request.client.host if request.client else "?"
+        assert c.signup_limiter is not None
+        if c.signup_limiter.blocked(who):
+            raise HTTPException(429, "Too many sign-up attempts from here. Try again later.")
+        email = body.email.strip().lower()
+        if "@" not in email or "." not in email.rsplit("@", 1)[-1] or len(email) < 5:
+            raise HTTPException(400, "Enter a real email address.")
+        if c.db.user_by_email(email):
+            raise HTTPException(409, "That email already has an account. Sign in instead.")
+        existing = c.db.signup_request_for(email)
+        if existing and existing["status"] == "pending":
+            raise HTTPException(409, "A request for that email is already waiting for approval.")
+        c.signup_limiter.fail(who)
+        pw_hash = auth.hash_password(body.password)
+        name = body.name.strip()
+        if mode == "approval":
+            c.db.add_signup_request(email, name, pw_hash)
+            return {"status": "pending"}
+        user = c.db.add_user(email, name, pw_hash, "user")
+        token = auth.make_token(c.secret, user.id, c.settings.session_hours)
+        response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
+                            secure=c.settings.cookie_secure, path="/")
+        return {"status": "created", "user": user_json(user)}
 
     @api.post("/api/auth/logout")
     def logout(response: Response, _: None = Depends(csrf)) -> dict[str, bool]:
@@ -239,6 +300,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return {"user": user_json(user), "llm": forced or setup is not None,
                 "model": setup.model if setup else None, "model_source": setup.source if setup else None,
                 "model_hint": None if forced or setup else c.prefs.model_hint(user),
+                "missing_keys": c.prefs.missing_keys(user),
+                "pending_requests": c.db.pending_requests() if user.is_admin else 0,
                 "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb}
 
     # ----------------------------------------------------------------------------------- documents
@@ -255,6 +318,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c = ctx_of(request)
         if space == "company" and not user.is_admin:
             raise HTTPException(403, "Only admins can add files for everyone. Add it as a personal file instead.")
+        if (gap := c.prefs.missing_keys(user, blocking_only=True)):
+            raise HTTPException(400, f"Add your {gap[0]['label']} in Settings first: this workspace uses it to read "
+                                     "and embed your files, and it is charged to you, not to anyone else.")
         try:
             rec = c.uploads.save(file.filename or "", file.file, space=space, user_id=user.id)
         except UploadError as exc:
@@ -284,7 +350,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c = ctx_of(request)
         own_or_admin(c, doc_id, user)
         try:
-            rec = c.uploads.replace(doc_id, file.filename or "", file.file)
+            rec = c.uploads.replace(doc_id, file.filename or "", file.file, user.id)
         except UploadError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"document": upload_json(rec)}
@@ -343,7 +409,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         if not q.strip() or len(q) > 2000:
             raise HTTPException(400, "Give a question of 1 to 2000 characters.")
         t0 = time.monotonic()
-        found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k, 20)))
+        with credentials.using(c.prefs.service_credentials(user.id)):
+            found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k, 20)))
         result: dict[str, Any] = relativize(found, str(c.uploads.root) + "/")
         annotate("search_docs", result, Refs())
         result["ms"] = int((time.monotonic() - t0) * 1000)
@@ -440,7 +507,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 failure = ""
                 setup = c.prefs.user_model(user)
                 for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
-                                      summary=summary):
+                                      summary=summary, creds=c.prefs.service_credentials(user.id)):
                     if ev["type"] == "compacted":  # older messages were folded into a summary: keep it for next time
                         if ev["upto"] is not None:
                             c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
@@ -471,17 +538,26 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     # ------------------------------------------------------------------------------------- settings
-    def apply_workspace(c: Ctx) -> None:
-        """Saved workspace settings (keys, code folders) take effect immediately, without a restart."""
-        effective = c.base_settings.model_copy(update=c.prefs.workspace_overrides())
-        c.rag.refresh(effective)
+    def effective_settings(c: Ctx) -> Settings:
+        return c.base_settings.model_copy(update=c.prefs.workspace_overrides())
+
+    def apply_workspace(c: Ctx, effective: Settings | None = None) -> bool:
+        """Saved workspace settings take effect immediately, without a restart. True = the embedding setup changed."""
+        effective = effective or effective_settings(c)
+        switched = c.rag.refresh(effective)
         c.settings = effective
+        c.prefs.set_policy(effective)
         c.agent.cfg.code_enabled = c.rag.code is not None
         c.code_overview = CodeOverview()
+        return switched
 
     @api.get("/api/settings")
     def get_settings(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
-        return ctx_of(request).prefs.view(user)
+        c = ctx_of(request)
+        view = c.prefs.view(user)
+        view["reindex_pending"] = c.rag.reindex_pending and user.is_admin
+        view["files"] = len(c.db.uploads())
+        return view
 
     @api.put("/api/settings/{scope}")
     def put_settings(scope: str, body: SettingsBody, request: Request, user: User = Depends(current_user),
@@ -489,18 +565,58 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c = ctx_of(request)
         if scope not in ("user", "workspace"):
             raise HTTPException(404, "No such settings group.")
+        before = {k: c.db.get_setting("workspace", k) for k in body.values} if scope == "workspace" else {}
+
+        def undo() -> None:
+            for key, row in before.items():
+                c.db.restore_setting("workspace", key, row)
+
         try:
             changed = c.prefs.update(user, scope, body.values)
         except SettingsError as exc:
             raise HTTPException(400, str(exc)) from exc
+        switched = False
         if scope == "workspace":
-            apply_workspace(c)
-        return {"changed": changed, "settings": c.prefs.view(user)}
+            try:
+                effective = effective_settings(c)
+                if embedding_identity(effective) != c.rag.identity:
+                    files = len(c.db.uploads())
+                    if c.uploads.busy():
+                        raise SettingsError(f"{c.uploads.busy()} file(s) are still being processed. Try again when "
+                                            "they are done.")
+                    if not body.confirm_reindex:
+                        undo()
+                        raise HTTPException(409, f"This changes how files are embedded, so all {files} file(s) will "
+                                                 "be embedded again, each with its owner's own key. That uses their "
+                                                 "embedding provider and can cost money. The old index is kept.")
+                with credentials.using(c.prefs.service_credentials(user.id)):  # may need a call to learn the size
+                    switched = apply_workspace(c, effective)
+            except HTTPException:
+                raise
+            except (SettingsError, ValueError, EmbeddingError) as exc:
+                undo()
+                raise HTTPException(400, f"Not saved: {str(exc)[:240]}") from exc
+            except Exception as exc:
+                undo()
+                raise HTTPException(400, f"Not saved: those settings could not be applied ({type(exc).__name__}).") \
+                    from exc
+        if scope == "workspace":
+            c.uploads.quota_mb = int(c.prefs.workspace_value("member_storage_mb"))
+        reindexed = c.uploads.reindex_all() if switched else 0
+        return {"changed": changed, "reindexed": reindexed, "settings": c.prefs.view(user)}
+
+    @api.post("/api/settings/reindex")
+    def reindex(request: Request, _: User = Depends(admin_only), __: None = Depends(csrf)) -> dict[str, int]:
+        """Embed every file again with the current setup (after a change made outside the app, or chunking changes)."""
+        c = ctx_of(request)
+        if c.uploads.busy():
+            raise HTTPException(409, "Files are still being processed. Try again when they are done.")
+        return {"files": c.uploads.reindex_all()}
 
     @api.post("/api/settings/reveal")
     def reveal_secret(body: RevealBody, request: Request, user: User = Depends(current_user),
                       _: None = Depends(csrf)) -> dict[str, str]:
-        """The eye icon: the plaintext of one secret, only to its owner (workspace secrets: admins)."""
+        """The eye icon: the plaintext of one secret, only to its owner."""
         try:
             return {"value": ctx_of(request).prefs.reveal(user, body.scope, body.key)}
         except SettingsError as exc:
@@ -511,9 +627,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                _: None = Depends(csrf)) -> dict[str, Any]:
         """List the models the key can use. Uses the saved key unless one is typed in (so it can be tested first)."""
         c = ctx_of(request)
-        if body.scope == "workspace" and not user.is_admin:
-            raise HTTPException(403, "Only admins can do this.")
-        saved_provider, saved_key, saved_url = c.prefs.connection(user, body.scope)
+        saved_provider, saved_key, saved_url = c.prefs.connection(user)
         provider, key = body.provider or saved_provider, body.api_key or saved_key
         url = body.base_url if body.base_url is not None else saved_url
         if provider == "openai_compatible" and not user.is_admin:
@@ -524,15 +638,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             return {"models": list_models(provider, key, url)}
         except LLMError as exc:
             raise HTTPException(400, str(exc)) from exc
-
-    @api.post("/api/settings/import-environment")
-    def import_environment(request: Request, user: User = Depends(admin_only),
-                           _: None = Depends(csrf)) -> dict[str, Any]:
-        """Move keys that still sit in the server's .env into the encrypted settings (they never reach the browser)."""
-        c = ctx_of(request)
-        moved = c.prefs.import_environment(user)
-        apply_workspace(c)
-        return {"moved": moved}
 
     # ------------------------------------------------------------------------------- stats / admin
     @api.get("/api/stats")
@@ -547,9 +652,15 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             out["users"] = len(c.db.users())
         return out
 
+    def person_json(c: Ctx, u: User) -> dict[str, Any]:
+        return {**user_json(u), "usage": c.db.usage_summary(u.id), **c.db.person_stats(u.id),
+                "keys": sorted(c.prefs.service_credentials(u.id)) + (["model"] if c.prefs.user_model(u) else [])}
+
     @api.get("/api/users")
     def users(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        return {"users": [user_json(u) for u in ctx_of(request).db.users()]}
+        c = ctx_of(request)
+        return {"users": [person_json(c, u) for u in c.db.users()], "requests": c.db.signup_requests("pending"),
+                "declined": c.db.signup_requests("rejected"), "signup": c.prefs.workspace_value("signup_mode")}
 
     @api.post("/api/users", status_code=201)
     def add_user(body: NewUserBody, request: Request, _: User = Depends(admin_only),
@@ -559,8 +670,87 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(400, "Role must be admin or user.")
         if c.db.user_by_email(body.email):
             raise HTTPException(409, "That email already has an account.")
+        if (req := c.db.signup_request_for(body.email)):
+            c.db.delete_signup_request(req["id"])
         return {"user": user_json(c.db.add_user(body.email, body.name, auth.hash_password(body.password),
                                                 body.role))}
+
+    def target_person(c: Ctx, uid: str) -> User:
+        person = c.db.user_by_id(uid)
+        if person is None:
+            raise HTTPException(404, "No such person.")
+        return person
+
+    def keep_one_admin(c: Ctx, person: User) -> None:
+        if person.is_admin and not person.disabled and c.db.active_admins() <= 1:
+            raise HTTPException(400, "This is the only active admin. Make someone else an admin first.")
+
+    @api.patch("/api/users/{uid}")
+    def change_person(uid: str, body: PersonBody, request: Request, admin: User = Depends(admin_only),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        """Turn someone's access off or on, or change their role. Nothing of theirs is deleted."""
+        c = ctx_of(request)
+        person = target_person(c, uid)
+        if body.role is not None and body.role not in ("admin", "user"):
+            raise HTTPException(400, "Role must be admin or user.")
+        if person.id == admin.id and (body.disabled or (body.role and body.role != "admin")):
+            raise HTTPException(400, "You cannot remove your own access or admin role. Ask another admin.")
+        if (body.disabled or (body.role == "user")) and person.is_admin:
+            keep_one_admin(c, person)
+        if body.disabled is not None:
+            c.db.set_disabled(uid, body.disabled)
+        if body.role is not None:
+            c.db.set_role(uid, body.role)
+        return {"user": person_json(c, target_person(c, uid))}
+
+    @api.delete("/api/users/{uid}")
+    def delete_person(uid: str, request: Request, admin: User = Depends(admin_only),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        """Remove a person and everything that is theirs: account, keys, chats, personal files (also from the search
+        index and disk). Files they added for everyone stay."""
+        c = ctx_of(request)
+        person = target_person(c, uid)
+        if person.id == admin.id:
+            raise HTTPException(400, "You cannot delete your own account. Ask another admin.")
+        keep_one_admin(c, person)
+        if any(r["owner_id"] == uid and r["status"] in ("queued", "indexing") for r in c.db.uploads()):
+            raise HTTPException(409, "Their files are still being processed. Try again in a moment.")
+        stats = c.db.person_stats(uid)
+        for rec in [r for r in c.db.uploads() if r["owner_id"] == uid and r["space"] == "personal"]:
+            c.uploads.remove(rec["id"])
+        c.db.delete_user(uid)
+        c.uploads.remove_person_files(uid)
+        return {"ok": True, "removed": stats}
+
+    @api.post("/api/requests/{rid}/approve")
+    def approve_request(rid: str, request: Request, _: User = Depends(admin_only),
+                        __: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        req = c.db.signup_request(rid)
+        if req is None or req["status"] != "pending":
+            raise HTTPException(404, "No such request.")
+        if c.db.user_by_email(req["email"]):
+            c.db.delete_signup_request(rid)
+            raise HTTPException(409, "That email already has an account.")
+        user = c.db.add_user(req["email"], req["name"], req["password_hash"], "user")
+        c.db.delete_signup_request(rid)
+        return {"user": user_json(user)}
+
+    @api.post("/api/requests/{rid}/reject")
+    def reject_request(rid: str, request: Request, admin: User = Depends(admin_only),
+                       _: None = Depends(csrf)) -> dict[str, bool]:
+        c = ctx_of(request)
+        req = c.db.signup_request(rid)
+        if req is None or req["status"] != "pending":
+            raise HTTPException(404, "No such request.")
+        c.db.reject_signup_request(rid, admin.id)
+        return {"ok": True}
+
+    @api.delete("/api/requests/{rid}")
+    def forget_request(rid: str, request: Request, _: User = Depends(admin_only),
+                       __: None = Depends(csrf)) -> dict[str, bool]:
+        ctx_of(request).db.delete_signup_request(rid)
+        return {"ok": True}
 
     # ----------------------------------------------------------------------------- web app files
     @api.exception_handler(404)

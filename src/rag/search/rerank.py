@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from rag import credentials
 from rag.index.text import AnalyzerConfig, tokenize
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
@@ -57,9 +58,11 @@ class LexicalReranker:
 
 class _RestReranker:
     def __init__(self, api_key: str, model: str, base_url: str, max_retries: int, timeout_seconds: float,
-                 client: httpx.Client | None, sleep: Callable[[float], None]) -> None:
-        if not api_key:
+                 client: httpx.Client | None, sleep: Callable[[float], None], key_name: str = "",
+                 defer_key: bool = False) -> None:
+        if not api_key and not defer_key:
             raise ValueError("a reranker API key is required")
+        self._key_name = key_name
         if not model:
             raise ValueError("a reranker model name is required")
         self.model, self._key = model, api_key
@@ -67,10 +70,14 @@ class _RestReranker:
         self._client = client or httpx.Client(timeout=timeout_seconds)
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        key = (credentials.get(self._key_name) if self._key_name else "") or self._key
+        if not key:
+            raise RerankError(f"Add your {self._key_name.split('_')[0].title()} API key in Settings (Your keys) "
+                              "so results can be reranked.")
         try:
             resp = request_with_retries(
                 self._client, "POST", f"{self._base}{path}", json=body,
-                headers={"Authorization": f"Bearer {self._key}"}, max_retries=self._retries, sleep=self._sleep,
+                headers={"Authorization": f"Bearer {key}"}, max_retries=self._retries, sleep=self._sleep,
             )
         except httpx.HTTPError as exc:
             raise RerankError(f"rerank request failed: {exc}") from exc
@@ -94,8 +101,9 @@ class _RestReranker:
 class VoyageReranker(_RestReranker):
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.voyageai.com/v1",
                  max_retries: int = 4, timeout_seconds: float = 60.0, client: httpx.Client | None = None,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
-        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep)
+                 sleep: Callable[[float], None] = time.sleep, defer_key: bool = False) -> None:
+        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep, "voyage_api_key",
+                         defer_key)
 
     def rerank(self, query: str, candidates: Sequence[str], top_n: int) -> list[tuple[int, float]]:
         if not candidates:
@@ -108,8 +116,9 @@ class VoyageReranker(_RestReranker):
 class CohereReranker(_RestReranker):
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.cohere.com/v2",
                  max_retries: int = 4, timeout_seconds: float = 60.0, client: httpx.Client | None = None,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
-        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep)
+                 sleep: Callable[[float], None] = time.sleep, defer_key: bool = False) -> None:
+        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep, "cohere_api_key",
+                         defer_key)
 
     def rerank(self, query: str, candidates: Sequence[str], top_n: int) -> list[tuple[int, float]]:
         if not candidates:

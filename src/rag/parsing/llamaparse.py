@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from rag import credentials
 from rag.interfaces import ParsedDocument, ParserError
 from rag.parsing.http import request_with_retries
 
@@ -34,8 +35,9 @@ class LlamaParseParser:
         max_retries: int = 3,
         client: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        defer_key: bool = False,
     ) -> None:
-        if not api_key:
+        if not api_key and not defer_key:
             raise ValueError("LlamaParse needs an API key")
         self._key = api_key
         self._base = base_url.rstrip("/")
@@ -52,7 +54,10 @@ class LlamaParseParser:
         return path.suffix.lower() in SUPPORTED
 
     def parse(self, path: Path) -> ParsedDocument:
-        headers = {"Authorization": f"Bearer {self._key}"}
+        key = credentials.get("llamaparse_api_key") or self._key
+        if not key:
+            raise ParserError("Add your LlamaParse API key in Settings (Your keys) to read this file.")
+        headers = {"Authorization": f"Bearer {key}"}
         try:
             upload = request_with_retries(
                 self._client, "POST", f"{self._base}/api/parsing/upload",

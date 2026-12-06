@@ -81,24 +81,25 @@ def test_settings_need_a_session_and_the_csrf_header_and_reject_bad_values(stack
     assert items(alice.get("/api/settings").json())["max_tool_calls"]["value"] == 5
 
 
-def test_members_cannot_see_or_change_workspace_settings(stack: Any) -> None:
+def test_members_cannot_see_or_change_workspace_rules(stack: Any) -> None:
     alice, admin = as_user(stack, "alice"), as_user(stack, "admin")
     assert alice.get("/api/settings").json()["workspace"] is None
-    assert put(alice, "workspace", voyage_api_key=SECRET).status_code == 400
-    assert alice.post("/api/settings/reveal", json={"scope": "workspace", "key": "voyage_api_key"}).status_code == 400
-    assert put(admin, "workspace", voyage_api_key=SECRET).status_code == 200
-    assert items(admin.get("/api/settings").json(), "workspace")["voyage_api_key"]["hint"] == "…1234"
-    assert alice.post("/api/settings/models", json={"scope": "workspace"}).status_code == 403
+    assert put(alice, "workspace", signup_mode="open").status_code == 400
+    assert put(admin, "workspace", signup_mode="open").status_code == 200
+    assert items(admin.get("/api/settings").json(), "workspace")["signup_mode"]["value"] == "open"
+    assert not any(k.endswith("_api_key") or k.endswith("_key") for k in items(admin.get("/api/settings").json(),
+                                                                               "workspace"))  # no shared keys
+    assert put(admin, "workspace", voyage_api_key=SECRET).status_code == 400  # keys are personal, not workspace-wide
 
 
 # ---------------------------------------------------------------------------------- which model
-def test_chat_uses_the_persons_own_model_then_the_workspace_one_then_says_so(stack: Any) -> None:
+def test_chat_runs_only_on_the_askers_own_model_key_never_anyone_elses(stack: Any) -> None:
     _, ctx = stack
     built: list[tuple[str, str]] = []
 
     def factory(setup: Any, name: str | None) -> Scripted:
-        built.append((setup.source, name or setup.model))
-        return Scripted([says(f"answered by {setup.source}")])
+        built.append((setup.api_key, name or setup.model))
+        return Scripted([says("answered")])
 
     ctx.agent.factory = factory
     alice, bob, admin = as_user(stack, "alice"), as_user(stack, "bob"), as_user(stack, "admin")
@@ -110,14 +111,10 @@ def test_chat_uses_the_persons_own_model_then_the_workspace_one_then_says_so(sta
     assert "Settings" in alice.get("/api/me").json()["model_hint"]
     put(bob, "user", api_key=SECRET, model_name="bobs-model")
     me = bob.get("/api/me").json()
-    assert me["llm"] and me["model"] == "bobs-model" and me["model_source"] == "you"
-    assert final(bob)["text"] == "answered by you" and built[-1] == ("you", "bobs-model")
-    assert final(alice)["mode"] == "no_model"  # Bob's key is not shared with Alice
-    put(admin, "workspace", shared_api_key="shared-key-abcdefgh", shared_model="team-model")
-    assert alice.get("/api/me").json()["model_source"] == "workspace"
-    assert final(alice)["text"] == "answered by workspace" and built[-1] == ("workspace", "team-model")
-    put(admin, "workspace", shared_enabled=False)
-    assert final(alice)["mode"] == "no_model" and final(bob)["text"] == "answered by you"
+    assert me["llm"] and me["model"] == "bobs-model"
+    assert final(bob)["text"] == "answered" and built[-1] == (SECRET, "bobs-model")
+    assert final(alice)["mode"] == "no_model"  # Bob's key is not shared with Alice ...
+    assert final(admin)["mode"] == "no_model"  # ... nor with an admin: admins bring their own, too
 
 
 def test_a_persons_preferences_reach_the_agent(stack: Any) -> None:
@@ -171,16 +168,70 @@ def test_admins_add_code_folders_from_the_ui_and_the_assistant_can_use_them(stac
     assert ctx.rag.code is None and not ctx.agent.cfg.code_enabled
 
 
-# --------------------------------------------------------------------------- environment import
-def test_env_keys_can_be_moved_into_the_encrypted_settings(stack: Any) -> None:
+# ------------------------------------------------------------------- everyone brings their own keys
+def test_old_shared_keys_move_to_the_first_admin_and_are_no_longer_shared(stack: Any) -> None:
     _, ctx = stack
-    ctx.prefs.env = ctx.prefs.env.model_copy(update={"voyage_api_key": SECRET})
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
-    assert alice.post("/api/settings/import-environment").status_code == 403
-    assert items(admin.get("/api/settings").json(), "workspace")["voyage_api_key"]["source"] == "environment"
-    r = admin.post("/api/settings/import-environment")
-    assert r.json()["moved"] == ["voyage_api_key"] and SECRET not in r.text
-    assert items(admin.get("/api/settings").json(), "workspace")["voyage_api_key"]["source"] == "saved"
+    ctx.db.put_setting("workspace", "shared_api_key", ctx.prefs.box.seal(SECRET), True, "x")
+    ctx.db.put_setting("workspace", "shared_model", "team-model", False, "x")
+    ctx.db.put_setting("workspace", "voyage_api_key", ctx.prefs.box.seal("voyage-key-12345678"), True, "x")
+    assert sorted(ctx.prefs.migrate_legacy()) == ["api_key", "model_name", "voyage_api_key"]
+    assert ctx.db.get_setting("workspace", "shared_api_key") is None
+    assert admin.get("/api/me").json()["model"] == "team-model"  # the person who entered them keeps them
+    assert alice.get("/api/me").json()["model"] is None and not alice.get("/api/me").json()["llm"]
+    assert items(admin.get("/api/settings").json())["voyage_api_key"]["set"]
+    assert not items(alice.get("/api/settings").json())["voyage_api_key"]["set"]
+
+
+def test_service_keys_are_personal_and_a_call_uses_the_callers_key(stack: Any) -> None:
+    import httpx
+
+    from rag import credentials
+    from rag.embedding.voyage import VoyageEmbedder
+    from rag.interfaces import EmbeddingError
+
+    _, ctx = stack
+    alice, bob = as_user(stack, "alice"), as_user(stack, "bob")
+    put(alice, "user", voyage_api_key="alice-voyage-1111")
+    put(bob, "user", voyage_api_key="bob-voyage-2222")
+    assert ctx.prefs.service_credentials(ctx.db.user_by_email("alice@x.test")[0].id) == {
+        "voyage_api_key": "alice-voyage-1111"}
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, json={"data": [{"embedding": [0.1, 0.2]}], "usage": {"total_tokens": 1}})
+
+    emb = VoyageEmbedder("", "voyage-x", dimension=2, defer_key=True,
+                         client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(EmbeddingError, match="Settings"):
+        emb.embed_query("hi")  # nobody's key: it says what to do and sends nothing
+    assert seen == []
+    with credentials.using(ctx.prefs.service_credentials(ctx.db.user_by_email("bob@x.test")[0].id)):
+        emb.embed_query("hi")
+    with credentials.using(ctx.prefs.service_credentials(ctx.db.user_by_email("alice@x.test")[0].id)):
+        emb.embed_query("hi")
+    assert seen == ["Bearer bob-voyage-2222", "Bearer alice-voyage-1111"]
+
+
+def test_uploads_need_the_uploaders_own_key_when_the_workspace_uses_voyage(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    ctx.prefs.policy = ctx.prefs.policy.model_copy(update={"embedder": "voyage"})
+    me = alice.get("/api/me").json()
+    assert [m["key"] for m in me["missing_keys"]] == ["voyage_api_key"]
+    r = alice.post("/api/documents", files={"file": ("a.md", b"# hi\n\ntext here is long enough")},
+                   data={"space": "personal"})
+    assert r.status_code == 400 and "Voyage API key" in r.json()["detail"]
+    put(alice, "user", voyage_api_key="alice-voyage-1111")
+    assert alice.get("/api/me").json()["missing_keys"] == []
+
+
+def test_a_members_azure_endpoint_must_be_a_real_azure_address(stack: Any) -> None:
+    alice = as_user(stack, "alice")
+    assert put(alice, "user", azure_docintel_endpoint="http://169.254.169.254/").status_code == 400
+    assert put(alice, "user", azure_docintel_endpoint="https://evil.example.com").status_code == 400
+    assert put(alice, "user", azure_docintel_endpoint="https://mine.cognitiveservices.azure.com").status_code == 200
 
 
 # ------------------------------------------------------------------ streaming and compaction
@@ -229,22 +280,86 @@ def test_the_loop_is_a_langgraph_graph_over_langchain_models() -> None:
     assert ToolCall and calls and upload and POLICY  # (helpers imported for the other tests)
 
 
-def test_the_app_starts_without_a_saved_embedding_key_and_asks_for_it(tmp_path: Path) -> None:
-    from rag.app import KeylessEmbedder, build_embedder, remember_dimension
+def test_the_app_starts_with_no_service_key_at_all_and_learns_the_size_once(tmp_path: Path) -> None:
+    from rag.app import build_embedder, known_dimension
     from rag.config import Settings
     from rag.interfaces import EmbeddingError
 
     s = Settings(_env_file=None, data_dir=tmp_path, embedder="voyage", voyage_embed_model="voyage-x",  # type: ignore[call-arg]
                  voyage_api_key="")
-    with pytest.raises(ValueError, match="First start"):
-        build_embedder(s)  # nothing known about the vector size yet
-    (tmp_path / ".embed_dimension").write_text(json.dumps({"model": "voyage-x", "dimension": 1024}))
-    emb = build_embedder(s)
-    assert isinstance(emb, KeylessEmbedder) and emb.dimension == 1024
+    emb = build_embedder(s, deferred=True)
     with pytest.raises(EmbeddingError, match="Settings"):
-        emb.embed_query("x")
-    (tmp_path / ".embed_dimension").write_text(json.dumps({"model": "other-model", "dimension": 8}))
-    with pytest.raises(ValueError):
-        build_embedder(s)  # a size learned for another model is not trusted
-    remember_dimension(s, emb)  # a keyless stand-in never overwrites what was learned
-    assert json.loads((tmp_path / ".embed_dimension").read_text())["dimension"] == 8
+        emb.dimension  # noqa: B018 - nothing known yet and nobody's key to ask with
+    (tmp_path / ".embed_dimension").write_text(json.dumps({"model": "voyage-x", "dimension": 1024}))
+    assert build_embedder(s, deferred=True).dimension == 1024 and known_dimension(s) == 1024
+    with pytest.raises(ValueError, match="needs an API key"):
+        build_embedder(s)  # the command line still wants a key of its own
+
+
+# ------------------------------------------------------------- parsing, embedding, reranking, search
+def test_workspace_config_settings_apply_live_and_are_admin_only(stack: Any) -> None:
+    _, ctx = stack
+    admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
+    assert put(alice, "workspace", search_top_k=3).status_code == 400
+    r = put(admin, "workspace", search_top_k=3, docling_do_ocr=True, secrets_action="skip", parser_hard="azure",
+            parser_managed_max_pages=40, search_dense_weight=1.5, chunk_target_tokens=300)
+    assert r.status_code == 200, r.text
+    s = ctx.rag.settings
+    assert (s.search_top_k, s.docling_do_ocr, s.secrets_action, s.parser_hard) == (3, True, "skip", "azure")
+    assert s.parser_managed_max_pages == 40 and s.search_dense_weight == 1.5
+    assert ctx.rag.searcher.config.top_k == 3 and ctx.rag.searcher.config.dense_weight == 1.5
+    assert ctx.rag.ingest.chunker.target_tokens == 300 if hasattr(ctx.rag.ingest.chunker, "target_tokens") else True
+    view = items(admin.get("/api/settings").json(), "workspace")
+    assert view["search_top_k"]["value"] == 3 and view["parser_hard"]["value"] == "azure"
+    assert view["parser_hard"]["labels"]["azure"] and view["embedder"]["reindex"] is True
+    put(admin, "workspace", parser_hard="", search_top_k="")  # clearing returns to the built-in defaults
+    assert ctx.rag.settings.parser_hard == "" and ctx.rag.settings.search_top_k == 8
+
+
+def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"docling_device": "tpu"}, {"parser_by_ext": {"docx": "azure"}},
+                {"parser_by_ext": {".docx": "mystery"}}, {"azure_docintel_endpoint": "ftp://x"}):
+        assert put(admin, "workspace", **bad).status_code == 400, bad
+    before = items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"]
+    r = admin.put("/api/settings/workspace", json={"values": {"embedder": "voyage"}, "confirm_reindex": True})
+    # (voyage needs a model and a key, so it cannot be built)
+    assert r.status_code == 400 and "Not saved" in r.json()["detail"]
+    assert items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"] == before
+    assert ctx.rag.settings.embedder == "hashing" and not ctx.rag.reindex_pending  # the running app was not touched
+    assert put(admin, "workspace", parser_by_ext={".docx": "azure"}).status_code == 200
+    assert ctx.rag.settings.parser_by_ext == {".docx": "azure"}
+
+
+def test_changing_the_embedding_model_asks_first_then_re_embeds_every_file(stack: Any) -> None:
+    _, ctx = stack
+    admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    upload(alice, ctx, "mine.md", SALARY_NOTE)
+    old_collection, old_identity = ctx.rag.collection, ctx.rag.identity
+    first = put(admin, "workspace", hashing_dimension=256)
+    assert first.status_code == 409 and "2 file(s)" in first.json()["detail"]  # asks, spends nothing
+    assert ctx.rag.identity == old_identity and ctx.rag.settings.hashing_dimension == 128
+    assert items(admin.get("/api/settings").json(), "workspace")["hashing_dimension"]["value"] == 128  # not saved
+    done = admin.put("/api/settings/workspace", json={"values": {"hashing_dimension": 256}, "confirm_reindex": True})
+    assert done.status_code == 200 and done.json()["reindexed"] == 2
+    ctx.uploads.wait_idle()
+    assert ctx.rag.identity != old_identity and ctx.rag.collection != old_collection and not ctx.rag.reindex_pending
+    assert all(d["status"] == "ready" and d["chunks"] > 0 for d in admin.get("/api/documents").json()["documents"])
+    hits = admin.get("/api/search?q=refund window physical goods").json()
+    assert hits["results"] and "45 days" in json.dumps(hits)  # search works again, on the new index
+    assert ctx.rag.searcher._embedder.dimension == 256  # noqa: SLF001
+
+
+def test_a_change_is_refused_while_files_are_still_being_processed(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    ctx.uploads.busy = lambda: 1  # type: ignore[method-assign]
+    r = admin.put("/api/settings/workspace", json={"values": {"hashing_dimension": 256}, "confirm_reindex": True})
+    assert r.status_code == 400 and "still being processed" in r.json()["detail"]
+    assert ctx.rag.settings.hashing_dimension == 128
+
+
+SALARY_NOTE = "# My note\n\nSenior engineers earn between 70,000 and 92,000 EUR.\n"

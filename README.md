@@ -67,19 +67,43 @@ rag serve
   search, read or query; the loop is bounded (a limit on lookups per question, then it must answer). Long chats are
   compacted: older messages are folded into a running summary (by a smaller model if you pick one), so context and
   cost stay small. Tokens and time are shown per model call and per tool.
-* **Settings** (every user) is where models and keys live, not `.env`. Each person picks a provider (Anthropic,
-  OpenAI, Google; admins can also use any OpenAI-compatible server), pastes their own key, picks a model ("Load
-  models" lists what the key can use), and sets answer style, lookup limit, answer length, when to summarise, and
-  optional prices for cost display. Keys are encrypted in the database, shown only as the last four characters, and
-  revealed only by their owner with the eye icon. Without a key of their own, members use the workspace's shared
-  model if an admin set one. **Workspace** (admins) holds the shared model, the Voyage / Cohere / Azure / LlamaParse
-  keys, and the **code folders** the assistant may explore (checked when saved, applied immediately, never copied or
-  indexed). `.env` keeps only infrastructure (data and index locations, tuning); `SETTINGS_KEY` optionally seals the
-  saved keys, otherwise a key is generated once in `DATA_DIR/.settings_key`. Embeddings are workspace-wide (one
-  index serves everyone), so the embedding model is chosen in `.env` and only its key is editable. On the very first
-  start with Voyage the vector size must be learnable: set `VOYAGE_API_KEY` (or `VOYAGE_OUTPUT_DIMENSION`) once;
-  after that the app starts without it and Settings -> Workspace holds the key. Old keys still in `.env` can be moved
-  into the encrypted settings with one click, then deleted from the file.
+* **Settings** is where models, keys and configuration live, not `.env`. You do not need a `.env` to run the web
+  app locally: defaults work (offline embeddings and reranking, no model until someone adds a key).
+  * **Nobody shares keys.** Members and admins alike bring their own, so on a public deployment no one pays for
+    anyone else. **Mine** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
+    server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, answer
+    style, lookup limit, answer length, when to summarise a long chat, optional prices for cost display, and **your
+    service keys** (Voyage, Cohere, Azure Document Intelligence, LlamaParse; the page marks the ones this workspace
+    needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
+    owner (eye icon). The embedder, reranker and parsers hold no key; each call uses the key of the person it is for
+    (you while you search, the uploader while their file is read and embedded). An upload is refused, with a clear
+    message, until you have added the key the workspace needs. Re-embedding after a model change uses each file
+    owner's own key.
+  * **Workspace** (admins) holds rules only: **embeddings** (provider, model, vector size, batch size, rate cap);
+    **reranking** (provider and model); **parsing** (default parser, parser for scans, size guard for paid parsers,
+    fallback, parser by file type or folder, Docling OCR and tables, Azure Document Intelligence model and options,
+    LlamaParse options); **search tuning**; **indexing and safety** (what to do with passwords found in files, passage
+    sizes); **accounts** (who can sign up, storage per member); and **code folders** (checked when saved, applied
+    immediately, never copied or indexed).
+  * Changes apply immediately. A bad value is refused and nothing is left half-saved. Changing the embedding model
+    or size is the one expensive change: vectors from different models cannot share an index, so the app asks first,
+    keeps the old index aside, builds a new one and embeds every file again (parsed text is reused, so only the
+    embedding step is repeated). Progress shows on the Pipeline page.
+  * `.env` is only for what a file must hold (where data and the index live: `DATA_DIR`, `QDRANT_*`,
+    `DATABASE_URL`, session settings) and for starting defaults / command-line tools. `SETTINGS_KEY` optionally seals
+    saved keys, otherwise a key is generated once in `DATA_DIR/.settings_key` (keep it out of git and
+    database-only backups). On the very first start with Voyage the vector size must be learnable: set
+    `VOYAGE_OUTPUT_DIMENSION` once (or start offline and switch to Voyage in Settings, where the admin's own key
+    learns it). An older install that kept one shared model or service key for the whole workspace moves those keys
+    to the first admin's own settings on start-up and stops sharing them.
+* **People** (admins). Who can create an account is an admin's choice: **Invite only** (default; admins add people),
+  **Approval needed** (anyone can ask; each request lands in People for you to approve or reject; a rejected person
+  has to ask again) or **Open** (anyone signs up and starts, bringing their own keys). Sign-ups are limited to 5 per
+  hour per address and the page can cap each member's storage. From People an admin can turn someone's access off
+  (they are signed out at once and their data is kept), change their role, or **delete the person and everything of
+  theirs**: account, saved keys, chats, personal files (also from the search index and disk); files they added for
+  everyone stay. You cannot remove yourself or the last active admin. Email verification is not built in: in Open
+  mode put the app behind something that checks emails if that matters to you.
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking

@@ -1,8 +1,8 @@
-import { BookMarked, Lock, ShieldCheck, Sparkles } from "lucide-react";
+import { BookMarked, CheckCircle2, Lock, ShieldCheck, Sparkles } from "lucide-react";
 import { motion } from "motion/react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { Health, User } from "../types";
+import type { Health, SignupMode, User } from "../types";
 import { Button, Spinner } from "../ui";
 
 const DEMO = [
@@ -12,10 +12,29 @@ const DEMO = [
 ];
 
 export function Login({ health, onLogin }: { health: Health | null; onLogin: (u: User) => void }) {
+  const [mode, setMode] = useState<SignupMode>("closed");
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [sent, setSent] = useState(false); // approval mode: the request is with the admins
+  useEffect(() => { api<{ signup: SignupMode }>("/api/auth/options").then((o) => setMode(o.signup)).catch(() => {}); }, []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ status: "created" | "pending"; user?: User }>("/api/auth/signup", { method: "POST", json: { email, name, password } });
+      if (r.status === "created" && r.user) onLogin(r.user); else setSent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the account");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e?: FormEvent, creds?: { email: string; password: string }) {
     e?.preventDefault();
@@ -50,18 +69,35 @@ export function Login({ health, onLogin }: { health: Health | null; onLogin: (u:
       <main className="flex items-center justify-center p-6">
         <div className="w-full max-w-sm">
           <div className="lg:hidden flex items-center gap-2 font-semibold mb-8"><BookMarked className="size-5 text-accent" /> Knowledge workspace</div>
-          <h2 className="text-2xl font-semibold tracking-tight">Sign in</h2>
-          <p className="text-sm text-muted mt-1">Use your workspace account.</p>
-          <form onSubmit={submit} className="mt-6 space-y-4">
-            <label className="block text-sm font-medium">Email
-              <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" placeholder="you@company.com" />
-            </label>
-            <label className="block text-sm font-medium">Password
-              <input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" />
-            </label>
-            {error && <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</motion.p>}
-            <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : "Sign in"}</Button>
-          </form>
+          {sent ? (
+            <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line bg-surface p-5">
+              <CheckCircle2 className="size-6 text-ok" />
+              <h2 className="text-xl font-semibold tracking-tight mt-3">Request sent</h2>
+              <p className="text-sm text-muted mt-1.5">An admin will look at it. Once it is approved, sign in with the email and password you just chose. If it is declined you can ask again.</p>
+              <Button className="mt-4" onClick={() => { setSent(false); setCreating(false); setPassword(""); }}>Back to sign in</Button>
+            </motion.div>
+          ) : (<>
+            <h2 className="text-2xl font-semibold tracking-tight">{creating ? "Create your account" : "Sign in"}</h2>
+            <p className="text-sm text-muted mt-1">{creating ? (mode === "approval" ? "An admin approves new accounts. You will be able to sign in once they do." : "You can start right away. You will add your own API keys in Settings: nothing here is shared.") : "Use your workspace account."}</p>
+            <form onSubmit={creating ? create : submit} className="mt-6 space-y-4">
+              {creating && <label className="block text-sm font-medium">Your name
+                <input required maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" />
+              </label>}
+              <label className="block text-sm font-medium">Email
+                <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" placeholder="you@company.com" />
+              </label>
+              <label className="block text-sm font-medium">Password{creating && <span className="text-muted font-normal"> (8 or more characters)</span>}
+                <input type="password" required minLength={creating ? 8 : undefined} autoComplete={creating ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" />
+              </label>
+              {error && <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</motion.p>}
+              <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : creating ? (mode === "approval" ? "Request access" : "Create account") : "Sign in"}</Button>
+            </form>
+            {mode !== "closed" && (
+              <p className="text-sm text-muted mt-4 text-center">
+                {creating ? "Already have an account? " : mode === "approval" ? "No account yet? " : "New here? "}
+                <button type="button" className="text-accent font-medium hover:underline cursor-pointer" onClick={() => { setCreating(!creating); setError(""); }}>{creating ? "Sign in" : mode === "approval" ? "Request access" : "Create an account"}</button>
+              </p>)}
+          </>)}
 
           {health?.demo && (
             <div className="mt-8">

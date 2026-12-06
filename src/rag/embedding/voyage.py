@@ -14,8 +14,11 @@ from typing import Any
 
 import httpx
 
+from rag import credentials
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
+
+NEEDS_KEY = "Add your Voyage API key in Settings (Your keys) so your files and questions can be searched."
 
 
 class VoyageEmbedder:
@@ -31,8 +34,10 @@ class VoyageEmbedder:
         timeout_seconds: float = 60.0,
         client: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        defer_key: bool = False,
     ) -> None:
-        if not api_key:
+        """`defer_key`: the web app builds this without a key; each call uses the key of the person it is for."""
+        if not api_key and not defer_key:
             raise ValueError("Voyage needs an API key (VOYAGE_API_KEY)")
         if not model:
             raise ValueError("Voyage needs a model name (VOYAGE_EMBED_MODEL)")
@@ -56,6 +61,9 @@ class VoyageEmbedder:
         return self._dimension
 
     def _embed(self, texts: Sequence[str], input_type: str) -> list[list[float]]:
+        key = credentials.get("voyage_api_key") or self._key
+        if not key:
+            raise EmbeddingError(NEEDS_KEY)
         body: dict[str, Any] = {"input": list(texts), "model": self.model, "input_type": input_type,
                                 "truncation": True}
         if self._out_dim:
@@ -63,7 +71,7 @@ class VoyageEmbedder:
         try:
             resp = request_with_retries(
                 self._client, "POST", f"{self._base}/embeddings", json=body,
-                headers={"Authorization": f"Bearer {self._key}"}, max_retries=self._retries, sleep=self._sleep,
+                headers={"Authorization": f"Bearer {key}"}, max_retries=self._retries, sleep=self._sleep,
             )
         except httpx.HTTPError as exc:
             raise EmbeddingError(f"voyage request failed: {exc}") from exc

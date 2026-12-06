@@ -19,6 +19,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin','user')), groups TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS signup_requests (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','rejected')), created REAL NOT NULL, decided REAL, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY, filename TEXT NOT NULL, stored_path TEXT UNIQUE NOT NULL, space TEXT NOT NULL,
   owner_id TEXT NOT NULL DEFAULT '', acl_groups TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL,
@@ -53,6 +56,7 @@ class User:
     name: str
     role: str
     groups: tuple[str, ...]
+    disabled: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -72,6 +76,10 @@ class AppDB:
             if "summary" not in cols:  # running summary of the older part of a long chat (context compaction)
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN summarized_upto INTEGER NOT NULL DEFAULT 0")
+            if "disabled" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}:
+                self._conn.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+            if "user_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)")}:
+                self._conn.execute("ALTER TABLE runs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")  # whose keys it uses
         path.chmod(0o600)
 
     def close(self) -> None:
@@ -94,12 +102,13 @@ class AppDB:
     # ------------------------------------------------------------------------------------ users
     @staticmethod
     def _user(r: sqlite3.Row) -> User:
-        return User(r["id"], r["email"], r["name"], r["role"], tuple(g for g in r["groups"].split(",") if g))
+        return User(r["id"], r["email"], r["name"], r["role"], tuple(g for g in r["groups"].split(",") if g),
+                    bool(r["disabled"]))
 
     def add_user(self, email: str, name: str, password_hash: str, role: str = "user",
                  groups: tuple[str, ...] = ()) -> User:
         uid = new_id("u")
-        self._run("INSERT INTO users VALUES (?,?,?,?,?,?,?)",
+        self._run("INSERT INTO users (id, email, name, password_hash, role, groups, created) VALUES (?,?,?,?,?,?,?)",
                   (uid, email.strip().lower(), name, password_hash, role, ",".join(groups), time.time()))
         return User(uid, email.strip().lower(), name, role, groups)
 
@@ -113,6 +122,71 @@ class AppDB:
 
     def users(self) -> list[User]:
         return [self._user(r) for r in self._all("SELECT * FROM users ORDER BY created")]
+
+    def active_admins(self) -> int:
+        return int(self._all("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0")[0]["n"])
+
+    def set_disabled(self, uid: str, disabled: bool) -> None:
+        self._run("UPDATE users SET disabled = ? WHERE id = ?", (int(disabled), uid))
+
+    def set_role(self, uid: str, role: str) -> None:
+        self._run("UPDATE users SET role = ? WHERE id = ?", (role, uid))
+
+    def person_stats(self, uid: str) -> dict[str, int]:
+        """What a person has stored (shown before an admin removes them)."""
+        files = self._all("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM uploads WHERE owner_id = ? "
+                          "AND space = 'personal'", (uid,))[0]
+        chats = self._all("SELECT COUNT(*) AS n FROM conversations WHERE user_id = ?", (uid,))[0]
+        return {"files": int(files["n"]), "bytes": int(files["b"]), "chats": int(chats["n"])}
+
+    def personal_bytes(self, uid: str) -> int:
+        return self.person_stats(uid)["bytes"]
+
+    def delete_user(self, uid: str) -> list[str]:
+        """Remove a person and everything that is theirs except files they uploaded for everyone. Returns the ids of
+        their personal uploads: the caller removes those from the search index and from disk."""
+        upload_ids = [r["id"] for r in self._all("SELECT id FROM uploads WHERE owner_id = ? AND space = 'personal'",
+                                                 (uid,))]
+        for cid in [r["id"] for r in self._all("SELECT id FROM conversations WHERE user_id = ?", (uid,))]:
+            self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
+        self._run("DELETE FROM conversations WHERE user_id = ?", (uid,))
+        self._run("DELETE FROM app_settings WHERE scope = ?", (uid,))
+        self._run("DELETE FROM runs WHERE user_id = ? AND upload_id IN (SELECT id FROM uploads WHERE owner_id = ?)",
+                  (uid, uid))
+        self._run("DELETE FROM users WHERE id = ?", (uid,))
+        return upload_ids
+
+    # ---------------------------------------------------------------------------- sign-up requests
+    def add_signup_request(self, email: str, name: str, password_hash: str) -> str:
+        """A new request replaces an earlier rejected one for the same email."""
+        email = email.strip().lower()
+        self._run("DELETE FROM signup_requests WHERE email = ? AND status = 'rejected'", (email,))
+        rid = new_id("q")
+        self._run("INSERT INTO signup_requests (id, email, name, password_hash, status, created) "
+                  "VALUES (?,?,?,?,'pending',?)", (rid, email, name, password_hash, time.time()))
+        return rid
+
+    def signup_request(self, rid: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM signup_requests WHERE id = ?", (rid,))
+        return dict(r) if r else None
+
+    def signup_request_for(self, email: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM signup_requests WHERE email = ?", (email.strip().lower(),))
+        return dict(r) if r else None
+
+    def signup_requests(self, status: str = "pending") -> list[dict[str, Any]]:
+        return [{k: v for k, v in dict(r).items() if k != "password_hash"} for r in self._all(
+            "SELECT * FROM signup_requests WHERE status = ? ORDER BY created", (status,))]
+
+    def pending_requests(self) -> int:
+        return int(self._all("SELECT COUNT(*) AS n FROM signup_requests WHERE status = 'pending'")[0]["n"])
+
+    def reject_signup_request(self, rid: str, by: str) -> None:
+        self._run("UPDATE signup_requests SET status = 'rejected', decided = ?, decided_by = ? WHERE id = ?",
+                  (time.time(), by, rid))
+
+    def delete_signup_request(self, rid: str) -> None:
+        self._run("DELETE FROM signup_requests WHERE id = ?", (rid,))
 
     # ---------------------------------------------------------------------------------- uploads
     def add_upload(self, upload_id: str, filename: str, stored_path: str, space: str, owner_id: str,
@@ -149,12 +223,20 @@ class AppDB:
         self.delete_runs_of(upload_id)
 
     # --------------------------------------------------------------------------------------- runs
-    def new_run(self, upload_id: str, filename: str, kind: str, stages: list[dict[str, Any]]) -> str:
+    def new_run(self, upload_id: str, filename: str, kind: str, stages: list[dict[str, Any]],
+                user_id: str = "") -> str:
         rid = new_id("r")
-        self._run("INSERT INTO runs (id, upload_id, filename, kind, status, stages, created) VALUES (?,?,?,?,?,?,?)",
-                  (rid, upload_id, filename, kind, "queued", json.dumps(stages), time.time()))
+        self._run("INSERT INTO runs (id, upload_id, filename, kind, status, stages, created, user_id) "
+                  "VALUES (?,?,?,?,?,?,?,?)",
+                  (rid, upload_id, filename, kind, "queued", json.dumps(stages), time.time(), user_id))
         self._run("DELETE FROM runs WHERE id IN (SELECT id FROM runs ORDER BY created DESC LIMIT -1 OFFSET 500)")
         return rid
+
+    def last_run_user(self, upload_id: str) -> str:
+        """Whose keys this file was last processed with (a re-index uses the same person's keys)."""
+        r = self._one("SELECT user_id FROM runs WHERE upload_id = ? AND user_id != '' ORDER BY created DESC LIMIT 1",
+                      (upload_id,))
+        return str(r["user_id"]) if r else ""
 
     def update_run(self, rid: str, *, status: str | None = None, stages: list[dict[str, Any]] | None = None,
                    summary: dict[str, Any] | None = None) -> None:
@@ -238,6 +320,14 @@ class AppDB:
         self._run("INSERT INTO app_settings VALUES (?,?,?,?,?,?) ON CONFLICT(scope, key) DO UPDATE SET "
                   "value=excluded.value, secret=excluded.secret, updated=excluded.updated, "
                   "updated_by=excluded.updated_by", (scope, key, value, int(secret), time.time(), by))
+
+    def restore_setting(self, scope: str, key: str, row: sqlite3.Row | None) -> None:
+        """Put a setting back exactly as it was (used when a change is refused after it was saved)."""
+        if row is None:
+            self.delete_setting(scope, key)
+        else:
+            self._run("INSERT OR REPLACE INTO app_settings VALUES (?,?,?,?,?,?)",
+                      (scope, key, row["value"], row["secret"], row["updated"], row["updated_by"]))
 
     def delete_setting(self, scope: str, key: str) -> None:
         self._run("DELETE FROM app_settings WHERE scope = ? AND key = ?", (scope, key))

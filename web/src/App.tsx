@@ -82,7 +82,7 @@ export default function App() {
     { id: "sources", label: "Sources", icon: <FolderOpen className="size-4" />, badge: overview?.problems || undefined },
     { id: "pipeline", label: "Pipeline", icon: <Workflow className="size-4" /> },
     { id: "usage", label: "Usage", icon: <BarChart3 className="size-4" /> },
-    ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" /> }] : []),
+    ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" />, badge: me.pending_requests || undefined }] : []),
     { id: "settings", label: "Settings", icon: <Settings className="size-4" /> },
   ];
 
@@ -118,7 +118,7 @@ export default function App() {
         </AnimatePresence>
       </div>
       <div className="border-t border-line p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}${me.model_source === "workspace" ? " (shared by your workspace)" : " (your own key)"}` : "No language model yet: add your API key in Settings"}>
+        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model} (your own key)` : "No language model yet: add your API key in Settings"}>
           <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : <button onClick={() => go("settings")} className="hover:text-fg underline-offset-2 hover:underline cursor-pointer">Add your API key</button>}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
         </div>
         <div className="flex items-center gap-2.5">
@@ -157,7 +157,7 @@ export default function App() {
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "usage" && <UsagePage me={me} />}
-                {route.view === "people" && isAdmin && <PeoplePage />}
+                {route.view === "people" && isAdmin && <PeoplePage me={me} onChanged={() => void loadMe()} />}
                 {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
               </motion.div>
             </AnimatePresence>
