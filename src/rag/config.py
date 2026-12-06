@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     ragignore_path: Path | None = None
 
-    database_url: str = "postgresql://rag:rag@localhost:5432/rag"
+    database_url: str = Field(default="postgresql://rag:rag@localhost:5432/rag", repr=False)
     qdrant_url: str = ""  # empty = embedded store (see QDRANT_PATH); set e.g. http://localhost:6333 for a server
 
     # --- chunking ---------------------------------------------------------------------------
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # "hashing" = offline lexical stand-in (no network); "voyage" = Voyage AI.
     embedder: str = "hashing"
     hashing_dimension: int = 512
-    voyage_api_key: str = ""
+    voyage_api_key: str = Field(default="", repr=False)
     voyage_embed_model: str = ""
     voyage_output_dimension: int | None = None
     voyage_base_url: str = "https://api.voyageai.com/v1"
@@ -60,14 +60,14 @@ class Settings(BaseSettings):
     # "lexical" = offline stand-in; "voyage" | "cohere" = managed cross-encoders; "none" = skip reranking.
     reranker: str = "lexical"
     voyage_rerank_model: str = ""
-    cohere_api_key: str = ""
+    cohere_api_key: str = Field(default="", repr=False)
     cohere_rerank_model: str = ""
 
     # --- vector index ------------------------------------------------------------------------
     # "qdrant" uses QDRANT_URL when set (server), otherwise an embedded on-disk store at QDRANT_PATH.
     # "memory" keeps everything in RAM (tests / experiments).
     index_backend: str = "qdrant"
-    qdrant_api_key: str = ""
+    qdrant_api_key: str = Field(default="", repr=False)
     qdrant_path: Path | None = None  # default: <DATA_DIR>/qdrant
     qdrant_collection: str = "chunks"
     store_path: Path | None = None  # manifest + embedding cache; default: <DATA_DIR>/store.sqlite
@@ -134,13 +134,13 @@ class Settings(BaseSettings):
 
     # --- parsing: Azure Document Intelligence (managed) --------------------------------------
     azure_docintel_endpoint: str = ""
-    azure_docintel_key: str = ""
+    azure_docintel_key: str = Field(default="", repr=False)
     azure_docintel_model: str = "prebuilt-layout"
     azure_docintel_api_version: str = "2024-11-30"
     azure_docintel_query_params: dict[str, str] = {}  # extra query params, e.g. {"features": "..."}
 
     # --- parsing: LlamaParse (managed) -------------------------------------------------------
-    llamaparse_api_key: str = ""
+    llamaparse_api_key: str = Field(default="", repr=False)
     llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
     llamaparse_options: dict[str, str] = {}  # form fields passed on upload, e.g. the parse mode
 

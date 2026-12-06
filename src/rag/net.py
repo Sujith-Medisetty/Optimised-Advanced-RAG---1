@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+MAX_RETRY_AFTER = 60.0  # never sleep longer than this because a server asked us to
 
 
 def request_with_retries(
@@ -19,9 +20,13 @@ def request_with_retries(
     max_retries: int = 3,
     backoff_seconds: float = 2.0,
     sleep: Callable[[float], None] = time.sleep,
+    repeatable: bool = True,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send a request, retrying transient failures with exponential backoff.
+
+    `repeatable=False` is for a request that starts a billed job: it is retried only when the server clearly did
+    not take it (connection failed, or HTTP 429/503), never after a timeout or other 5xx, where it may be running.
 
     Returns the final response (which may still be an error status; callers decide). Raises the last
     transport error if every attempt failed to connect.
@@ -31,13 +36,16 @@ def request_with_retries(
         try:
             resp = client.request(method, url, **kwargs)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
+            if not repeatable and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+                raise
             last_exc = exc
         else:
-            if resp.status_code not in RETRY_STATUS or attempt == max_retries:
+            retryable = RETRY_STATUS if repeatable else {429, 503}
+            if resp.status_code not in retryable or attempt == max_retries:
                 return resp
             retry_after = resp.headers.get("Retry-After")
             if retry_after and retry_after.isdigit():
-                sleep(float(retry_after))
+                sleep(min(float(retry_after), MAX_RETRY_AFTER))
                 continue
         if attempt < max_retries:
             sleep(backoff_seconds * (2**attempt))

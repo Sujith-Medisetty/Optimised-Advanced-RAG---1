@@ -58,7 +58,7 @@ class LlamaParseParser:
                 self._client, "POST", f"{self._base}/api/parsing/upload",
                 headers=headers, data=self._options,
                 files={"file": (path.name, path.read_bytes())},
-                max_retries=self._retries, sleep=self._sleep,
+                max_retries=self._retries, sleep=self._sleep, repeatable=False,
             )
         except (httpx.HTTPError, OSError) as exc:
             raise ParserError(f"llamaparse upload failed for {path.name}: {exc}") from exc

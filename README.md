@@ -28,13 +28,14 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag parse FILE                   # convert one file to Markdown (cached)
 .venv/bin/rag chunks FILE                  # see exactly how a file is chunked
 .venv/bin/rag diff OLD NEW                 # what an update would change (kept/added/removed)
-.venv/bin/rag index PATH [--prune]         # parse -> chunk -> diff -> embed only what changed -> write
+.venv/bin/rag index PATH [--no-prune]      # parse -> chunk -> diff -> embed only what changed -> write (deleted files are pruned)
+.venv/bin/rag reconcile                    # repair drift between the manifest and the search index
 .venv/bin/rag search "your question"       # hybrid search with citations (--debug shows why)
 .venv/bin/rag status                       # what is indexed
 .venv/bin/rag gc                           # delete cached vectors nothing uses any more
 .venv/bin/rag eval eval/orderflow_golden.json --docs tests/fixtures/orderflow_docs   # measure retrieval quality
 .venv/bin/rag watch                        # keep the index fresh (polls; cheap when nothing changed)
-.venv/bin/rag mcp                          # serve the knowledge base to an agent over MCP (stdio)
+.venv/bin/rag mcp                          # serve the knowledge base over MCP (stdio); deny-by-default: set TOOL_TRUSTED=true for local full access
 .venv/bin/rag tool find_symbol '{"name": "refund"}'   # call one agent tool by hand
 .venv/bin/rag backup ./bk && .venv/bin/rag restore ./bk --force
 RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tests

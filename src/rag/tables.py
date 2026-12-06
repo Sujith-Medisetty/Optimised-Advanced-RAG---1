@@ -19,6 +19,7 @@ from rag.security import secrets
 
 MAX_QUERY_ROWS = 200
 QUERY_TIMEOUT_SECONDS = 10.0
+MAX_VALUE_BYTES = 1_000_000  # the longest string/blob a query may build (checked by SQLite itself)
 SAMPLE_ROWS = 5
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
 
@@ -180,6 +181,7 @@ def query(
                 batch.clear()
         if batch:
             conn.executemany(f"INSERT INTO t VALUES ({','.join('?' * len(cols))})", batch)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)  # zeroblob()/randomblob()/printf cannot balloon
         conn.set_authorizer(_authorizer)  # from here on: SELECT only, no writes, no ATTACH, no PRAGMA
         deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
         conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)  # stop runaway queries

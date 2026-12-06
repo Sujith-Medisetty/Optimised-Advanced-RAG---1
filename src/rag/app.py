@@ -326,6 +326,10 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         text = path.read_text(encoding="utf-8", errors="replace")
         parser, parser_version = "source", "1"
 
+    now = path.stat()
+    if (now.st_size, now.st_mtime_ns) != (rec.size, rec.mtime_ns):
+        # hashed and parsed at different moments: storing this would pair new text with the old file hash
+        raise OSError(f"{path.name} changed while it was being indexed; it is picked up on the next run")
     redacted = 0
     if s.secrets_action != "off":
         findings = secrets.scan(text)

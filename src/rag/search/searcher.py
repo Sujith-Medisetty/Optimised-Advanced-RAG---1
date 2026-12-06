@@ -10,6 +10,7 @@ returned.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -20,6 +21,8 @@ from rag.index.text import SparseEncoder
 from rag.interfaces import Embedder
 from rag.search.fusion import Fused, rrf
 from rag.search.rerank import Reranker
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -121,30 +124,41 @@ class Searcher:
         if not query:
             return SearchResponse(query, (), True, "empty query")
 
-        dense = self._index.search_dense(self._embedder.embed_query(query), flt, cfg.candidates)
+        debug: dict[str, Any] = {}
+        try:
+            dense = self._index.search_dense(self._embedder.embed_query(query), flt, cfg.candidates)
+        except Exception as exc:  # embedding provider down: keyword search still works
+            log.warning("query embedding failed, falling back to keyword search only: %s", exc)
+            debug["embed_error"] = f"{type(exc).__name__}: {exc}"
+            dense = []
         sparse = self._index.search_sparse(self._encoder.encode_query(query), flt, cfg.candidates)
         fused = rrf({"dense": dense, "sparse": sparse}, cfg.fuse_k,
                     {"dense": cfg.dense_weight, "sparse": cfg.sparse_weight})
-        debug: dict[str, Any] = {
+        debug.update({
             "dense": [h.chunk_id for h in dense], "sparse": [h.chunk_id for h in sparse],
             "fused": [f.hit.chunk_id for f in fused],
-        }
+        })
         if not fused:
             return SearchResponse(query, (), True, "no candidates matched the query and filters", debug)
 
-        ordered: list[tuple[Fused, float, dict[str, Any]]]
+        ordered: list[tuple[Fused, float, dict[str, Any]]] | None = None
         if rerank and self._reranker is not None:
             pool = fused[: cfg.rerank_candidates]
-            scored = self._reranker.rerank(query, [self._rerank_text(f.hit) for f in pool], len(pool))
-            ordered = [(pool[i], s, {"rerank": s}) for i, s in scored]
-            debug["reranked"] = [(pool[i].hit.chunk_id, s) for i, s in scored]
-            best = ordered[0][1] if ordered else 0.0
-            if cfg.min_rerank_score is not None and best < cfg.min_rerank_score:
-                debug["best_rerank_score"] = best
-                return SearchResponse(
-                    query, (), True,
-                    f"best rerank score {best:.3f} is below the threshold {cfg.min_rerank_score:.3f}", debug)
-        else:
+            try:
+                scored = self._reranker.rerank(query, [self._rerank_text(f.hit) for f in pool], len(pool))
+            except Exception as exc:  # reranker down: keep the fused order rather than failing the search
+                log.warning("reranking failed, using the fused order: %s", exc)
+                debug["rerank_error"] = f"{type(exc).__name__}: {exc}"
+            else:
+                ordered = [(pool[i], s, {"rerank": s}) for i, s in scored]
+                debug["reranked"] = [(pool[i].hit.chunk_id, s) for i, s in scored]
+                best = ordered[0][1] if ordered else 0.0
+                if cfg.min_rerank_score is not None and best < cfg.min_rerank_score:
+                    debug["best_rerank_score"] = best
+                    return SearchResponse(
+                        query, (), True,
+                        f"best rerank score {best:.3f} is below the threshold {cfg.min_rerank_score:.3f}", debug)
+        if ordered is None:
             ordered = [(f, f.score, {}) for f in fused]
 
         results = self._assemble(ordered, top_k)

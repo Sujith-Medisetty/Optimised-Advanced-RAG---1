@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -68,7 +69,7 @@ class AzureDocIntelParser:
             resp = request_with_retries(
                 self._client, "POST", url, params=params, content=path.read_bytes(),
                 headers={**headers, "Content-Type": "application/octet-stream"},
-                max_retries=self._retries, sleep=self._sleep,
+                max_retries=self._retries, sleep=self._sleep, repeatable=False,
             )
         except (httpx.HTTPError, OSError) as exc:
             raise ParserError(f"azure request failed for {path.name}: {exc}") from exc
@@ -77,6 +78,9 @@ class AzureDocIntelParser:
         operation = resp.headers.get("Operation-Location")
         if not operation:
             raise ParserError("azure response had no Operation-Location header")
+        if urlparse(operation).netloc != urlparse(self._endpoint).netloc:
+            raise ParserError("azure returned an Operation-Location on a different host; "
+                              "refusing to send the API key there")
 
         deadline = time.monotonic() + self._timeout
         while True:
