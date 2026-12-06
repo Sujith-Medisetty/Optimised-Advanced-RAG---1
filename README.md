@@ -11,7 +11,7 @@ code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
 - [x] Phase 2c: embeddings (Voyage + offline), Qdrant hybrid index (+ in-memory reference), manifest (SQLite),
       crash-safe index writer, hybrid search with RRF fusion, reranking (Voyage/Cohere/offline), abstention
 - [x] Phase 3: evaluation harness + 60 golden questions (retrieval metrics, abstain-threshold sweep)
-- [x] Phase 4: live code navigation (glob / grep / read / Python symbols; code is not indexed), table data,
+- [x] Phase 4: live code navigation (glob / grep / read; code is not indexed), table data,
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
 - [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
 - [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML) and a real Postgres server
@@ -55,7 +55,7 @@ uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPo
 - `src/rag/index/`: code-aware tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher
 - `src/rag/store/`: manifest + embedding cache (in-memory and SQLite); `src/rag/eval/`: golden-set metrics
-- `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read, Python symbols via `ast`); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
+- `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
 - `eval/`: golden questions; `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests

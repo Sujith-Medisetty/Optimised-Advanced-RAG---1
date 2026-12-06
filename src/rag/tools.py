@@ -149,28 +149,8 @@ class Tools:
 
     def read_code(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
         """Read lines of a source file (1-based, inclusive, at most 400 lines), live from disk. Read just the part
-        you need: use a line number from grep_code, find_symbol or get_code_outline."""
+        you need: use a line number from a grep_code hit."""
         return self._code_result(lambda: self._code().read(path, start_line, end_line))
-
-    def find_symbol(self, name: str, exact: bool = True, path_prefix: str | None = None) -> dict[str, Any]:
-        """Where is a Python function/class/method defined? `name` may be qualified ("PaymentService.refund")."""
-        def run() -> dict[str, Any]:
-            hits, truncated = self._code().find_symbol(name, exact=exact, path_prefix=path_prefix)
-            return {"name": name, "definitions": [h.to_dict() for h in hits], "truncated": truncated}
-        return self._code_result(run)
-
-    def find_references(self, name: str, limit: int = 50, path_prefix: str | None = None) -> dict[str, Any]:
-        """Where is a Python name called, read or imported? Matching is by name (not type-resolved), so check the
-        context of each hit."""
-        def run() -> dict[str, Any]:
-            hits, truncated = self._code().find_references(name, limit, path_prefix)
-            return {"name": name, "references": [h.to_dict() for h in hits], "truncated": truncated,
-                    "note": "matched by name, not resolved through types; same-named symbols may be unrelated"}
-        return self._code_result(run)
-
-    def get_code_outline(self, path: str) -> dict[str, Any]:
-        """List the classes, functions and methods of a Python file with their line ranges."""
-        return self._code_result(lambda: self._code().outline(path))
 
     # ------------------------------------------------------------------------------ documents
     def get_document_outline(self, path: str) -> dict[str, Any]:
@@ -282,7 +262,6 @@ class Tools:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-for _name in ("search_docs", "glob_files", "grep_code", "read_code", "find_symbol", "find_references",
-              "get_code_outline", "get_document_outline", "read_section", "list_documents", "get_chunk_context",
-              "read_file_range", "query_table"):
+for _name in ("search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+              "list_documents", "get_chunk_context", "read_file_range", "query_table"):
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))

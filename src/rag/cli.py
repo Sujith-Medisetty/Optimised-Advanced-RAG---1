@@ -395,7 +395,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_tool(args: argparse.Namespace) -> int:
-    """Call one agent tool by name (what an agent would see). Example:  rag tool find_symbol '{"name": "refund"}'"""
+    """Call one agent tool by name (what an agent would see). Example: rag tool grep_code '{"pattern": "refund"}'"""
     from rag.app import build_app
     from rag.mcp_server import groups_from_setting
     from rag.tools import Tools

@@ -15,7 +15,6 @@ import pytest
 
 from rag.app import build_app, index_paths
 from rag.code.nav import CodeError, CodeNavigator
-from rag.code.pysymbols import extract_symbols
 from rag.config import Settings
 from rag.tools import Tools
 
@@ -200,52 +199,6 @@ def test_a_scope_outside_the_roots_is_refused(nav: CodeNavigator) -> None:
         nav.glob("*", path_prefix="../")
 
 
-# -------------------------------------------------------------------------------------- symbols
-def test_symbols_are_found_live_by_bare_qualified_and_partial_name(nav: CodeNavigator) -> None:
-    hits, _ = nav.find_symbol("refund")
-    assert {(h.path, h.qualname) for h in hits} == {("shop/orders/payments.py", "PaymentService.refund"),
-                                                    ("shop/orders/ledger.py", "refund")}
-    one, _ = nav.find_symbol("PaymentService.refund")
-    assert [(h.kind, h.signature, h.doc) for h in one] == [("method", "def refund(self, order):", "Issue a refund.")]
-    assert {h.name for h in nav.find_symbol("pay", exact=False)[0]} >= {"retry_payment", "PaymentService"}
-    assert nav.find_symbol("nonexistent")[0] == []
-
-
-def test_references_and_outline(nav: CodeNavigator) -> None:
-    refs, _ = nav.find_references("retry_payment")
-    assert ("shop/orders/payments.py", "call", "(module)") in {(r.path, r.kind, r.context) for r in refs}
-    out = nav.outline("orders/payments.py")
-    assert [s["qualname"] for s in out["symbols"]] == [
-        "retry_payment", "PaymentService", "PaymentService.refund", "PaymentService.charge"]
-    with pytest.raises(CodeError):
-        nav.outline("web/app.js")  # structure is Python-only; grep_code covers other languages
-
-
-def test_symbols_follow_edits_without_any_indexing(nav: CodeNavigator, repo: Path) -> None:
-    assert nav.find_symbol("brand_new")[0] == []
-    time.sleep(0.01)
-    (repo / "orders" / "ledger.py").write_text("def brand_new():\n    return 1\n")
-    hits, _ = nav.find_symbol("brand_new")
-    assert [(h.path, h.start_line) for h in hits] == [("shop/orders/ledger.py", 1)]
-    assert nav.find_symbol("refund")[0][0].path.endswith("payments.py")  # the old definition is gone from ledger
-
-
-def test_a_file_that_does_not_parse_has_no_symbols_but_is_still_searchable(nav: CodeNavigator, repo: Path) -> None:
-    (repo / "broken.py").write_text("def oops(:\n    pass\n")
-    assert extract_symbols("def oops(:\n").parsed is False
-    assert nav.find_symbol("oops")[0] == []
-    assert nav.grep("def oops")["matches"]
-
-
-def test_reference_extraction_records_calls_attributes_and_imports_with_context() -> None:
-    got = {(r.name, r.kind, r.context) for r in extract_symbols(SAMPLE).refs}
-    assert ("check_refund_eligibility", "call", "PaymentService.refund") in got
-    assert ("next_retry_delay", "call", "retry_payment") in got
-    assert ("refund", "call", "PaymentService.charge") in got
-    assert ("datetime", "import", "(module)") in got
-    assert all(name not in ("print", "len", "self") for name, _, _ in got)  # builtins are noise
-
-
 # ------------------------------------------------------------------------------- tools + access
 def settings_for(tmp_path: Path, repo: Path, **kw: Any) -> Settings:
     return Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=64,  # type: ignore[call-arg]
@@ -281,8 +234,8 @@ def test_every_code_tool_returns_json_errors_instead_of_raising(tmp_path: Path, 
     app = build_app(settings_for(tmp_path, repo))
     t = Tools(app, trusted=True)
     try:
-        for res in (t.read_code("/etc/passwd"), t.grep_code("(bad"), t.glob_files(""), t.get_code_outline("nope.py"),
-                    t.find_symbol(""), t.grep_code("x", path_prefix="/etc")):
+        for res in (t.read_code("/etc/passwd"), t.grep_code("(bad"), t.glob_files(""),
+                    t.read_code("orders"), t.grep_code("x", path_prefix="/etc")):
             assert "error" in res
     finally:
         app.close()

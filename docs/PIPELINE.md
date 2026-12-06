@@ -167,8 +167,8 @@ An unchanged chunk keeps its ID, so citations to it keep working after edits.
 | Type | Handling |
 |---|---|
 | **Prose** | Steps above |
-| **Code snippets inside documents** | Kept whole, attached to the paragraph that explains them; tagged `code_snippet` + language; exact identifiers are matched by keyword search; identifiers linked to the symbol index |
-| **Source code files** | Not indexed. Explored live with glob / grep / read / symbol tools (see B7) |
+| **Code snippets inside documents** | Kept whole, attached to the paragraph that explains them; tagged `code_snippet` + language; exact identifiers are matched by keyword search |
+| **Source code files** | Not indexed. Explored live with glob / grep / read tools (see B7) |
 | **Tables** | One unit, kept whole; embedded as text with a short description |
 | **Spreadsheets/CSV** | A query tool (DuckDB) rather than embedding every row |
 | **Images, scans, video** | Out of scope for now; recorded as metadata-only, scanned PDFs flagged "needs OCR" |
@@ -258,9 +258,8 @@ developer (or Claude Code) does, with tools that read the files as they are righ
 1. `glob_files`: find files by path pattern (`*.py`, `src/**/test_*.py`, `Dockerfile`).
 2. `grep_code`: search file text with a regular expression or plain string (path, line, matching line, optional
    context). Runs in a separate process with a hard deadline, so a hostile pattern cannot hang the server.
-3. `read_code`: read only the lines needed (at most 400 per call), usually around a grep or symbol hit.
-4. `find_symbol`, `find_references`, `get_code_outline`: Python structure from the real syntax tree, computed on
-   demand from the live files (cached per file by modification time, so an edited file is never stale).
+3. `read_code`: read only the lines needed (at most 400 per call), usually around a grep hit.
+These three work for every language, because they only look at text (no per-language parser to maintain).
 Why: code changes constantly, so an index is always slightly wrong and costs money to refresh; exact names and
 error strings are what grep is best at; a small repository fits an agent's step budget. Trade-off: vague
 "where do we handle X?" questions need the agent to guess good search words, and a very large repository makes
@@ -336,7 +335,7 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 | Index writer (kept/added/removed, metadata patching, atomic manifest commit, dirty-marker auto-repair) | Built; crash-injected at every step on both index backends. |
 | Hybrid search: dense + BM25, RRF fusion, rerank (with section context), duplicate grouping, neighbour context, abstention | Built and tested on both backends. |
 | Evaluation: 60 golden questions, hit@k / MRR / recall, abstain-threshold sweep, regression floor | Built. Offline stand-ins score hit@5 = 0.91. Measure again with real embeddings and a real reranker. |
-| Live code navigation: `glob_files`, `grep_code` (sandboxed process, deadline), `read_code`, Python `find_symbol` / `find_references` / `get_code_outline` computed on demand | Built; no code is chunked or embedded. References are matched by name, not type-resolved; structure is Python-only (other languages: grep). |
+| Live code navigation: `glob_files`, `grep_code` (sandboxed process, deadline), `read_code` | Built; no code is chunked or embedded; language-agnostic. No symbol tools: grep patterns such as `def name` cover them. |
 | CSV/TSV/XLSX as searchable summaries plus read-only SQL (`query_table`) | Built. |
 | Secrets scanning (redact / skip / off): before chunking, on file and table reads, and as a local pre-check that keeps files with findings off paid parsers | Built; pattern-based safety net, not a guarantee. Images and scanned pages cannot be checked. |
 | Agent toolbox (11 tools) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
@@ -344,7 +343,7 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 | Local backup/restore; Postgres manifest | Backup built and tested. Postgres written to the same contract; needs a live database to run its test. |
 
 Not built: distributed ingestion workers / queue (Temporal), OCR and vision, a type-resolved code index (SCIP or
-tree-sitter; other languages are searched by lines), trigram exact search, Postgres symbol index, dashboards, authentication for the MCP server beyond the
+tree-sitter), trigram exact search, dashboards, authentication for the MCP server beyond the
 configured group list, `git diff` change detection and commit SHAs in citations (file hashes are used instead),
 metadata records for ignored files, rollback to an earlier version,
 "latest version preferred" ranking, automatic escalation between docs and code search,

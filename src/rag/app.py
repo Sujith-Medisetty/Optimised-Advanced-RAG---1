@@ -4,7 +4,7 @@
   INDEX_BACKEND  qdrant | memory     MANIFEST_BACKEND  sqlite | postgres
 
 Indexing is two phases per file so work can run in parallel without risking the index:
-  prepare  (thread-safe, parallelisable): change check, parse, secrets handling, chunking, symbol extraction
+  prepare  (thread-safe, parallelisable): change check, parse, secrets handling, chunking
   apply    (always one at a time):        diff against what is stored, embed only new text, write, commit
 A file is skipped without even being hashed when its size and modification time match what was indexed.
 """
@@ -115,7 +115,7 @@ class App:
     router: ParserRouter
     ingest: IngestConfig
     parse_cache: ParseCache
-    store: SqliteStore  # local SQLite: symbol index (and manifest/cache unless Postgres is configured)
+    store: SqliteStore  # local SQLite: manifest and embedding cache (unless Postgres is configured)
     code: CodeNavigator | None
     pg: PostgresStore | None = None
     qdrant_proc: Any = None  # a Qdrant server this app started (stopped again on close); None if it was already up

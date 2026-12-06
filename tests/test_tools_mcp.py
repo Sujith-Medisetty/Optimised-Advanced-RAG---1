@@ -75,17 +75,16 @@ def test_data_summaries_are_found_by_search_docs(world) -> None:  # type: ignore
 
 
 # ----------------------------------------------------------------------------- code navigation
-def test_symbol_tools(world) -> None:  # type: ignore[no-untyped-def]
+def test_code_tools_find_read_and_follow_a_function(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
     t = Tools(app, trusted=True)
-    defs = t.find_symbol("retry_payment")["definitions"]
-    assert [d["qualname"] for d in defs] == ["retry_payment"] and defs[0]["doc"] == "Retry a failed payment."
-    assert t.find_symbol("Service.refund")["definitions"][0]["kind"] == "method"
-    refs = t.find_references("retry_payment")
-    assert refs["note"] and {r["context"] for r in refs["references"]} >= {"Service.refund"}
-    outline = t.get_code_outline("docs/payments.py")
-    assert [s["qualname"] for s in outline["symbols"]] == ["retry_payment", "next_delay", "Service", "Service.refund"]
-    assert "error" in t.get_code_outline("docs/missing.py")
+    assert t.glob_files("*.py")["files"] == ["kb/docs/payments.py"]
+    hit = t.grep_code(r"def retry_payment")["matches"][0]
+    assert (hit["path"], hit["line"]) == ("kb/docs/payments.py", 1)
+    callers = {(m["path"], m["line"]) for m in t.grep_code(r"retry_payment\(", glob="*.py")["matches"]}
+    assert ("kb/docs/payments.py", 12) in callers  # Service.refund calls it
+    body = t.read_code(hit["path"], hit["line"], hit["line"] + 2)
+    assert "Retry a failed payment." in body["text"] and body["untrusted_content"] is True
 
 
 def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped-def]
@@ -179,9 +178,8 @@ def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # typ
     server = build_server(app, trusted=True)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"search_docs", "glob_files", "grep_code", "read_code", "find_symbol", "find_references",
-                     "get_code_outline", "get_document_outline", "read_section", "list_documents",
-                     "get_chunk_context", "read_file_range", "query_table"}
+    assert names == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+                     "list_documents", "get_chunk_context", "read_file_range", "query_table"}
     assert all(t.description for t in tools)
 
 
@@ -220,14 +218,14 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
             await session.initialize()
             names = [t.name for t in (await session.list_tools()).tools]
             search = json.loads((await session.call_tool("search_docs", {"query": "refund days"})).content[0].text)
-            sym = json.loads((await session.call_tool("find_symbol", {"name": "retry_payment"})).content[0].text)
+            sym = json.loads((await session.call_tool("grep_code", {"pattern": "def retry_payment"})).content[0].text)
             bad = json.loads((await session.call_tool("read_file_range", {"path": "/etc/passwd"})).content[0].text)
             return names, search, sym, bad
 
     names, search, sym, bad = asyncio.run(run())
-    assert "search_docs" in names and len(names) == 13
+    assert "search_docs" in names and len(names) == 10
     assert search["results"][0]["citation"]["source_path"].endswith("a.md")
-    assert sym["definitions"][0]["qualname"] == "retry_payment"
+    assert sym["matches"][0]["path"].endswith("p.py") and sym["matches"][0]["line"] == 1
     assert "error" in bad
 
 
@@ -244,7 +242,6 @@ def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: p
 
 def test_the_tools_object_has_no_hidden_surface() -> None:
     public = {n for n in dir(Tools) if not n.startswith("_")}
-    assert public == {"search_docs", "glob_files", "grep_code", "read_code", "find_symbol", "find_references",
-                     "get_code_outline", "get_document_outline", "read_section", "list_documents",
-                     "get_chunk_context", "read_file_range", "query_table"}
+    assert public == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+                     "list_documents", "get_chunk_context", "read_file_range", "query_table"}
     assert isinstance(App, type)

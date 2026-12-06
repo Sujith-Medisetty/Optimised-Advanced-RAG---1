@@ -1,6 +1,6 @@
 """Live code navigation, the way a coding agent explores a repository: find files by pattern, search their text,
-read only the lines needed, and ask where a Python symbol is defined or used. Nothing is chunked, embedded or
-indexed, so the answers always reflect the files as they are right now (no re-indexing when code changes).
+and read only the lines needed. It works for every language, because it only looks at text. Nothing is chunked,
+embedded or indexed, so the answers always reflect the files as they are right now (no re-indexing when code changes).
 
 Safety rules enforced here:
   * confinement: only files under the configured code roots; `..`, absolute paths elsewhere and symlinks that
@@ -17,17 +17,11 @@ import json
 import os
 import subprocess
 import sys
-import threading
-import time
-from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import pathspec
-
-from rag.code.pysymbols import FileSymbols, extract_symbols
 
 IGNORE_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "env", "site-packages", "node_modules", "__pycache__", ".pytest_cache",
@@ -44,8 +38,6 @@ MAX_PATTERN_CHARS = 500
 MAX_WALK_FILES = 100_000
 MAX_RESULTS = 500
 SEARCH_TIMEOUT_S = 20.0
-SYMBOL_BUDGET_S = 15.0
-SYMBOL_CACHE_FILES = 5000
 WORKER = Path(__file__).with_name("grep_worker.py")
 
 
@@ -54,33 +46,6 @@ def is_sensitive(path: Path) -> bool:
     if name == ".env" or (name.startswith(".env.") and not name.endswith(SAFE_ENV_SUFFIXES)):
         return True
     return name in SENSITIVE_NAMES or path.suffix.lower() in SENSITIVE_SUFFIXES
-
-
-@dataclass(frozen=True)
-class DefHit:
-    path: str
-    name: str
-    qualname: str
-    kind: str
-    start_line: int
-    end_line: int
-    signature: str
-    doc: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
-class RefHit:
-    path: str
-    name: str
-    line: int
-    context: str
-    kind: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
 
 class CodeError(Exception):
@@ -93,8 +58,6 @@ class CodeNavigator:
         self.roots = [Path(r).expanduser().resolve() for r in roots]
         self._redact = redact or (lambda s: s)
         self._timeout = search_timeout
-        self._cache: OrderedDict[tuple[str, int, int], FileSymbols] = OrderedDict()
-        self._lock = threading.Lock()
 
     # ---------------------------------------------------------------------------------- paths
     def _root_of(self, p: Path) -> Path | None:
@@ -235,85 +198,3 @@ class CodeNavigator:
         return {"path": self.display(p), "start_line": start, "end_line": start + len(window) - 1,
                 "total_lines": len(lines), "truncated": end < min(int(end_line), len(lines)) or int(end_line) > end,
                 "text": "\n".join(f"{start + i:>5}  {ln}" for i, ln in enumerate(text.split("\n")))}
-
-    # ---------------------------------------------------------------------------------- symbols
-    def _symbols(self, p: Path) -> FileSymbols | None:
-        try:
-            st = p.stat()
-        except OSError:
-            return None
-        if st.st_size > MAX_FILE_BYTES:
-            return None
-        key = (str(p), st.st_mtime_ns, st.st_size)  # an edited file has a new key: never stale
-        with self._lock:
-            hit = self._cache.get(key)
-            if hit is not None:
-                self._cache.move_to_end(key)
-                return hit
-        try:
-            fs = extract_symbols(p.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            return None
-        with self._lock:
-            self._cache[key] = fs
-            while len(self._cache) > SYMBOL_CACHE_FILES:
-                self._cache.popitem(last=False)
-        return fs
-
-    def _python_files(self, path_prefix: str | None) -> Iterator[Path]:
-        for p in self.walk(self._scope(path_prefix)):
-            if p.suffix == ".py":
-                yield p
-
-    def find_symbol(self, name: str, exact: bool = True, limit: int = 50,
-                    path_prefix: str | None = None) -> tuple[list[DefHit], bool]:
-        """Definitions of a Python function/class/method. `name` may be qualified ("PaymentService.refund")."""
-        if not name or len(name) > 200:
-            raise CodeError("a symbol name is required")
-        limit = max(1, min(int(limit), MAX_RESULTS))
-        needle = name.lower()
-        hits: list[DefHit] = []
-        deadline = time.monotonic() + SYMBOL_BUDGET_S
-        for p in self._python_files(path_prefix):
-            if time.monotonic() > deadline:
-                return hits, True
-            fs = self._symbols(p)
-            for d in fs.defs if fs else ():
-                ok = (d.name == name or d.qualname == name or d.qualname.endswith("." + name)) if exact else (
-                    needle in d.name.lower() or needle in d.qualname.lower())
-                if ok:
-                    hits.append(DefHit(self.display(p), d.name, d.qualname, d.kind, d.start_line, d.end_line,
-                                       self._redact(d.signature), self._redact(d.doc)))
-                    if len(hits) >= limit:
-                        return hits, True
-        return hits, False
-
-    def find_references(self, name: str, limit: int = 50, path_prefix: str | None = None) -> tuple[list[RefHit], bool]:
-        """Where a name is called, read or imported in Python files. Matched by name, not by type."""
-        if not name or len(name) > 200:
-            raise CodeError("a symbol name is required")
-        limit = max(1, min(int(limit), MAX_RESULTS))
-        bare = name.rsplit(".", 1)[-1]
-        hits: list[RefHit] = []
-        deadline = time.monotonic() + SYMBOL_BUDGET_S
-        for p in self._python_files(path_prefix):
-            if time.monotonic() > deadline:
-                return hits, True
-            fs = self._symbols(p)
-            for r in fs.refs if fs else ():
-                if r.name == bare:
-                    hits.append(RefHit(self.display(p), r.name, r.line, r.context, r.kind))
-                    if len(hits) >= limit:
-                        return hits, True
-        return hits, False
-
-    def outline(self, path: str) -> dict[str, Any]:
-        p = self.resolve(path)
-        if p.suffix != ".py" or not p.is_file():
-            raise CodeError(f"{path!r} is not a Python file (use grep_code for other languages)")
-        fs = self._symbols(p)
-        if fs is None:
-            raise CodeError(f"{path!r} could not be read")
-        return {"path": self.display(p), "parsed": fs.parsed,
-                "symbols": [DefHit(self.display(p), d.name, d.qualname, d.kind, d.start_line, d.end_line,
-                                   self._redact(d.signature), self._redact(d.doc)).to_dict() for d in fs.defs]}
