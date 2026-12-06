@@ -2,15 +2,14 @@
 
 A passage can be a page long; showing its first lines (as a snippet) does not show why it was cited. For each citation
 we look at the part of the answer it supports and pick the sentence (or two) of the passage that shares the most
-content words with it. Plain word overlap, no model call: cheap, deterministic, and honest about weak matches."""
+content words with it. Plain word overlap, no model call: cheap and deterministic. The reader judges the quote; we do
+not score how well a passage supports a claim."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
 
-WEAK_BELOW = 0.34  # a match is weak only when the best sentence(s) hold under this share of the claim's content
-WEAK_MATCHED = 4   # ... AND fewer than this many of its words. A long claim can never be covered by one sentence
 MAX_QUOTE = 360
 _GROUP = re.compile(r"((?:\[\d{1,3}\])+)")
 _REF = re.compile(r"\[(\d{1,3})\]")
@@ -35,11 +34,24 @@ def _words(text: str) -> set[str]:
     return {w[:5] for w in _WORD.findall(text.lower()) if len(w) > 2 and w not in _STOP}
 
 
+_RULE = re.compile(r"^[\s|:\-]+$")  # the "| --- | --- |" line under a table header
+_HEADER_CHARS = 160
+
+
 def _sentences(text: str) -> list[str]:
     out: list[str] = []
     for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+[.)]|#|\|))", text):
-        out.extend(s for s in re.split(r"(?<=[.!?”\"])\s+(?=[A-Z“\"(])", _plain(block)) if s)
+        out.extend(s for s in re.split(r"(?<=[.!?”\"])\s+(?=[A-Z“\"(])", _plain(block)) if s and not _RULE.match(s))
     return out
+
+
+def _table_header(passage: str) -> str:
+    """The header line of the pipe table in a passage ("| | 2026 | 2027 |"), or "" when there is none."""
+    lines = passage.split("\n")
+    for a, b in zip(lines, lines[1:]):
+        if a.lstrip().startswith("|") and _RULE.match(b) and "-" in b:
+            return _plain(a)[:_HEADER_CHARS]
+    return ""
 
 
 def claims(answer: str) -> list[tuple[str, list[int]]]:
@@ -81,12 +93,16 @@ def _best(claim: str, passage: str) -> tuple[str, float, int] | None:
     if best is None or best[1] == 0:
         return None
     quote = best[2]
-    return (quote if len(quote) <= MAX_QUOTE else quote[:MAX_QUOTE].rstrip() + "…"), round(best[0], 2), best[1]
+    quote = quote if len(quote) <= MAX_QUOTE else quote[:MAX_QUOTE].rstrip() + "…"
+    header = _table_header(passage) if quote.startswith("|") else ""
+    if header and header != quote[: len(header)]:
+        quote = f"{header}\n{quote}"  # a row of figures means little without the columns they sit under
+    return quote, round(best[0], 2), best[1]
 
 
 def attach(answer: str, sources: list[dict[str, Any]], passages: dict[int, str]) -> None:
-    """Add "evidence" (the supporting quote) and "weak" (true when nothing in the passage matches the claim well) to
-    each cited source. `passages` maps the reference number to the full text the model was shown. Mutates `sources`."""
+    """Add "evidence" (the sentence(s) of the passage that best match the claim citing it) to each cited source.
+    `passages` maps the reference number to the full text the model was shown. Mutates `sources`."""
     best: dict[int, tuple[float, int, str]] = {}
     for claim, numbers in claims(answer):
         for n in numbers:
@@ -94,7 +110,6 @@ def attach(answer: str, sources: list[dict[str, Any]], passages: dict[int, str])
             if hit and (hit[1], hit[2]) > best.get(n, (-1.0, 0, ""))[:2]:
                 best[n] = (hit[1], hit[2], hit[0])
     for s in sources:
-        score, matched, quote = best.get(s["n"], (0.0, 0, ""))
+        quote = best.get(s["n"], (0.0, 0, ""))[2]
         if quote:
             s["evidence"] = quote
-        s["weak"] = score < WEAK_BELOW and matched < WEAK_MATCHED

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMsg, FailedFile, Step, TimelineItem } from "../types";
+import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem } from "../types";
 import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
@@ -38,6 +38,61 @@ const tok = (n: number) => fmtNum(n);
 const promptTokens = (x: { input_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number }) =>
   x.input_tokens + (x.cache_read_tokens ?? 0) + (x.cache_write_tokens ?? 0);
 
+/** The call as the model wrote it, with every input: search_docs(query="…", top_k=6). */
+const callText = (s: Step) => `${s.name}(${Object.entries(s.input).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")})`;
+
+const rank = (n?: number | null) => (n ? `#${n}` : "–");
+
+/** Where each passage ranked in the two searches that run side by side, and what the reranker made of it. */
+function SearchTraceView({ t }: { t: SearchTrace }) {
+  return (
+    <div className="mt-1.5 ml-5.5 rounded-lg border border-line bg-surface2/50 p-2.5 text-[11.5px]">
+      <div className="text-muted leading-relaxed">
+        <span className="text-fg">Keyword search</span> (BM25, exact words) found {t.keyword} · <span className="text-fg">Meaning search</span> (vector similarity) found {t.meaning} · merged into {t.merged} by rank · {t.reranked ? "reranked by a model that reads each passage with the question" : "not reranked"}
+      </div>
+      {t.notes?.map((n, i) => <div key={i} className="mt-1 text-warn">{n}</div>)}
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full tabular text-left">
+          <thead className="text-muted"><tr><th className="font-normal pr-3">Passage returned</th><th className="font-normal pr-3">Keyword rank</th><th className="font-normal pr-3">Meaning rank</th><th className="font-normal">Reranker</th></tr></thead>
+          <tbody>
+            {t.rows.map((r, i) => (
+              <tr key={i} className="border-t border-line align-top">
+                <td className="py-1 pr-3 max-w-[300px] truncate" title={r.section}>{r.page ? `p.${r.page} · ` : ""}{r.section || "(no section)"}</td>
+                <td className="py-1 pr-3">{rank(r.keyword)}</td><td className="py-1 pr-3">{rank(r.meaning)}</td>
+                <td className="py-1">{r.rerank != null ? r.rerank.toFixed(2) : "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-1.5 text-muted">#1 is the best match in that search; “–” means the passage was not among its top candidates. The reranker score (0 to 1) decides the final order.</div>
+    </div>
+  );
+}
+
+/** One tool call: what it is, its exact input, and for searches how the passages were found. */
+function ToolRow({ info, ms, ok, meta }: { info?: Step; ms?: number; ok?: boolean; meta: { icon: ReactNode; label: string } }) {
+  const [open, setOpen] = useState(false);
+  const trace = info?.trace;
+  return (
+    <>
+      <div className="flex items-center gap-2"><span className="text-muted">{meta.icon}</span><span className="min-w-0 truncate">{meta.label}</span>
+        {ok === undefined ? <Spinner className="size-3.5 text-muted" /> : ok ? <Check className="size-3.5 text-ok shrink-0" /> : <AlertTriangle className="size-3.5 text-warn shrink-0" />}
+        {ms !== undefined && <span className="tabular text-muted text-xs ml-auto shrink-0">{fmtMs(ms)}</span>}</div>
+      {info?.summary && <div className="text-xs text-muted mt-0.5 ml-5.5">{info.summary}</div>}
+      {info && <div className="mt-1 ml-5.5 font-mono text-[11.5px] text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre-wrap break-all">{callText(info)}</div>}
+      {trace && (
+        <>
+          <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="mt-1 ml-5.5 inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-fg cursor-pointer transition-colors">
+            <ChevronRight className={cx("size-3 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} how these passages were found
+          </button>
+          {open && <SearchTraceView t={trace} />}
+        </>
+      )}
+    </>
+  );
+}
+
 /** The turn laid out in the order it happened: each model call and each tool call, with its time and tokens. */
 function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean }) {
   const items: TimelineItem[] = m.usage?.timeline ?? m.timeline ?? (m.tools ?? []).map((t) => ({ kind: "tool" as const, id: t.id, name: t.name, ms: t.ms, ok: t.ok }));
@@ -68,7 +123,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : t.action === "summary" ? "summarised the earlier chat" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
                           <div className="text-[11.5px] text-muted tabular mt-0.5">
-                            read {tok(promptTokens(t))} tokens{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} from cache)` : ""} · wrote {tok(t.output_tokens)}
+                            in view {tok(promptTokens(t))}{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} cached)` : ""} · new {tok(t.input_tokens + (t.cache_write_tokens ?? 0))} · wrote {tok(t.output_tokens)}
                           </div>
                         </div>
                       </div>
@@ -79,11 +134,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                 const meta = info ? stepInfo(info) : { icon: <Wrench className="size-3.5" />, label: t.name, detail: undefined };
                 return (
                   <motion.li key={`t${t.id}${i}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={ease} className="text-[13px] ml-[30px] pl-3 border-l border-line">
-                    <div className="flex items-center gap-2"><span className="text-muted">{meta.icon}</span><span className="min-w-0 truncate">{meta.label}</span>
-                      {t.ok === undefined ? <Spinner className="size-3.5 text-muted" /> : t.ok ? <Check className="size-3.5 text-ok shrink-0" /> : <AlertTriangle className="size-3.5 text-warn shrink-0" />}
-                      {t.ms !== undefined && <span className="tabular text-muted text-xs ml-auto shrink-0">{fmtMs(t.ms)}</span>}</div>
-                    {info?.summary && <div className="text-xs text-muted mt-0.5 ml-5.5">{info.summary}</div>}
-                    {meta.detail && <div className="mt-1 ml-5.5 font-mono text-[11.5px] text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre">{meta.detail}</div>}
+                    <ToolRow info={info} ms={t.ms} ok={t.ok} meta={meta} />
                   </motion.li>
                 );
               })}
@@ -110,9 +161,14 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
   const u = m.usage;
   if (!u || m.streaming) return null;
   const total = u.total_ms ?? Math.round(u.seconds * 1000);
-  const read = promptTokens(u);
-  const cached = u.cache_read_tokens ?? 0;
   const calls = u.model_calls ?? 0;
+  const models = (u.timeline ?? []).filter((t): t is Extract<TimelineItem, { kind: "model" }> => t.kind === "model");
+  // New text the model read for the first time this turn (the question's own searches and passages)...
+  const fresh = u.input_tokens + (u.cache_write_tokens ?? 0);
+  // ...while every later step re-reads what came before it. Those repeats come from the cache and are not new reading.
+  const cached = u.cache_read_tokens ?? 0;
+  const peak = models.length ? Math.max(...models.map(promptTokens)) : fresh + cached;
+  const started = models.length ? promptTokens(models[0]) : 0;
   const cost = fmtCost(u.cost_usd);
   const steps = u.timeline?.length ?? 0;
   return (
@@ -121,11 +177,12 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
         <Stat i={0} label="Time" value={fmtMs(total)} sub={u.model_ms !== undefined ? `model ${fmtMs(u.model_ms)} · tools ${fmtMs(u.tool_ms)}` : undefined} />
         {calls > 0 ? (
           <>
-            <Stat i={1} label="Input tokens" value={tok(read)} sub={cached ? `${tok(cached)} from cache` : "read by the model"} />
-            <Stat i={2} label="Output tokens" value={tok(u.output_tokens)} sub="written by the model" />
+            <Stat i={1} label="Read this turn" value={tok(fresh)} sub={cached ? `+ ${tok(cached)} re-read from cache` : "new tokens"} />
+            <Stat i={2} label="Written" value={tok(u.output_tokens)} sub="by the model" />
+            {models.length > 0 && <Stat i={3} label="Context" value={tok(peak)} sub={`started at ${tok(started)} (instructions + earlier chat)`} />}
           </>
         ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}
-        {cost && <Stat i={3} label="Cost" value={cost} sub={calls > 1 ? `over ${calls} model calls` : undefined} />}
+        {cost && <Stat i={4} label="Cost" value={cost} sub={calls > 1 ? `over ${calls} model calls` : undefined} />}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
         {steps > 0 && <button onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-fg cursor-pointer transition-colors"><ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} every step ({calls ? `${calls} model call${calls > 1 ? "s" : ""}, ` : ""}{u.tool_calls} tool call{u.tool_calls === 1 ? "" : "s"})</button>}
@@ -189,18 +246,6 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
         ) : m.streaming && !m.error ? (
           <div className="flex gap-1 py-2" aria-label="Thinking"><span className="dot" /><span className="dot" /><span className="dot" /></div>
         ) : null}
-        {!!m.sources?.length && !m.streaming && (
-          <div className="mt-3.5 flex flex-wrap gap-1.5">
-            {m.sources.map((s, i) => (
-              <motion.button key={s.n} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: i * 0.04 }} onClick={() => onCite(m, s.n)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface hover:bg-surface2 hover:border-linestrong px-2 py-1 text-xs cursor-pointer max-w-full transition-colors">
-                <span className="grid place-items-center size-4 rounded bg-accentsoft text-accent text-[10px] font-semibold">{s.n}</span>
-                <span className="truncate max-w-[220px]">{s.path.split("/").pop()}</span>
-                {s.start_line ? <span className="text-muted">:{s.start_line}</span> : s.page_start ? <span className="text-muted">p.{s.page_start}</span> : null}
-              </motion.button>
-            ))}
-          </div>
-        )}
         <TurnSummary m={m} open={openSteps} toggle={() => setOpenSteps((o) => !o)} />
       </div>
     </motion.div>

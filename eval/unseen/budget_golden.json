@@ -1,0 +1,246 @@
+{
+ "name": "canada-budget-2026 (100 pages, unseen content)",
+ "about": "Evidence strings are copied from the parsed PDF; the file is post-training-cutoff so the model cannot answer from memory. Run: python -m rag.cli eval eval/unseen/budget_golden.json -k 1 3 5 8",
+ "questions": [
+  {
+   "id": "b01",
+   "type": "multi-source",
+   "question": "List everything the government says it announced in September 2026.",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "In September 2026, we announced that this temporary tax relief would be extended until the end of January 2027"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "In September 2026, we built on this by announcing a four-year extension to the Canada–Ontario arrangement"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "In September 2026, we announced a historic $1.2 billion over four years"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "as announced in September 2026, we are launching the largest investment in VIA Rail’s history"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "In September 2026, the Canadian Imperial Bank of Commerce (CIBC) committed $2 billion"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b02",
+   "type": "multi-source",
+   "question": "Give me the full timeline of the fuel excise tax relief, with dates and rates.",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "effective April 20, 2026"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "50% of their pre-suspension levels"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b03",
+   "type": "multi-source",
+   "question": "What did Canada spend on defence in 2025-26, how much was that of GDP, what did Budget 2025 commit, and what is planned over five years?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "more than $65 billion spent in 2025-26"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "$81.8 billion"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "more than $700 billion"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b04",
+   "type": "table",
+   "question": "In the Chapter 4 summary table, which year gets the most under 'Bringing Canadians together by celebrating our stories and places', and what is the five-year total?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "4.1 Bringing Canadians together by celebrating our stories and places</td><td>797</td><td>1,243</td>"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b05",
+   "type": "table",
+   "question": "How much more does the table give 'Advancing reconciliation with Indigenous Peoples' than 'Bringing Canadians together'?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "26,649"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "5,026"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b06",
+   "type": "table",
+   "question": "Give the yearly amounts for extending the Canadian Journalism Labour Tax Credit.",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "Extending the Canadian Journalism Labour Tax Credit</td><td>16</td><td>150</td><td>170</td><td>85</td><td>80</td><td>501"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b07",
+   "type": "table",
+   "question": "How much does the table give CATSA, and in which year? And the Canada Council for the Arts in 2029-30?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "776"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "Supporting Canada Council for the Arts</td>"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b08",
+   "type": "table",
+   "question": "Ferry and passenger rail is $1,348 million but 'Connecting communities' totals $1,341 million. Why?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "Less: Funds previously provisioned in the fiscal framework</td><td>-4</td><td>-4</td>"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b09",
+   "type": "exact-identifier",
+   "question": "What does '0*' mean in the tables?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "indicates an amount of less than $0.5 million, which rounds to zero"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b10",
+   "type": "paraphrase",
+   "question": "There are two First Nations housing amounts. What are they?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "Stabilise core housing funding $11B over 10 years"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b11",
+   "type": "multi-source",
+   "question": "What are the two ocean amounts and what does each pay for?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "In September 2026, we announced a historic $1.2 billion over four years"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "$282.7 million over 11 years"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b12",
+   "type": "multi-source",
+   "question": "Which is bigger, new money for Operation REASSURANCE or the First Nations water investment? By how much?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "$7.6 billion over five years, starting in 2026-27"
+    },
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "$4.6 billion over five years, starting"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b13",
+   "type": "single-fact",
+   "question": "The anti-fraud centre reported over $704 million in losses in 2025, saying that is 5-10% of actual. Roughly what are actual losses?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "more than $704 million in 2025 alone"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b14",
+   "type": "exact-identifier",
+   "question": "What is Bill C-37?",
+   "expected": [
+    {
+     "path": "canada-budget-2026-chapters3-5-100pages.pdf",
+     "evidence": "we introduced Bill C-37, the proposed First Nations Clean Water Act"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "id": "b15",
+   "type": "unanswerable",
+   "question": "What does the budget say about the capital gains inclusion rate?",
+   "expected": [],
+   "notes": ""
+  },
+  {
+   "id": "b16",
+   "type": "unanswerable",
+   "question": "How much funding is there for pharmacare or dental care?",
+   "expected": [],
+   "notes": ""
+  },
+  {
+   "id": "b17",
+   "type": "unanswerable",
+   "question": "What is the government's position on Bitcoin?",
+   "expected": [],
+   "notes": ""
+  },
+  {
+   "id": "b18",
+   "type": "unanswerable",
+   "question": "Since Budget 2026 cut defence spending, what are the consequences?",
+   "expected": [],
+   "notes": "false premise: the document describes an increase; right behaviour is to say so"
+  }
+ ]
+}

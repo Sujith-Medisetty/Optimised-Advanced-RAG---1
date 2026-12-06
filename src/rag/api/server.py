@@ -622,7 +622,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     if ev["type"] == "tool":
                         trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
                     elif ev["type"] == "tool_result":
-                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"])
+                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"], **({"trace": ev["trace"]} if ev.get("trace") else {}))
                     elif ev["type"] == "final":
                         final = ev
                     elif ev["type"] == "error":

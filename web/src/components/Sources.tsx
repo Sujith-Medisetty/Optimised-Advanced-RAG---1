@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Code2, FileText, Table2, X } from "lucide-react";
+import { ChevronDown, Code2, FileText, Table2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
@@ -49,7 +49,6 @@ function Passage({ s, active, group }: { s: Source; active: boolean; group: Sour
               <blockquote className="text-[13px] leading-relaxed text-fg/90 border-l-2 border-accent/60 pl-2.5">“{tidy(s.evidence || s.snippet)}”</blockquote>
             </figure>
           )}
-          {s.weak && <p className="mt-1.5 text-xs text-warn flex gap-1.5 items-start"><AlertTriangle className="size-3.5 mt-0.5 shrink-0" />Weak match: this passage may not say exactly what the answer claims. Check the full passage.</p>}
         </div>
       </div>
       {state === "loading" && <div className="mt-2 text-xs text-muted flex items-center gap-1.5"><Spinner className="size-3.5" /> Loading</div>}

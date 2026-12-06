@@ -142,6 +142,7 @@ rag serve
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
 - `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Docling and Azure for command-line tools; plain text), router, cache
 - `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see `docs/PIPELINE.md`)
+  - Tables from PDF parsers (HTML, often one long line) become pipe tables, one row per line (`htmltable.py`): spans are expanded, a table that continues on the next page keeps its column header, and a long table splits between rows with the header repeated, so a number is never separated from its columns.
 - `src/rag/index/`: code-aware tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher
 - `src/rag/store/`: manifest + embedding cache (in-memory and SQLite); `src/rag/eval/`: golden-set metrics

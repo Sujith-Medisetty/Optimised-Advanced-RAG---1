@@ -95,7 +95,7 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
         case "compacted": patch(aid, (m) => ({ ...m, note: "Older messages were summarised to keep this chat fast." })); break;
         case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
         case "tool_result": patch(aid, (m) => ({ ...m,
-          tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary } : s)),
+          tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary, trace: e.trace } : s)),
           timeline: (m.timeline ?? []).map((t) => (t.kind === "tool" && t.id === e.id ? { ...t, ok: e.ok, ms: e.ms } : t)) })); break;
         case "delta": patch(aid, (m) => ({ ...m, text: m.text + e.text })); break;
         case "final": patch(aid, (m) => ({ ...m, text: e.text, sources: e.sources, usage: e.usage, mode: e.mode, streaming: false })); break;

@@ -14,10 +14,10 @@ from dataclasses import dataclass, field
 from markdown_it import MarkdownIt
 
 from rag.ingest.headings import clean_heading, effective_level
+from rag.ingest.htmltable import looks_like_table, to_pipe_table
 from rag.ingest.normalize import NormalizedDoc
 
 _MD = MarkdownIt("commonmark", {"html": True}).enable("table")
-_HTML_TABLE = re.compile(r"^\s*<table\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
             spans.append((start, end, "code", lang, ""))
         elif tok.type == "html_block":
             html = _slice(lines, start, end)
-            spans.append((start, end, "table" if _HTML_TABLE.match(html) else "html", None, ""))
+            spans.append((start, end, "table" if looks_like_table(html) else "html", None, ""))
 
     # Safety net: any non-blank line not covered by a token still becomes a unit.
     covered = [False] * len(lines)
@@ -86,6 +86,7 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
     units: list[Unit] = []
     stack: list[tuple[int, str]] = []
     numbers: dict[str, int] = {}  # section numbers seen so far -> the level they were placed at
+    header: tuple[str, ...] | None = None  # header of the table just before, for one that continues on the next page
     for start, end, kind, extra, heading_text in spans:
         if kind == "heading":
             name = clean_heading(heading_text)
@@ -103,5 +104,12 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
         first_line, end_line = start, end
         if doc.line_src and last < len(doc.line_src):  # report lines of the original text, not the cleaned one
             first_line, end_line = doc.line_src[start][0], doc.line_src[last][1] + 1
+        if kind == "table" and looks_like_table(text):
+            table = to_pipe_table(text, header)  # rows on their own lines; a table cannot be cut mid-cell any more
+            if table is not None:
+                text = table.text
+            header = table.header if table is not None else None
+        elif kind != "heading":
+            header = None
         units.append(Unit(kind, text, path, page, first_line, end_line, language))
     return units

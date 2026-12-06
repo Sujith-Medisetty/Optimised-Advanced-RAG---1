@@ -36,7 +36,7 @@ export type ChatEvent =
   | { type: "processing"; waiting: boolean; files: { id: string; filename: string; status: string }[] }
   | { type: "failed_files"; files: { id: string; filename: string; note: string; can_retry: boolean }[] }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string }
+  | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string; trace?: import("./types").SearchTrace }
   | { type: "delta"; text: string }
   | { type: "compacted"; folded: number }
   | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "no_model" }

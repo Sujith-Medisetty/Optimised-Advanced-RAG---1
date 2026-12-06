@@ -193,6 +193,30 @@ def relativize(value: Any, root: str) -> Any:
     return value
 
 
+def search_trace(resp: Any) -> dict[str, Any] | None:
+    """How one search found its passages, for the activity view: what each of the two searches returned, and where each
+    returned passage ranked in them and with the reranker. None when there is nothing to show."""
+    if resp is None:
+        return None
+    d = resp.debug
+    notes = []
+    if d.get("embed_error"):
+        notes.append("The meaning search was unavailable, so only the keyword search was used.")
+    if d.get("rerank_error"):
+        notes.append("The reranker was unavailable, so the merged order was kept.")
+    if resp.abstained and resp.reason:
+        notes.append(resp.reason[:200])
+    rows = []
+    for r in resp.results:
+        sig = r.signals or {}
+        ranks = sig.get("ranks") or {}
+        rows.append({"page": r.citation.page_start, "section": r.citation.section or "",
+                     "keyword": ranks.get("sparse"), "meaning": ranks.get("dense"),
+                     "rerank": round(sig["rerank"], 3) if isinstance(sig.get("rerank"), int | float) else None})
+    return {"keyword": len(d.get("sparse", [])), "meaning": len(d.get("dense", [])), "merged": len(d.get("fused", [])),
+            "reranked": "reranked" in d, "notes": notes, "rows": rows}
+
+
 def summarize_result(tool: str, result: dict[str, Any]) -> str:
     """One line for the UI's activity timeline."""
     if "error" in result:
@@ -436,8 +460,13 @@ class Agent:
                 ms = int((time.monotonic() - t0) * 1000)
                 ok = "error" not in result
                 timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
-                write({"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
-                       "summary": summarize_result(call.name, result)})
+                event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
+                         "summary": summarize_result(call.name, result)}
+                if call.name == "search_docs" and ok:
+                    trace = search_trace(getattr(tools, "last_search", None))
+                    if trace:
+                        event["trace"] = trace
+                write(event)
                 out.append(ToolMessage(payload or json.dumps(result), tool_call_id=call.id,
                                        status="success" if ok else "error"))
             return {"messages": out, "calls_made": made}

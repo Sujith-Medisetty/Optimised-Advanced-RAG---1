@@ -70,6 +70,7 @@ class Tools:
         self.app = app
         self.viewer = viewer or None
         self.groups: tuple[str, ...] | None = None if trusted else tuple(groups or ())
+        self.last_search: Any = None
 
     # ------------------------------------------------------------------------------- helpers
     def _visible(self, meta: DocMeta) -> bool:
@@ -120,7 +121,9 @@ class Tools:
         """Search documentation and data summaries (not source code: use grep_code and the code tools for that)."""
         flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
                         source_kinds=["doc", "data"])
-        return self._response(self.app.searcher.search(query, flt, top_k=top_k))
+        resp = self.app.searcher.search(query, flt, top_k=top_k)
+        self.last_search = resp  # for the activity view only: how each passage ranked; never sent to the model
+        return self._response(resp)
 
     # ------------------------------------------------------------------------------- source code
     # Code is not indexed: these tools explore the files live, like a coding agent does (find, search, read a few

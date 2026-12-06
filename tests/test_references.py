@@ -135,11 +135,11 @@ def test_each_citation_shows_the_sentences_that_back_the_claim_not_the_start_of_
     sources = [{"n": 1}, {"n": 2}]
     attach("Rama killed Ravana with the Brahmastra. [1]\nSita begged Rama to take her to the moon. [2]", sources,
            {1: PASSAGE, 2: PASSAGE})
-    assert "Brahmastra" in sources[0]["evidence"] and sources[0]["weak"] is False
-    assert sources[1]["weak"] is True  # nothing in the passage backs the second claim: the reader is warned
+    assert "Brahmastra" in sources[0]["evidence"]
+    assert "weak" not in sources[0] and "weak" not in sources[1]  # we show the quote; the reader judges it
 
 
-def test_a_final_answer_carries_evidence_and_the_weak_flag(stack: Any) -> None:
+def test_a_final_answer_carries_the_evidence_quote(stack: Any) -> None:
     import json
 
     from rag.api.agent import ToolCall
@@ -152,7 +152,7 @@ def test_a_final_answer_carries_evidence_and_the_weak_flag(stack: Any) -> None:
                               says("Physical goods can be returned within 45 days. [1]")])
     final = next(e for e in events(alice.post("/api/chat", json={"message": "refund window?"})) if e["type"] == "final")
     src = final["sources"][0]
-    assert "45 days" in src["evidence"] and src["weak"] is False
+    assert "45 days" in src["evidence"] and "weak" not in src
     assert "text" not in src and len(json.dumps(final["sources"])) < 3000  # the full passage is never stored
 
 
@@ -202,8 +202,8 @@ def test_files_made_by_an_older_pipeline_are_flagged_and_can_be_read_again(
     assert alice.post("/api/documents/reread-stale").json() == {"started": 0}  # nothing left that is out of date
 
 
-def test_long_well_supported_claims_are_not_flagged_but_unsupported_ones_are() -> None:
-    """From a real answer: a long bullet backed by the right sentences must not be called weak."""
+def test_a_long_claim_is_quoted_with_the_sentences_that_back_it() -> None:
+    """From a real answer: a long bullet backed by the right sentences gets the right quote."""
     from rag.api.evidence import attach
 
     passages = {
@@ -211,15 +211,35 @@ def test_long_well_supported_claims_are_not_flagged_but_unsupported_ones_are() -
            "utmost to dissuade her. Wild beasts roam around in the forest. You will not have a soft bed to sleep on. "
            "Your tender feet will hurt on the thorny paths. Sita replied Lord, I will follow you like a shadow.",
         2: "Sita stood at the door not wanting to cross the line Lakshmana had drawn in front of the hut. So, to make her "
-           "cross the line, Ravana pretended to be very weak with hunger and said My lady, please hand over the alms.",
-        3: "The people of Ayodhya celebrated the festival of lights for ten days with music and sweets."}
+           "cross the line, Ravana pretended to be very weak with hunger and said My lady, please hand over the alms."}
     answer = ("When Rama was exiled, **Rama himself tried to prevent Sita from leaving the palace**: he asked her to stay "
               "back in the palace and take care of his mothers, warning that wild beasts roam the forest and her tender "
               "feet would hurt on the thorny paths. [1]\n"
               "Later Lakshmana drew a line with his arrow across the doorway, and Ravana, pretending to be weak with "
-              "hunger, tricked her into crossing it to hand over alms. [2]\n"
-              "Sita then threw her ornaments to the monkeys and prayed to the river goddess for help. [3]")
-    sources = [{"n": 1}, {"n": 2}, {"n": 3}]
+              "hunger, tricked her into crossing it to hand over alms. [2]")
+    sources = [{"n": 1}, {"n": 2}]
     attach(answer, sources, passages)
-    assert [s["weak"] for s in sources] == [False, False, True]
     assert "stay back in the palace" in sources[0]["evidence"] and "line" in sources[1]["evidence"]
+
+
+def test_a_search_shows_how_each_passage_ranked_and_the_model_never_sees_that(stack: Any) -> None:
+    from rag.api.agent import ToolCall
+    from test_api import Scripted, calls, events, says
+
+    _, ctx = stack
+    admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    llm = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund physical goods"})),
+                    says("Physical goods can be returned within 45 days. [1]")])
+    ctx.agent.llm = llm
+    evs = events(alice.post("/api/chat", json={"message": "refund window?"}))
+    done = next(e for e in evs if e["type"] == "tool_result")
+    trace = done["trace"]
+    assert trace["keyword"] >= 1 and trace["merged"] >= 1 and trace["rows"]
+    row = trace["rows"][0]
+    assert {"page", "section", "keyword", "meaning", "rerank"} <= set(row) and row["keyword"] is not None
+    cid = next(e["id"] for e in evs if e["type"] == "conversation")
+    saved = alice.get(f"/api/conversations/{cid}").json()
+    tool_row = next(m for m in saved["messages"] if m["role"] == "assistant")["tools"][0]
+    assert tool_row["trace"]["rows"] == trace["rows"]  # kept with the answer, so it can be opened later
+    assert "trace" not in str(llm.seen)  # what the model was sent has the passages, never the ranking details

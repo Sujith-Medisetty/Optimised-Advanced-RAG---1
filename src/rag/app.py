@@ -59,7 +59,7 @@ from rag.trace import JsonlTracer
 
 _DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
 MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
-PIPELINE_REVISION = "4"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
+PIPELINE_REVISION = "5"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
 
 
 # ----------------------------------------------------------------------------------- builders

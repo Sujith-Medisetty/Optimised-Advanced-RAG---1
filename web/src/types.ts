@@ -28,10 +28,15 @@ export type Lane = { kind: "document" | "table" | "code"; title: string; subtitl
 export type Source = {
   n: number; kind: "doc" | "code" | "table"; path: string; title: string | null; section: string | null;
   page_start?: number | null; page_end?: number | null; start_line?: number | null; end_line?: number | null; snippet: string;
-  /** the sentence(s) of the passage that back the claim citing it, and whether that match is weak */
-  evidence?: string; weak?: boolean;
+  /** the sentence(s) of the passage that best match the claim citing it */
+  evidence?: string;
 };
-export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string };
+/** How one search found its passages: what each of the two searches returned, and where each passage ranked. */
+export type SearchTrace = {
+  keyword: number; meaning: number; merged: number; reranked: boolean; notes?: string[];
+  rows: { page?: number | null; section: string; keyword?: number | null; meaning?: number | null; rerank?: number | null }[];
+};
+export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string; trace?: SearchTrace };
 /** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
 export type ModelCall = {
   kind: "model"; n: number; ms: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
