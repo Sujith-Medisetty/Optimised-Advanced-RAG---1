@@ -29,7 +29,7 @@ from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import UploadError, UploadManager
 from rag.api.vault import load_box
-from rag.app import App, build_app, embedding_identity
+from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.interfaces import EmbeddingError
 from rag.tools import Tools
@@ -321,7 +321,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.get("/api/documents")
     def documents(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        rows = [upload_json(r) for r in c.db.uploads() if can_see(r, user)]
+        versions = pipeline_versions(c.rag)
+        rows = [{**upload_json(r), "stale": c.uploads.is_stale(r, versions)}
+                for r in c.db.uploads() if can_see(r, user)]
         return {"documents": rows}
 
     @api.post("/api/documents", status_code=202)
@@ -386,6 +388,35 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             except UploadError:
                 continue
         return {"started": started}
+
+    @api.post("/api/documents/reread-stale")
+    def reread_stale(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        """Read again every file of this person's that was made by an older pipeline."""
+        c = ctx_of(request)
+        versions = pipeline_versions(c.rag)
+        todo = [r for r in c.db.uploads()
+                if can_see(r, user) and can_change(r, user) and c.uploads.is_stale(r, versions)]
+        for rec in todo:
+            key_gap(c, user, rec["filename"])
+        started = 0
+        for rec in todo:
+            try:
+                c.uploads.reread(rec["id"], user.id)
+                started += 1
+            except UploadError:
+                continue
+        return {"started": started}
+
+    @api.post("/api/documents/{doc_id}/reread", status_code=202)
+    def reread_document(doc_id: str, request: Request, user: User = Depends(current_user),
+                        _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        rec = own_or_admin(c, doc_id, user)
+        key_gap(c, user, rec["filename"])
+        try:
+            return {"document": upload_json(c.uploads.reread(doc_id, user.id))}
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
 
     @api.post("/api/documents/{doc_id}/retry", status_code=202)
     def retry_document(doc_id: str, request: Request, user: User = Depends(current_user),

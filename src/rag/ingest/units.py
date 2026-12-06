@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from markdown_it import MarkdownIt
 
+from rag.ingest.headings import clean_heading, effective_level
 from rag.ingest.normalize import NormalizedDoc
 
 _MD = MarkdownIt("commonmark", {"html": True}).enable("table")
@@ -84,12 +85,14 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
 
     units: list[Unit] = []
     stack: list[tuple[int, str]] = []
+    numbers: dict[str, int] = {}  # section numbers seen so far -> the level they were placed at
     for start, end, kind, extra, heading_text in spans:
         if kind == "heading":
-            level = int(extra[1]) if extra else 1  # extra holds the tag, e.g. "h2"
+            name = clean_heading(heading_text)
+            level = effective_level(name, int(extra[1]) if extra else 1, numbers)  # extra holds the tag, e.g. "h2"
             while stack and stack[-1][0] >= level:
                 stack.pop()
-            stack.append((level, heading_text.strip()))
+            stack.append((level, name))
         path = tuple(t for _, t in stack)
         text = _slice(lines, start, end)
         if not text.strip():

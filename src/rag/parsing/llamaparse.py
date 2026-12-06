@@ -25,6 +25,22 @@ TIERS = ("fast", "cost_effective", "agentic", "agentic_plus")
 SUPPORTED = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"}
 
 
+def paged_markdown(pages: Any) -> str:
+    """Per-page markdown joined with form-feed lines, which the ingest pipeline reads as page breaks: every passage then
+    knows its page, and a citation can open the right page of the original file. A page that failed or came back
+    empty leaves its place, so the later page numbers stay right."""
+    if not isinstance(pages, list):
+        return ""
+    by_number: dict[int, str] = {}
+    for index, page in enumerate(pages, start=1):
+        if isinstance(page, dict) and isinstance(page.get("markdown"), str):
+            number = page.get("page_number")
+            by_number[number if isinstance(number, int) and number >= 1 else index] = page["markdown"].strip("\n")
+    if not by_number:
+        return ""
+    return "\n\f\n".join(by_number.get(n, "") for n in range(1, max(by_number) + 1))
+
+
 class LlamaParseParser:
     name = "llamaparse"
 
@@ -57,7 +73,7 @@ class LlamaParseParser:
         self._client = client or httpx.Client(timeout=60.0)
         self._sleep = sleep
         opts = ",".join(f"{k}={v}" for k, v in sorted(self._options.items()))
-        self.version = f"v2|{tier}|{api_version}|{opts}"  # a different tier is a different parse: not a cache hit
+        self.version = f"v2|{tier}|{api_version}|{opts}|pages"  # a different tier is a different parse: not a cache hit
 
     def supports(self, path: Path) -> bool:
         return path.suffix.lower() in SUPPORTED
@@ -115,7 +131,7 @@ class LlamaParseParser:
         progress.report("parse", now="Downloading the result")
         try:
             result = request_with_retries(
-                self._client, "GET", url, params={"expand": "markdown_full"}, headers=headers,
+                self._client, "GET", url, params={"expand": "markdown,markdown_full"}, headers=headers,
                 max_retries=self._retries, sleep=self._sleep,
             )
         except httpx.HTTPError as exc:
@@ -123,8 +139,8 @@ class LlamaParseParser:
         if result.status_code != 200:
             raise ParserError(f"llamaparse result error: HTTP {result.status_code}")
         body: dict[str, Any] = result.json()
-        markdown = body.get("markdown_full")
-        if not isinstance(markdown, str):  # fall back to per-page markdown if the full text is not there
-            pages = (body.get("markdown") or {}).get("pages") or []
-            markdown = "\n\n".join(str(p.get("markdown", "")) for p in pages if isinstance(p, dict))
+        markdown = paged_markdown((body.get("markdown") or {}).get("pages"))  # keeps page numbers for citations
+        if not markdown.strip():
+            full = body.get("markdown_full")
+            markdown = full if isinstance(full, str) else ""
         return ParsedDocument(markdown, self.name, self.version)

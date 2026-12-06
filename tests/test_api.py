@@ -367,7 +367,7 @@ def test_the_agent_cannot_reach_documents_the_user_cannot_see(stack: Any) -> Non
     assert results[1]["ok"] is False  # read_section refused exactly like an unknown document
 
 
-def test_follow_up_questions_keep_the_history_and_continue_source_numbers(stack: Any) -> None:
+def test_follow_up_questions_keep_the_history_and_show_their_own_numbering_from_one(stack: Any) -> None:
     _, ctx = stack
     admin = as_user(stack, "admin")
     upload(admin, ctx, "refunds.md", POLICY, "company")
@@ -380,7 +380,10 @@ def test_follow_up_questions_keep_the_history_and_continue_source_numbers(stack:
     assert fake.seen[2][0] == {"role": "user", "content": "Physical refunds?"}  # earlier turn is in the context
     assert fake.seen[2][1]["role"] == "assistant"
     final = next(e for e in second if e["type"] == "final")
-    assert [s["n"] for s in final["sources"]] == [2]  # numbering continues, so old [1] stays valid
+    # while the model works, new sources get fresh numbers (so the earlier [1] cannot be confused with them); the answer
+    # a person reads is then numbered from 1, and its own Sources panel matches
+    assert [s["n"] for s in final["sources"]] == [1] and final["text"] == "14 days [1]."
+    assert re.search(r'ref\\*": 2\b', json.dumps(fake.seen[3]))  # the model worked with number 2 for the new source
 
 
 def test_the_agent_stops_calling_tools_after_the_limit_and_answers(stack: Any) -> None:
@@ -756,7 +759,7 @@ def test_the_prompt_lets_the_model_decide_whether_to_search() -> None:
 
     text, version = system_prompt()
     assert "Deciding whether to search" in text and "greetings" in text and "clarifying question" in text
-    assert version == "answer.v2"
+    assert version == "answer.v4"
 
 
 def test_with_a_model_every_message_goes_to_it_and_it_decides_whether_to_use_tools(stack: Any) -> None:

@@ -33,6 +33,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
 from rag import credentials
+from rag.api.evidence import attach as attach_evidence
 from rag.api.filetools import FileTools
 from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
@@ -103,13 +104,34 @@ class Refs:
     next_n: int = 1
     by_key: dict[tuple[Any, ...], int] = field(default_factory=dict)
     sources: dict[int, dict[str, Any]] = field(default_factory=dict)
+    texts: dict[int, str] = field(default_factory=dict)  # the full text the model saw for each ref (never stored)
 
     def ref(self, key: tuple[Any, ...], **info: Any) -> int:
+        text = info.pop("text", None)
         if key not in self.by_key:
             self.by_key[key] = self.next_n
             self.sources[self.next_n] = {"n": self.next_n, **info}
             self.next_n += 1
+        if isinstance(text, str):
+            self.texts[self.by_key[key]] = text
         return self.by_key[key]
+
+
+_CITE = re.compile(r"\[(\d{1,3})\]")
+
+
+def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dict[str, Any]], dict[int, int]]:
+    """Number the references the answer actually uses 1, 2, 3 in the order they first appear (the model's own numbers
+    follow search order and have gaps), drop numbers that match no source, and merge accidental repeats like [2][2]."""
+    order: list[int] = []
+    for m in _CITE.finditer(text):
+        n = int(m.group(1))
+        if n in known and n not in order:
+            order.append(n)
+    mapping = {old: new for new, old in enumerate(order, start=1)}
+    text = _CITE.sub(lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "", text)
+    text = re.sub(r"(\[\d+\])(?:\1)+", r"\1", text)
+    return text, [{**known[old], "n": new} for old, new in mapping.items()], mapping
 
 
 def _snip(text: str | None) -> str:
@@ -129,20 +151,23 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs) -> dict[str, Any]:
             r["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=c["source_path"], title=c["doc_title"],
                                 section=c["section"], page_start=c["page_start"], page_end=c["page_end"],
                                 start_line=c["start_line"], end_line=c["end_line"], snippet=_snip(r["text"]),
-                                chunk_id=c["chunk_id"])
+                                chunk_id=c["chunk_id"], text=r["text"])
     elif tool == "get_chunk_context":
         for c in result.get("chunks", []):
             c["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=result.get("source_path"),
                                 title=None, section=c.get("section"), snippet=_snip(c["text"]),
-                                chunk_id=c["chunk_id"])
+                                chunk_id=c["chunk_id"], text=c["text"])
     elif tool == "read_section":
         result["ref"] = refs.ref(("s", result["path"], result["section"]), kind="doc", path=result["path"],
-                                 title=None, section=result["section"], snippet=_snip(result["text"]))
+                                 title=None, section=result["section"], page_start=result.get("page_start"),
+                                 page_end=result.get("page_end"), start_line=result.get("start_line"),
+                                 end_line=result.get("end_line"), snippet=_snip(result["text"]), text=result["text"])
     elif tool in ("read_file_range", "read_code"):
         kind = "code" if tool == "read_code" else "doc"
         result["ref"] = refs.ref(("r", result["path"], result["start_line"], result["end_line"]), kind=kind,
                                  path=result["path"], title=None, section=None, start_line=result["start_line"],
-                                 end_line=result["end_line"], snippet=_snip(result.get("text")))
+                                 end_line=result["end_line"], snippet=_snip(result.get("text")),
+                                 text=result.get("text"))
     elif tool == "grep_code":
         for m in result.get("matches", []):
             m["ref"] = refs.ref(("g", m["path"], m["line"]), kind="code", path=m["path"], title=None, section=None,
@@ -444,7 +469,8 @@ class Agent:
             yield {"type": "error", "message": explain_error(exc, host)}
             return
         text = outcome["text"]
-        used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))
+        text, cited, mapping = renumber(text, refs.sources)
+        attach_evidence(text, cited, {new: refs.texts[old] for old, new in mapping.items() if old in refs.texts})
         total_ms = int((time.monotonic() - started) * 1000)
         model_total = sum(e["ms"] for e in timeline if e["kind"] == "model")
         tool_total = sum(e["ms"] for e in timeline if e["kind"] == "tool")
@@ -455,7 +481,7 @@ class Agent:
                                  "model": getattr(model, "model_name", None) or getattr(model, "model", "?"),
                                  "prompt": prompt_version}
         usage["cost_usd"] = cost_usd(totals, opts.price_in, opts.price_out)
-        yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "usage": usage,
+        yield {"type": "final", "text": text, "sources": cited, "usage": usage,
                "mode": "answer"}
 
     def _no_model(self, started: float) -> Iterator[dict[str, Any]]:

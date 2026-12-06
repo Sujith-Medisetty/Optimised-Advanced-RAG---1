@@ -10,3 +10,6 @@ dist/
 *.egg-info/
 data/
 .DS_Store
+
+# long public PDFs used for the unseen-content test (not ours to commit)
+eval/unseen/*.pdf

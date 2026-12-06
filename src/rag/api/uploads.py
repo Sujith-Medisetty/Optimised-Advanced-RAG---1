@@ -73,6 +73,7 @@ class UploadManager:
         was uploaded for, never with anyone else's."""
         self.app, self.db = app, db
         self._creds = creds or (lambda _uid: {})
+        self._force: set[str] = set()  # files being read again even though they look unchanged
         self.quota_mb = 0
         self.root = root.resolve()
         self.max_bytes = max_mb * 1024 * 1024
@@ -222,6 +223,32 @@ class UploadManager:
         self._enqueue(upload_id, rec["filename"], rec["size"], user_id=payer or user_id, skip_note="retried")
         return self.db.upload(upload_id) or rec
 
+    def reread(self, upload_id: str, user_id: str) -> dict[str, Any]:
+        """Read a finished file again with the current pipeline (better page numbers, section names, chunking). The
+        old version stays searchable until the new one is ready, and only what changed is embedded again."""
+        rec = self.db.upload(upload_id)
+        if rec is None:
+            raise UploadError("no such file", 404)
+        if rec["status"] in ("queued", "indexing"):
+            raise UploadError("This file is being processed right now.", 409)
+        if not Path(rec["stored_path"]).exists():
+            raise UploadError("The stored file is gone. Upload it again.", 410)
+        self._force.add(upload_id)
+        self.db.set_upload(upload_id, "queued", "reading it again")
+        payer = self._payer(rec) if rec["space"] == "personal" else user_id
+        self._enqueue(upload_id, rec["filename"], rec["size"], user_id=payer or user_id, skip_note="read again")
+        return self.db.upload(upload_id) or rec
+
+    def is_stale(self, rec: dict[str, Any], versions: Mapping[str, str]) -> bool:
+        """True when the indexed copy was made by an older pipeline than the current one."""
+        if rec["status"] != "ready":
+            return False
+        state = self.app.manifest.get_doc(doc_id_for(Path(rec["stored_path"])))
+        if not state:
+            return False
+        current = versions.get(state[0].source_kind)
+        return current is not None and state[0].pipeline_version != current
+
     def busy(self) -> int:
         return sum(1 for r in self.db.uploads() if r["status"] in ("queued", "indexing"))
 
@@ -297,9 +324,12 @@ class UploadManager:
         self.db.set_upload(upload_id, "indexing")
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()
+        force = upload_id in self._force
+        self._force.discard(upload_id)
         try:
             with credentials.using(self._creds(row.get("user_id", ""))), progress.using(self._watch(trace, upload_id)):
-                irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace)
+                irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace,
+                                 force=force)
         except Exception as exc:
             trace.finish("an earlier step failed")
             self.db.set_upload(upload_id, "failed", tidy(f"{type(exc).__name__}: {exc}"))

@@ -9,7 +9,7 @@ export type Health = { ok: boolean; embedder: string; reranker: string; code: bo
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
-  created: number; updated: number;
+  created: number; updated: number; /** read by an older version of the pipeline */ stale?: boolean;
 };
 export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
 export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };
@@ -28,6 +28,8 @@ export type Lane = { kind: "document" | "table" | "code"; title: string; subtitl
 export type Source = {
   n: number; kind: "doc" | "code" | "table"; path: string; title: string | null; section: string | null;
   page_start?: number | null; page_end?: number | null; start_line?: number | null; end_line?: number | null; snippet: string;
+  /** the sentence(s) of the passage that back the claim citing it, and whether that match is weak */
+  evidence?: string; weak?: boolean;
 };
 export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string };
 /** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
@@ -60,6 +62,10 @@ export type UsageTotals = { answers: number; input_tokens: number; output_tokens
 export type Stats = { documents: number; ready: number; chunks: number; mine: UsageTotals; everyone?: UsageTotals; users?: number };
 
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
+/** Section names from older chats can carry formatting from the parser (`<u>**1.2 Title**</u>`): show them as text. */
+export function tidy(text: string | null | undefined): string {
+  return (text ?? "").replace(/<\/?[a-z][^>]*>/gi, "").replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+}
 export function prettyPath(path: string) {
   const clean = path.replace(/\/f_[0-9a-f]{12}\//, "/").replace(/^personal\/u_[0-9a-f]+\//, "personal/");
   const [space, ...rest] = clean.split("/");

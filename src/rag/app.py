@@ -40,6 +40,7 @@ from rag.index.qdrant_launcher import ensure_running as ensure_qdrant_running
 from rag.index.qdrant_launcher import stop as stop_qdrant
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
+from rag.ingest.headings import clean_heading
 from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_parser, ingest_config
 from rag.ingest.sync import UpdateReport
 from rag.ingest.trace import StageTrace, span
@@ -58,7 +59,7 @@ from rag.trace import JsonlTracer
 
 _DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
 MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
-PIPELINE_REVISION = "3"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
+PIPELINE_REVISION = "4"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
 
 
 # ----------------------------------------------------------------------------------- builders
@@ -305,9 +306,9 @@ def title_of(markdown: str, path: Path) -> str:
             fence = marker.group(1)
             continue
         if m := re.match(r"^\s{0,3}#\s+(.+?)\s*#*\s*$", line):
-            return m.group(1).strip()
+            return clean_heading(m.group(1))
         if line.strip() and i + 1 < len(lines) and re.match(r"^\s{0,3}=+\s*$", lines[i + 1]):
-            return line.strip()
+            return clean_heading(line)
     return path.stem.replace("_", " ").replace("-", " ")
 
 
@@ -388,7 +389,7 @@ class Failed:
 
 # ----------------------------------------------------------------------------------- prepare
 def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "",
-            trace: StageTrace | None = None) -> Prepared:
+            trace: StageTrace | None = None, force: bool = False) -> Prepared:
     s = app.settings
     path = Path(rec.path)
     doc_id = doc_id_for(path)
@@ -396,7 +397,7 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     rules = meta_rules_for(path, s.doc_meta_rules)
     acl = tuple(x.strip() for x in rules.get("acl_groups", "").split(",") if x.strip())
     existing = app.manifest.get_doc(doc_id)
-    dirty = app.manifest.is_dirty(doc_id)
+    dirty = app.manifest.is_dirty(doc_id) or force  # `force`: read the file again even though it looks unchanged
     if source_kind == "code":  # code is explored live by the code tools; an older indexed copy must go
         return Prepared(path, doc_id, "remove" if existing else "skip", note=CODE_NOT_INDEXED)
     pv = versions[source_kind]
@@ -481,9 +482,9 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
 
 
 def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str],
-                  owner_id: str = "", trace: StageTrace | None = None) -> Prepared | Failed:
+                  owner_id: str = "", trace: StageTrace | None = None, force: bool = False) -> Prepared | Failed:
     try:
-        return prepare(app, rec, roots, versions, owner_id, trace)
+        return prepare(app, rec, roots, versions, owner_id, trace, force)
     except (ParserError, OSError) as exc:
         return Failed(Path(rec.path), str(exc))
     except Exception as exc:  # a malformed file must never abort a whole run
@@ -630,7 +631,7 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
 
 
 def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_id: str = "",
-              trace: StageTrace | None = None) -> IndexRun:
+              trace: StageTrace | None = None, force: bool = False) -> IndexRun:
     """Index (or refresh) a single file. Used by workers and watchers that react to one change event."""
     path = Path(path).expanduser()
     run = IndexRun()
@@ -645,7 +646,7 @@ def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_i
     repo = next((str(p) for p in [path.parent, *path.parents] if (p / ".git").exists()), None)
     rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns, repo_root=repo)
     run.seen = 1
-    prepared = _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id, trace)
+    prepared = _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id, trace, force)
     apply(app, prepared, run, None, trace)
     if trace is not None:
         outcome = "failed" if isinstance(prepared, Failed) else prepared.outcome

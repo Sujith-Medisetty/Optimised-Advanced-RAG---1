@@ -154,6 +154,15 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     try { await api(`/api/documents/${d.id}/retry`, { method: "POST" }); toast("ok", `Trying ${d.filename} again`); void load(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
   }
+  const staleCount = (docs ?? []).filter((d) => d.stale && d.status === "ready" && (d.space === "personal" || isAdmin)).length;
+  async function reread(d: Doc) {
+    try { await api(`/api/documents/${d.id}/reread`, { method: "POST" }); toast("ok", `Reading ${d.filename} again. It stays searchable meanwhile.`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read it again"); }
+  }
+  async function rereadAll() {
+    try { const r = await api<{ started: number }>("/api/documents/reread-stale", { method: "POST" }); toast("ok", `Reading ${r.started} file${r.started === 1 ? "" : "s"} again`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read them again"); }
+  }
   async function retryAll() {
     try { const r = await api<{ started: number }>("/api/documents/retry-failed", { method: "POST" }); toast("ok", `Trying ${r.started} file${r.started === 1 ? "" : "s"} again`); void load(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
@@ -213,7 +222,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
         <PageHeader title="Sources" subtitle="Everything the assistant can answer from, in one place: your documents, tables and code. Search by file name or by what is inside."
-          actions={<div className="flex gap-2">{failedCount > 0 && <Button onClick={() => void retryAll()}><RefreshCw className="size-4" /> Retry {failedCount} failed</Button>}<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button></div>} />
+          actions={<div className="flex gap-2">{staleCount > 0 && <Button onClick={() => void rereadAll()} title="Read again with the latest page numbers and section names. Files stay searchable meanwhile."><RefreshCw className="size-4" /> Re-read {staleCount} older</Button>}{failedCount > 0 && <Button onClick={() => void retryAll()}><RefreshCw className="size-4" /> Retry {failedCount} failed</Button>}<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button></div>} />
 
         <div className="relative">
           <Search className="size-4 absolute left-3.5 top-3 text-muted pointer-events-none" />
@@ -269,12 +278,14 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
                                 <span>{d.kind === "table" ? "Table" : "Document"}</span><span>·</span><span>{fmtBytes(d.size)}</span>{d.status === "ready" && <><span>·</span><span>{fmtNum(d.chunks)} {d.kind === "table" ? "summary " : ""}passage{d.chunks === 1 ? "" : "s"}</span></>}<span>·</span><span>{fmtAgo(d.updated)}</span>{(dupes.get(`${d.space}|${d.filename.toLowerCase()}`) ?? 0) > 1 && <><span>·</span><span className="text-warn" title="Another file has this name. They are separate files: tell them apart by this id.">same name · #{d.id.slice(2, 6)}</span></>}
                               </div>
                               {d.note && <div className={cx("text-xs mt-0.5", d.status === "failed" ? "text-bad" : "text-muted")}>{d.note}</div>}
+                              {d.stale && d.status === "ready" && <div className="text-xs mt-0.5 text-warn">Read with an older version: page numbers and section names may be missing. Re-read it to improve them.</div>}
                             </div>
                             {d.space === "company" ? <Badge><Globe className="size-3" />Everyone</Badge> : <Badge><Lock className="size-3" />Only me</Badge>}
                             <span title={st.help}><Badge tone={st.tone}>{(d.status === "indexing" || d.status === "queued") && <Spinner className="size-3" />}{st.label}</Badge></span>
                             <div className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                               <Button size="icon" variant="ghost" onClick={() => go("pipeline", d.id)} aria-label={`Pipeline for ${d.filename}`} title="See its pipeline"><Workflow className="size-4" /></Button>
                               <a href={`/api/documents/${d.id}/file`} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface2 hover:text-fg transition-colors" aria-label={`Download ${d.filename}`} title="Download"><Download className="size-4" /></a>
+                              {(d.space === "personal" || isAdmin) && d.status === "ready" && d.stale && <Button size="sm" onClick={() => void reread(d)} aria-label={`Re-read ${d.filename}`} title="Read again with the latest page numbers and section names. It stays searchable meanwhile."><RefreshCw className="size-3.5" /> Re-read</Button>}
                               {(d.space === "personal" || isAdmin) && d.status === "failed" && <Button size="sm" variant="primary" onClick={() => void retry(d)} aria-label={`Retry ${d.filename}`} title="Process this file again (nothing is uploaded again)"><RefreshCw className="size-3.5" /> Retry</Button>}
                               {(d.space === "personal" || isAdmin) && d.status !== "queued" && d.status !== "indexing" && <Button size="icon" variant="ghost" onClick={() => setRepl(d)} aria-label={`Replace ${d.filename}`} title="Replace with a new version"><RefreshCw className="size-4" /></Button>}
                               {(d.space === "personal" || isAdmin) && <Button size="icon" variant="ghost" onClick={() => setDel(d)} aria-label={`Delete ${d.filename}`} title="Delete"><Trash2 className="size-4" /></Button>}

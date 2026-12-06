@@ -109,6 +109,14 @@ rag serve
   accounts without a payment method are limited to a few requests and tokens a minute (HTTP 429); the embedder reads
   those limits from the error, spaces its calls out, sends smaller rounds and waits patiently instead of failing, and
   says so in plain words if it still cannot get through. Search stays quick: a rate-limited rerank is skipped.
+* **References you can use.** Answers put the references at the end of each point, numbered 1, 2, 3 in the order they
+  appear (no gaps, no repeats). The Sources panel groups cited passages by file, so a file name appears once. For PDFs the
+  parser's per-page text keeps real page numbers, shown on each citation, and each citation quotes the sentences that
+  back it (a weak match is flagged). Section
+  names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read before
+  this change keep their old page numbers until they are replaced or re-read.
+* **Answers stay in your sources.** The prompt (answer.v3) answers only from documents, tables and code, leads with the
+  direct answer, and does not retell whole documents or walk through chapters unless asked.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
   slows it. The Pipeline page and the file's row on Sources update by themselves, with no refresh. Vectors are saved

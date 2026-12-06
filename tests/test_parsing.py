@@ -259,7 +259,7 @@ def test_llamaparse_v2_upload_poll_and_result(tmp_path: Path) -> None:
         if req.method == "POST":
             assert req.url.path == "/api/v2/parse/upload"
             return httpx.Response(200, json={"id": "job-1", "status": "PENDING"})
-        if req.url.params.get("expand") == "markdown_full":
+        if "markdown_full" in req.url.params.get("expand", ""):  # (no per-page text offered: the full text is used)
             return httpx.Response(200, json={"job": {"status": "COMPLETED"}, "markdown_full": "# Parsed"})
         state["polls"] += 1
         return httpx.Response(200, json={"job": {"status": "RUNNING" if state["polls"] < 2 else "COMPLETED"}})
@@ -279,7 +279,7 @@ def test_each_llamaparse_mode_is_a_separate_parse_and_unknown_modes_are_refused(
         LlamaParseParser("k", tier="turbo")
 
 
-def test_llamaparse_falls_back_to_per_page_markdown_and_reports_failures(tmp_path: Path) -> None:
+def test_llamaparse_uses_per_page_markdown_so_pages_survive_and_reports_failures(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
     f.write_bytes(b"%PDF")
 
@@ -291,7 +291,7 @@ def test_llamaparse_falls_back_to_per_page_markdown_and_reports_failures(tmp_pat
         return httpx.Response(200, json={"job": {"status": "COMPLETED"}})
 
     ok = LlamaParseParser("k", client=httpx.Client(transport=httpx.MockTransport(pages)), sleep=lambda _: None)
-    assert ok.parse(f).markdown == "one\n\ntwo"
+    assert ok.parse(f).markdown == "one\n\f\ntwo"  # form-feed lines are the page breaks the ingest pipeline reads
 
     def failed(req: httpx.Request) -> httpx.Response:
         if req.method == "POST":
