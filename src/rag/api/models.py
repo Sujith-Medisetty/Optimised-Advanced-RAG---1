@@ -7,6 +7,8 @@ never contain the key or the provider's raw text).
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import SecretStr
 
@@ -17,9 +19,23 @@ class LLMError(Exception):
     """A model call failed in a way worth showing the user (never contains a key)."""
 
 
+NEEDS_URL = ("Add the server URL for your OpenAI-compatible provider in Settings (for example "
+             "https://api.minimax.io/v1). Without it the key is sent to OpenAI, which rejects it.")
+_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com", "google": "generativelanguage.googleapis.com"}
+
+
+def endpoint_host(provider: str, base_url: str = "") -> str:
+    """Where calls for this setup go (a host name only, safe to show)."""
+    if provider == "openai_compatible":
+        return urlsplit(base_url).hostname or ""
+    return _HOSTS.get(provider, "")
+
+
 def build_chat_model(setup: ModelSetup, model: str | None = None) -> BaseChatModel:
     name = model or setup.model
     provider = setup.provider
+    if provider == "openai_compatible" and not setup.base_url:
+        raise LLMError(NEEDS_URL)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
@@ -40,28 +56,33 @@ def build_chat_model(setup: ModelSetup, model: str | None = None) -> BaseChatMod
     raise LLMError(f"Unknown provider {provider!r}.")
 
 
-def explain_error(exc: Exception) -> str:
-    """A safe, plain message for a failed model call."""
+def explain_error(exc: Exception, host: str = "") -> str:
+    """A safe, plain message for a failed model call. `host` = where the call went, so a wrong address is obvious."""
+    at = f" ({host})" if host else ""
     if isinstance(exc, LLMError):
         return str(exc)
     status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
     status = status or getattr(exc, "code", None)
     name = type(exc).__name__.lower()
     if status in (401, 403) or "authentication" in name or "permissiondenied" in name:
-        return "The model provider rejected your API key. Check it in Settings."
+        return (f"The model provider{at} rejected your API key. Check the key, and that it belongs to this provider "
+                "and region.")
     if status == 404 or "notfound" in name:
-        return "That model was not found for your key. Choose another one in Settings."
+        return f"The server{at} does not know that model or address. Check the model name and server URL in Settings."
     if status == 429 or "ratelimit" in name:
         return "The model is rate limited right now. Try again in a moment."
     if "timeout" in name or "connection" in name or "connect" in name:
-        return "Could not reach the model provider."
+        return f"Could not reach the model provider{at}."
     if isinstance(status, int):
-        return f"The model provider returned an error ({status})."
+        return f"The model provider{at} returned an error ({status})."
     return f"The model call failed ({type(exc).__name__})."
 
 
 def list_models(provider: str, api_key: str, base_url: str = "") -> list[str]:
     """The model ids this account can use (so people pick instead of typing). Raises LLMError with a safe message."""
+    if provider == "openai_compatible" and not base_url:
+        raise LLMError(NEEDS_URL)
+    host = endpoint_host(provider, base_url)
     try:
         if provider == "anthropic":
             import anthropic
@@ -81,5 +102,8 @@ def list_models(provider: str, api_key: str, base_url: str = "") -> list[str]:
                     found.append(str(getattr(m, "name", "")).removeprefix("models/"))
             return sorted(found)
     except Exception as exc:
-        raise LLMError(explain_error(exc)) from exc
+        if provider == "openai_compatible" and getattr(exc, "status_code", None) in (404, 405):
+            raise LLMError(f"{host} does not offer a model list. Type the model name yourself (check the "
+                           "provider's docs for the exact id).") from exc
+        raise LLMError(explain_error(exc, host)) from exc
     raise LLMError(f"Unknown provider {provider!r}.")

@@ -34,7 +34,7 @@ from langgraph.graph.message import add_messages
 
 from rag import credentials
 from rag.api.filetools import FileTools
-from rag.api.models import LLMError, build_chat_model, explain_error
+from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
 from rag.api.settings import ModelSetup
 from rag.tools import Tools
@@ -301,6 +301,7 @@ class Agent:
         `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
         started = time.monotonic()
         try:
+            host = endpoint_host(setup.provider, setup.base_url) if setup else ""
             model = self.llm or (self.factory(setup, None) if setup else None)
             opts = self._options(setup) if model is not None else None
         except LLMError as exc:
@@ -347,7 +348,7 @@ class Agent:
             try:
                 out = small.invoke([SystemMessage(SUMMARY_PROMPT), HumanMessage(prior + transcript)])
             except Exception as exc:
-                raise LLMError(explain_error(exc)) from exc
+                raise LLMError(explain_error(exc, host)) from exc
             usage = normalize_usage(out)
             write = get_stream_writer()
             write(record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **usage, "action": "summary",
@@ -371,7 +372,7 @@ class Agent:
                         write({"type": "delta", "text": piece})
                     acc = chunk if acc is None else acc + chunk  # type: ignore[assignment]
             except Exception as exc:
-                raise LLMError(explain_error(exc)) from exc
+                raise LLMError(explain_error(exc, host)) from exc
             if acc is None:
                 raise LLMError("The model returned nothing. Try again.")
             wants = bool(acc.tool_calls) and allow
@@ -428,7 +429,7 @@ class Agent:
             yield {"type": "error", "message": str(exc)}
             return
         except Exception as exc:
-            yield {"type": "error", "message": explain_error(exc)}
+            yield {"type": "error", "message": explain_error(exc, host)}
             return
         text = outcome["text"]
         used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))

@@ -363,3 +363,24 @@ def test_a_change_is_refused_while_files_are_still_being_processed(stack: Any) -
 
 
 SALARY_NOTE = "# My note\n\nSenior engineers earn between 70,000 and 92,000 EUR.\n"
+
+
+def test_an_openai_compatible_key_without_a_server_url_is_never_sent_to_openai(stack: Any) -> None:
+    from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error, list_models
+
+    admin = as_user(stack, "admin")
+    put(admin, "user", model_provider="openai_compatible", api_key=SECRET, model_name="MiniMax-M3.1-Flash")
+    me = admin.get("/api/me").json()
+    assert not me["llm"] and "server URL" in me["model_hint"]  # chat is not offered, and it says why
+    assert admin.post("/api/settings/models", json={}).status_code == 400
+    put(admin, "user", base_url="https://api.minimax.io/v1")
+    assert admin.get("/api/me").json()["llm"]
+    with pytest.raises(LLMError, match="server URL"):
+        list_models("openai_compatible", SECRET, "")
+
+    class Rejected(Exception):
+        status_code = 401
+
+    assert "api.minimax.io" in explain_error(Rejected(), endpoint_host("openai_compatible", "https://api.minimax.io/v1"))
+    assert SECRET not in explain_error(Rejected(SECRET), "api.minimax.io")
+    assert build_chat_model and endpoint_host("openai", "") == "api.openai.com"

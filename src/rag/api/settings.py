@@ -60,7 +60,9 @@ SPECS: list[Spec] = [
          "Your model"),
     Spec("model_name", "user", "text", "Model", "The exact model id. Use “Load models” to pick from your account.",
          "Your model"),
-    Spec("base_url", "user", "text", "Server URL", "Only for an OpenAI-compatible server (admins only).",
+    Spec("base_url", "user", "text", "Server URL",
+         "Required for these servers. Use the address from your provider's docs, for example "
+         "https://api.minimax.io/v1 (keys only work in the region they were made in).",
          "Your model", admin_only=True),
     Spec("compaction_model", "user", "text", "Model for summaries",
          "Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long. Empty = the "
@@ -458,14 +460,16 @@ class SettingsService:
         if own_key:
             provider = self._saved(user.id, "model_provider") or "anthropic"
             model = self._saved(user.id, "model_name") or DEFAULT_MODELS.get(provider, "")
-            if not model:
-                return None
+            if not model or (provider == "openai_compatible" and not self._saved(user.id, "base_url")):
+                return None  # (no server URL would send the key to OpenAI)
             return ModelSetup(provider, model, own_key, self._saved(user.id, "base_url"), "you", **prefs)
         return None
 
     def model_hint(self, user: User) -> str:
         """Why chat cannot run for this person, in words (shown in the UI)."""
         provider = self._saved(user.id, "model_provider") or "anthropic"
+        if self._saved(user.id, "api_key") and provider == "openai_compatible" and not self._saved(user.id, "base_url"):
+            return "Add your provider's server URL in Settings."
         if self._saved(user.id, "api_key") and not (self._saved(user.id, "model_name") or DEFAULT_MODELS.get(provider)):
             return "Choose a model in Settings."
         return "Add your API key in Settings to start chatting."
