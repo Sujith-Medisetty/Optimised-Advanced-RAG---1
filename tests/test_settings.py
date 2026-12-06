@@ -406,3 +406,11 @@ def test_an_answer_cut_off_by_the_output_limit_says_so(stack: Any) -> None:
     assert was_cut_off(AIMessageChunk(content="x", response_metadata={"stop_reason": "max_tokens"}))
     assert not was_cut_off(AIMessageChunk(content="x", response_metadata={"finish_reason": "stop"}))
     assert not was_cut_off(AIMessageChunk(content="x"))
+
+
+def test_cohere_is_not_offered_in_the_web_app(stack: Any) -> None:
+    admin = as_user(stack, "admin")
+    view = admin.get("/api/settings").json()
+    assert "cohere_api_key" not in items(view) and "cohere_rerank_model" not in items(view, "workspace")
+    assert "cohere" not in items(view, "workspace")["reranker"]["choices"]
+    assert put(admin, "workspace", reranker="cohere").status_code == 400

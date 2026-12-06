@@ -1,8 +1,8 @@
 """Settings kept in the database: what each person brings (their model, key, preferences) and what an admin sets for
 the whole workspace (rules only: embedding model, parsers, search tuning, who may sign up, code folders).
 
-Nobody shares credentials: every person, members and admins alike, brings their own model key and their own Voyage /
-Cohere / Azure / LlamaParse keys. The workspace only decides WHICH services are used, never pays for them.
+Nobody shares credentials: every person, members and admins alike, brings their own model key and their own Voyage
+and LlamaParse keys. The workspace only decides WHICH services are used, never pays for them.
 
 The server's environment file keeps only infrastructure (where the data and the index live, session secrets). Anything
 a person or admin should be able to change in the UI lives here, so nobody edits files or restarts a server to
@@ -87,8 +87,6 @@ SPECS: list[Spec] = [
     # ---- personal: keys for the services this workspace uses (used only for your own files and questions)
     Spec("voyage_api_key", "user", "secret", "Voyage API key",
          "Embeds your files and questions, and reranks results, when the workspace uses Voyage.", "Your service keys"),
-    Spec("cohere_api_key", "user", "secret", "Cohere API key", "When the workspace reranks with Cohere.",
-         "Your service keys"),
     Spec("llamaparse_api_key", "user", "secret", "LlamaParse API key",
          "Reads your PDF, Word, PowerPoint and HTML files. Cost is charged to your LlamaParse account.",
          "Your service keys"),
@@ -113,12 +111,11 @@ SPECS: list[Spec] = [
     # ---- workspace: reranking
     Spec("reranker", "workspace", "choice", "Reranker",
          "Re-orders the best matches before the assistant reads them. “None” skips it.", "Reranking",
-         ("lexical", "voyage", "cohere", "none"), "lexical",
-         labels=(("lexical", "Offline stand-in"), ("voyage", "Voyage AI"), ("cohere", "Cohere"), ("none", "None")),
+         ("lexical", "voyage", "none"), "lexical",
+         labels=(("lexical", "Offline stand-in"), ("voyage", "Voyage AI"), ("none", "None")),
          config=True),
     Spec("voyage_rerank_model", "workspace", "text", "Voyage rerank model", "For example rerank-2.5.", "Reranking",
          config=True),
-    Spec("cohere_rerank_model", "workspace", "text", "Cohere rerank model", "", "Reranking", config=True),
     # ---- workspace: parsing
     Spec("llamaparse_tier", "workspace", "choice", "LlamaParse mode",
          "How hard LlamaParse works on each page. More capable modes cost more credits per page, charged to whoever "
@@ -443,6 +440,8 @@ class SettingsService:
             if spec.scope == WORKSPACE and spec.config and self.db.get_setting(WORKSPACE, spec.key) is not None:
                 value = self._parse(spec, self._saved(WORKSPACE, spec.key))
                 out[spec.key] = value
+        if out.get("reranker", self.env.reranker) == "cohere":  # not offered in the web app
+            out["reranker"] = "lexical"
         # the web app reads documents with LlamaParse only (Docling and Azure are command-line options)
         out.update(parser_default="llamaparse", parser_hard="", parser_fallback=[], parser_by_ext={}, parser_force={},
                    parser_hard_if_scanned=False)
@@ -462,7 +461,7 @@ class SettingsService:
 
     # ---------------------------------------------------------------------- the person's service keys
     def service_credentials(self, user_id: str) -> dict[str, str]:
-        """The Voyage / Cohere / LlamaParse credentials THIS person saved (used only for their own calls)."""
+        """The Voyage / LlamaParse credentials THIS person saved (used only for their own calls)."""
         return {k: v for k in credentials.NAMES if (v := self._saved(user_id, k))}
 
     def services_needed(self) -> dict[str, str]:
@@ -472,8 +471,6 @@ class SettingsService:
             out["voyage_api_key"] = "embeds your files and questions"
         if p.reranker == "voyage":
             out.setdefault("voyage_api_key", "reranks search results")
-        if p.reranker == "cohere":
-            out["cohere_api_key"] = "reranks search results"
         out["llamaparse_api_key"] = "reads your PDF, Word, PowerPoint and HTML files"
         return out
 
@@ -500,7 +497,7 @@ class SettingsService:
         moved: list[str] = []
         rename = {"shared_api_key": "api_key", "shared_provider": "model_provider", "shared_model": "model_name",
                   "shared_base_url": "base_url"}
-        for key in ("voyage_api_key", "cohere_api_key", "llamaparse_api_key", *rename):
+        for key in ("voyage_api_key", "llamaparse_api_key", *rename):
             row = self.db.get_setting(WORKSPACE, key)
             if row is None:
                 continue

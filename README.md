@@ -74,7 +74,7 @@ rag serve
     anyone else. **Mine** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
     server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, answer
     style, lookup limit, answer length, when to summarise a long chat, optional prices for cost display, and **your
-    service keys** (Voyage, Cohere, LlamaParse; the page marks the ones this workspace needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
+    service keys** (Voyage and LlamaParse; the page marks the ones this workspace needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
     owner (eye icon). The embedder, reranker and parsers hold no key; each call uses the key of the person it is for
     (you while you search, the uploader while their file is read and embedded). An upload is refused, with a clear
     message, until you have added the key the workspace needs. Re-embedding after a model change uses each file
