@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronRight, Code2, FileText, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
@@ -143,7 +143,10 @@ export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite
   if (m.role === "user") {
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-surface2 px-4 py-2.5 text-[0.94rem] leading-relaxed whitespace-pre-wrap break-words">{m.text}</div>
+        <div className="max-w-[85%]">
+          {!!m.attachments?.length && <div className="flex flex-wrap justify-end gap-1.5 mb-1.5">{m.attachments.map((a, i) => <span key={a.id || i} className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 h-6 text-xs max-w-[220px]"><Paperclip className="size-3 text-muted shrink-0" /><span className="truncate">{a.filename}</span></span>)}</div>}
+          <div className="rounded-2xl rounded-br-md bg-surface2 px-4 py-2.5 text-[0.94rem] leading-relaxed whitespace-pre-wrap break-words w-fit ml-auto">{m.text}</div>
+        </div>
       </motion.div>
     );
   }
@@ -152,11 +155,12 @@ export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="flex gap-3.5">
       <div className="size-7 rounded-lg bg-accent text-accentfg grid place-items-center shrink-0 mt-0.5"><Sparkles className="size-3.5" /></div>
       <div className="min-w-0 flex-1">
+        {live && m.note && !m.text && (m.timeline?.length ?? 0) === 0 && <div className="mb-1 inline-flex items-center gap-1.5 text-xs text-muted"><Spinner className="size-3.5" />{m.note}</div>}
         {live && (m.timeline?.length ?? 0) > 0 && (
           <div className="mb-1 inline-flex items-center gap-1.5 text-xs text-muted"><Spinner className="size-3.5" />Working…{modelCalls > 0 && <span className="tabular">{modelCalls} model call{modelCalls > 1 ? "s" : ""} so far</span>}</div>
         )}
         <Timeline m={m} open={live ? (m.timeline?.length ?? 0) > 0 : openSteps} live={live} />
-        {m.mode === "search_only" && <div className="mb-2"><Badge tone="warn">Search only · no language model configured</Badge></div>}
+        {m.mode === "no_model" && <div className="mb-2"><Badge tone="warn">No language model connected</Badge></div>}
         {m.error && <div role="alert" className="flex gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />{m.error}</div>}
         {m.text ? (
           <div className="prose-answer">

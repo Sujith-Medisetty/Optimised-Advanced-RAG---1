@@ -15,9 +15,9 @@ from rag.api.db import AppDB
 from rag.api.uploads import UploadManager
 
 DEMO_USERS = [
-    ("admin@demo.local", "Dana Admin", "demo-admin-2026", "admin", ("admin",)),
-    ("alice@demo.local", "Alice Engineer", "demo-pass-2026", "user", ("eng",)),
-    ("bob@demo.local", "Bob from HR", "demo-pass-2026", "user", ("hr",)),
+    ("admin@demo.local", "Dana Admin", "demo-admin-2026", "admin"),
+    ("alice@demo.local", "Alice", "demo-pass-2026", "user"),
+    ("bob@demo.local", "Bob", "demo-pass-2026", "user"),
 ]
 
 HANDBOOK = """# Employee Handbook
@@ -124,13 +124,13 @@ COMPENSATION = """# Compensation Bands (HR only)
 | L4 | Senior Engineer | 70,000 - 92,000 |
 | L5 | Staff Engineer | 90,000 - 118,000 |
 
-Salary reviews happen every April. Bonus targets are 8 percent for L3 to L4 and 12 percent for L5. This document is \
-restricted to the HR group.
+Salary reviews happen every April. Bonus targets are 8 percent for L3 to L4 and 12 percent for L5. This is a private \
+file: only its owner can see it.
 """
 
-DOCS = [("employee-handbook.md", HANDBOOK, ""), ("refund-policy.md", REFUNDS, ""),
-        ("security-policy.md", SECURITY, ""), ("product-faq.md", PRODUCTS_FAQ, ""),
-        ("compensation-bands.md", COMPENSATION, "hr")]
+DOCS = [("employee-handbook.md", HANDBOOK), ("refund-policy.md", REFUNDS), ("security-policy.md", SECURITY),
+        ("product-faq.md", PRODUCTS_FAQ)]
+BOB_PRIVATE = [("compensation-bands.md", COMPENSATION)]  # a PERSONAL file: only Bob can see or search it
 
 
 def orders_csv(seed: int = 7, customers: int = 40, rows: int = 600) -> tuple[str, str, str]:
@@ -160,16 +160,21 @@ def orders_csv(seed: int = 7, customers: int = 40, rows: int = 600) -> tuple[str
 
 def seed(db: AppDB, mgr: UploadManager) -> None:
     """Create the demo accounts and company documents (only what is missing, so restarts are cheap)."""
-    for email, name, password, role, groups in DEMO_USERS:
+    for email, name, password, role in DEMO_USERS:
         if db.user_by_email(email) is None:
-            db.add_user(email, name, auth.hash_password(password), role, groups)
+            db.add_user(email, name, auth.hash_password(password), role)
     admin = db.user_by_email("admin@demo.local")
     if admin is None:
         return
-    have = {u["filename"] for u in db.uploads() if u["space"] == "company"}
-    files = [(n, t.encode(), g) for n, t, g in DOCS]
+    have = {(u["space"], u["filename"]) for u in db.uploads()}
+    files = [(n, t.encode()) for n, t in DOCS]
     c, p, o = orders_csv()
-    files += [("customers.csv", c.encode(), ""), ("products.csv", p.encode(), ""), ("orders.csv", o.encode(), "")]
-    for name, data, group in files:
-        if name not in have:
-            mgr.save(name, io.BytesIO(data), space="company", user_id=admin[0].id, acl_groups=group)
+    files += [("customers.csv", c.encode()), ("products.csv", p.encode()), ("orders.csv", o.encode())]
+    for name, data in files:
+        if ("company", name) not in have:
+            mgr.save(name, io.BytesIO(data), space="company", user_id=admin[0].id)
+    bob = db.user_by_email("bob@demo.local")
+    if bob is not None:
+        for name, text in BOB_PRIVATE:
+            if ("personal", name) not in have:
+                mgr.save(name, io.BytesIO(text.encode()), space="personal", user_id=bob[0].id)

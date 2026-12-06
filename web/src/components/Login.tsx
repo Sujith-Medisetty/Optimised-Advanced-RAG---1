@@ -6,7 +6,7 @@ import type { Health, User } from "../types";
 import { Button, Spinner } from "../ui";
 
 const DEMO = [
-  { email: "admin@demo.local", password: "demo-admin-2026", label: "Dana", role: "Admin · manages the company space" },
+  { email: "admin@demo.local", password: "demo-admin-2026", label: "Dana", role: "Admin · adds files for everyone" },
   { email: "alice@demo.local", password: "demo-pass-2026", label: "Alice", role: "Engineer · group eng" },
   { email: "bob@demo.local", password: "demo-pass-2026", label: "Bob", role: "HR · group hr, sees restricted files" },
 ];
@@ -40,7 +40,7 @@ export function Login({ health, onLogin }: { health: Health | null; onLogin: (u:
           <h1 className="text-4xl font-semibold leading-tight tracking-tight">Ask your documents, tables and code. Get answers you can verify.</h1>
           <ul className="mt-8 space-y-4 text-white/90 text-[15px]">
             <li className="flex gap-3"><Sparkles className="size-5 shrink-0 mt-0.5" /> Every claim links to the exact page, section or line it came from.</li>
-            <li className="flex gap-3"><ShieldCheck className="size-5 shrink-0 mt-0.5" /> Company files by group. Personal files only you can see.</li>
+            <li className="flex gap-3"><ShieldCheck className="size-5 shrink-0 mt-0.5" /> Files shared with everyone, and personal files only you can see.</li>
             <li className="flex gap-3"><Lock className="size-5 shrink-0 mt-0.5" /> Secrets are redacted before anything is stored or sent to a model.</li>
           </ul>
         </div>

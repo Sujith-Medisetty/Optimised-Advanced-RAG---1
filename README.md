@@ -62,11 +62,18 @@ rag serve
 ```
 
 * **Chat** streams the agent's steps (searches, table queries, code lookups), then the answer with numbered
-  citations; click a number to see the exact lines. Needs `ANTHROPIC_API_KEY` in `.env`; without it chat shows the
-  best matching passages and says it is not an answer. `LLM_MODEL`, `LLM_MAX_TOOL_CALLS` and
+  citations; click a number to see the exact lines. Needs `ANTHROPIC_API_KEY` in `.env`: every message goes to the model, which
+  decides what to search, read or query. Without a key chat says so instead of guessing; the Sources page can still
+  search inside files. `LLM_MODEL`, `LLM_MAX_TOOL_CALLS` and
   `LLM_PRICE_IN_PER_MTOK` / `LLM_PRICE_OUT_PER_MTOK` (to show cost) are optional.
-* **Library**: company files (admin uploads, per-group access) and personal files (private to one user).
-  Re-uploading a file updates it incrementally.
+* **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
+* **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
+  only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking
+  ("replace the orders file with this"). If several files match, the assistant lists them and asks which one. A
+  replacement keeps the file's name and re-embeds only the passages that changed.
+* **Attach files in chat** with the paperclip (or drop or paste them). They are added to your own files and are
+  searchable immediately.
+* **Pipeline** shows every file's steps and times (upload, fingerprint, parse, chunk, diff, embed, index).
 * Development: `npm run dev` in `web/` serves the UI on :5173 and proxies `/api` to the Python server on :8000.
 * Sessions are signed HttpOnly cookies, state-changing requests need an `X-Requested-With` header, logins are
   rate-limited. Set `COOKIE_SECURE=true` behind HTTPS.

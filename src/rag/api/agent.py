@@ -5,7 +5,7 @@ One question runs like this: the model may call tools (search, read, query, grep
 with [n] markers that the UI turns into source cards. The loop stops after `max_tool_calls` and forces an answer.
 
 `LLM` is a small interface so the loop is tested with a scripted model and no network. Without an API key the
-agent still works in search-only mode: it shows the best passages with their citations, and says it is not an answer.
+agent cannot run: chat says so plainly and points to the Sources page, instead of guessing what a message means.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from rag.api.filetools import FileTools
 from rag.api.prompts import system_prompt
 from rag.tools import Tools
 
@@ -27,9 +28,15 @@ TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_
               "list_documents", "describe_table", "query_table", "query_tables", "glob_files", "grep_code",
               "read_code"]
 CODE_TOOLS = {"glob_files", "grep_code", "read_code"}
+FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_HISTORY_TURNS = 16
 SNIPPET_CHARS = 320
+
+NO_MODEL_REPLY = (
+    "No language model is connected, so I can't work out what you're asking. Add ANTHROPIC_API_KEY to the server's "
+    ".env file and restart it, then ask again. Meanwhile the Sources page can search inside your files."
+)
 
 
 # ------------------------------------------------------------------------------------ tool schemas
@@ -47,7 +54,7 @@ def _json_type(tp: Any) -> dict[str, Any]:
 def tool_specs(names: list[str]) -> list[dict[str, Any]]:
     specs = []
     for name in names:
-        fn = getattr(Tools, name)
+        fn = getattr(Tools, name, None) or getattr(FileTools, name)
         hints = typing.get_type_hints(fn)
         props: dict[str, Any] = {}
         required: list[str] = []
@@ -83,13 +90,6 @@ class Refs:
 def _snip(text: str | None) -> str:
     t = " ".join((text or "").split())
     return t if len(t) <= SNIPPET_CHARS else t[:SNIPPET_CHARS].rstrip() + "…"
-
-
-def plain_passage(text: str) -> str:
-    """A passage as readable prose: no heading markers, no table rules (used when there is no language model)."""
-    keep = [ln.strip() for ln in text.splitlines()
-            if ln.strip() and not ln.lstrip().startswith("#") and not re.fullmatch(r"\|[-| :]+\|", ln.strip())]
-    return _snip(" ".join(keep).replace("|", " · "))
 
 
 def annotate(tool: str, result: dict[str, Any], refs: Refs) -> dict[str, Any]:
@@ -150,6 +150,11 @@ def summarize_result(tool: str, result: dict[str, Any]) -> str:
     if tool == "search_docs":
         n = len(result.get("results", []))
         return "no relevant passages (abstained)" if result.get("abstained") or not n else f"{n} passages"
+    if tool == "find_uploaded_files":
+        n = result.get("total", 0)
+        return f"{n} file{'' if n == 1 else 's'} found"
+    if tool == "replace_uploaded_file":
+        return f"replaced {result['replaced']['name']}" if "replaced" in result else "not replaced"
     if tool == "grep_code":
         found = len(result.get("matches") or result.get("files") or [])
         return f"{found} match{'' if found == 1 else 'es'} in {result.get('files_searched', '?')} files"
@@ -261,13 +266,17 @@ class Agent:
     def __init__(self, llm: LLM | None, cfg: AgentConfig) -> None:
         self.llm, self.cfg = llm, cfg
 
-    def _names(self) -> list[str]:
-        return [n for n in TOOL_NAMES if self.cfg.code_enabled or n not in CODE_TOOLS]
+    def _names(self, files: FileTools | None = None) -> list[str]:
+        names = [n for n in TOOL_NAMES if self.cfg.code_enabled or n not in CODE_TOOLS]
+        if files is not None:  # replacing is only offered when a file is attached to this very message
+            names += FILE_TOOLS if files.attachments else FILE_TOOLS[:1]
+        return names
 
-    def _run_tool(self, tools: Tools, call: ToolCall, refs: Refs) -> tuple[dict[str, Any], str]:
-        if call.name not in self._names():
+    def _run_tool(self, tools: Tools, call: ToolCall, refs: Refs,
+                  files: FileTools | None = None) -> tuple[dict[str, Any], str]:
+        if call.name not in self._names(files):
             return {"error": f"unknown tool {call.name!r}"}, ""
-        fn = getattr(tools, call.name)
+        fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
         try:
             result = fn(**call.input)
         except TypeError as exc:  # the model sent wrong arguments
@@ -279,17 +288,18 @@ class Agent:
             text = text[:MAX_TOOL_RESULT_CHARS] + '… [result cut: narrow the request]'
         return result, text
 
-    def run(self, question: str, history: list[dict[str, str]], tools: Tools, refs: Refs) -> Iterator[dict[str, Any]]:
+    def run(self, question: str, history: list[dict[str, str]], tools: Tools, refs: Refs,
+            files: FileTools | None = None, note: str = "") -> Iterator[dict[str, Any]]:
         started = time.monotonic()
         if self.llm is None:
-            yield from self._search_only(question, tools, refs, started)
+            yield from self._no_model(started)
             return
         system, prompt_version = system_prompt()
         messages: list[dict[str, Any]] = [{"role": m["role"], "content": m["text"]}
                                           for m in history[-MAX_HISTORY_TURNS * 2:]]
-        messages.append({"role": "user", "content": question})
+        messages.append({"role": "user", "content": question + note})
         totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
-        specs = tool_specs(self._names())
+        specs = tool_specs(self._names(files))
         calls_made = 0
         text = ""
         timeline: list[dict[str, Any]] = []  # every model call and tool call of this turn, in order, with its time
@@ -320,7 +330,7 @@ class Agent:
                     calls_made += 1
                     yield {"type": "tool", "id": call.id, "name": call.name, "input": call.input}
                     t0 = time.monotonic()
-                    result, payload = self._run_tool(tools, call, refs)
+                    result, payload = self._run_tool(tools, call, refs, files)
                     ms = int((time.monotonic() - t0) * 1000)
                     ok = "error" not in result
                     timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
@@ -344,35 +354,12 @@ class Agent:
         yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "usage": usage,
                "mode": "answer"}
 
-    def _search_only(self, question: str, tools: Tools, refs: Refs, started: float) -> Iterator[dict[str, Any]]:
-        call = ToolCall("local-1", "search_docs", {"query": question, "top_k": 5})
-        yield {"type": "tool", "id": call.id, "name": call.name, "input": call.input}
-        t0 = time.monotonic()
-        result, _ = self._run_tool(tools, call, refs)
-        t_end = time.monotonic()
-        yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": "error" not in result,
-               "ms": int((t_end - t0) * 1000), "summary": summarize_result(call.name, result)}
-        hits = result.get("results", [])
-        if "error" in result:
-            yield {"type": "error", "message": str(result["error"])}
-            return
-        if not hits:
-            text = "I could not find anything relevant in the documents you can access."
-        else:
-            lines = ["No language model is configured, so these are the best matching passages, not an answer:", ""]
-            for h in hits:
-                c = h["citation"]
-                last = c["section"].split(" > ")[-1] if c["section"] else ""
-                where = " › ".join(x for x in (c["doc_title"], last) if x)
-                lines.append(f"- **{where}**: {plain_passage(h['text'])} [{h['ref']}]")
-            text = "\n".join(lines)
-        used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))
-        yield {"type": "delta", "text": text}
+    def _no_model(self, started: float) -> Iterator[dict[str, Any]]:
+        """Without a language model there is no agent to decide anything, so nothing is searched or guessed."""
         total_ms = int((time.monotonic() - started) * 1000)
-        tool_ms = int((t_end - t0) * 1000)
-        yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "mode": "search_only",
+        yield {"type": "delta", "text": NO_MODEL_REPLY}
+        yield {"type": "final", "text": NO_MODEL_REPLY, "sources": [], "mode": "no_model",
                "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
-                         "tool_calls": 1, "seconds": round(total_ms / 1000, 2), "total_ms": total_ms, "model_ms": 0,
-                         "tool_ms": tool_ms, "model_calls": 0,
-                         "timeline": [{"kind": "tool", "id": call.id, "name": call.name, "ms": tool_ms, "ok": True}],
-                         "model": None, "prompt": None, "cost_usd": None}}
+                         "tool_calls": 0, "seconds": round(total_ms / 1000, 2), "total_ms": total_ms, "model_ms": 0,
+                         "tool_ms": 0, "model_calls": 0, "timeline": [], "model": None, "prompt": None,
+                         "cost_usd": None}}

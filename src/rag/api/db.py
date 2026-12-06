@@ -107,23 +107,20 @@ class AppDB:
     def users(self) -> list[User]:
         return [self._user(r) for r in self._all("SELECT * FROM users ORDER BY created")]
 
-    def all_groups(self) -> list[str]:
-        return sorted({g for u in self.users() for g in u.groups} | {"admin"})
-
     # ---------------------------------------------------------------------------------- uploads
-    def put_upload(self, filename: str, stored_path: str, space: str, owner_id: str, acl_groups: str,
+    def add_upload(self, upload_id: str, filename: str, stored_path: str, space: str, owner_id: str,
                    size: int) -> dict[str, Any]:
-        """Create the record, or reset it when the same file is uploaded again (that is how a file is updated)."""
+        """Every upload is a NEW file, even when another file has the same name. Replacing is `replace_upload`."""
         now = time.time()
-        old = self._one("SELECT id FROM uploads WHERE stored_path = ?", (stored_path,))
-        if old:
-            self._run("UPDATE uploads SET size=?, acl_groups=?, status='queued', note='', updated=? WHERE id=?",
-                      (size, acl_groups, now, old["id"]))
-            return self.upload(old["id"]) or {}
-        uid = new_id("f")
         self._run("INSERT INTO uploads VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (uid, filename, stored_path, space, owner_id, acl_groups, size, "queued", "", 0, now, now))
-        return self.upload(uid) or {}
+                  (upload_id, filename, stored_path, space, owner_id, "", size, "queued", "", 0, now, now))
+        return self.upload(upload_id) or {}
+
+    def replace_upload(self, upload_id: str, size: int) -> dict[str, Any]:
+        """The file's content changed (on explicit request): same record, same stored path, indexed again."""
+        self._run("UPDATE uploads SET size=?, status='queued', note='', updated=? WHERE id=?",
+                  (size, time.time(), upload_id))
+        return self.upload(upload_id) or {}
 
     def upload(self, upload_id: str) -> dict[str, Any] | None:
         r = self._one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
@@ -213,6 +210,14 @@ class AppDB:
         if self.conversation(cid, user_id):
             self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
             self._run("DELETE FROM conversations WHERE id = ?", (cid,))
+
+    def delete_all_conversations(self, user_id: str) -> int:
+        """Remove every conversation (and its messages) of one user. Returns how many there were."""
+        ids = [r["id"] for r in self._all("SELECT id FROM conversations WHERE user_id = ?", (user_id,))]
+        for cid in ids:
+            self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
+        self._run("DELETE FROM conversations WHERE user_id = ?", (user_id,))
+        return len(ids)
 
     def add_message(self, cid: str, role: str, body: dict[str, Any]) -> None:
         now = time.time()

@@ -1,9 +1,9 @@
-import { ArrowUp, BookOpen, Code2, FileText, FolderGit2, Square, Table2 } from "lucide-react";
+import { ArrowUp, BookOpen, Code2, FileText, FolderGit2, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, streamChat, type ChatEvent } from "../api";
+import { api, streamChat, uploadFile, type ChatEvent } from "../api";
 import type { ChatMsg, Health, Me, Overview, Source } from "../types";
-import { Badge, Button, cx, ease, spring, useToast } from "../ui";
+import { Badge, Button, cx, ease, fmtBytes, spring, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
 
@@ -18,7 +18,7 @@ const CODE_SUGGESTION: Suggestion = { icon: <Code2 className="size-4" />, text: 
 let seq = 0;
 const uid = () => `m${Date.now()}-${seq++}`;
 
-export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go }: { me: Me; health: Health | null; overview: Overview | null; convId: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; go: (view: "sources") => void }) {
+export function Chat({ me, health, overview, convId, title, onConv, onConvsChanged, onNew, onDelete, go }: { me: Me; health: Health | null; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNew: () => void; onDelete: () => void; go: (view: "sources") => void }) {
   const toast = useToast();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -29,6 +29,21 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
   const stick = useRef(true);
   const skipLoad = useRef<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [over, setOver] = useState(false);
+
+  const addFiles = (list: FileList | File[]) => {
+    const ok: File[] = [];
+    for (const f of Array.from(list)) {
+      if (f.size > me.upload_max_mb * 1024 * 1024) toast("bad", `${f.name} is larger than ${me.upload_max_mb} MB`);
+      else ok.push(f);
+    }
+    setFiles((cur) => {
+      if (cur.length + ok.length > 5) toast("bad", "Attach up to 5 files per message");
+      return [...cur, ...ok].slice(0, 5);
+    });
+  };
 
   useEffect(() => {
     setPanel(null);
@@ -53,16 +68,19 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
   async function send(text: string) {
     const question = text.trim();
     if (!question || busy) return;
-    const aid = uid();
+    const aid = uid(), uidMsg = uid();
+    const picked = files;
+    setFiles([]);
     setInput("");
     setBusy(true);
     stick.current = true;
-    setMsgs((all) => [...all, { id: uid(), role: "user", text: question }, { id: aid, role: "assistant", text: "", tools: [], streaming: true }]);
+    setMsgs((all) => [...all, { id: uidMsg, role: "user", text: question, attachments: picked.map((f) => ({ id: "", filename: f.name })) }, { id: aid, role: "assistant", text: "", tools: [], streaming: true }]);
     const ctl = new AbortController();
     abort.current = ctl;
     const onEvent = (e: ChatEvent) => {
       switch (e.type) {
         case "conversation": if (!convId) { skipLoad.current = e.id; onConv(e.id); onConvsChanged(); } break;
+        case "attachments": { const waiting = e.files.filter((f) => f.status === "queued" || f.status === "indexing"); patch(aid, (m) => ({ ...m, note: waiting.length ? `Reading ${waiting.map((f) => f.filename).join(", ")}…` : undefined })); break; }
         case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
         case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
         case "tool_result": patch(aid, (m) => ({ ...m,
@@ -75,7 +93,14 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
       }
     };
     try {
-      await streamChat({ message: question, conversation_id: convId }, onEvent, ctl.signal);
+      let ids: string[] = [];
+      if (picked.length) {  // attached files are added to the person's own files first, then the question is asked
+        patch(aid, (m) => ({ ...m, note: `Uploading ${picked.length > 1 ? `${picked.length} files` : picked[0].name}…` }));
+        const docs = await Promise.all(picked.map((f) => uploadFile(f, "personal", () => {})));
+        ids = docs.map((d) => d.id);
+        setMsgs((all) => all.map((m) => (m.id === uidMsg ? { ...m, attachments: docs.map((d) => ({ id: d.id, filename: d.filename })) } : m)));
+      }
+      await streamChat({ message: question, conversation_id: convId, attachments: ids }, onEvent, ctl.signal);
     } catch (err) {
       if ((err as Error).name === "AbortError") patch(aid, (m) => ({ ...m, streaming: false, text: m.text || "Stopped.", error: undefined }));
       else patch(aid, (m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : "Something went wrong" }));
@@ -96,6 +121,19 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
   return (
     <div className="flex h-full min-h-0">
       <section className="flex-1 min-w-0 flex flex-col">
+        <AnimatePresence initial={false}>
+          {!empty && (
+            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 48, opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="shrink-0 overflow-hidden border-b border-line/70">
+              <div className="h-12 px-4 sm:px-6 flex items-center justify-between gap-3">
+                <span className="text-sm text-muted truncate">{title ?? "New chat"}</span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <Button size="sm" variant="ghost" onClick={() => { abort.current?.abort(); onNew(); }}><Plus className="size-4" /> New chat</Button>
+                  {convId && <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => { abort.current?.abort(); onDelete(); }} aria-label="Delete this chat"><Trash2 className="size-4" /> Delete chat</Button>}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90; }} className="flex-1 overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
           {empty ? (
             <div className="min-h-full grid place-items-center px-6 py-10">
@@ -109,7 +147,7 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
                     {overview.repos.length > 0 && <span className="inline-flex items-center gap-1.5"><FolderGit2 className="size-3.5" /><b className="text-fg font-semibold tabular">{overview.repos.length}</b> code {overview.repos.length === 1 ? "repo" : "repos"}</span>}
                   </button>
                 )}
-                {!me.llm && <div className="mt-4"><Badge tone="warn">No language model configured. Chat shows the best matching passages instead of written answers.</Badge></div>}
+                {!me.llm && <div className="mt-4"><Badge tone="warn">No language model is connected, so chat cannot answer yet. Add ANTHROPIC_API_KEY to .env and restart. The Sources page can still search inside your files.</Badge></div>}
                 {suggestions.length > 0 && (
                   <div className="mt-8 grid gap-2.5">
                     {suggestions.map((s, i) => (
@@ -129,22 +167,43 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
 
         <div className="shrink-0 px-4 sm:px-6 pb-5 pt-2">
           <div className="mx-auto max-w-3xl">
-            <div className="composer flex items-end gap-2 rounded-2xl border border-line bg-surface p-2 pl-4 transition-[border-color,box-shadow] duration-150" style={{ boxShadow: "var(--shadow)" }}>
-              <textarea ref={area} rows={1} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} aria-label="Message" placeholder="Ask a question…" maxLength={8000}
-                className="flex-1 resize-none bg-transparent py-2 text-[0.94rem] placeholder:text-muted max-h-[200px] border-0" />
-              <AnimatePresence mode="wait" initial={false}>
-                {busy ? (
-                  <motion.div key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>
-                    <Button variant="outline" className="size-10 !p-0 rounded-xl" onClick={() => abort.current?.abort()} aria-label="Stop"><Square className="size-3.5 fill-current" /></Button>
-                  </motion.div>
-                ) : (
-                  <motion.div key="send" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>
-                    <Button variant="primary" className={cx("size-10 !p-0 rounded-xl")} disabled={!input.trim()} onClick={() => void send(input)} aria-label="Send"><ArrowUp className="size-[18px]" /></Button>
+            <div className={cx("composer rounded-2xl border bg-surface transition-[border-color,box-shadow] duration-150", over ? "border-accent" : "border-line")} style={{ boxShadow: "var(--shadow)" }}
+              onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes("Files")) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)}
+              onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } setOver(false); }}>
+              <AnimatePresence initial={false}>
+                {files.length > 0 && (
+                  <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="overflow-hidden">
+                    <div className="flex flex-wrap gap-1.5 px-3 pt-3">
+                      {files.map((f, i) => (
+                        <motion.span key={f.name + i} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="inline-flex items-center gap-1.5 rounded-lg bg-surface2 pl-2.5 pr-1 h-7 text-xs max-w-[240px]">
+                          <FileText className="size-3.5 text-muted shrink-0" /><span className="truncate">{f.name}</span><span className="text-muted tabular shrink-0">{fmtBytes(f.size)}</span>
+                          <button onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))} className="size-5 grid place-items-center rounded text-muted hover:text-fg hover:bg-surface3 cursor-pointer" aria-label={`Remove ${f.name}`}><X className="size-3" /></button>
+                        </motion.span>
+                      ))}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
+              <div className="flex items-end gap-1.5 p-2 pl-2">
+                <button onClick={() => picker.current?.click()} disabled={busy} className="size-10 grid place-items-center rounded-xl text-muted hover:text-fg hover:bg-surface2 cursor-pointer transition-colors disabled:opacity-40" aria-label="Attach files" title="Attach files (added to your own files)"><Paperclip className="size-[18px]" /></button>
+                <input ref={picker} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+                <textarea ref={area} rows={1} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} aria-label="Message" placeholder={files.length ? "Ask something about these files…" : "Ask a question…"} maxLength={8000}
+                  onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
+                  className="flex-1 resize-none bg-transparent py-2 text-[0.94rem] placeholder:text-muted max-h-[200px] border-0" />
+                <AnimatePresence mode="wait" initial={false}>
+                  {busy ? (
+                    <motion.div key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>
+                      <Button variant="outline" className="size-10 !p-0 rounded-xl" onClick={() => abort.current?.abort()} aria-label="Stop"><Square className="size-3.5 fill-current" /></Button>
+                    </motion.div>
+                  ) : (
+                    <motion.div key="send" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>
+                      <Button variant="primary" className="size-10 !p-0 rounded-xl" disabled={!input.trim()} onClick={() => void send(input)} aria-label="Send"><ArrowUp className="size-[18px]" /></Button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
-            <p className="text-[11.5px] text-muted text-center mt-2">Enter to send · Shift+Enter for a new line · Answers use only files you can access</p>
+            <p className="text-[11.5px] text-muted text-center mt-2">Enter to send · Shift+Enter for a new line · Attached files are added to your own files · Answers use only files you can access</p>
           </div>
         </div>
       </section>

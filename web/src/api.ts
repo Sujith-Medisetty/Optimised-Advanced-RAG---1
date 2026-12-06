@@ -1,4 +1,4 @@
-import type { ChatMsg, ModelCall } from "./types";
+import type { ChatMsg, Doc, ModelCall } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -32,15 +32,16 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 export type ChatEvent =
   | { type: "conversation"; id: string }
   | ({ type: "model_call" } & Omit<ModelCall, "kind">)
+  | { type: "attachments"; files: { id: string; filename: string; status: string }[] }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string }
   | { type: "delta"; text: string }
-  | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "search_only" }
+  | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "no_model" }
   | { type: "error"; message: string }
   | { type: "done" };
 
 /** Streams a chat answer as server-sent events. */
-export async function streamChat(body: { message: string; conversation_id?: string | null }, onEvent: (e: ChatEvent) => void, signal: AbortSignal) {
+export async function streamChat(body: { message: string; conversation_id?: string | null; attachments?: string[] }, onEvent: (e: ChatEvent) => void, signal: AbortSignal) {
   const r = await fetch("/api/chat", {
     method: "POST", credentials: "same-origin", signal,
     headers: { ...HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -62,15 +63,17 @@ export async function streamChat(body: { message: string; conversation_id?: stri
   }
 }
 
-/** Uploads one file with progress (fetch cannot report upload progress). */
-export function uploadFile(file: File, space: string, groups: string[], onProgress: (pct: number) => void): Promise<void> {
+/** Sends one file with progress (fetch cannot report upload progress). Resolves to the file's record. */
+function sendFile(url: string, file: File, fields: Record<string, string>, onProgress: (pct: number) => void): Promise<Doc> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/documents");
+    xhr.open("POST", url);
     xhr.setRequestHeader("X-Requested-With", "rag-ui");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { return resolve(JSON.parse(xhr.responseText).document as Doc); } catch { return reject(new ApiError(xhr.status, "Unexpected reply from the server")); }
+      }
       let msg = `Upload failed (${xhr.status})`;
       try { const j = JSON.parse(xhr.responseText); if (typeof j.detail === "string") msg = j.detail; } catch { /* keep default */ }
       if (xhr.status === 401) onUnauthorized();
@@ -79,8 +82,13 @@ export function uploadFile(file: File, space: string, groups: string[], onProgre
     xhr.onerror = () => reject(new ApiError(0, "Network error during upload"));
     const form = new FormData();
     form.append("file", file);
-    form.append("space", space);
-    form.append("groups", groups.join(","));
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     xhr.send(form);
   });
 }
+
+/** Adds a NEW file. A file with the same name is kept separately, never overwritten. */
+export const uploadFile = (file: File, space: "company" | "personal", onProgress: (pct: number) => void) => sendFile("/api/documents", file, { space }, onProgress);
+
+/** Replaces the content of one existing file (only on explicit request). */
+export const replaceFile = (id: string, file: File, onProgress: (pct: number) => void) => sendFile(`/api/documents/${id}/replace`, file, {}, onProgress);

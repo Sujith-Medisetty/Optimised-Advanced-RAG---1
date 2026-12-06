@@ -1,11 +1,11 @@
-export type User = { id: string; email: string; name: string; role: "admin" | "user"; groups: string[] };
-export type Me = { user: User; llm: boolean; model: string | null; code: boolean; groups: string[]; upload_max_mb: number };
+export type User = { id: string; email: string; name: string; role: "admin" | "user" };
+export type Me = { user: User; llm: boolean; model: string | null; code: boolean; upload_max_mb: number };
 export type Health = { ok: boolean; llm: boolean; model: string | null; embedder: string; reranker: string; code: boolean; demo: boolean };
 
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
-  groups: string[]; created: number; updated: number;
+  created: number; updated: number;
 };
 export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
 export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };
@@ -13,10 +13,10 @@ export type Overview = { documents: number; tables: number; repos: Repo[]; probl
 export type StageStatus = "pending" | "running" | "ok" | "failed" | "skipped";
 export type Stage = { key: string; label: string; status: StageStatus; ms: number | null; detail: Record<string, unknown> };
 export type Run = {
-  id: string; upload_id: string; filename: string; kind: "document" | "table" | "access";
+  id: string; upload_id: string; filename: string; kind: "document" | "table";
   status: "queued" | "running" | "success" | "failed" | "skipped"; stages: Stage[];
   summary: { outcome?: string; kept?: number; added?: number; removed?: number; embedded?: number; cache_hits?: number; chunks?: number; seconds?: number; error?: string; reason?: string; secrets_redacted?: number };
-  created: number; started: number | null; finished: number | null; space: "company" | "personal"; groups: string[];
+  created: number; started: number | null; finished: number | null; space: "company" | "personal";
 };
 export type RunsResponse = { runs: Run[]; counts: { running: number; queued: number; succeeded: number; failed: number } };
 export type Lane = { kind: "document" | "table" | "code"; title: string; subtitle: string; indexed: boolean; stages: { key: string; label: string; what: string }[] };
@@ -39,8 +39,8 @@ export type Usage = {
   model: string | null; prompt: string | null; cost_usd: number | null;
 };
 export type ChatMsg = {
-  id: string; role: "user" | "assistant"; text: string; sources?: Source[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
-  mode?: "answer" | "search_only"; error?: string; streaming?: boolean;
+  id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; note?: string; sources?: Source[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
+  mode?: "answer" | "no_model"; error?: string; streaming?: boolean;
 };
 export type Conversation = { id: string; title: string; updated: number };
 
@@ -51,3 +51,11 @@ export type SearchHit = {
 export type SearchResult = { query: string; abstained: boolean; reason: string | null; results: SearchHit[]; ms: number };
 export type UsageTotals = { answers: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; cost_usd: number; seconds: number };
 export type Stats = { documents: number; ready: number; chunks: number; mine: UsageTotals; everyone?: UsageTotals; users?: number };
+
+/** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
+export function prettyPath(path: string) {
+  const clean = path.replace(/\/f_[0-9a-f]{12}\//, "/").replace(/^personal\/u_[0-9a-f]+\//, "personal/");
+  const [space, ...rest] = clean.split("/");
+  const name = rest.join("/") || clean;
+  return { name, space: space === "company" ? "Everyone" : space === "personal" ? "My files" : "Code", full: clean };
+}

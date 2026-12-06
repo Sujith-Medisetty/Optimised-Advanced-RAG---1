@@ -42,7 +42,7 @@ export function UsagePage({ me }: { me: Me }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-        <PageHeader title="Usage" subtitle={me.llm ? `How much the assistant has been used. Answers are written by ${me.model}.` : "No language model is configured yet, so chat shows matching passages and nothing is counted."}
+        <PageHeader title="Usage" subtitle={me.llm ? `How much the assistant has been used. Answers are written by ${me.model}.` : "No language model is connected yet, so chat cannot answer and nothing is counted."}
           actions={admin ? <Segmented label="Whose usage" value={who} onChange={setWho} items={[{ id: "me", label: "Mine" }, { id: "all", label: "Everyone" }]} /> : undefined} />
         {!s ? <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className={cx("h-[116px]")} />)}</div> : <Numbers u={who === "all" && s.everyone ? s.everyone : s.mine} />}
       </div>

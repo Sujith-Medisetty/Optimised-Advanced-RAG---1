@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from rag.api import auth
 from rag.api.agent import LLM, Agent, AgentConfig, AnthropicLLM, Refs, annotate, relativize
 from rag.api.db import AppDB, User
+from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.uploads import UploadError, UploadManager
 from rag.app import App, build_app
@@ -55,14 +56,11 @@ class LoginBody(BaseModel):
 class ChatBody(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = None
+    attachments: list[str] = Field(default_factory=list, max_length=5)  # ids of files uploaded for this message
 
 
 class RenameBody(BaseModel):
     title: str = Field(min_length=1, max_length=80)
-
-
-class GroupsBody(BaseModel):
-    groups: str = Field(default="", max_length=200)
 
 
 class NewUserBody(BaseModel):
@@ -70,7 +68,6 @@ class NewUserBody(BaseModel):
     name: str = Field(max_length=100)
     password: str = Field(min_length=auth.MIN_PASSWORD, max_length=200)
     role: str = "user"
-    groups: str = ""
 
 
 def make_llm(s: Settings) -> LLM | None:
@@ -138,32 +135,34 @@ def admin_only(user: User = Depends(current_user)) -> User:
 
 
 def tools_for(c: Ctx, user: User) -> Tools:
-    groups = set(user.groups)
-    if user.is_admin:
-        groups |= set(c.db.all_groups())  # admins see every group's company documents
-    return Tools(c.rag, tuple(sorted(groups)), viewer=user.id)
+    # two roles only: shared files are readable by everyone, personal files by their owner; the "admin" group is
+    # what lets an administrator use the code tools when CODE_ACL_GROUPS says so
+    return Tools(c.rag, ("admin",) if user.is_admin else (), viewer=user.id)
 
 
 def user_json(u: User) -> dict[str, Any]:
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "groups": list(u.groups)}
-
-
-def can_see(rec: dict[str, Any], user: User, groups: set[str]) -> bool:
-    if rec["space"] == "personal":
-        return bool(rec["owner_id"] == user.id)
-    acl = {g for g in rec["acl_groups"].split(",") if g}
-    return bool(not acl or user.is_admin or acl & groups)
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role}
 
 
 def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
     return {"id": rec["id"], "filename": rec["filename"], "space": rec["space"], "size": rec["size"],
             "status": rec["status"], "note": rec["note"], "chunks": rec["chunks"], "updated": rec["updated"],
-            "created": rec["created"], "groups": [g for g in rec["acl_groups"].split(",") if g],
+            "created": rec["created"],
             "kind": "table" if rec["filename"].lower().endswith((".csv", ".tsv", ".xlsx")) else "document"}
+
+
+ATTACHMENT_WAIT_S = 240.0  # how long a chat message waits for its attached files to be read
 
 
 def sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
+
+
+def attachment_note(attached: list[dict[str, Any]]) -> str:
+    """What the model is told about files attached to a message (it never sees server paths)."""
+    if not attached:
+        return ""
+    return "\n\n[Attached: " + ", ".join(f"{a['filename']} (id {a['id']})" for a in attached) + "]"
 
 
 # ------------------------------------------------------------------------------------------ routes
@@ -214,41 +213,34 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c = ctx_of(request)
         return {"user": user_json(user), "llm": c.agent.llm is not None,
                 "model": c.settings.llm_model if c.agent.llm else None, "code": c.rag.code is not None,
-                "groups": c.db.all_groups() if user.is_admin else list(user.groups),
                 "upload_max_mb": c.settings.upload_max_mb}
 
     # ----------------------------------------------------------------------------------- documents
     @api.get("/api/documents")
     def documents(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        groups = set(user.groups)
-        rows = [upload_json(r) for r in c.db.uploads() if can_see(r, user, groups)]
+        rows = [upload_json(r) for r in c.db.uploads() if can_see(r, user)]
         return {"documents": rows}
 
     @api.post("/api/documents", status_code=202)
     def upload(request: Request, file: UploadFile = File(...), space: str = Form("personal"),
-               groups: str = Form(""), user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+               user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        """Always adds a NEW file, even when a file with the same name exists. Use .../replace to change one."""
         c = ctx_of(request)
         if space == "company" and not user.is_admin:
-            raise HTTPException(403, "Only admins can upload to the company space.")
-        known = set(c.db.all_groups())
-        acl = ",".join(g for g in dict.fromkeys(x.strip() for x in groups.split(",")) if g)
-        if any(g not in known for g in acl.split(",") if g):
-            raise HTTPException(400, "Unknown group.")
-        if space == "personal":
-            acl = ""
+            raise HTTPException(403, "Only admins can add files for everyone. Add it as a personal file instead.")
         try:
-            rec = c.uploads.save(file.filename or "", file.file, space=space, user_id=user.id, acl_groups=acl)
+            rec = c.uploads.save(file.filename or "", file.file, space=space, user_id=user.id)
         except UploadError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"document": upload_json(rec)}
 
     def own_or_admin(c: Ctx, doc_id: str, user: User) -> dict[str, Any]:
         rec = c.db.upload(doc_id)
-        if rec is None or not can_see(rec, user, set(user.groups)):
+        if rec is None or not can_see(rec, user):
             raise HTTPException(404, "No such document.")
-        if rec["space"] == "company" and not user.is_admin:
-            raise HTTPException(403, "Only admins can change company documents.")
+        if not can_change(rec, user):
+            raise HTTPException(403, "Only admins can change files shared with everyone.")
         return rec
 
     @api.delete("/api/documents/{doc_id}")
@@ -259,39 +251,36 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c.uploads.remove(doc_id)
         return {"ok": True}
 
-    @api.patch("/api/documents/{doc_id}")
-    def change_access(doc_id: str, body: GroupsBody, request: Request, user: User = Depends(admin_only),
-                      _: None = Depends(csrf)) -> dict[str, Any]:
+    @api.post("/api/documents/{doc_id}/replace", status_code=202)
+    def replace_document(doc_id: str, request: Request, file: UploadFile = File(...),
+                         user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        """Replace THIS file's content (explicit request). Only the passages that changed are re-embedded."""
         c = ctx_of(request)
-        rec = own_or_admin(c, doc_id, user)
-        if rec["space"] != "company":
-            raise HTTPException(400, "Personal documents are always private.")
-        known = set(c.db.all_groups())
-        acl = [g for g in dict.fromkeys(x.strip() for x in body.groups.split(",")) if g]
-        if any(g not in known for g in acl):
-            raise HTTPException(400, "Unknown group.")
-        c.uploads.set_groups(doc_id, ",".join(acl))
-        return {"document": upload_json(c.db.upload(doc_id) or rec)}
+        own_or_admin(c, doc_id, user)
+        try:
+            rec = c.uploads.replace(doc_id, file.filename or "", file.file)
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"document": upload_json(rec)}
 
     @api.get("/api/documents/{doc_id}/file")
     def download(doc_id: str, request: Request, user: User = Depends(current_user)) -> FileResponse:
         c = ctx_of(request)
         rec = c.db.upload(doc_id)
-        if rec is None or not can_see(rec, user, set(user.groups)):
+        if rec is None or not can_see(rec, user):
             raise HTTPException(404, "No such document.")
         return FileResponse(rec["stored_path"], filename=rec["filename"])
 
     # ------------------------------------------------------------------------- overview / pipeline
     def code_allowed(c: Ctx, user: User) -> bool:
         allowed = set(c.settings.code_acl_groups)
-        return c.rag.code is not None and ("*" in allowed or bool(set(user.groups) & allowed) or user.is_admin
-                                           and bool(allowed))
+        return c.rag.code is not None and ("*" in allowed or (user.is_admin and bool(allowed)))
 
     @api.get("/api/overview")
     def overview(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         """Everything the user can ask about: documents, tables and code repositories."""
         c = ctx_of(request)
-        docs = [r for r in c.db.uploads() if can_see(r, user, set(user.groups))]
+        docs = [r for r in c.db.uploads() if can_see(r, user)]
         kinds = [upload_json(r)["kind"] for r in docs]
         repos: list[dict[str, Any]] = []
         if code_allowed(c, user) and c.rag.code is not None and c.code_overview is not None:
@@ -308,14 +297,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.get("/api/pipeline/runs")
     def pipeline_runs(request: Request, limit: int = 60, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        groups = set(user.groups)
-        visible_uploads = {r["id"]: r for r in c.db.uploads() if can_see(r, user, groups)}
+        visible_uploads = {r["id"]: r for r in c.db.uploads() if can_see(r, user)}
         out = []
         for r in c.db.runs(500):
             up = visible_uploads.get(r["upload_id"])
             if up is None:
                 continue
-            out.append({**r, "space": up["space"], "groups": [g for g in up["acl_groups"].split(",") if g]})
+            out.append({**r, "space": up["space"]})
         recent = [r for r in out if (r["created"] or 0) > time.time() - 86400]
         counts = {s: sum(r["status"] == s for r in out) for s in ("running", "queued")}
         counts["succeeded"] = sum(r["status"] == "success" for r in recent)
@@ -369,6 +357,12 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         ctx_of(request).db.rename_conversation(cid, user.id, body.title)
         return {"ok": True}
 
+    @api.delete("/api/conversations")
+    def clear_conversations(request: Request, user: User = Depends(current_user),
+                            _: None = Depends(csrf)) -> dict[str, int]:
+        """Clear all of the signed-in user's chats (never anyone else's)."""
+        return {"deleted": ctx_of(request).db.delete_all_conversations(user.id)}
+
     @api.delete("/api/conversations/{cid}")
     def delete_conversation(cid: str, request: Request, user: User = Depends(current_user),
                             _: None = Depends(csrf)) -> dict[str, bool]:
@@ -382,6 +376,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         cid = body.conversation_id
         if cid and c.db.conversation(cid, user.id) is None:
             raise HTTPException(404, "No such conversation.")
+        for att in body.attachments:  # only the user's own freshly uploaded personal files can be attached
+            rec = c.db.upload(att)
+            if rec is None or rec["owner_id"] != user.id or rec["space"] != "personal":
+                raise HTTPException(400, "An attached file was not found. Upload it again.")
         if not c.chat_slots.acquire(blocking=False):
             raise HTTPException(429, "The assistant is busy. Try again in a few seconds.")
 
@@ -390,14 +388,29 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 conv = cid or c.db.new_conversation(user.id, body.message.strip().splitlines()[0])
                 prior = c.db.messages(conv)
                 refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
-                history = [{"role": m["role"], "text": m["text"]} for m in prior
-                           if m.get("text") and not m.get("error")]
-                c.db.add_message(conv, "user", {"text": body.message})
+                history = [{"role": m["role"], "text": m["text"] + attachment_note(m.get("attachments", []))}
+                           for m in prior if m.get("text") and not m.get("error")]
+                attached = [{"id": r["id"], "filename": r["filename"]}
+                            for r in (c.db.upload(i) for i in body.attachments) if r]
+                c.db.add_message(conv, "user", {"text": body.message, "attachments": attached})
                 yield sse({"type": "conversation", "id": conv})
+                waited = 0.0
+                while body.attachments and waited < ATTACHMENT_WAIT_S:  # let attached files finish being read
+                    recs = [r for r in (c.db.upload(i) for i in body.attachments) if r]
+                    yield sse({"type": "attachments", "files": [{"id": r["id"], "filename": r["filename"],
+                                                                 "status": r["status"]} for r in recs]})
+                    if not any(r["status"] in ("queued", "indexing") for r in recs):
+                        break
+                    time.sleep(0.4)
+                    waited += 0.4
+                problems = [f"{r['filename']} could not be read ({r['note'] or r['status']})"
+                            for r in (c.db.upload(i) for i in body.attachments) if r and r["status"] != "ready"]
+                note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
+                files = FileTools(c.db, c.uploads, user, [a["id"] for a in attached])
                 trace: dict[str, dict[str, Any]] = {}
                 final: dict[str, Any] | None = None
                 failure = ""
-                for ev in c.agent.run(body.message, history, tools_for(c, user), refs):
+                for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note):
                     if ev["type"] == "tool":
                         trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
                     elif ev["type"] == "tool_result":
@@ -426,7 +439,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.get("/api/stats")
     def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        docs = [r for r in c.db.uploads() if can_see(r, user, set(user.groups))]
+        docs = [r for r in c.db.uploads() if can_see(r, user)]
         out: dict[str, Any] = {
             "documents": len(docs), "ready": sum(r["status"] == "ready" for r in docs),
             "chunks": sum(r["chunks"] for r in docs), "mine": c.db.usage_summary(user.id)}
@@ -447,9 +460,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(400, "Role must be admin or user.")
         if c.db.user_by_email(body.email):
             raise HTTPException(409, "That email already has an account.")
-        groups = tuple(g.strip() for g in body.groups.split(",") if g.strip())
         return {"user": user_json(c.db.add_user(body.email, body.name, auth.hash_password(body.password),
-                                                body.role, groups))}
+                                                body.role))}
 
     # ----------------------------------------------------------------------------- web app files
     @api.exception_handler(404)

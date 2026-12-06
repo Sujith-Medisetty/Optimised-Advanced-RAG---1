@@ -467,8 +467,7 @@ def cmd_user_add(args: argparse.Namespace) -> int:
     if db.user_by_email(args.email):
         print("That email already has an account.")
         return 2
-    groups = tuple(g.strip() for g in args.groups.split(",") if g.strip())
-    db.add_user(args.email, args.name or args.email.split("@")[0], auth.hash_password(password), args.role, groups)
+    db.add_user(args.email, args.name or args.email.split("@")[0], auth.hash_password(password), args.role)
     print(f"created {args.role} {args.email}")
     return 0
 
@@ -485,7 +484,6 @@ def main(argv: list[str] | None = None) -> int:
     user_add.add_argument("email")
     user_add.add_argument("--name", default="")
     user_add.add_argument("--role", choices=["admin", "user"], default="user")
-    user_add.add_argument("--groups", default="", help="comma-separated group names")
     user_add.set_defaults(func=cmd_user_add)
     scan = sub.add_parser("scan", help="Phase 0: discover and size the corpus (no API calls)")
     scan.add_argument("paths", nargs="*", help="override SOURCE_PATHS")

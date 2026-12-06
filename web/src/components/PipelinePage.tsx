@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, CircleDashed, Code2, FileSpreadsheet, FileText, Loader2, Minus, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, CircleDashed, Code2, FileSpreadsheet, FileText, Loader2, Minus, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
@@ -6,7 +6,7 @@ import type { Lane, Overview, Run, RunsResponse, Stage } from "../types";
 import { Badge, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll } from "../ui";
 
 const KIND: Record<Run["kind"], { label: string; icon: typeof FileText }> = {
-  document: { label: "Document", icon: FileText }, table: { label: "Table", icon: FileSpreadsheet }, access: { label: "Access change", icon: ShieldCheck },
+  document: { label: "Document", icon: FileText }, table: { label: "Table", icon: FileSpreadsheet },
 };
 const STATUS_TONE = { queued: "neutral", running: "accent", success: "ok", failed: "bad", skipped: "warn" } as const;
 const STATUS_LABEL = { queued: "Queued", running: "Running", success: "Succeeded", failed: "Failed", skipped: "Not indexed" } as const;
@@ -21,7 +21,6 @@ function outcome(run: Run): string {
   if (run.status === "skipped") return `Not indexed: ${s.reason ?? "nothing to index"}`;
   if (run.status === "queued") return "Waiting for its turn";
   if (run.status === "running") return "In progress";
-  if (run.kind === "access") return "Access updated. Nothing was parsed or embedded.";
   if (s.outcome === "unchanged") return "Nothing changed, so nothing was re-processed";
   const total = s.chunks ?? 0;
   if ((s.kept ?? 0) > 0 || (s.removed ?? 0) > 0) return `${fmtNum(s.kept ?? 0)} of ${fmtNum(total)} passages reused · ${fmtNum(s.embedded ?? 0)} re-embedded${s.removed ? ` · ${s.removed} removed` : ""}`;
@@ -117,7 +116,7 @@ function RunCard({ run, open, onToggle }: { run: Run; open: boolean; onToggle: (
         <button onClick={onToggle} aria-expanded={open} className="w-full text-left px-4 py-3.5 flex items-center gap-3.5 cursor-pointer hover:bg-surface2/50 transition-colors">
           <span className="size-9 rounded-lg bg-surface2 text-muted grid place-items-center shrink-0"><K.icon className="size-4" /></span>
           <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2 flex-wrap"><span className="font-medium text-sm truncate max-w-[260px]">{run.filename}</span><Badge tone={STATUS_TONE[run.status]}>{run.status === "running" && <Loader2 className="size-3 spin" />}{STATUS_LABEL[run.status]}</Badge><Badge>{K.label}</Badge><Badge>{run.space === "company" ? "Company" : "Mine"}</Badge></span>
+            <span className="flex items-center gap-2 flex-wrap"><span className="font-medium text-sm truncate max-w-[260px]">{run.filename}</span><Badge tone={STATUS_TONE[run.status]}>{run.status === "running" && <Loader2 className="size-3 spin" />}{STATUS_LABEL[run.status]}</Badge><Badge>{K.label}</Badge><Badge>{run.space === "company" ? "Everyone" : "Mine"}</Badge></span>
             <span className={cx("block text-[13px] mt-0.5 truncate", run.status === "failed" ? "text-bad" : "text-muted")}>{outcome(run)}</span>
           </span>
           <span className="hidden sm:block text-right text-xs text-muted shrink-0"><span className="block tabular text-fg font-medium">{run.status === "queued" ? "" : fmtMs(totalMs(run))}</span>{fmtAgo(run.created)}</span>
@@ -174,7 +173,7 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
   const [data, setData] = useState<RunsResponse | null>(null);
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [tab, setTab] = useState<"runs" | "how">("runs");
-  const [filter, setFilter] = useState<"all" | "document" | "table" | "access">("all");
+  const [filter, setFilter] = useState<"all" | "document" | "table">("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [first, setFirst] = useState(true);
 
@@ -211,7 +210,7 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
                 {stats.map((s) => <Card key={s.label} className="px-4 py-3"><div className="text-xs text-muted">{s.label}</div><div className={cx("text-2xl font-semibold tabular mt-0.5", s.tone)}>{s.value}</div></Card>)}
               </div>
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                <Segmented label="Kind" value={filter} onChange={setFilter} items={[{ id: "all", label: "All" }, { id: "document", label: "Documents" }, { id: "table", label: "Tables" }, { id: "access", label: "Access" }]} />
+                <Segmented label="Kind" value={filter} onChange={setFilter} items={[{ id: "all", label: "All" }, { id: "document", label: "Documents" }, { id: "table", label: "Tables" }]} />
                 {focus && <button onClick={clearFocus} className="inline-flex items-center gap-1.5 text-xs rounded-full bg-accentsoft text-accent px-2.5 h-7 cursor-pointer">One file only <X className="size-3" /></button>}
                 {live && <span className="text-xs text-accent inline-flex items-center gap-1.5"><Loader2 className="size-3 spin" /> Live</span>}
               </div>

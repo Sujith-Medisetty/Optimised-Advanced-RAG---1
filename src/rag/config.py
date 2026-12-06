@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     manifest_backend: str = "sqlite"  # sqlite | postgres (postgres uses DATABASE_URL)
 
     # --- LLM answers (the chat agent) -------------------------------------------------------
-    anthropic_api_key: str = Field(default="", repr=False)  # empty = chat runs in search-only mode (no LLM)
+    anthropic_api_key: str = Field(default="", repr=False)  # empty = chat cannot run (it needs the model)
     llm_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 2048
     llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls

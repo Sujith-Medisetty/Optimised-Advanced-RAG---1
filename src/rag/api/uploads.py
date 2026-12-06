@@ -1,7 +1,10 @@
 """Uploads: save safely, index in the background, keep the record in step with what the index really holds.
 
-Company files are admin-only and may be limited to groups; personal files belong to one user. Uploading the same
-filename again in the same place UPDATES it: the incremental pipeline re-embeds only the chunks that changed.
+Shared ("company") files are added by admins and readable by every member; personal files belong to one user.
+Every upload is a NEW file, even when its name matches another file (each lives in its own folder), because names
+are not identities. A file is only ever REPLACED on explicit request (`replace`): the incremental pipeline then
+re-embeds only the chunks that changed.
+
 Indexing runs on ONE worker thread (writes to the index are serialized anyway), so a burst of uploads queues
 instead of competing for memory.
 """
@@ -16,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from rag.api.db import AppDB
+from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
 from rag.ingest.trace import Plan, StageTrace
@@ -55,10 +58,6 @@ def safe_filename(name: str) -> str:
     return base[:120]
 
 
-def _glob_escape(path: str) -> str:
-    return "".join(f"[{c}]" if c in "*?[" else c for c in path)
-
-
 class UploadManager:
     def __init__(self, app: App, db: AppDB, root: Path, max_mb: int) -> None:
         self.app, self.db = app, db
@@ -77,7 +76,6 @@ class UploadManager:
             if r["status"] in ("queued", "running"):
                 self.db.update_run(r["id"], status="failed")  # the app stopped before it finished
         for u in self.db.uploads():
-            self._rule(u["stored_path"], u["acl_groups"])
             if u["status"] in ("queued", "indexing"):
                 self._enqueue(u["id"], u["filename"], u["size"])
         self._thread.start()
@@ -109,35 +107,10 @@ class UploadManager:
         self._queue.put((upload_id, run_id))
         return run_id
 
-    # -------------------------------------------------------------------------------- access rules
-    def _rule(self, stored_path: str, acl_groups: str) -> None:
-        pattern = _glob_escape(Path(stored_path).resolve().as_posix())
-        rules = self.app.settings.doc_meta_rules
-        if acl_groups:
-            rules[pattern] = {"acl_groups": acl_groups}
-        else:
-            rules.pop(pattern, None)
-
     # ------------------------------------------------------------------------------------- save
-    def save(self, filename: str, stream: Any, *, space: str, user_id: str, acl_groups: str = "") -> dict[str, Any]:
-        """Write the upload to disk (size-capped) and queue it. `stream` has .read(n)."""
-        if space not in ("company", "personal"):
-            raise UploadError("space must be company or personal")
-        began = time.perf_counter()
-        name = safe_filename(filename)
-        kind, _ = classify(Path(name))
-        if kind in ("code_python", "code_other"):
-            raise UploadError("Source code is not uploaded: it is explored live from the configured code folders "
-                              "(CODE_ROOTS).", 415)
-        if kind not in ("doc", "data"):
-            raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "
-                              "Markdown, text, HTML, CSV, TSV or Excel.", 415)
-        folder = self.root / space / (user_id if space == "personal" else "")
-        dest = (folder / name).resolve()
-        if self.root not in dest.parents:
-            raise UploadError("invalid file name")
-        folder.mkdir(parents=True, exist_ok=True)
-        tmp = self.root / ".incoming" / f"{threading.get_ident()}-{name}"
+    def _write(self, dest: Path, filename: str, stream: Any) -> int:
+        """Stream the upload into `dest` (size-capped, atomically). Returns the size."""
+        tmp = self.root / ".incoming" / f"{threading.get_ident()}-{filename}"
         size = 0
         try:
             with tmp.open("wb") as out:
@@ -149,25 +122,69 @@ class UploadManager:
                     out.write(block)
             if size == 0:
                 raise UploadError("the file is empty")
+            dest.parent.mkdir(parents=True, exist_ok=True)
             tmp.replace(dest)
         finally:
             tmp.unlink(missing_ok=True)
         dest.chmod(0o600)
-        rec = self.db.put_upload(name, str(dest), space, user_id if space == "personal" else "", acl_groups, size)
-        self._rule(str(dest), acl_groups)
-        self._enqueue(rec["id"], name, size, (time.perf_counter() - began) * 1000)
+        return size
+
+    @staticmethod
+    def _check_type(name: str) -> None:
+        kind, _ = classify(Path(name))
+        if kind in ("code_python", "code_other"):
+            raise UploadError("Source code is not uploaded: it is explored live from the configured code folders "
+                              "(CODE_ROOTS).", 415)
+        if kind not in ("doc", "data"):
+            raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "
+                              "Markdown, text, HTML, CSV, TSV or Excel.", 415)
+
+    def save(self, filename: str, stream: Any, *, space: str, user_id: str) -> dict[str, Any]:
+        """Add a NEW file (never replaces another, whatever its name) and queue it for indexing."""
+        if space not in ("company", "personal"):
+            raise UploadError("space must be company or personal")
+        began = time.perf_counter()
+        name = safe_filename(filename)
+        self._check_type(name)
+        upload_id = new_id("f")
+        folder = self.root / space / (user_id if space == "personal" else "") / upload_id
+        dest = (folder / name).resolve()
+        if self.root not in dest.parents:
+            raise UploadError("invalid file name")
+        size = self._write(dest, name, stream)
+        rec = self.db.add_upload(upload_id, name, str(dest), space, user_id if space == "personal" else "", size)
+        self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000)
         return rec
 
-    def set_groups(self, upload_id: str, acl_groups: str) -> None:
+    def replace(self, upload_id: str, filename: str, stream: Any) -> dict[str, Any]:
+        """Put new content into an existing file. Only done on explicit request. The file keeps its identity and
+        name; the index diffs the new text against the old and re-embeds only what changed."""
         rec = self.db.upload(upload_id)
         if rec is None:
-            return
-        self.db.put_upload(rec["filename"], rec["stored_path"], rec["space"], rec["owner_id"], acl_groups,
-                           rec["size"])
-        self._rule(rec["stored_path"], acl_groups)
-        trace = StageTrace([("access", "Change who can see it"), ("index", "Relabel in the index")])
-        run_id = self.db.new_run(upload_id, rec["filename"], "access", trace.snapshot())
-        self._queue.put((upload_id, run_id))  # only the access metadata changes: no parsing, no embedding
+            raise UploadError("no such file", 404)
+        incoming = safe_filename(filename)
+        self._check_type(incoming)
+        if Path(incoming).suffix.lower() != Path(rec["filename"]).suffix.lower():
+            raise UploadError(f"To replace {rec['filename']} the new file must also be a {Path(rec['filename']).suffix}"
+                              " file. Add it as a new file instead.")
+        if rec["status"] in ("queued", "indexing"):
+            raise UploadError("That file is still being processed. Try again in a moment.", 409)
+        began = time.perf_counter()
+        size = self._write(Path(rec["stored_path"]), rec["filename"], stream)
+        self.db.replace_upload(upload_id, size)
+        self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000)
+        return self.db.upload(upload_id) or rec
+
+    def replace_from(self, target_id: str, source_id: str) -> dict[str, Any]:
+        """Replace one file with the content of another already-uploaded file (used when a file is attached in chat),
+        then drop the other file. Chunks that did not change are reused, and the embedding cache covers the rest."""
+        target, source = self.db.upload(target_id), self.db.upload(source_id)
+        if target is None or source is None:
+            raise UploadError("no such file", 404)
+        with Path(source["stored_path"]).open("rb") as handle:
+            rec = self.replace(target_id, source["filename"], handle)
+        self.remove(source_id)
+        return rec
 
     def remove(self, upload_id: str) -> None:
         rec = self.db.upload(upload_id)
@@ -175,7 +192,6 @@ class UploadManager:
             return
         self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))
         Path(rec["stored_path"]).unlink(missing_ok=True)
-        self._rule(rec["stored_path"], "")
         self.db.delete_upload(upload_id)
 
     # ----------------------------------------------------------------------------------- worker
@@ -206,17 +222,13 @@ class UploadManager:
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()
         try:
-            irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"],
-                             trace=None if row["kind"] == "access" else trace)
+            irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace)
         except Exception as exc:
             trace.finish("an earlier step failed")
             self.db.set_upload(upload_id, "failed", f"{type(exc).__name__}: {exc}")
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
                                summary={"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]})
             return
-        if row["kind"] == "access":
-            trace.record("access", 0.0, groups=rec["acl_groups"] or "everyone")
-            trace.record("index", (time.perf_counter() - began) * 1000, relabelled=irun.meta_updated)
         summary = {"kept": irun.kept, "added": irun.added, "removed": irun.removed, "embedded": irun.embedded,
                    "cache_hits": irun.cache_hits, "secrets_redacted": irun.secrets_redacted,
                    "seconds": round(time.perf_counter() - began, 2)}
@@ -233,6 +245,6 @@ class UploadManager:
             chunks = len(self.app.manifest.chunks(doc_id_for(path)))
             note = f"{irun.secrets_redacted} secret(s) redacted" if irun.secrets_redacted else ""
             self.db.set_upload(upload_id, "ready", note, chunks)
-            outcome = ("unchanged" if irun.unchanged else "updated" if irun.meta_updated else "indexed")
+            outcome = "unchanged" if irun.unchanged else "indexed"
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),
                                summary={**summary, "outcome": outcome, "chunks": chunks})

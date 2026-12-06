@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Source } from "../types";
 import { Spinner, cx, ease } from "../ui";
+import { prettyPath } from "../types";
 
 type View = { text: string; start_line: number; end_line: number; highlight: [number, number] };
 
@@ -36,8 +37,8 @@ function SourceCard({ s, active }: { s: Source; active: boolean }) {
       <div className="flex items-start gap-2.5">
         <span className="grid place-items-center size-5 rounded bg-accentsoft text-accent text-[11px] font-semibold shrink-0 mt-0.5">{s.n}</span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-sm font-medium"><Icon className="size-3.5 text-muted shrink-0" /><span className="truncate" title={s.path}>{s.title || s.path.split("/").pop()}</span></div>
-          <div className="text-xs text-muted truncate" title={s.path}>{s.path}</div>
+          <div className="flex items-center gap-1.5 text-sm font-medium"><Icon className="size-3.5 text-muted shrink-0" /><span className="truncate" title={prettyPath(s.path).full}>{s.title || prettyPath(s.path).name}</span></div>
+          <div className="text-xs text-muted truncate" title={prettyPath(s.path).full}>{prettyPath(s.path).space} · {prettyPath(s.path).name}</div>
           {where(s) && <div className="text-xs text-muted mt-0.5">{where(s)}</div>}
         </div>
       </div>

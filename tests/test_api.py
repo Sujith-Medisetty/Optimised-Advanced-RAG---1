@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -68,9 +69,9 @@ def stack(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
     api = create_app(s, rag=rag, llm=None)
     with TestClient(api) as client:
         ctx = client.app.state.ctx  # type: ignore[attr-defined]
-        ctx.db.add_user("admin@x.test", "Admin", auth.hash_password("admin-pass-1"), "admin", ("admin",))
-        ctx.db.add_user("alice@x.test", "Alice", auth.hash_password("alice-pass-1"), "user", ("eng",))
-        ctx.db.add_user("bob@x.test", "Bob", auth.hash_password("bob-pass-123"), "user", ("hr",))
+        ctx.db.add_user("admin@x.test", "Admin", auth.hash_password("admin-pass-1"), "admin")
+        ctx.db.add_user("alice@x.test", "Alice", auth.hash_password("alice-pass-1"), "user")
+        ctx.db.add_user("bob@x.test", "Bob", auth.hash_password("bob-pass-123"), "user")
         yield client, ctx
     rag.close()
 
@@ -87,12 +88,19 @@ def as_user(stack: tuple[Any, Any], who: str) -> TestClient:
     return login(stack[0].app, f"{who}@x.test", pw)
 
 
-def upload(c: TestClient, ctx: Any, name: str, text: str, space: str = "personal", groups: str = "") -> dict[str, Any]:
-    r = c.post("/api/documents", files={"file": (name, io.BytesIO(text.encode()))},
-               data={"space": space, "groups": groups})
+def upload(c: TestClient, ctx: Any, name: str, text: str, space: str = "personal") -> dict[str, Any]:
+    """Adds a NEW file (a same-named file is never overwritten)."""
+    r = c.post("/api/documents", files={"file": (name, io.BytesIO(text.encode()))}, data={"space": space})
     assert r.status_code == 202, r.text
     ctx.uploads.wait_idle()
     return upload_json(ctx.db.upload(r.json()["document"]["id"]))
+
+
+def replace(c: TestClient, ctx: Any, doc_id: str, name: str, text: str) -> Any:
+    """Explicitly replaces the content of an existing file."""
+    r = c.post(f"/api/documents/{doc_id}/replace", files={"file": (name, io.BytesIO(text.encode()))})
+    ctx.uploads.wait_idle()
+    return r
 
 
 # ------------------------------------------------------------------------------------------- auth
@@ -144,7 +152,7 @@ def test_tokens_cannot_be_forged_or_reused_after_expiry() -> None:
 def test_only_admins_manage_users(stack: Any) -> None:
     alice, admin = as_user(stack, "alice"), as_user(stack, "admin")
     assert alice.get("/api/users").status_code == 403
-    body = {"email": "new@x.test", "name": "New", "password": "long-enough-1", "role": "user", "groups": "eng"}
+    body = {"email": "new@x.test", "name": "New", "password": "long-enough-1", "role": "user"}
     assert alice.post("/api/users", json=body).status_code == 403
     assert admin.post("/api/users", json=body).status_code == 201
     assert admin.post("/api/users", json=body).status_code == 409
@@ -168,28 +176,22 @@ def test_a_personal_upload_is_indexed_searchable_and_private(stack: Any) -> None
     assert alice.get(f"/api/documents/{doc['id']}/file").content.decode() == POLICY
 
 
-def test_company_uploads_are_admin_only_and_respect_groups(stack: Any) -> None:
+def test_company_files_come_from_admins_and_every_member_can_read_them(stack: Any) -> None:
     _, ctx = stack
     alice, bob, admin = as_user(stack, "alice"), as_user(stack, "bob"), as_user(stack, "admin")
     r = alice.post("/api/documents", files={"file": ("x.md", io.BytesIO(b"# x\n\nhello there world\n"))},
                    data={"space": "company"})
-    assert r.status_code == 403
+    assert r.status_code == 403  # members add personal files only
     pub = upload(admin, ctx, "refunds.md", POLICY, "company")
-    hr = upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
-    assert hr["groups"] == ["hr"]
+    mine = upload(bob, ctx, "salaries.md", SALARY)  # personal: only Bob
     names = lambda c: {d["filename"] for d in c.get("/api/documents").json()["documents"]}  # noqa: E731
-    assert names(alice) == {"refunds.md"} and names(bob) == {"refunds.md", "salaries.md"}
-    assert names(admin) == {"refunds.md", "salaries.md"}
+    assert names(alice) == {"refunds.md"} and names(bob) == {"refunds.md", "salaries.md"} and names(admin) == {"refunds.md"}
     q = {"q": "senior engineers salary"}
-    assert alice.get("/api/search", params=q).json()["results"] == [] or all(
-        "salaries" not in r["citation"]["source_path"] for r in alice.get("/api/search", params=q).json()["results"])
+    assert all("salaries" not in r["citation"]["source_path"] for r in alice.get("/api/search", params=q).json()["results"])
     assert any("salaries" in r["citation"]["source_path"] for r in bob.get("/api/search", params=q).json()["results"])
-    assert alice.delete(f"/api/documents/{pub['id']}").status_code == 403
-    # changing who can see a document updates access without re-embedding
-    assert admin.patch(f"/api/documents/{hr['id']}", json={"groups": ""}).status_code == 200
-    ctx.uploads.wait_idle()
-    assert "salaries.md" in names(alice)
-    assert admin.patch(f"/api/documents/{hr['id']}", json={"groups": "nonexistent"}).status_code == 400
+    assert "groups" not in pub and "groups" not in as_user(stack, "alice").get("/api/me").json()["user"]
+    assert alice.delete(f"/api/documents/{pub['id']}").status_code == 403  # only admins change company files
+    assert admin.delete(f"/api/documents/{mine['id']}").status_code == 404  # nobody reads another person's file
 
 
 def test_bad_uploads_are_refused_with_a_clear_reason(stack: Any) -> None:
@@ -219,29 +221,57 @@ def test_uploading_a_secret_never_makes_it_searchable(stack: Any) -> None:
     assert key not in json.dumps(c.get("/api/search", params={"q": "aws access key"}).json())
 
 
-def test_uploading_a_file_again_updates_it_and_deleting_removes_it(stack: Any) -> None:
+def test_a_file_with_the_same_name_is_a_new_file_never_an_overwrite(stack: Any) -> None:
+    _, ctx = stack
+    c = as_user(stack, "alice")
+    first = upload(c, ctx, "orders.md", POLICY)
+    second = upload(c, ctx, "orders.md", POLICY.replace("45 days", "30 days"))
+    assert second["id"] != first["id"] and len(c.get("/api/documents").json()["documents"]) == 2
+    texts = json.dumps(c.get("/api/search", params={"q": "returned within days of delivery"}).json())
+    assert "30 days" in texts and "45 days" in texts  # both survive: names are not identities
+    assert len(list(ctx.uploads.root.rglob("orders.md"))) == 2  # each lives in its own folder
+
+
+def test_replace_changes_the_chosen_file_in_place_and_deleting_removes_it(stack: Any) -> None:
     _, ctx = stack
     c = as_user(stack, "alice")
     first = upload(c, ctx, "policy.md", POLICY)
-    second = upload(c, ctx, "policy.md", POLICY.replace("45 days", "30 days"))
-    assert second["id"] == first["id"] and len(c.get("/api/documents").json()["documents"]) == 1
-    texts = json.dumps(c.get("/api/search", params={"q": "returned within days of delivery"}).json())
-    assert "30 days" in texts and "45 days" not in texts
+    other = upload(c, ctx, "policy.md", POLICY)  # a look-alike that must stay untouched
+    r = replace(c, ctx, first["id"], "whatever-name.md", POLICY.replace("45 days", "30 days"))
+    assert r.status_code == 202 and r.json()["document"]["id"] == first["id"]
+    docs = {d["id"]: d for d in c.get("/api/documents").json()["documents"]}
+    assert len(docs) == 2 and docs[first["id"]]["filename"] == "policy.md" and docs[first["id"]]["status"] == "ready"
+    assert c.get(f"/api/documents/{first['id']}/file").content.decode() == POLICY.replace("45 days", "30 days")
+    assert c.get(f"/api/documents/{other['id']}/file").content.decode() == POLICY
     assert c.delete(f"/api/documents/{first['id']}").status_code == 200
+    assert c.delete(f"/api/documents/{other['id']}").status_code == 200
     assert c.get("/api/search", params={"q": "returned within days of delivery"}).json()["results"] == []
     assert not list(ctx.uploads.root.rglob("policy.md"))
+
+
+def test_replace_is_refused_for_the_wrong_type_the_wrong_person_or_a_member_on_company_files(stack: Any) -> None:
+    _, ctx = stack
+    admin, alice, bob = as_user(stack, "admin"), as_user(stack, "alice"), as_user(stack, "bob")
+    mine = upload(alice, ctx, "t.csv", "a,b\n1,2\n")
+    company = upload(admin, ctx, "refunds.md", POLICY, "company")
+    bad = replace(alice, ctx, mine["id"], "t.md", "# not a table\n\nwords words words\n")
+    assert bad.status_code == 400 and "Add it as a new file" in bad.json()["detail"]
+    assert replace(bob, ctx, mine["id"], "t.csv", "a,b\n9,9\n").status_code == 404  # not his file
+    assert replace(alice, ctx, company["id"], "refunds.md", "# x\n\nwords words words\n").status_code == 403
+    assert replace(admin, ctx, company["id"], "refunds.md", "# x\n\nwords words words\n").status_code == 202
 
 
 def test_tables_can_be_uploaded_and_joined_through_the_agent_tools(stack: Any) -> None:
     _, ctx = stack
     c = as_user(stack, "alice")
-    upload(c, ctx, "orders.csv", "order_id,customer_id,amount\n1,10,5\n2,11,7\n3,10,9\n")
-    upload(c, ctx, "customers.csv", "customer_id,name\n10,Ann\n11,Bob\n")
+    o = upload(c, ctx, "orders.csv", "order_id,customer_id,amount\n1,10,5\n2,11,7\n3,10,9\n")
+    cu = upload(c, ctx, "customers.csv", "customer_id,name\n10,Ann\n11,Bob\n")
+    rel = lambda rec: Path(ctx.db.upload(rec["id"])["stored_path"]).relative_to(ctx.uploads.root).as_posix()  # noqa: E731
     from rag.api.server import tools_for
 
     alice = ctx.db.user_by_email("alice@x.test")[0]
     r = tools_for(ctx, alice).query_tables(
-        ["personal/" + alice.id + "/orders.csv", "personal/" + alice.id + "/customers.csv"],
+        [rel(o), rel(cu)],
         "SELECT c.name, sum(o.amount) AS total FROM orders o JOIN customers c USING (customer_id) "
         "GROUP BY 1 ORDER BY 1")
     assert r["rows"] == [["Ann", 14], ["Bob", 7]]
@@ -269,7 +299,7 @@ def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     assert kinds[0] == "conversation" and kinds[-1] == "done"
     assert kinds.index("tool") < kinds.index("tool_result") < kinds.index("delta") < kinds.index("final")
     final = next(e for e in evs if e["type"] == "final")
-    assert final["sources"][0]["n"] == 1 and final["sources"][0]["path"] == "company/refunds.md"
+    assert final["sources"][0]["n"] == 1 and re.fullmatch(r"company/f_\w+/refunds\.md", final["sources"][0]["path"])
     assert "45 days" in final["sources"][0]["snippet"] and final["mode"] == "answer"
     assert final["usage"]["tool_calls"] == 1 and final["usage"]["input_tokens"] == 250
     assert final["usage"]["cache_read_tokens"] == 90 and final["usage"]["model"] == "fake-model"
@@ -291,17 +321,16 @@ def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     cid = evs[0]["id"]
     saved = alice.get(f"/api/conversations/{cid}").json()
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
-    assert saved["messages"][1]["sources"][0]["path"] == "company/refunds.md" and saved["messages"][1]["tools"][0]["ok"]
+    assert saved["messages"][1]["sources"][0]["path"] == final["sources"][0]["path"] and saved["messages"][1]["tools"][0]["ok"]
     assert saved["messages"][1]["usage"]["timeline"] == u["timeline"]  # reopening a chat shows the same breakdown
     assert as_user(stack, "bob").get(f"/api/conversations/{cid}").status_code == 404  # not someone else's chat
 
 
 def test_the_agent_cannot_reach_documents_the_user_cannot_see(stack: Any) -> None:
     _, ctx = stack
-    admin = as_user(stack, "admin")
-    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    upload(as_user(stack, "bob"), ctx, "salaries.md", SALARY)  # Bob's private file
     fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "senior engineer salary"}),
-                           ToolCall("t2", "read_section", {"path": "company/salaries.md", "section": "Salary bands"})),
+                           ToolCall("t2", "read_section", {"path": "salaries.md", "section": "Salary bands"})),
                      says("I could not find that.")])
     ctx.agent.llm = fake
     alice = as_user(stack, "alice")
@@ -365,18 +394,18 @@ def test_bad_tool_arguments_from_the_model_are_handled(stack: Any) -> None:
     assert [r["ok"] for r in res] == [False, False] and evs[-1]["type"] == "done"
 
 
-def test_without_a_language_model_chat_shows_cited_passages_and_says_so(stack: Any) -> None:
+def test_without_a_language_model_chat_says_so_and_does_not_search_blindly(stack: Any) -> None:
     _, ctx = stack
-    admin = as_user(stack, "admin")
-    upload(admin, ctx, "refunds.md", POLICY, "company")
+    upload(as_user(stack, "admin"), ctx, "refunds.md", POLICY, "company")
     assert ctx.agent.llm is None
     alice = as_user(stack, "alice")
-    evs = events(alice.post("/api/chat", json={"message": "refund physical goods 45 days"}))
-    final = next(e for e in evs if e["type"] == "final")
-    assert final["mode"] == "search_only" and "not an answer" in final["text"] and final["sources"]
-    u = final["usage"]
-    assert u["model_calls"] == 0 and u["input_tokens"] == 0 and u["model_ms"] == 0
-    assert [t["kind"] for t in u["timeline"]] == ["tool"] and u["total_ms"] >= u["tool_ms"] == u["timeline"][0]["ms"]
+    for text in ("hi", "refund physical goods 45 days"):  # nothing is hardcoded: no model, no judgement, no search
+        evs = events(alice.post("/api/chat", json={"message": text}))
+        final = next(e for e in evs if e["type"] == "final")
+        assert final["mode"] == "no_model" and "ANTHROPIC_API_KEY" in final["text"] and final["sources"] == []
+        assert not any(e["type"] in ("tool", "tool_result", "model_call") for e in evs)
+        u = final["usage"]
+        assert u["model_calls"] == 0 and u["input_tokens"] == 0 and u["timeline"] == [] and u["total_ms"] >= 0
     assert alice.get("/api/me").json()["llm"] is False
 
 
@@ -410,12 +439,14 @@ def test_conversations_can_be_renamed_listed_and_deleted(stack: Any) -> None:
 def test_citation_viewer_returns_the_exact_lines_as_the_user(stack: Any) -> None:
     _, ctx = stack
     admin, bob = as_user(stack, "admin"), as_user(stack, "bob")
-    upload(admin, ctx, "refunds.md", POLICY, "company")
-    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
-    got = as_user(stack, "alice").get("/api/source", params={"path": "company/refunds.md", "start": 3, "end": 3})
+    pub = upload(admin, ctx, "refunds.md", POLICY, "company")
+    private = upload(bob, ctx, "salaries.md", SALARY)
+    where = lambda rec: Path(ctx.db.upload(rec["id"])["stored_path"]).relative_to(ctx.uploads.root).as_posix()  # noqa: E731
+    alice = as_user(stack, "alice")
+    got = alice.get("/api/source", params={"path": where(pub), "start": 3, "end": 3})
     assert got.status_code == 200 and "45 days" in got.json()["text"]
-    assert as_user(stack, "alice").get("/api/source", params={"path": "company/salaries.md"}).status_code == 404
-    assert bob.get("/api/source", params={"path": "company/salaries.md"}).status_code == 200
+    assert alice.get("/api/source", params={"path": where(private)}).status_code == 404  # not hers
+    assert bob.get("/api/source", params={"path": where(private)}).status_code == 200
 
 
 def test_usage_totals_are_tracked_per_user_and_for_admins(stack: Any) -> None:
@@ -473,16 +504,6 @@ def test_slow_logins_do_not_leak_whether_an_email_exists(stack: Any) -> None:
     assert abs(ghost - real) < 0.25  # both do one password hash
 
 
-def test_search_only_answers_are_plain_readable_text(stack: Any) -> None:
-    from rag.api.agent import plain_passage
-
-    raw = "## Physical goods\n\nCan be returned within 45 days.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
-    out = plain_passage(raw)
-    assert out.startswith("Can be returned within 45 days.") and "1" in out and "2" in out
-    assert "#" not in out and "---" not in out and "|" not in out
-
-
-# --------------------------------------------------------------------------- pipeline runs and overview
 def last_run(client: TestClient, name: str) -> dict[str, Any]:
     runs = client.get("/api/pipeline/runs").json()["runs"]
     return next(r for r in runs if r["filename"] == name)
@@ -508,7 +529,7 @@ def test_every_upload_gets_a_run_with_timed_stages_in_order(stack: Any) -> None:
     assert run["summary"]["outcome"] == "indexed" and run["summary"]["chunks"] == st["chunk"]["detail"]["chunks"]
 
 
-def test_re_uploading_an_edited_file_embeds_only_the_changed_chunks(stack: Any) -> None:
+def test_replacing_a_file_with_an_edited_version_embeds_only_the_changed_chunks(stack: Any) -> None:
     _, ctx = stack
     alice = as_user(stack, "alice")
     body = "\n\n".join(f"## Topic {i}\n\n" + " ".join(f"fact{i}x{j}" for j in range(60)) for i in range(6))
@@ -517,7 +538,8 @@ def test_re_uploading_an_edited_file_embeds_only_the_changed_chunks(stack: Any) 
     total = first["chunk"]["detail"]["chunks"]
     assert total >= 6
     edited = body.replace("fact3x10", "CHANGED")  # one word in one section
-    upload(alice, ctx, "big.md", "# Guide\n\n" + edited + "\n")
+    doc = next(d for d in alice.get("/api/documents").json()["documents"] if d["filename"] == "big.md")
+    assert replace(alice, ctx, doc["id"], "big.md", "# Guide\n\n" + edited + "\n").status_code == 202
     run = last_run(alice, "big.md")
     diff, emb = stage_map(run)["diff"]["detail"], stage_map(run)["embed"]["detail"]
     assert diff["added"] == 1 and diff["removed"] == 1 and diff["kept"] == total - 1
@@ -525,11 +547,11 @@ def test_re_uploading_an_edited_file_embeds_only_the_changed_chunks(stack: Any) 
     assert run["summary"]["embedded"] == 1 and run["summary"]["kept"] == total - 1
 
 
-def test_uploading_identical_content_again_skips_everything_after_the_fingerprint(stack: Any) -> None:
+def test_replacing_with_identical_content_skips_everything_after_the_fingerprint(stack: Any) -> None:
     _, ctx = stack
     alice = as_user(stack, "alice")
-    upload(alice, ctx, "same.md", POLICY)
-    upload(alice, ctx, "same.md", POLICY)
+    doc = upload(alice, ctx, "same.md", POLICY)
+    replace(alice, ctx, doc["id"], "same.md", POLICY)
     run = last_run(alice, "same.md")
     st = stage_map(run)
     assert run["status"] == "success" and run["summary"]["outcome"] == "unchanged"
@@ -560,22 +582,12 @@ def test_a_table_run_has_its_own_stages_and_a_failed_run_stops_at_the_failing_st
 def test_runs_are_only_visible_to_people_who_can_see_the_file(stack: Any) -> None:
     _, ctx = stack
     admin, alice, bob = as_user(stack, "admin"), as_user(stack, "alice"), as_user(stack, "bob")
-    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    upload(bob, ctx, "salaries.md", SALARY)
     upload(alice, ctx, "mine.md", POLICY)
+    upload(admin, ctx, "shared.md", POLICY, "company")
     names = lambda c: {r["filename"] for r in c.get("/api/pipeline/runs").json()["runs"]}  # noqa: E731
-    assert names(alice) == {"mine.md"} and names(bob) == {"salaries.md"}
-    assert names(admin) == {"salaries.md"}  # an admin does not see other people's personal files' runs
-
-
-def test_changing_access_is_a_short_run_that_does_not_parse_or_embed(stack: Any) -> None:
-    _, ctx = stack
-    admin = as_user(stack, "admin")
-    doc = upload(admin, ctx, "policy.md", POLICY, "company", "hr")
-    assert admin.patch(f"/api/documents/{doc['id']}", json={"groups": ""}).status_code == 200
-    ctx.uploads.wait_idle()
-    run = next(r for r in admin.get("/api/pipeline/runs").json()["runs"] if r["kind"] == "access")
-    assert [s["key"] for s in run["stages"]] == ["access", "index"] and run["status"] == "success"
-    assert run["summary"]["embedded"] == 0
+    assert names(alice) == {"mine.md", "shared.md"} and names(bob) == {"salaries.md", "shared.md"}
+    assert names(admin) == {"shared.md"}  # an admin does not see other people's personal files' runs
 
 
 def test_runs_disappear_with_their_file_and_the_list_has_counts(stack: Any) -> None:
@@ -592,7 +604,7 @@ def test_overview_counts_what_the_user_can_ask_about_and_lists_code_repositories
     _, ctx = stack
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     upload(admin, ctx, "refunds.md", POLICY, "company")
-    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    upload(as_user(stack, "bob"), ctx, "salaries.md", SALARY)
     upload(alice, ctx, "t.csv", "a,b\n1,2\n")
     o = alice.get("/api/overview").json()
     assert (o["documents"], o["tables"], o["company"], o["personal"], o["repos"]) == (1, 1, 1, 1, [])
@@ -619,3 +631,128 @@ def test_blueprint_describes_documents_tables_and_code(stack: Any) -> None:
     assert [lane["kind"] for lane in lanes] == ["document", "table", "code"]
     assert lanes[2]["indexed"] is False and [s["key"] for s in lanes[2]["stages"]] == ["discover", "search", "read"]
     assert [s["key"] for s in lanes[0]["stages"]][-3:] == ["diff", "embed", "index"]
+
+
+# ------------------------------------------------------------------------- chat attachments and replacing by chat
+def attach_and_chat(c: TestClient, ctx: Any, name: str, text: str, message: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    att = upload(c, ctx, name, text)
+    return att, events(c.post("/api/chat", json={"message": message, "attachments": [att["id"]]}))
+
+
+def test_attached_files_are_announced_to_the_model_with_their_ids(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    ctx.agent.llm = fake = Scripted([says("Got it.")])
+    att, evs = attach_and_chat(alice, ctx, "new.md", POLICY, "Summarise the attached file")
+    note = fake.seen[0][-1]["content"]
+    assert note.startswith("Summarise the attached file") and f"[Attached: new.md (id {att['id']})]" in note
+    assert any(e["type"] == "attachments" and e["files"][0]["status"] == "ready" for e in evs)
+    cid = evs[0]["id"]
+    saved = alice.get(f"/api/conversations/{cid}").json()["messages"][0]
+    assert saved["attachments"] == [{"id": att["id"], "filename": "new.md"}] and saved["text"] == "Summarise the attached file"
+
+
+def test_chat_never_replaces_when_several_files_share_the_name_it_lists_them_to_ask(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    a, b = upload(alice, ctx, "orders.md", POLICY), upload(alice, ctx, "orders.md", POLICY.replace("45", "50"))
+    att = upload(alice, ctx, "orders-new.md", POLICY.replace("45", "99"))
+    ctx.agent.llm = Scripted([
+        calls(ToolCall("t1", "find_uploaded_files", {"name_contains": "orders"})),
+        says("Two files are named orders.md. Which one should I replace?")])
+    evs = events(alice.post("/api/chat", json={"message": "replace the orders file with this", "attachments": [att["id"]]}))
+    res = next(e for e in evs if e["type"] == "tool_result")
+    assert res["ok"] and res["summary"] == "3 files found"
+    assert {d["id"] for d in alice.get("/api/documents").json()["documents"]} == {a["id"], b["id"], att["id"]}
+    for rec, text in ((a, POLICY), (b, POLICY.replace("45", "50"))):
+        assert alice.get(f"/api/documents/{rec['id']}/file").content.decode() == text  # nothing was changed
+
+
+def test_chat_can_replace_one_chosen_file_with_the_attachment(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    a, b = upload(alice, ctx, "orders.md", POLICY), upload(alice, ctx, "orders.md", POLICY)
+    new_text = POLICY.replace("45 days", "30 days")
+    att = upload(alice, ctx, "orders-v2.md", new_text)
+    ctx.agent.llm = Scripted([
+        calls(ToolCall("t1", "replace_uploaded_file", {"file_id": a["id"], "with_attachment_id": att["id"]})),
+        says("Replaced orders.md.")])
+    evs = events(alice.post("/api/chat", json={"message": "replace the first orders file", "attachments": [att["id"]]}))
+    ctx.uploads.wait_idle()
+    res = next(e for e in evs if e["type"] == "tool_result")
+    assert res["ok"] and res["summary"] == "replaced orders.md"
+    assert alice.get(f"/api/documents/{a['id']}/file").content.decode() == new_text
+    assert alice.get(f"/api/documents/{b['id']}/file").content.decode() == POLICY  # the look-alike is untouched
+    assert ctx.db.upload(att["id"]) is None  # the attached copy was merged into the chosen file
+    assert {d["id"] for d in alice.get("/api/documents").json()["documents"]} == {a["id"], b["id"]}
+
+
+def test_the_replace_tool_is_guarded(stack: Any) -> None:
+    _, ctx = stack
+    admin, alice, bob = as_user(stack, "admin"), as_user(stack, "alice"), as_user(stack, "bob")
+    company = upload(admin, ctx, "refunds.md", POLICY, "company")
+    mine = upload(alice, ctx, "mine.md", POLICY)
+    att = upload(alice, ctx, "att.md", POLICY.replace("45", "10"))
+    other = upload(bob, ctx, "bobs.md", POLICY)
+
+    def attempt(tool_input: dict[str, str], attachments: list[str]) -> dict[str, Any]:
+        ctx.agent.llm = Scripted([calls(ToolCall("t1", "replace_uploaded_file", tool_input)), says("ok")])
+        evs = events(alice.post("/api/chat", json={"message": "replace it", "attachments": attachments}))
+        return next(e for e in evs if e["type"] == "tool_result")
+
+    # no attachment on this message: the tool is not even offered
+    assert attempt({"file_id": mine["id"], "with_attachment_id": att["id"]}, [])["ok"] is False
+    # a member cannot touch a company file, nor another person's file
+    assert attempt({"file_id": company["id"], "with_attachment_id": att["id"]}, [att["id"]])["ok"] is False
+    assert attempt({"file_id": other["id"], "with_attachment_id": att["id"]}, [att["id"]])["ok"] is False
+    # an id that was not attached to this message cannot be used as the source
+    assert attempt({"file_id": mine["id"], "with_attachment_id": other["id"]}, [att["id"]])["ok"] is False
+    # a file cannot be replaced by itself, and a wrong type is refused
+    assert attempt({"file_id": att["id"], "with_attachment_id": att["id"]}, [att["id"]])["ok"] is False
+    csv = upload(alice, ctx, "t.csv", "a,b\n1,2\n")
+    assert attempt({"file_id": csv["id"], "with_attachment_id": att["id"]}, [att["id"]])["ok"] is False
+    assert alice.get(f"/api/documents/{company['id']}/file").content.decode() == POLICY
+    assert alice.get(f"/api/documents/{mine['id']}/file").content.decode() == POLICY
+    assert bob.get(f"/api/documents/{other['id']}/file").content.decode() == POLICY
+
+
+def test_someone_elses_file_cannot_be_attached(stack: Any) -> None:
+    _, ctx = stack
+    bobs = upload(as_user(stack, "bob"), ctx, "bobs.md", POLICY)
+    alice = as_user(stack, "alice")
+    assert alice.post("/api/chat", json={"message": "hi", "attachments": [bobs["id"]]}).status_code == 400
+    assert alice.post("/api/chat", json={"message": "hi", "attachments": ["f_nope"]}).status_code == 400
+
+
+def test_the_prompt_lets_the_model_decide_whether_to_search() -> None:
+    from rag.api.prompts import system_prompt
+
+    text, version = system_prompt()
+    assert "Deciding whether to search" in text and "greetings" in text and "clarifying question" in text
+    assert version == "answer.v2"
+
+
+def test_with_a_model_every_message_goes_to_it_and_it_decides_whether_to_use_tools(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.llm = fake = Scripted([says("Hi! Ask me about your files."),
+                                     calls(ToolCall("t1", "search_docs", {"query": "refund window"})), says("45 days.")])
+    alice = as_user(stack, "alice")
+    greet = events(alice.post("/api/chat", json={"message": "hi"}))
+    assert fake.seen[0][-1] == {"role": "user", "content": "hi"}  # the model saw the raw message first
+    assert not any(e["type"] == "tool" for e in greet)  # it chose not to search, so nothing was searched
+    ask = events(alice.post("/api/chat", json={"message": "what is the refund window?"}))
+    assert any(e["type"] == "tool" for e in ask)  # it chose to search
+
+
+def test_clear_all_chats_removes_only_the_callers_conversations(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.llm = Scripted([says("a"), says("b"), says("c")])
+    alice, bob = as_user(stack, "alice"), as_user(stack, "bob")
+    alice.post("/api/chat", json={"message": "one"})
+    alice.post("/api/chat", json={"message": "two"})
+    bobs = events(bob.post("/api/chat", json={"message": "mine"}))[0]["id"]
+    assert len(alice.get("/api/conversations").json()["conversations"]) == 2
+    assert alice.delete("/api/conversations").json() == {"deleted": 2}
+    assert alice.get("/api/conversations").json()["conversations"] == []
+    assert bob.get(f"/api/conversations/{bobs}").status_code == 200  # Bob's chat is untouched
+    assert TestClient(stack[0].app).delete("/api/conversations").status_code in (401, 403)

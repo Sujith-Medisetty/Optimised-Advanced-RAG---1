@@ -1,7 +1,7 @@
-import { AlertTriangle, Code2, Download, FileSpreadsheet, FileText, FolderGit2, FolderOpen, Globe, Lock, Plus, Search, SearchX, ShieldCheck, Trash2, UploadCloud, Users, Workflow, X } from "lucide-react";
+import { AlertTriangle, Code2, Download, FileSpreadsheet, FileText, FolderGit2, FolderOpen, Globe, Lock, Plus, RefreshCw, Search, SearchX, Trash2, UploadCloud, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ApiError, api, uploadFile } from "../api";
+import { ApiError, api, replaceFile, uploadFile } from "../api";
 import type { Doc, Me, Overview, SearchResult } from "../types";
 import { Badge, Button, Card, Dialog, Empty, PageHeader, Segmented, Skeleton, Spinner, cx, ease, fmtAgo, fmtBytes, fmtNum, spring, usePoll, useToast } from "../ui";
 
@@ -16,16 +16,6 @@ const STATUS: Record<Doc["status"], { tone: "ok" | "warn" | "bad" | "accent" | "
   failed: { tone: "bad", label: "Failed", help: "Something went wrong while processing" },
 };
 
-function GroupPicker({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
-  const chip = (on: boolean) => cx("px-2.5 h-7 rounded-full text-xs border cursor-pointer transition-colors", on ? "bg-accent text-accentfg border-accent" : "border-line bg-surface hover:bg-surface2");
-  return (
-    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Who can see this">
-      <button type="button" onClick={() => onChange([])} aria-pressed={value.length === 0} className={chip(value.length === 0)}>Everyone</button>
-      {all.map((g) => { const on = value.includes(g); return <button key={g} type="button" aria-pressed={on} onClick={() => onChange(on ? value.filter((x) => x !== g) : [...value, g])} className={chip(on)}>{g}</button>; })}
-    </div>
-  );
-}
-
 function highlight(text: string, q: string) {
   const words = Array.from(new Set(q.toLowerCase().split(/\W+/).filter((w) => w.length >= 3)));
   if (!words.length) return text;
@@ -33,11 +23,47 @@ function highlight(text: string, q: string) {
   return text.split(re).map((part, i) => (i % 2 ? <mark key={i} className="bg-accentsoft text-fg rounded px-0.5">{part}</mark> : part));
 }
 
-function AddFiles({ open, onClose, me, initial, onDone }: { open: boolean; onClose: () => void; me: Me; initial: File[]; onDone: () => void }) {
+/** Files with the same name already in the target space (names are not identities, so these are only a heads-up). */
+function sameName(docs: Doc[], name: string, space: "company" | "personal") {
+  return docs.filter((d) => d.space === space && d.filename.toLowerCase() === name.toLowerCase());
+}
+
+function ReplaceDialog({ doc, onClose, onDone }: { doc: Doc | null; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [file, setFile] = useState<File | null>(null);
+  const [pct, setPct] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const ext = doc ? doc.filename.slice(doc.filename.lastIndexOf(".")).toLowerCase() : "";
+  useEffect(() => { if (doc) { setFile(null); setPct(null); setError(""); } }, [doc]);
+  async function go() {
+    if (!doc || !file) return;
+    setPct(0); setError("");
+    try {
+      await replaceFile(doc.id, file, setPct);
+      toast("ok", `${doc.filename} is being updated. Only the changed passages are re-processed.`);
+      onDone(); onClose();
+    } catch (e) { setPct(null); setError(e instanceof ApiError ? e.message : "Could not replace the file"); }
+  }
+  return (
+    <Dialog open={!!doc} onClose={() => pct === null && onClose()} title={`Replace ${doc?.filename ?? ""}`}>
+      <p className="text-sm text-muted leading-relaxed">The new file takes this file’s place and keeps its name. Passages that did not change are reused, so only what changed is processed again.</p>
+      <div className="mt-4 rounded-xl border border-dashed border-linestrong bg-surface2/50 px-4 py-5 text-center">
+        {file ? <p className="text-sm font-medium truncate">{file.name} <span className="text-muted font-normal">· {fmtBytes(file.size)}</span></p> : <p className="text-sm text-muted">No file chosen yet</p>}
+        <Button className="mt-3" onClick={() => input.current?.click()} disabled={pct !== null}>{file ? "Choose a different file" : `Choose a ${ext} file`}</Button>
+        <input ref={input} type="file" accept={ext} hidden onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(""); e.target.value = ""; }} />
+      </div>
+      {pct !== null && <div className="mt-3 h-1 rounded-full bg-surface2 overflow-hidden"><motion.div className="h-full bg-accent" animate={{ width: `${pct}%` }} transition={{ duration: 0.2 }} /></div>}
+      {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
+      <div className="mt-5 flex justify-end gap-2"><Button onClick={onClose} disabled={pct !== null}>Cancel</Button><Button variant="primary" onClick={go} disabled={!file || pct !== null}>{pct !== null ? <Spinner /> : "Replace file"}</Button></div>
+    </Dialog>
+  );
+}
+
+function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: boolean; onClose: () => void; me: Me; initial: File[]; existing: Doc[]; onDone: () => void }) {
   const toast = useToast();
   const isAdmin = me.user.role === "admin";
   const [space, setSpace] = useState<"company" | "personal">("personal");
-  const [groups, setGroups] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [over, setOver] = useState(false);
@@ -45,7 +71,10 @@ function AddFiles({ open, onClose, me, initial, onDone }: { open: boolean; onClo
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (open) { setFiles(initial); setPending([]); setBusy(false); setSpace(isAdmin ? "company" : "personal"); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const add = (list: FileList | File[]) => setFiles((f) => [...f, ...Array.from(list)]);
+  const add = (list: FileList | File[]) => {
+    const picked = Array.from(list);  // copy now: the input is cleared right after, which empties a live FileList
+    setFiles((f) => [...f, ...picked]);
+  };
 
   async function start() {
     setBusy(true);
@@ -53,7 +82,7 @@ function AddFiles({ open, onClose, me, initial, onDone }: { open: boolean; onClo
     let failed = 0;
     await Promise.all(files.map(async (f, i) => {
       try {
-        await uploadFile(f, space, space === "company" ? groups : [], (pct) => setPending((p) => p.map((x, j) => (j === i ? { ...x, pct } : x))));
+        await uploadFile(f, space, (pct) => setPending((p) => p.map((x, j) => (j === i ? { ...x, pct } : x))));
         setPending((p) => p.map((x, j) => (j === i ? { ...x, pct: 100, done: true } : x)));
       } catch (e) {
         failed++;
@@ -70,12 +99,11 @@ function AddFiles({ open, onClose, me, initial, onDone }: { open: boolean; onClo
     <Dialog open={open} onClose={() => !busy && onClose()} title="Add files" wide>
       {isAdmin && (
         <div className="mb-4">
-          <Segmented label="Where" value={space} onChange={setSpace} items={[{ id: "company", label: <><Users className="size-3.5" />Company</> }, { id: "personal", label: <><Lock className="size-3.5" />Only me</> }]} />
-          <p className="text-xs text-muted mt-2">{space === "company" ? "Shared with the groups you choose below." : "Private: nobody else can see or search these."}</p>
+          <Segmented label="Where" value={space} onChange={setSpace} items={[{ id: "company", label: <><Users className="size-3.5" />Everyone</> }, { id: "personal", label: <><Lock className="size-3.5" />Only me</> }]} />
+          <p className="text-xs text-muted mt-2">{space === "company" ? "Everyone who signs in can read and search these." : "Private: nobody else can see or search these."}</p>
         </div>
       )}
       {!isAdmin && <p className="text-xs text-muted mb-3 flex items-center gap-1.5"><Lock className="size-3.5" /> These files are private to you.</p>}
-      {space === "company" && isAdmin && <div className="mb-4"><div className="text-xs text-muted mb-1.5 flex items-center gap-1"><ShieldCheck className="size-3.5" /> Who can see them</div><GroupPicker all={me.groups} value={groups} onChange={setGroups} /></div>}
       <div onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e: DragEvent) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}
         className={cx("rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors", over ? "border-accent bg-accentsoft" : "border-line bg-surface2/50")}>
         <UploadCloud className="size-7 mx-auto text-muted" />
@@ -90,6 +118,9 @@ function AddFiles({ open, onClose, me, initial, onDone }: { open: boolean; onClo
               <div className="flex justify-between gap-3 items-center"><span className="truncate">{p.name}</span>
                 {pending.length === 0 ? <button onClick={() => setFiles((f) => f.filter((_, j) => j !== i))} className="text-muted hover:text-fg cursor-pointer" aria-label={`Remove ${p.name}`}><X className="size-3.5" /></button>
                   : <span className={cx("text-xs", p.error ? "text-bad" : "text-muted")}>{p.error ?? (p.done ? "Uploaded" : `${p.pct}%`)}</span>}</div>
+              {pending.length === 0 && sameName(existing, p.name, space).length > 0 && (
+                <p className="mt-1 text-xs text-warn">You already have a file with this name. This one is added as a separate file. To change the existing one, use Replace on it instead.</p>
+              )}
               {pending.length > 0 && !p.error && <div className="mt-1.5 h-1 rounded-full bg-surface2 overflow-hidden"><motion.div className="h-full bg-accent" animate={{ width: `${p.pct}%` }} transition={{ duration: 0.2 }} /></div>}
             </div>
           </motion.div>
@@ -112,7 +143,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   const [adding, setAdding] = useState<{ open: boolean; files: File[] }>({ open: false, files: [] });
   const [dragging, setDragging] = useState(false);
   const [del, setDel] = useState<Doc | null>(null);
-  const [acl, setAcl] = useState<{ doc: Doc; groups: string[] } | null>(null);
+  const [repl, setRepl] = useState<Doc | null>(null);
   const drag = useRef(0);
 
   const load = useCallback(() => api<{ documents: Doc[] }>("/api/documents").then((r) => setDocs(r.documents)).catch(() => {}), []);
@@ -159,11 +190,11 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     try { await api(`/api/documents/${del.id}`, { method: "DELETE" }); toast("ok", `Removed ${del.filename}`); setDel(null); void load(); reloadOverview(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not remove"); }
   }
-  async function saveAcl() {
-    if (!acl) return;
-    try { await api(`/api/documents/${acl.doc.id}`, { method: "PATCH", json: { groups: acl.groups.join(",") } }); toast("ok", "Access updated. Nothing was re-processed."); setAcl(null); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not update"); }
-  }
+  const dupes = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const d of docs ?? []) n.set(`${d.space}|${d.filename.toLowerCase()}`, (n.get(`${d.space}|${d.filename.toLowerCase()}`) ?? 0) + 1);
+    return n;
+  }, [docs]);
 
   const nDocs = overview?.documents ?? 0, nTables = overview?.tables ?? 0, nRepos = overview?.repos.length ?? 0;
   const showFiles = tab !== "code";
@@ -183,7 +214,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <Segmented label="Type" value={tab} onChange={setTab} items={[{ id: "all", label: "All", count: nDocs + nTables + nRepos }, { id: "documents", label: "Documents", count: nDocs }, { id: "tables", label: "Tables", count: nTables }, ...(nRepos ? [{ id: "code" as const, label: "Code", count: nRepos }] : [])]} />
-          {showFiles && <Segmented label="Space" value={space} onChange={setSpace} items={[{ id: "all", label: "Everyone’s" }, { id: "company", label: "Company" }, { id: "personal", label: "Mine" }]} />}
+          {showFiles && <Segmented label="Space" value={space} onChange={setSpace} items={[{ id: "all", label: "All" }, { id: "company", label: "Everyone" }, { id: "personal", label: "Mine" }]} />}
         </div>
         {!!overview?.problems && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => go("pipeline")} className="mt-3 inline-flex items-center gap-2 text-[13px] text-warn bg-warnsoft rounded-lg px-3 py-1.5 cursor-pointer"><AlertTriangle className="size-3.5" />{overview.problems} file{overview.problems > 1 ? "s are" : " is"} not searchable. See why on the Pipeline page.</motion.button>}
 
@@ -196,7 +227,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
             <div className="space-y-2.5">
               {grouped.map(([path, list]) => (
                 <Card key={path} className="p-3.5">
-                  <div className="flex items-center gap-2 text-sm font-medium"><FileText className="size-3.5 text-muted" /><span className="truncate">{path.split("/").pop()}</span><span className="text-xs text-muted font-normal truncate">{path.startsWith("company/") ? "Company" : "Mine"}</span></div>
+                  <div className="flex items-center gap-2 text-sm font-medium"><FileText className="size-3.5 text-muted" /><span className="truncate">{path.split("/").pop()}</span><span className="text-xs text-muted font-normal truncate">{path.startsWith("company/") ? "Everyone" : "Mine"}</span></div>
                   {list.slice(0, 2).map((h) => (
                     <p key={h.chunk_id} className="text-[13px] leading-relaxed text-fg/90 mt-2 border-l-2 border-line pl-3 line-clamp-3">
                       {h.citation.section && <span className="text-muted">{h.citation.section.split(" > ").slice(-1)[0]} · </span>}{highlight(h.text.replace(/^#+\s.*\n+/, ""), q)}
@@ -226,16 +257,16 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
                             <div className="min-w-0 flex-1 basis-52">
                               <div className="text-sm font-medium truncate" title={d.filename}>{d.filename}</div>
                               <div className="text-xs text-muted flex flex-wrap items-center gap-x-1.5">
-                                <span>{d.kind === "table" ? "Table" : "Document"}</span><span>·</span><span>{fmtBytes(d.size)}</span>{d.status === "ready" && <><span>·</span><span>{fmtNum(d.chunks)} {d.kind === "table" ? "summary " : ""}passage{d.chunks === 1 ? "" : "s"}</span></>}<span>·</span><span>{fmtAgo(d.updated)}</span>
+                                <span>{d.kind === "table" ? "Table" : "Document"}</span><span>·</span><span>{fmtBytes(d.size)}</span>{d.status === "ready" && <><span>·</span><span>{fmtNum(d.chunks)} {d.kind === "table" ? "summary " : ""}passage{d.chunks === 1 ? "" : "s"}</span></>}<span>·</span><span>{fmtAgo(d.updated)}</span>{(dupes.get(`${d.space}|${d.filename.toLowerCase()}`) ?? 0) > 1 && <><span>·</span><span className="text-warn" title="Another file has this name. They are separate files: tell them apart by this id.">same name · #{d.id.slice(2, 6)}</span></>}
                               </div>
                               {d.note && <div className={cx("text-xs mt-0.5", d.status === "failed" ? "text-bad" : "text-muted")}>{d.note}</div>}
                             </div>
-                            {d.space === "company" ? (d.groups.length ? <Badge tone="accent"><Lock className="size-3" />{d.groups.join(", ")}</Badge> : <Badge><Globe className="size-3" />Company</Badge>) : <Badge><Lock className="size-3" />Only me</Badge>}
+                            {d.space === "company" ? <Badge><Globe className="size-3" />Everyone</Badge> : <Badge><Lock className="size-3" />Only me</Badge>}
                             <span title={st.help}><Badge tone={st.tone}>{(d.status === "indexing" || d.status === "queued") && <Spinner className="size-3" />}{st.label}</Badge></span>
                             <div className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                               <Button size="icon" variant="ghost" onClick={() => go("pipeline", d.id)} aria-label={`Pipeline for ${d.filename}`} title="See its pipeline"><Workflow className="size-4" /></Button>
                               <a href={`/api/documents/${d.id}/file`} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface2 hover:text-fg transition-colors" aria-label={`Download ${d.filename}`} title="Download"><Download className="size-4" /></a>
-                              {isAdmin && d.space === "company" && <Button size="icon" variant="ghost" onClick={() => setAcl({ doc: d, groups: d.groups })} aria-label={`Change access for ${d.filename}`} title="Who can see it"><ShieldCheck className="size-4" /></Button>}
+                              {(d.space === "personal" || isAdmin) && d.status !== "queued" && d.status !== "indexing" && <Button size="icon" variant="ghost" onClick={() => setRepl(d)} aria-label={`Replace ${d.filename}`} title="Replace with a new version"><RefreshCw className="size-4" /></Button>}
                               {(d.space === "personal" || isAdmin) && <Button size="icon" variant="ghost" onClick={() => setDel(d)} aria-label={`Delete ${d.filename}`} title="Delete"><Trash2 className="size-4" /></Button>}
                             </div>
                           </div>
@@ -268,16 +299,12 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
       </div>
 
       <AnimatePresence>{dragging && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-40 grid place-items-center bg-accent/10 backdrop-blur-[2px] pointer-events-none"><div className="rounded-2xl border-2 border-dashed border-accent bg-surface px-10 py-8 text-center"><UploadCloud className="size-8 mx-auto text-accent" /><p className="mt-2 font-medium">Drop to add files</p></div></motion.div>}</AnimatePresence>
-      <AddFiles open={adding.open} initial={adding.files} onClose={() => setAdding({ open: false, files: [] })} me={me} onDone={() => { void load(); reloadOverview(); }} />
+      <AddFiles open={adding.open} initial={adding.files} existing={docs ?? []} onClose={() => setAdding({ open: false, files: [] })} me={me} onDone={() => { void load(); reloadOverview(); }} />
       <Dialog open={!!del} onClose={() => setDel(null)} title="Remove this file?">
         <p className="text-sm text-muted">“{del?.filename}” is deleted and its passages are removed from search. This cannot be undone.</p>
         <div className="mt-5 flex justify-end gap-2"><Button onClick={() => setDel(null)}>Cancel</Button><Button variant="primary" className="!bg-bad" onClick={remove}>Remove</Button></div>
       </Dialog>
-      <Dialog open={!!acl} onClose={() => setAcl(null)} title={`Who can see ${acl?.doc.filename ?? ""}`}>
-        {acl && <GroupPicker all={me.groups} value={acl.groups} onChange={(g) => setAcl({ ...acl, groups: g })} />}
-        <p className="text-xs text-muted mt-3">Takes effect immediately. The file is not parsed or embedded again.</p>
-        <div className="mt-5 flex justify-end gap-2"><Button onClick={() => setAcl(null)}>Cancel</Button><Button variant="primary" onClick={saveAcl}>Save</Button></div>
-      </Dialog>
+      <ReplaceDialog doc={repl} onClose={() => setRepl(null)} onDone={() => { void load(); reloadOverview(); }} />
     </div>
   );
 }

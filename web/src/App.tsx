@@ -9,7 +9,7 @@ import { PipelinePage } from "./components/PipelinePage";
 import { SourcesPage } from "./components/SourcesPage";
 import { UsagePage } from "./components/UsagePage";
 import type { Conversation, Health, Me, Overview } from "./types";
-import { Spinner, cx, ease, spring, useToast } from "./ui";
+import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
 
 type View = "chat" | "sources" | "pipeline" | "usage" | "people";
 const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people"];
@@ -38,6 +38,7 @@ export default function App() {
   const [route, setRoute] = useState(parse);
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [menu, setMenu] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const loadMe = useCallback(() => api<Me>("/api/me").then(setMe).catch((e) => { if (e instanceof ApiError && e.status === 401) setMe(null); else toast("bad", e.message); }), [toast]);
   useEffect(() => {
@@ -61,6 +62,14 @@ export default function App() {
     await api(`/api/conversations/${c.id}`, { method: "DELETE" }).catch(() => {});
     if (route.view === "chat" && route.arg === c.id) go("chat");
     void loadConvs();
+  }
+
+  async function clearAll() {
+    await api("/api/conversations", { method: "DELETE" }).catch((e) => toast("bad", e.message));
+    setClearing(false);
+    setConvs([]);
+    go("chat");
+    toast("ok", "All chats cleared");
   }
 
   if (me === undefined) return <div className="h-full grid place-items-center"><Spinner className="size-6 text-muted" /></div>;
@@ -94,25 +103,25 @@ export default function App() {
           );
         })}
       </nav>
-      <div className="px-4 mt-5 mb-1.5 text-[11px] uppercase tracking-wider text-muted font-medium">Recent chats</div>
+      <div className="px-4 mt-5 mb-1.5 flex items-center justify-between"><span className="text-[11px] uppercase tracking-wider text-muted font-medium">Recent chats</span>{convs.length > 0 && <button onClick={() => setClearing(true)} className="text-[11px] text-muted hover:text-bad cursor-pointer transition-colors">Clear all</button>}</div>
       <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-0.5">
         {convs.length === 0 && <p className="text-xs text-muted px-2.5 py-2">Your conversations appear here.</p>}
         <AnimatePresence initial={false}>
           {convs.map((c) => (
             <motion.div key={c.id} layout="position" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} transition={ease} className={cx("group flex items-center rounded-lg transition-colors", route.view === "chat" && route.arg === c.id ? "bg-surface2" : "hover:bg-surface2/70")}>
               <button onClick={() => go("chat", c.id)} className="flex-1 min-w-0 text-left h-9 px-2.5 text-[13px] truncate cursor-pointer" title={c.title}>{c.title}</button>
-              <button onClick={() => void removeConv(c)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 size-7 mr-1 grid place-items-center text-muted hover:text-bad cursor-pointer transition-opacity" aria-label={`Delete chat ${c.title}`}><Trash2 className="size-3.5" /></button>
+              <button onClick={() => void removeConv(c)} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 size-7 mr-1 grid place-items-center text-muted hover:text-bad cursor-pointer transition-opacity" aria-label={`Delete chat ${c.title}`}><Trash2 className="size-3.5" /></button>
             </motion.div>
           ))}
         </AnimatePresence>
       </div>
       <div className="border-t border-line p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}` : "No language model configured: chat shows matching passages"}>
-          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : "Search only"}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
+        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}` : "No language model connected: chat cannot answer until ANTHROPIC_API_KEY is set"}>
+          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : "No model connected"}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
         </div>
         <div className="flex items-center gap-2.5">
           <div className="size-8 rounded-full bg-accentsoft text-accent grid place-items-center text-sm font-semibold shrink-0">{me.user.name[0]?.toUpperCase()}</div>
-          <div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{me.user.name}</div><div className="text-xs text-muted truncate">{isAdmin ? "Admin" : me.user.groups.join(", ") || "Member"}</div></div>
+          <div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{me.user.name}</div><div className="text-xs text-muted truncate">{isAdmin ? "Admin" : "Member"}</div></div>
           <button onClick={theme.toggle} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" aria-label={theme.dark ? "Switch to light mode" : "Switch to dark mode"}>
             <AnimatePresence mode="wait" initial={false}><motion.span key={theme.dark ? "s" : "m"} initial={{ rotate: -80, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 80, opacity: 0 }} transition={{ duration: 0.15 }}>{theme.dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</motion.span></AnimatePresence>
           </button>
@@ -142,7 +151,7 @@ export default function App() {
           <div className="flex-1 min-h-0 relative">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
-                {route.view === "chat" && <Chat me={me} health={health} overview={overview} convId={route.arg} onConv={(id) => go("chat", id)} onConvsChanged={() => void loadConvs()} go={(v) => go(v)} />}
+                {route.view === "chat" && <Chat me={me} health={health} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "usage" && <UsagePage me={me} />}
@@ -152,6 +161,10 @@ export default function App() {
           </div>
         </main>
       </div>
+      <Dialog open={clearing} onClose={() => setClearing(false)} title="Clear all chats?">
+        <p className="text-sm text-muted">This deletes all {convs.length} of your conversations. Your files are not touched. This cannot be undone.</p>
+        <div className="mt-5 flex justify-end gap-2"><Button onClick={() => setClearing(false)}>Cancel</Button><Button variant="primary" className="!bg-bad" onClick={() => void clearAll()}>Clear all</Button></div>
+      </Dialog>
     </MotionConfig>
   );
 }
