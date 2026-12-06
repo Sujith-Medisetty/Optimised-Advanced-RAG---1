@@ -100,7 +100,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     } else if (i.kind === "list") {
       control = <RootList value={(v as string[]) ?? []} onChange={(list) => setDraft({ ...draft, [i.key]: list })} />;
     } else if (i.kind === "map") {
-      control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["docling", "azure", "llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
+      control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
       const isModel = i.key === modelKey;
       const list = `models-${scope}`;

@@ -163,6 +163,9 @@ class Settings(BaseSettings):
     # --- parsing: LlamaParse (managed) -------------------------------------------------------
     llamaparse_api_key: str = Field(default="", repr=False)
     llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
+    # fast | cost_effective | agentic | agentic_plus (more capable = more credits per page)
+    llamaparse_tier: str = "cost_effective"
+    llamaparse_version: str = "latest"
     llamaparse_options: dict[str, str] = {}  # form fields passed on upload, e.g. the parse mode
 
     @model_validator(mode="before")

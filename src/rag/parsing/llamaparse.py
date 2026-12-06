@@ -1,13 +1,15 @@
 """LlamaParse adapter (managed). REST via httpx, so the llama-cloud SDK is not required.
 
-NOTE: written from the documented v1 parsing REST shape (upload -> job id -> poll -> markdown result)
-but NOT yet exercised against the live service. Base URL and every upload option are configurable
-(LLAMAPARSE_OPTIONS is passed through as form fields, e.g. the parsing mode), because they change.
-Verify against current LlamaIndex docs before relying on it. Tested here only with a mocked transport.
+Uses the current (v2) API: POST /api/v2/parse/upload with the file and a `configuration` JSON ({"tier", "version"}),
+then GET /api/v2/parse/{id} until the job completes, then the same URL with expand=markdown_full. Tiers: fast,
+cost_effective, agentic, agentic_plus. Written from LlamaIndex's published API reference and tested here with a mocked
+transport only: it has NOT been exercised against the live service. Base URL, tier, version and any extra
+configuration are settings, because they change.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +21,7 @@ from rag import credentials
 from rag.interfaces import ParsedDocument, ParserError
 from rag.parsing.http import request_with_retries
 
+TIERS = ("fast", "cost_effective", "agentic", "agentic_plus")
 SUPPORTED = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"}
 
 
@@ -36,19 +39,25 @@ class LlamaParseParser:
         client: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
         defer_key: bool = False,
+        tier: str = "cost_effective",
+        api_version: str = "latest",
     ) -> None:
         if not api_key and not defer_key:
             raise ValueError("LlamaParse needs an API key")
+        if tier not in TIERS:
+            raise ValueError(f"LlamaParse tier must be one of {', '.join(TIERS)}")
         self._key = api_key
         self._base = base_url.rstrip("/")
         self._options = dict(options or {})
+        self._tier = tier
+        self._api_version = api_version
         self._timeout = timeout_seconds
         self._poll = poll_interval_seconds
         self._retries = max_retries
         self._client = client or httpx.Client(timeout=60.0)
         self._sleep = sleep
         opts = ",".join(f"{k}={v}" for k, v in sorted(self._options.items()))
-        self.version = f"v1|{opts}"
+        self.version = f"v2|{tier}|{api_version}|{opts}"  # a different tier is a different parse: not a cache hit
 
     def supports(self, path: Path) -> bool:
         return path.suffix.lower() in SUPPORTED
@@ -58,49 +67,58 @@ class LlamaParseParser:
         if not key:
             raise ParserError("Add your LlamaParse API key in Settings (Your keys) to read this file.")
         headers = {"Authorization": f"Bearer {key}"}
+        configuration = {**self._options, "tier": self._tier, "version": self._api_version}
         try:
             upload = request_with_retries(
-                self._client, "POST", f"{self._base}/api/parsing/upload",
-                headers=headers, data=self._options,
+                self._client, "POST", f"{self._base}/api/v2/parse/upload",
+                headers=headers, data={"configuration": json.dumps(configuration)},
                 files={"file": (path.name, path.read_bytes())},
                 max_retries=self._retries, sleep=self._sleep, repeatable=False,
             )
         except (httpx.HTTPError, OSError) as exc:
             raise ParserError(f"llamaparse upload failed for {path.name}: {exc}") from exc
+        if upload.status_code in (401, 403):
+            raise ParserError("LlamaParse rejected your API key. Check it in Settings.")
         if upload.status_code not in (200, 201):
             raise ParserError(f"llamaparse rejected {path.name}: HTTP {upload.status_code}")
         job_id = upload.json().get("id")
         if not job_id:
             raise ParserError("llamaparse upload returned no job id")
 
+        url = f"{self._base}/api/v2/parse/{job_id}"
         deadline = time.monotonic() + self._timeout
         while True:
             try:
                 status_resp = request_with_retries(
-                    self._client, "GET", f"{self._base}/api/parsing/job/{job_id}",
-                    headers=headers, max_retries=self._retries, sleep=self._sleep,
+                    self._client, "GET", url, headers=headers, max_retries=self._retries, sleep=self._sleep,
                 )
             except httpx.HTTPError as exc:
                 raise ParserError(f"llamaparse polling failed: {exc}") from exc
             if status_resp.status_code != 200:
                 raise ParserError(f"llamaparse poll error: HTTP {status_resp.status_code}")
-            status = str(status_resp.json().get("status", "")).upper()
-            if status == "SUCCESS":
+            job: dict[str, Any] = status_resp.json().get("job") or {}  # polling nests it; the create reply does not
+            status = str(job.get("status", "")).upper()
+            if status == "COMPLETED":
                 break
-            if status in {"ERROR", "CANCELED", "FAILED"}:
-                raise ParserError(f"llamaparse job {job_id} {status.lower()}")
+            if status in {"FAILED", "CANCELLED", "CANCELED", "ERROR"}:
+                why = str(job.get("error_message") or "")[:200]
+                raise ParserError(f"llamaparse job {job_id} {status.lower()}" + (f": {why}" if why else ""))
             if time.monotonic() > deadline:
                 raise ParserError(f"llamaparse job {job_id} timed out after {self._timeout}s")
             self._sleep(self._poll)
 
         try:
             result = request_with_retries(
-                self._client, "GET", f"{self._base}/api/parsing/job/{job_id}/result/markdown",
-                headers=headers, max_retries=self._retries, sleep=self._sleep,
+                self._client, "GET", url, params={"expand": "markdown_full"}, headers=headers,
+                max_retries=self._retries, sleep=self._sleep,
             )
         except httpx.HTTPError as exc:
             raise ParserError(f"llamaparse result fetch failed: {exc}") from exc
         if result.status_code != 200:
             raise ParserError(f"llamaparse result error: HTTP {result.status_code}")
         body: dict[str, Any] = result.json()
-        return ParsedDocument(str(body.get("markdown", "")), self.name, self.version)
+        markdown = body.get("markdown_full")
+        if not isinstance(markdown, str):  # fall back to per-page markdown if the full text is not there
+            pages = (body.get("markdown") or {}).get("pages") or []
+            markdown = "\n\n".join(str(p.get("markdown", "")) for p in pages if isinstance(p, dict))
+        return ParsedDocument(markdown, self.name, self.version)

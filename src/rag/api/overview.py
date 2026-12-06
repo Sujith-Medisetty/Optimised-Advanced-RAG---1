@@ -52,7 +52,7 @@ BLUEPRINT: list[dict[str, Any]] = [
      "indexed": True, "stages": [
          {"key": "upload", "label": "Upload", "what": "The file is saved under your account's folder with a safe name and a size limit."},
          {"key": "fingerprint", "label": "Fingerprint", "what": "A SHA-256 hash of the bytes. If it matches the last version, nothing else runs."},
-         {"key": "parse", "label": "Parse to Markdown", "what": "A parser (Docling locally, Azure or LlamaParse for hard scans) turns the file into Markdown with headings and pages."},
+         {"key": "parse", "label": "Parse to Markdown", "what": "LlamaParse (on the uploader's own key) turns PDF, Word, PowerPoint and HTML files into Markdown with headings and pages. Markdown and text files are read directly."},
          {"key": "redact", "label": "Scan for secrets", "what": "Keys, passwords and tokens are found and replaced before anything is stored or embedded."},
          {"key": "chunk", "label": "Split into chunks", "what": "Plain code, no model: sections are hard walls, chunks are 300-800 tokens, tables and code blocks stay whole."},
          {"key": "diff", "label": "Diff against last version", "what": "Each chunk's hash is compared with the old version: kept, added or removed. Only added chunks cost anything."},

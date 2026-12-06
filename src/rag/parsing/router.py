@@ -116,11 +116,24 @@ class ParserRouter:
             if name in MANAGED and self._upload_blocker and (why := self._upload_blocker(path)):
                 errors.append(f"{name}: {why}")
                 continue
+            if name in MANAGED and (why := self._too_big(path)):
+                errors.append(f"{name}: {why}")
+                continue
             try:
                 return self._parsers[name].parse(path)
             except ParserError as exc:
                 errors.append(f"{name}: {exc}")
         raise ParserError(f"all parsers failed for {path.name}: " + " | ".join(errors))
+
+    def _too_big(self, path: Path) -> str | None:
+        """The cost guard: a PDF with more pages than the limit is never sent to a paid parser."""
+        limit = self._cfg.managed_max_pages
+        if not limit or path.suffix.lower() != ".pdf":
+            return None
+        probe = self._probe(path)
+        if probe is not None and probe.pages > limit:
+            return f"{probe.pages} pages is over the {limit}-page limit set for paid parsers"
+        return None
 
     def parser_version(self, name: str) -> str:
         return self._parsers[name].version

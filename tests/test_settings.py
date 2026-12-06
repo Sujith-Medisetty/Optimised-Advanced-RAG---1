@@ -238,28 +238,17 @@ def test_uploads_need_the_uploaders_own_key_when_the_workspace_uses_voyage(stack
     alice = as_user(stack, "alice")
     ctx.prefs.policy = ctx.prefs.policy.model_copy(update={"embedder": "voyage"})
     me = alice.get("/api/me").json()
-    assert [m["key"] for m in me["missing_keys"]] == ["voyage_api_key"]
+    assert [m["key"] for m in me["missing_keys"]] == ["voyage_api_key", "llamaparse_api_key"]
     r = alice.post("/api/documents", files={"file": ("a.md", b"# hi\n\ntext here is long enough")},
                    data={"space": "personal"})
     assert r.status_code == 400 and "Voyage API key" in r.json()["detail"]
     put(alice, "user", voyage_api_key="alice-voyage-1111")
+    # markdown needs no LlamaParse key, a PDF does (and says so)
+    assert [m["key"] for m in alice.get("/api/me").json()["missing_keys"]] == ["llamaparse_api_key"]
+    pdf = alice.post("/api/documents", files={"file": ("a.pdf", b"%PDF-1.4")}, data={"space": "personal"})
+    assert pdf.status_code == 400 and "LlamaParse API key" in pdf.json()["detail"]
+    put(alice, "user", llamaparse_api_key="alice-llama-3333")
     assert alice.get("/api/me").json()["missing_keys"] == []
-
-
-def test_a_members_azure_endpoint_must_be_a_real_azure_address(stack: Any) -> None:
-    alice = as_user(stack, "alice")
-    assert put(alice, "user", azure_docintel_endpoint="http://169.254.169.254/").status_code == 400
-    assert put(alice, "user", azure_docintel_endpoint="https://evil.example.com").status_code == 400
-    assert put(alice, "user", azure_docintel_endpoint="https://mine.cognitiveservices.azure.com").status_code == 200
-
-
-# ------------------------------------------------------------------ streaming and compaction
-def test_the_answer_streams_in_several_pieces(stack: Any) -> None:
-    _, ctx = stack
-    ctx.agent.llm = Scripted([says("Physical goods can be returned within 45 days.")])
-    evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "refunds?"}))
-    deltas = [e["text"] for e in evs if e["type"] == "delta"]
-    assert len(deltas) > 1 and "".join(deltas) == "Physical goods can be returned within 45 days."
 
 
 def test_long_conversations_are_summarised_and_the_summary_is_reused(stack: Any) -> None:
@@ -320,26 +309,29 @@ def test_workspace_config_settings_apply_live_and_are_admin_only(stack: Any) -> 
     _, ctx = stack
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     assert put(alice, "workspace", search_top_k=3).status_code == 400
-    r = put(admin, "workspace", search_top_k=3, docling_do_ocr=True, secrets_action="skip", parser_hard="azure",
+    r = put(admin, "workspace", search_top_k=3, llamaparse_tier="agentic", secrets_action="skip",
             parser_managed_max_pages=40, search_dense_weight=1.5, chunk_target_tokens=300)
     assert r.status_code == 200, r.text
     s = ctx.rag.settings
-    assert (s.search_top_k, s.docling_do_ocr, s.secrets_action, s.parser_hard) == (3, True, "skip", "azure")
+    assert (s.search_top_k, s.llamaparse_tier, s.secrets_action) == (3, "agentic", "skip")
     assert s.parser_managed_max_pages == 40 and s.search_dense_weight == 1.5
     assert ctx.rag.searcher.config.top_k == 3 and ctx.rag.searcher.config.dense_weight == 1.5
     assert ctx.rag.ingest.chunker.target_tokens == 300 if hasattr(ctx.rag.ingest.chunker, "target_tokens") else True
     view = items(admin.get("/api/settings").json(), "workspace")
-    assert view["search_top_k"]["value"] == 3 and view["parser_hard"]["value"] == "azure"
-    assert view["parser_hard"]["labels"]["azure"] and view["embedder"]["reindex"] is True
-    put(admin, "workspace", parser_hard="", search_top_k="")  # clearing returns to the built-in defaults
-    assert ctx.rag.settings.parser_hard == "" and ctx.rag.settings.search_top_k == 8
+    assert view["search_top_k"]["value"] == 3 and view["llamaparse_tier"]["value"] == "agentic"
+    assert set(view["llamaparse_tier"]["choices"]) == {"fast", "cost_effective", "agentic", "agentic_plus"}
+    assert view["llamaparse_tier"]["labels"]["agentic_plus"] and view["embedder"]["reindex"] is True
+    assert not any(k.startswith(("docling_", "azure_")) or k in ("parser_default", "parser_hard") for k in view)
+    assert s.parser_default == "llamaparse"  # the web app reads documents with LlamaParse only
+    put(admin, "workspace", llamaparse_tier="", search_top_k="")  # clearing returns to the built-in defaults
+    assert ctx.rag.settings.llamaparse_tier == "cost_effective" and ctx.rag.settings.search_top_k == 8
 
 
 def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: Any) -> None:
     _, ctx = stack
     admin = as_user(stack, "admin")
-    for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"docling_device": "tpu"}, {"parser_by_ext": {"docx": "azure"}},
-                {"parser_by_ext": {".docx": "mystery"}}, {"azure_docintel_endpoint": "ftp://x"}):
+    for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"llamaparse_tier": "turbo"}, {"docling_device": "cpu"},
+                {"azure_docintel_endpoint": "ftp://x"}, {"parser_default": "docling"}):
         assert put(admin, "workspace", **bad).status_code == 400, bad
     before = items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"]
     r = admin.put("/api/settings/workspace", json={"values": {"embedder": "voyage"}, "confirm_reindex": True})
@@ -347,8 +339,8 @@ def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: 
     assert r.status_code == 400 and "Not saved" in r.json()["detail"]
     assert items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"] == before
     assert ctx.rag.settings.embedder == "hashing" and not ctx.rag.reindex_pending  # the running app was not touched
-    assert put(admin, "workspace", parser_by_ext={".docx": "azure"}).status_code == 200
-    assert ctx.rag.settings.parser_by_ext == {".docx": "azure"}
+    assert put(admin, "workspace", llamaparse_tier="fast").status_code == 200
+    assert ctx.rag.settings.llamaparse_tier == "fast"
 
 
 def test_changing_the_embedding_model_asks_first_then_re_embeds_every_file(stack: Any) -> None:

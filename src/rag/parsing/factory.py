@@ -15,8 +15,10 @@ from rag.security.secrets import upload_blocker
 
 
 def build_parsers(s: Settings, deferred: bool = False) -> dict[str, Parser]:
-    """`deferred` (the web app): Azure and LlamaParse are always available and use the key of the person each file
-    belongs to, instead of one key from the server's settings."""
+    """`deferred` (the web app): only LlamaParse (plus plain text, which is read directly) is offered, and it uses the
+    key of the person each file belongs to. The command line also has Docling (local) and Azure."""
+    if deferred:
+        return {"plain": PlainTextParser(), "llamaparse": _llamaparse(s, True)}
     parsers: dict[str, Parser] = {
         "plain": PlainTextParser(),
         "docling": DoclingParser(
@@ -27,7 +29,7 @@ def build_parsers(s: Settings, deferred: bool = False) -> dict[str, Parser]:
             num_threads=s.docling_num_threads,
         ),
     }
-    if deferred or (s.azure_docintel_endpoint and s.azure_docintel_key):
+    if s.azure_docintel_endpoint and s.azure_docintel_key:
         parsers["azure"] = AzureDocIntelParser(
             endpoint=s.azure_docintel_endpoint,
             api_key=s.azure_docintel_key,
@@ -37,19 +39,24 @@ def build_parsers(s: Settings, deferred: bool = False) -> dict[str, Parser]:
             timeout_seconds=s.parser_timeout_seconds,
             poll_interval_seconds=s.parser_poll_interval_seconds,
             max_retries=s.parser_max_retries,
-            defer_key=deferred,
         )
-    if deferred or s.llamaparse_api_key:
-        parsers["llamaparse"] = LlamaParseParser(
-            api_key=s.llamaparse_api_key,
-            base_url=s.llamaparse_base_url,
-            options=s.llamaparse_options,
-            timeout_seconds=s.parser_timeout_seconds,
-            poll_interval_seconds=s.parser_poll_interval_seconds,
-            max_retries=s.parser_max_retries,
-            defer_key=deferred,
-        )
+    if s.llamaparse_api_key:
+        parsers["llamaparse"] = _llamaparse(s, False)
     return parsers
+
+
+def _llamaparse(s: Settings, deferred: bool) -> LlamaParseParser:
+    return LlamaParseParser(
+        api_key=s.llamaparse_api_key,
+        base_url=s.llamaparse_base_url,
+        options=s.llamaparse_options,
+        timeout_seconds=s.parser_timeout_seconds,
+        poll_interval_seconds=s.parser_poll_interval_seconds,
+        max_retries=s.parser_max_retries,
+        defer_key=deferred,
+        tier=s.llamaparse_tier,
+        api_version=s.llamaparse_version,
+    )
 
 
 def build_router(s: Settings, deferred: bool = False) -> ParserRouter:

@@ -15,7 +15,7 @@ code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
 - [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
 - [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML) and a real Postgres server
-- [ ] Not verified: Voyage/Azure/LlamaParse/Cohere adapters (tested with mocked HTTP only), OCR of scanned pages,
+- [ ] Not verified: Voyage/Azure/LlamaParse (now the v2 API with modes)/Cohere adapters (tested with mocked HTTP only), OCR of scanned pages,
       Qdrant server mode
 
 ## Quick start
@@ -44,7 +44,8 @@ docker compose up -d                       # Postgres + Qdrant on localhost only
 # or without Docker: Postgres via `brew install postgresql@16`; Qdrant from its official release. Set QDRANT_URL,
 # QDRANT_BIN and QDRANT_CONFIG in .env: the app then starts that local Qdrant when it launches (if none answers)
 # and stops it on exit if it started it. There is no embedded mode: tests that need Qdrant use a running server.
-uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPoint / HTML
+uv pip install -e ".[dev]"                 # the web app reads PDF/Word/PowerPoint/HTML with LlamaParse (your own key);
+                                           # add ,docling for the free local reader used by command-line tools
 ```
 
 ## Web app (chat, library, search, insights)
@@ -73,16 +74,14 @@ rag serve
     anyone else. **Mine** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
     server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, answer
     style, lookup limit, answer length, when to summarise a long chat, optional prices for cost display, and **your
-    service keys** (Voyage, Cohere, Azure Document Intelligence, LlamaParse; the page marks the ones this workspace
-    needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
+    service keys** (Voyage, Cohere, LlamaParse; the page marks the ones this workspace needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
     owner (eye icon). The embedder, reranker and parsers hold no key; each call uses the key of the person it is for
     (you while you search, the uploader while their file is read and embedded). An upload is refused, with a clear
     message, until you have added the key the workspace needs. Re-embedding after a model change uses each file
     owner's own key.
   * **Workspace** (admins) holds rules only: **embeddings** (provider, model, vector size, batch size, rate cap);
-    **reranking** (provider and model); **parsing** (default parser, parser for scans, size guard for paid parsers,
-    fallback, parser by file type or folder, Docling OCR and tables, Azure Document Intelligence model and options,
-    LlamaParse options); **search tuning**; **indexing and safety** (what to do with passwords found in files, passage
+    **reranking** (provider and model); **parsing** (the LlamaParse mode: Fast, Cost effective, Agentic or Agentic
+    Plus, and a page limit that keeps huge PDFs off the paid parser); **search tuning**; **indexing and safety** (what to do with passwords found in files, passage
     sizes); **accounts** (who can sign up, storage per member); and **code folders** (checked when saved, applied
     immediately, never copied or indexed).
   * Changes apply immediately. A bad value is refused and nothing is left half-saved. Changing the embedding model
@@ -119,7 +118,7 @@ rag serve
 ## Layout
 - `src/rag/interfaces.py`: Parser / Chunker / Embedder / Reranker / VectorIndex contracts
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
-- `src/rag/parsing/`: parser interface, adapters (Docling, Azure, LlamaParse, plain text), router, cache
+- `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Docling and Azure for command-line tools; plain text), router, cache
 - `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see `docs/PIPELINE.md`)
 - `src/rag/index/`: code-aware tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher

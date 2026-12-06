@@ -23,6 +23,8 @@ from rag import credentials
 from rag.api.db import AppDB, User
 from rag.api.vault import SecretBox, VaultError, mask
 from rag.config import Settings
+from rag.discovery.classify import classify
+from rag.parsing.plain import PlainTextParser
 
 PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
 PROVIDER_LABELS = {"anthropic": "Anthropic (Claude)", "openai": "OpenAI", "google": "Google (Gemini)",
@@ -87,10 +89,9 @@ SPECS: list[Spec] = [
          "Embeds your files and questions, and reranks results, when the workspace uses Voyage.", "Your service keys"),
     Spec("cohere_api_key", "user", "secret", "Cohere API key", "When the workspace reranks with Cohere.",
          "Your service keys"),
-    Spec("azure_docintel_endpoint", "user", "text", "Azure Document Intelligence endpoint",
-         "Looks like https://your-name.cognitiveservices.azure.com", "Your service keys"),
-    Spec("azure_docintel_key", "user", "secret", "Azure Document Intelligence key", "", "Your service keys"),
-    Spec("llamaparse_api_key", "user", "secret", "LlamaParse API key", "", "Your service keys"),
+    Spec("llamaparse_api_key", "user", "secret", "LlamaParse API key",
+         "Reads your PDF, Word, PowerPoint and HTML files. Cost is charged to your LlamaParse account.",
+         "Your service keys"),
     # ---- workspace: embeddings
     Spec("embedder", "workspace", "choice", "Embedding model provider",
          "Turns text into vectors for search. Voyage is far better than the offline stand-in. Changing this (or the "
@@ -119,41 +120,17 @@ SPECS: list[Spec] = [
          config=True),
     Spec("cohere_rerank_model", "workspace", "text", "Cohere rerank model", "", "Reranking", config=True),
     # ---- workspace: parsing
-    Spec("parser_default", "workspace", "choice", "Default parser",
-         "Reads PDF, Word, PowerPoint and HTML. Docling runs on this server and is free; the others are paid cloud "
-         "services.", "Parsing", ("docling", "azure", "llamaparse"), "docling",
-         labels=(("docling", "Docling (local, free)"), ("azure", "Azure Document Intelligence"),
-                 ("llamaparse", "LlamaParse")), config=True),
-    Spec("parser_hard", "workspace", "choice", "Parser for scans and hard files",
-         "Used for PDFs that are pictures of pages (no text layer). “None” sends them to the default parser.",
-         "Parsing", ("none", "azure", "llamaparse"), "none",
-         labels=(("none", "None"), ("azure", "Azure Document Intelligence"), ("llamaparse", "LlamaParse")),
-         config=True),
-    Spec("parser_hard_if_scanned", "workspace", "bool", "Send scanned PDFs to that parser", "", "Parsing", default=True,
-         config=True),
-    Spec("parser_managed_max_pages", "workspace", "number", "Largest file sent to a paid parser (pages)",
-         "A cost guard: bigger files go to the default parser instead. 0 = no limit.", "Parsing", lo=0, hi=100000,
-         integer=True, config=True),
-    Spec("parser_fallback", "workspace", "choice", "If the parser fails, try", "", "Parsing",
-         ("none", "docling", "azure", "llamaparse"), "none",
-         labels=(("none", "Nothing"), ("docling", "Docling"), ("azure", "Azure Document Intelligence"),
-                 ("llamaparse", "LlamaParse")), config=True),
-    Spec("parser_by_ext", "workspace", "map", "Parser by file type",
-         "Force a parser for a file type, for example .docx → azure.", "Parsing", config=True),
-    Spec("parser_force", "workspace", "map", "Parser by folder",
-         "Force a parser for paths that match a pattern, for example */finance/* → azure.", "Parsing", config=True),
-    Spec("docling_do_ocr", "workspace", "bool", "Docling: read text inside images (OCR)",
-         "Slower, needs more memory. Off = scanned pages give no text.", "Parsing", default=False, config=True),
-    Spec("docling_force_full_ocr", "workspace", "bool", "Docling: OCR every page",
-         "For PDFs whose text layer is damaged. Much slower.", "Parsing", default=False, config=True),
-    Spec("docling_do_table_structure", "workspace", "bool", "Docling: keep table structure", "", "Parsing",
-         default=True, config=True),
-    Spec("docling_device", "workspace", "choice", "Docling: run on", "", "Parsing", ("auto", "cpu", "mps", "cuda"),
-         "auto", config=True),
-    Spec("docling_num_threads", "workspace", "number", "Docling: threads", "", "Parsing", lo=1, hi=64, integer=True,
-         config=True),
-    Spec("azure_docintel_model", "workspace", "text", "Azure model", "For example prebuilt-layout.", "Parsing",
-         config=True),
+    Spec("llamaparse_tier", "workspace", "choice", "LlamaParse mode",
+         "How hard LlamaParse works on each page. More capable modes cost more credits per page, charged to whoever "
+         "adds the file, on their own LlamaParse key (check LlamaIndex's pricing page). Applies to files added from "
+         "now on.", "Parsing", ("fast", "cost_effective", "agentic", "agentic_plus"), "cost_effective",
+         labels=(("fast", "Fast: no AI, for plain text documents"),
+                 ("cost_effective", "Cost effective: balanced, good for most documents"),
+                 ("agentic", "Agentic: complex layouts, tables and charts"),
+                 ("agentic_plus", "Agentic Plus: most accurate, most expensive")), config=True),
+    Spec("parser_managed_max_pages", "workspace", "number", "Largest PDF sent to LlamaParse (pages)",
+         "A cost guard: a PDF with more pages is refused with a clear message instead of being sent. 0 = no limit.",
+         "Parsing", lo=0, hi=100000, integer=True, config=True),
     # ---- workspace: search tuning
     Spec("search_top_k", "workspace", "number", "Passages given to the assistant", "", "Search tuning", lo=1, hi=50,
          integer=True, config=True),
@@ -202,7 +179,6 @@ SPECS: list[Spec] = [
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
 # workspace secrets that may still come from the server environment (older setups), and what they map to
 _URL_OK = {"http", "https"}
-AZURE_HOSTS = (".cognitiveservices.azure.com", ".cognitive.microsoft.com", ".azure.com")
 _DENIED_ROOTS = {"/", "/etc", "/var", "/usr", "/bin", "/sbin", "/System", "/Library", "/private", "/dev", "/proc",
                  "/sys", "/root", "/home", "/Users", "/Volumes", "/tmp", "/opt", "/boot", "/lib", "/run",
                  "/private/var", "/private/tmp", "/private/etc"}  # whole-system folders: too broad to choose
@@ -303,10 +279,6 @@ class SettingsService:
         """What applies when nothing is saved: the server's own default (from its environment or built in)."""
         if spec is not None and spec.config:
             value = getattr(self.env, key)
-            if key == "parser_hard":
-                return value or "none"
-            if key == "parser_fallback":
-                return value[0] if value else "none"
             return value
         return {"max_tool_calls": self.env.llm_max_tool_calls, "max_output_tokens": self.env.llm_max_tokens,
                 "price_in": self.env.llm_price_in_per_mtok, "price_out": self.env.llm_price_out_per_mtok}.get(key)
@@ -385,11 +357,6 @@ class SettingsService:
             if not isinstance(value, dict) or len(value) > 40:
                 raise SettingsError(f"{label} must be a list of pairs (at most 40).")
             pairs = {str(k).strip(): str(v).strip() for k, v in value.items() if str(k).strip()}
-            allowed = {"docling", "azure", "llamaparse", "plain"}
-            if spec.key in ("parser_by_ext", "parser_force") and not set(pairs.values()) <= allowed:
-                raise SettingsError(f"{label}: the parser must be one of {', '.join(sorted(allowed))}.")
-            if spec.key == "parser_by_ext" and not all(re.fullmatch(r"\.[A-Za-z0-9]{1,8}", k) for k in pairs):
-                raise SettingsError(f"{label}: a file type looks like .docx")
             if any(len(k) > 200 or re.search(r"[\r\n\0]", k) for k in pairs):
                 raise SettingsError(f"{label}: that pattern is not valid.")
             return json.dumps(pairs)
@@ -407,12 +374,6 @@ class SettingsService:
             parts = urlsplit(text)
             if text and (parts.scheme not in _URL_OK or not parts.hostname):
                 raise SettingsError(f"{label} must be a full http(s) address.")
-            if text and spec.key == "azure_docintel_endpoint":
-                # members type this: only real Azure addresses, so nobody can point the server at an internal one
-                host = (parts.hostname or "").lower()
-                if parts.scheme != "https" or not host.endswith(AZURE_HOSTS):
-                    raise SettingsError(f"{label} must be an https address ending in .cognitiveservices.azure.com "
-                                        "(or .cognitive.microsoft.com).")
         return text
 
     def update(self, user: User, scope: str, changes: dict[str, Any]) -> list[str]:
@@ -481,12 +442,10 @@ class SettingsService:
         for spec in SPECS:  # every setting that maps onto a server setting of the same name
             if spec.scope == WORKSPACE and spec.config and self.db.get_setting(WORKSPACE, spec.key) is not None:
                 value = self._parse(spec, self._saved(WORKSPACE, spec.key))
-                if spec.key == "parser_hard":
-                    out[spec.key] = "" if value == "none" else value
-                elif spec.key == "parser_fallback":
-                    out[spec.key] = [] if value == "none" else [value]
-                else:
-                    out[spec.key] = value
+                out[spec.key] = value
+        # the web app reads documents with LlamaParse only (Docling and Azure are command-line options)
+        out.update(parser_default="llamaparse", parser_hard="", parser_fallback=[], parser_by_ext={}, parser_force={},
+                   parser_hard_if_scanned=False)
         if (raw := self.db.get_setting(WORKSPACE, "code_roots")) is not None:
             out["code_roots"] = [Path(p) for p in json.loads(raw["value"])]
         access = self._saved(WORKSPACE, "code_access")
@@ -503,7 +462,7 @@ class SettingsService:
 
     # ---------------------------------------------------------------------- the person's service keys
     def service_credentials(self, user_id: str) -> dict[str, str]:
-        """The Voyage / Cohere / Azure / LlamaParse credentials THIS person saved (used only for their own calls)."""
+        """The Voyage / Cohere / LlamaParse credentials THIS person saved (used only for their own calls)."""
         return {k: v for k in credentials.NAMES if (v := self._saved(user_id, k))}
 
     def services_needed(self) -> dict[str, str]:
@@ -515,25 +474,19 @@ class SettingsService:
             out.setdefault("voyage_api_key", "reranks search results")
         if p.reranker == "cohere":
             out["cohere_api_key"] = "reranks search results"
-        used = {p.parser_default, p.parser_hard, *p.parser_fallback, *p.parser_by_ext.values(),
-                *p.parser_force.values()}
-        if "azure" in used:
-            out["azure_docintel_key"] = out["azure_docintel_endpoint"] = "reads complex or scanned documents"
-        if "llamaparse" in used:
-            out["llamaparse_api_key"] = "reads complex or scanned documents"
+        out["llamaparse_api_key"] = "reads your PDF, Word, PowerPoint and HTML files"
         return out
 
-    def missing_keys(self, user: User, blocking_only: bool = False) -> list[dict[str, str]]:
-        """Keys the workspace needs that this person has not added. `blocking_only`: only those without which their
-        files cannot be read and embedded at all (checked before accepting an upload)."""
+    def missing_keys(self, user: User, blocking_only: bool = False, filename: str = "") -> list[dict[str, str]]:
+        """Keys the workspace needs that this person has not added. `blocking_only`: only those without which this
+        file cannot be read and embedded at all (checked before accepting an upload of `filename`)."""
         p = self.policy
         blocking = set()
         if p.embedder == "voyage":
             blocking.add("voyage_api_key")
-        if p.parser_default == "azure":
-            blocking |= {"azure_docintel_key", "azure_docintel_endpoint"}
-        if p.parser_default == "llamaparse":
-            blocking.add("llamaparse_api_key")
+        name = Path(filename or "x.pdf")
+        if classify(name)[0] == "doc" and not PlainTextParser().supports(name):
+            blocking.add("llamaparse_api_key")  # PDF, Word, PowerPoint, HTML: markdown and text need no key
         out = []
         for key, why in self.services_needed().items():
             if (not blocking_only or key in blocking) and not self._saved(user.id, key):
@@ -547,8 +500,7 @@ class SettingsService:
         moved: list[str] = []
         rename = {"shared_api_key": "api_key", "shared_provider": "model_provider", "shared_model": "model_name",
                   "shared_base_url": "base_url"}
-        for key in ("voyage_api_key", "cohere_api_key", "azure_docintel_key", "llamaparse_api_key",
-                    "azure_docintel_endpoint", *rename):
+        for key in ("voyage_api_key", "cohere_api_key", "llamaparse_api_key", *rename):
             row = self.db.get_setting(WORKSPACE, key)
             if row is None:
                 continue

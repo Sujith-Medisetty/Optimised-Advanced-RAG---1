@@ -1,6 +1,6 @@
 """Whose service keys a call runs with.
 
-In the web app nobody shares keys: each person brings their own Voyage, Cohere, Azure and LlamaParse keys (saved
+In the web app nobody shares keys: each person brings their own Voyage, Cohere and LlamaParse keys (saved
 encrypted in their settings). The embedder, reranker and parsers are built once without any key and read the key of the
 person a call is made for, from this per-request context: the chat user while they search, the uploader while their file
 is being read and embedded. Command-line tools set no context and use the keys passed when the component was built.
@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-NAMES = ("voyage_api_key", "cohere_api_key", "azure_docintel_key", "azure_docintel_endpoint", "llamaparse_api_key")
+NAMES = ("voyage_api_key", "cohere_api_key", "llamaparse_api_key")
 _current: ContextVar[Mapping[str, str] | None] = ContextVar("rag_credentials", default=None)
 
 

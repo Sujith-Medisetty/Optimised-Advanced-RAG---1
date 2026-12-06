@@ -248,7 +248,7 @@ def test_azure_requires_credentials() -> None:
 
 
 # --------------------------------------------------------------------- LlamaParse (mocked HTTP)
-def test_llamaparse_upload_poll_and_result(tmp_path: Path) -> None:
+def test_llamaparse_v2_upload_poll_and_result(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
     f.write_bytes(b"%PDF")
     state = {"polls": 0}
@@ -256,37 +256,72 @@ def test_llamaparse_upload_poll_and_result(tmp_path: Path) -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(req)
-        if req.url.path.endswith("/upload"):
-            return httpx.Response(200, json={"id": "job-1"})
-        if req.url.path.endswith("/result/markdown"):
-            return httpx.Response(200, json={"markdown": "# Parsed"})
+        if req.method == "POST":
+            assert req.url.path == "/api/v2/parse/upload"
+            return httpx.Response(200, json={"id": "job-1", "status": "PENDING"})
+        if req.url.params.get("expand") == "markdown_full":
+            return httpx.Response(200, json={"job": {"status": "COMPLETED"}, "markdown_full": "# Parsed"})
         state["polls"] += 1
-        return httpx.Response(200, json={"status": "PENDING" if state["polls"] < 2 else "SUCCESS"})
+        return httpx.Response(200, json={"job": {"status": "RUNNING" if state["polls"] < 2 else "COMPLETED"}})
 
-    p = LlamaParseParser(
-        "key", options={"parse_mode": "parse_page_with_agent"},
-        client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None,
-    )
+    p = LlamaParseParser("key", tier="agentic_plus", client=httpx.Client(transport=httpx.MockTransport(handler)),
+                         sleep=lambda _: None)
     doc = p.parse(f)
-    assert doc.markdown == "# Parsed" and doc.parser == "llamaparse"
-    assert b"parse_page_with_agent" in seen[0].content  # option passed through as a form field
-    assert seen[0].headers["Authorization"] == "Bearer key"
+    assert doc.markdown == "# Parsed" and doc.parser == "llamaparse" and "agentic_plus" in doc.parser_version
+    assert b'"tier": "agentic_plus"' in seen[0].content and b'"version": "latest"' in seen[0].content
+    assert seen[0].headers["Authorization"] == "Bearer key" and state["polls"] == 2
 
 
-def test_llamaparse_error_status(tmp_path: Path) -> None:
+def test_each_llamaparse_mode_is_a_separate_parse_and_unknown_modes_are_refused() -> None:
+    versions = {t: LlamaParseParser("k", tier=t).version for t in ("fast", "cost_effective", "agentic", "agentic_plus")}
+    assert len(set(versions.values())) == 4  # changing the mode never reuses a cached parse made with another
+    with pytest.raises(ValueError):
+        LlamaParseParser("k", tier="turbo")
+
+
+def test_llamaparse_falls_back_to_per_page_markdown_and_reports_failures(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
     f.write_bytes(b"%PDF")
 
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.path.endswith("/upload"):
+    def pages(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
             return httpx.Response(200, json={"id": "j"})
-        return httpx.Response(200, json={"status": "ERROR"})
+        if req.url.params.get("expand"):
+            return httpx.Response(200, json={"markdown": {"pages": [{"markdown": "one"}, {"markdown": "two"}]}})
+        return httpx.Response(200, json={"job": {"status": "COMPLETED"}})
 
-    p = LlamaParseParser(
-        "k", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None
-    )
-    with pytest.raises(ParserError):
-        p.parse(f)
+    ok = LlamaParseParser("k", client=httpx.Client(transport=httpx.MockTransport(pages)), sleep=lambda _: None)
+    assert ok.parse(f).markdown == "one\n\ntwo"
+
+    def failed(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            return httpx.Response(200, json={"id": "j"})
+        return httpx.Response(200, json={"job": {"status": "FAILED", "error_message": "unsupported file"}})
+
+    bad = LlamaParseParser("k", client=httpx.Client(transport=httpx.MockTransport(failed)), sleep=lambda _: None)
+    with pytest.raises(ParserError, match="unsupported file"):
+        bad.parse(f)
+
+    def rejected(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    denied = LlamaParseParser("k", client=httpx.Client(transport=httpx.MockTransport(rejected)), sleep=lambda _: None)
+    with pytest.raises(ParserError, match="rejected your API key"):
+        denied.parse(f)
+
+
+def test_the_page_limit_keeps_big_pdfs_off_paid_parsers(tmp_path: Path) -> None:
+    from rag.discovery.scanner import PdfProbe
+
+    f = tmp_path / "big.pdf"
+    f.write_bytes(b"%PDF")
+    r = ParserRouter({"llamaparse": FakeParser("llamaparse", {".pdf"})}, RouterConfig(default="llamaparse",
+                     managed_max_pages=100), probe=lambda _p: PdfProbe(2000, 7, 7, 1000.0))
+    with pytest.raises(ParserError, match="2000 pages is over the 100-page limit"):
+        r.parse(f)
+    ok = ParserRouter({"llamaparse": FakeParser("llamaparse", {".pdf"})}, RouterConfig(default="llamaparse",
+                      managed_max_pages=5000), probe=lambda _p: PdfProbe(2000, 7, 7, 1000.0))
+    assert ok.parse(f).parser == "llamaparse"
 
 
 # ----------------------------------------------------------------- settings -> router (the .env)
