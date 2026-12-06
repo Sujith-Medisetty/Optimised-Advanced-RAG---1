@@ -255,6 +255,14 @@ class RunOptions:
     price_in: float | None = None
     price_out: float | None = None
     compaction_model: BaseChatModel | None = None
+    max_output_tokens: int = 4096
+
+
+def was_cut_off(message: AIMessageChunk) -> bool:
+    """True when the model stopped because it ran out of output tokens (every provider names this differently)."""
+    meta = message.response_metadata or {}
+    reason = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
+    return reason in ("length", "max_tokens", "max_output_tokens")
 
 
 class Agent:
@@ -292,7 +300,7 @@ class Agent:
         if setup.compaction_model and setup.compaction_model != setup.model:
             small = self.factory(setup, setup.compaction_model)
         return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
-                          setup.price_out, small)
+                          setup.price_out, small, setup.max_output_tokens)
 
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
@@ -381,6 +389,10 @@ class Agent:
                           "tools": [c["name"] for c in acc.tool_calls] if wants else []}))
             if not wants:
                 outcome["text"] = str(acc.text)
+                if was_cut_off(acc):  # hidden reasoning also counts toward the limit
+                    outcome["text"] += (
+                        f"\n\n*The answer was cut off: it reached the limit of {opts.max_output_tokens} tokens. "
+                        "Raise “Longest answer” in Settings, or ask for a shorter answer.*")
             return {"messages": [AIMessage(content=acc.content, tool_calls=acc.tool_calls, id=acc.id)]
                     if wants else []}
 

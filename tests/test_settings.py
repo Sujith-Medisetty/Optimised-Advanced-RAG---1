@@ -403,3 +403,14 @@ def test_an_openai_compatible_key_without_a_server_url_is_never_sent_to_openai(s
     assert "api.minimax.io" in explain_error(Rejected(), endpoint_host("openai_compatible", "https://api.minimax.io/v1"))
     assert SECRET not in explain_error(Rejected(SECRET), "api.minimax.io")
     assert build_chat_model and endpoint_host("openai", "") == "api.openai.com"
+
+
+def test_an_answer_cut_off_by_the_output_limit_says_so(stack: Any) -> None:
+    from langchain_core.messages import AIMessageChunk
+
+    from rag.api.agent import was_cut_off
+
+    assert was_cut_off(AIMessageChunk(content="x", response_metadata={"finish_reason": "length"}))
+    assert was_cut_off(AIMessageChunk(content="x", response_metadata={"stop_reason": "max_tokens"}))
+    assert not was_cut_off(AIMessageChunk(content="x", response_metadata={"finish_reason": "stop"}))
+    assert not was_cut_off(AIMessageChunk(content="x"))

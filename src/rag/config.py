@@ -109,7 +109,7 @@ class Settings(BaseSettings):
     # --- LLM answers (the chat agent) -------------------------------------------------------
     anthropic_api_key: str = Field(default="", repr=False)  # empty = chat cannot run (it needs the model)
     llm_model: str = "claude-sonnet-5-5"
-    llm_max_tokens: int = 2048
+    llm_max_tokens: int = 4096  # hidden reasoning of some models counts toward this
     llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls
     llm_price_in_per_mtok: float | None = None  # USD per million input tokens (cost shown only if both are set)
     llm_price_out_per_mtok: float | None = None

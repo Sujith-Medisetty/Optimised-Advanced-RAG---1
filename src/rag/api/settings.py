@@ -72,7 +72,8 @@ SPECS: list[Spec] = [
          tuple(STYLES), "balanced"),
     Spec("max_tool_calls", "user", "number", "Most lookups per question",
          "After this many searches or reads the assistant must answer.", "Preferences", default=12, lo=1, hi=30),
-    Spec("max_output_tokens", "user", "number", "Longest answer (tokens)", "", "Preferences", default=2048, lo=256,
+    Spec("max_output_tokens", "user", "number", "Longest answer (tokens)",
+         "Includes the hidden thinking some models do, so keep it generous.", "Preferences", default=4096, lo=256,
          hi=32000),
     Spec("context_budget", "user", "number", "Shorten the chat after (tokens)",
          "When a conversation grows past this, older messages are summarised so it stays fast and cheap.",
@@ -221,7 +222,7 @@ class ModelSetup:
     source: str = "you"
     compaction_model: str = ""
     max_tool_calls: int = 12
-    max_output_tokens: int = 2048
+    max_output_tokens: int = 4096
     context_budget: int = 24000
     answer_style: str = "balanced"
     price_in: float | None = None
