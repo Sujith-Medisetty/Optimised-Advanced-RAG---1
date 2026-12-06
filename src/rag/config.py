@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # "memory" keeps everything in RAM (tests / experiments).
     index_backend: str = "qdrant"
     qdrant_api_key: str = Field(default="", repr=False)
+    # Development convenience: when QDRANT_URL is a local address and nothing answers there, the app starts this
+    # Qdrant binary (with this config) at launch, and stops it again on exit if it started it. Leave unset in
+    # production (a managed service or container), where nothing is ever started from the app.
+    qdrant_bin: Path | None = None
+    qdrant_config: Path | None = None
     qdrant_path: Path | None = None  # default: <DATA_DIR>/qdrant
     qdrant_collection: str = "chunks"
     store_path: Path | None = None  # manifest + embedding cache; default: <DATA_DIR>/store.sqlite

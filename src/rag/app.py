@@ -21,6 +21,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Any
 
 from rag import tables
 from rag.code.pychunk import FileSymbols, analyze_python, chunk_plain_code
@@ -34,6 +35,8 @@ from rag.embedding.voyage import VoyageEmbedder
 from rag.index.base import VectorIndex
 from rag.index.memory import InMemoryIndex
 from rag.index.qdrant_index import QdrantIndex
+from rag.index.qdrant_launcher import ensure_running as ensure_qdrant_running
+from rag.index.qdrant_launcher import stop as stop_qdrant
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
 from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_parser, ingest_config
@@ -117,11 +120,13 @@ class App:
     store: SqliteStore  # local SQLite: symbol index (and manifest/cache unless Postgres is configured)
     symbols: SymbolIndex
     pg: PostgresStore | None = None
+    qdrant_proc: Any = None  # a Qdrant server this app started (stopped again on close); None if it was already up
 
     def close(self) -> None:
         close = getattr(self.index, "close", None)
         if callable(close):
             close()
+        stop_qdrant(self.qdrant_proc)
         self.store.close()
         if self.pg is not None:
             self.pg.close()
@@ -130,7 +135,14 @@ class App:
 def build_app(s: Settings, ephemeral: bool = False) -> App:
     """`ephemeral=True` keeps everything in memory (used to evaluate a document set without touching disk)."""
     embedder = build_embedder(s)
-    index = build_index(s.model_copy(update={"index_backend": "memory"}) if ephemeral else s, embedder.dimension)
+    qdrant_proc = None
+    if (not ephemeral and s.index_backend == "qdrant" and s.qdrant_url and s.qdrant_bin and s.qdrant_config):
+        qdrant_proc = ensure_qdrant_running(s.qdrant_url, s.qdrant_bin, s.qdrant_config)  # no-op if already up
+    try:
+        index = build_index(s.model_copy(update={"index_backend": "memory"}) if ephemeral else s, embedder.dimension)
+    except BaseException:
+        stop_qdrant(qdrant_proc)
+        raise
     store = SqliteStore(":memory:" if ephemeral else (s.store_path or s.data_dir / "store.sqlite"))
     pg: PostgresStore | None = None
     manifest: Manifest = store.manifest
@@ -147,7 +159,7 @@ def build_app(s: Settings, ephemeral: bool = False) -> App:
     searcher = Searcher(index, embedder, encoder, build_reranker(s), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s), ingest_config(s),
-               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, SymbolIndex(store), pg)
+               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, SymbolIndex(store), pg, qdrant_proc)
 
 
 # ---------------------------------------------------------------------------------- helpers
