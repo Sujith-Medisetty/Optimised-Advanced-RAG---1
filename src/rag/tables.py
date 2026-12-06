@@ -4,28 +4,37 @@ Embedding every row is wasteful and imprecise ("total refunds in March" needs ar
 So a data file is indexed as a short Markdown SUMMARY (name, size, columns with simple statistics, sample rows)
 so search can find the right table, and `query_table` runs read-only SQL over the whole file for the answer.
 
-Answers come from DuckDB. The file stays the source of truth; what DuckDB reads is a DISPOSABLE cache of it:
-the file is streamed once through the secret redactor (so no credential ever reaches the SQL engine), typed, and
-stored as a columnar .duckdb file named after the file's size and modification time. Edit the file and the next
-query rebuilds the cache; delete the cache folder and nothing is lost. Queries open the cache read-only with all
-file and network access switched off, a memory limit, and a deadline.
+Answers come from DuckDB. The file stays the source of truth; what DuckDB reads is a DISPOSABLE Parquet cache of it
+(columnar, typed, compressed ~5x), named after the file's size and modification time. Edit the file and the next
+query rebuilds the cache; delete the cache folder and nothing is lost. Several files can be queried together
+(joins), each as its own table. Two ways to build the cache, chosen by size:
+  * small files (up to BIG_FILE_BYTES, and every Excel file): streamed once through the secret redactor in Python,
+    CELL BY CELL, so no credential ever reaches the SQL engine (about 3 MB/s);
+  * big CSV/TSV files: converted by DuckDB itself at disk speed (about 1 GB/s on a laptop). Secrets are handled
+    per COLUMN instead: columns named like a secret, and columns where a random sample of 20,000 rows shows a
+    credential, are masked. That is weaker than the cell-by-cell scan and the results say so.
+Queries run in a separate process (tables_worker.py) over read-only views of the Parquet files, with all other
+file and network access switched off, a memory cap and a deadline.
 """
 
 from __future__ import annotations
 
 import contextlib
 import csv
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -36,15 +45,32 @@ from rag.security import secrets
 
 MAX_QUERY_ROWS = 200
 QUERY_TIMEOUT_SECONDS = 10.0
-MEMORY_LIMIT = "512MB"  # DuckDB's own limit (it does NOT cover everything: see tables_worker.py)
-MAX_QUERY_RSS_MB = 2000  # the query process is killed if it grows beyond this
+MEMORY_LIMIT = "1GB"  # DuckDB's own limit (it does NOT cover everything: see tables_worker.py)
+MAX_QUERY_RSS_MB = 1500  # a query process is killed if it grows beyond this
+MAX_BUILD_RSS_MB = 1500  # so is a conversion process
+BUILD_TIMEOUT_SECONDS = 86_400.0
+HEAVY_LOCK_WAIT_SECONDS = 120.0  # only ONE query or conversion runs at a time (see _heavy_slot)
 MAX_CELL_CHARS = 5000
 WORKER = Path(__file__).with_name("tables_worker.py")
 QUERY_THREADS = 2
-MAX_TABLE_BYTES = 500_000_000  # larger files are refused (convert or split them first)
-CACHE_VERSION = "1"
+BIG_FILE_BYTES = 200_000_000  # CSV/TSV above this are converted by DuckDB (column-level secret masking)
+MAX_XLSX_BYTES = 100_000_000  # Excel is read with openpyxl at Python speed: larger workbooks are refused
+MAX_TABLE_BYTES = 10_000_000_000_000  # sanity bound only
+MAX_FILES_PER_QUERY = 8
+SAMPLE_SCAN_ROWS = 20_000  # rows of the random sample that are scanned for credentials (big files)
+TYPE_SAMPLE_ROWS = 100_000  # rows of the random sample used to choose column types (big files)
+BUILD_MEMORY = "1GB"
+BUILD_THREADS = 2
+CACHE_VERSION = "2"
+SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?key|credential|ssn|cvv|iban|"
+                           r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
+
+
+def _lit(text: str) -> str:
+    """A SQL string literal."""
+    return "'" + text.replace("'", "''") + "'"
 
 
 def supports(path: Path) -> bool:
@@ -123,8 +149,14 @@ def _scrubbed(rows: Iterator[list[str]], cols: list[str], found: list[str] | Non
         yield [_scrub(cols[i], v, found) if i < len(cols) else v for i, v in enumerate(row)]
 
 
-def summarize(path: Path, scrub: bool = True, found: list[str] | None = None) -> str:
+def is_big(path: Path) -> bool:
+    return path.suffix.lower() in (".csv", ".tsv") and path.stat().st_size > BIG_FILE_BYTES
+
+
+def summarize(path: Path, scrub: bool = True, found: list[str] | None = None, cache_dir: Path | None = None) -> str:
     """Markdown summary used for indexing. Only the first rows and per-column statistics are included."""
+    if is_big(path):
+        return _summarize_big(path, scrub, found, cache_dir)
     names = sheet_names(path)
     if len(names) <= 1:
         return "\n".join([f"# {path.name}", "", *_describe(path, None, "##", scrub, found)])
@@ -181,24 +213,56 @@ def _cache_file(path: Path, sheet: str | None, scrub: bool, cache_dir: Path) -> 
     st = path.stat()
     who = hashlib.sha256(f"{path.resolve()}|{sheet or ''}".encode()).hexdigest()[:16]
     state = hashlib.sha256(f"{CACHE_VERSION}|{int(scrub)}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:12]
-    return cache_dir / f"{who}-{state}.duckdb"
+    return cache_dir / f"{who}-{state}.parquet"
 
 
-def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str]) -> str:
-    """A column is numeric only if EVERY value is (leading zeros mean a code such as a zip, so it stays text);
-    whole numbers become BIGINT, the rest DOUBLE."""
-    parts = []
+def _meta_file(cache: Path) -> Path:
+    return cache.with_suffix(".json")
+
+
+def cache_info(cache: Path) -> dict[str, Any]:
+    """How a cache was built: {"mode": "cells" | "columns", "masked_columns": [...], "secret_kinds": [...]}."""
+    try:
+        info: dict[str, Any] = json.loads(_meta_file(cache).read_text())
+        return info
+    except (OSError, ValueError):
+        return {"mode": "cells", "masked_columns": [], "secret_kinds": []}
+
+
+def _duck(scratch: Path) -> duckdb.DuckDBPyConnection:
+    """An in-memory DuckDB with a memory cap, few threads, and disk spilling for the build process."""
+    con = duckdb.connect()
+    con.execute(f"SET memory_limit='{BUILD_MEMORY}'")
+    con.execute(f"SET threads={BUILD_THREADS}")
+    con.execute("SET preserve_insertion_order=false")  # row order in the cache does not matter; saves a lot of memory
+    con.execute(f"SET temp_directory={_lit(str(scratch / '.duck-tmp'))}")
+    return con
+
+
+def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str], table: str = "raw",
+                  masked: frozenset[str] = frozenset(), typed: bool = True) -> str:
+    """The SELECT list that types and masks the columns of `table` (all text, read as VARCHAR). A column is
+    numeric only if EVERY value in `table` is (leading zeros mean a code such as a zip, so it stays text); whole
+    numbers become BIGINT, the rest DOUBLE. Masked columns are replaced by a marker."""
+    live = [c for c in cols if c not in masked]
+    row: tuple[Any, ...] = ()
+    if typed and live:
+        parts = []
+        for c in live:
+            q = f'"{c}"'
+            num = f"TRY_CAST(replace({q}, ',', '') AS DOUBLE)"
+            ok = f"{num} IS NOT NULL AND isfinite({num}) AND NOT regexp_matches({q}, '^\\s*[+-]?0\\d')"
+            parts.append(f"count({q}), count(CASE WHEN {ok} THEN 1 END), "
+                         f"count(CASE WHEN {ok} AND {num} = floor({num}) AND abs({num}) < 9e15 THEN 1 END)")
+        row = con.execute("SELECT " + ", ".join(parts) + f" FROM {table}").fetchone() or ()
+    stats = {c: row[3 * i: 3 * i + 3] for i, c in enumerate(live)} if row else {}
+    select = []
     for c in cols:
         q = f'"{c}"'
-        num = f"TRY_CAST(replace({q}, ',', '') AS DOUBLE)"
-        ok = f"{num} IS NOT NULL AND isfinite({num}) AND NOT regexp_matches({q}, '^\\s*[+-]?0\\d')"
-        parts.append(f"count({q}), count(CASE WHEN {ok} THEN 1 END), "
-                     f"count(CASE WHEN {ok} AND {num} = floor({num}) AND abs({num}) < 9e15 THEN 1 END)")
-    row = con.execute("SELECT " + ", ".join(parts) + " FROM raw").fetchone() or ()
-    select = []
-    for i, c in enumerate(cols):
-        n, numeric, whole = row[3 * i: 3 * i + 3]
-        q = f'"{c}"'
+        if c in masked:
+            select.append(f"'[REDACTED]' AS {q}")
+            continue
+        n, numeric, whole = stats.get(c, (0, 0, 0))
         if n and numeric == n:
             kind = "BIGINT" if whole == n else "DOUBLE"
             select.append(f"CAST(replace({q}, ',', '') AS {kind}) AS {q}")
@@ -207,16 +271,15 @@ def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str]) -> str:
     return ", ".join(select)
 
 
-def _build_cache(path: Path, sheet: str | None, scrub: bool, dest: Path) -> None:
+def build_small(path: Path, sheet: str | None, scrub: bool, dest: Path) -> dict[str, Any]:
+    """Stream the file through the Python redactor (cell by cell), then type it and write Parquet."""
     it = _rows(path, sheet)
     header = next(it, None)
     if not header:
         raise ValueError("the table is empty")
     cols = _clean_columns(header)
-    it = _scrubbed(it, cols, None) if scrub else it
-    fd, tmp_db_name = tempfile.mkstemp(dir=dest.parent, suffix=".building")
-    os.close(fd)
-    os.unlink(tmp_db_name)  # DuckDB wants to create the file itself
+    found: list[str] = []
+    it = _scrubbed(it, cols, found) if scrub else it
     with tempfile.NamedTemporaryFile("w", dir=dest.parent, suffix=".csv", newline="", delete=False,
                                      encoding="utf-8") as raw_csv:
         os.chmod(raw_csv.name, 0o600)
@@ -224,45 +287,95 @@ def _build_cache(path: Path, sheet: str | None, scrub: bool, dest: Path) -> None
         width = len(cols)
         for row in it:
             writer.writerow((row + [""] * width)[:width])  # ragged rows: pad short ones, cut long ones
-    con = duckdb.connect(tmp_db_name)
+    con = _duck(dest.parent)
     try:
         spec = ", ".join(f"'{c}': 'VARCHAR'" for c in cols)
-        con.execute(f"CREATE TABLE raw AS SELECT * FROM read_csv(?, header=false, columns={{{spec}}}, "
-                    "quote='\"', escape='\"', nullstr='', all_varchar=true)", [raw_csv.name])
-        con.execute(f"CREATE TABLE t AS SELECT {_typed_select(con, cols)} FROM raw")
-        con.execute("DROP TABLE raw")
-        con.execute("CHECKPOINT")
+        con.execute(f"CREATE VIEW raw AS SELECT * FROM read_csv({_lit(raw_csv.name)}, header=false, "
+                    f"columns={{{spec}}}, quote='\"', escape='\"', nullstr='', all_varchar=true)")
+        con.execute(f"COPY (SELECT {_typed_select(con, cols)} FROM raw) TO {_lit(str(dest))} (FORMAT parquet)")
     finally:
         con.close()
         with contextlib.suppress(OSError):
             os.unlink(raw_csv.name)
-    os.replace(tmp_db_name, dest)
+    return {"mode": "cells", "masked_columns": [], "secret_kinds": sorted(set(found))}
+
+
+def _mask_plan(con: duckdb.DuckDBPyConnection, cols: list[str]) -> tuple[frozenset[str], list[str]]:
+    """Which columns of a big file to mask: named like a secret, or showing a credential in a random sample."""
+    masked: set[str] = set()
+    kinds: list[str] = []
+    for c in cols:
+        if SECRET_COLUMN.search(c):
+            masked.add(c)
+            kinds.append("secret-named column")
+    for row in con.execute(f"SELECT * FROM sample LIMIT {SAMPLE_SCAN_ROWS}").fetchall():
+        for i, v in enumerate(row):
+            if v and cols[i] not in masked:
+                hits: list[str] = []
+                _scrub(cols[i], v, hits)
+                if hits:
+                    masked.add(cols[i])
+                    kinds.extend(hits)
+    return frozenset(masked), kinds
+
+
+def build_big(path: Path, scrub: bool, dest: Path) -> dict[str, Any]:
+    """Convert a big CSV/TSV with DuckDB at disk speed. Secrets are masked per column (see the module doc)."""
+    first = _rows(path)
+    header = next(first, None)
+    first.close()  # type: ignore[attr-defined]
+    if not header:
+        raise ValueError("the table is empty")
+    cols = _clean_columns(header)
+    delim = "\t" if path.suffix.lower() == ".tsv" else ","
+    names = "[" + ", ".join(_lit(c) for c in cols) + "]"
+    con = _duck(dest.parent)
+    try:
+        con.execute(f"CREATE VIEW raw AS SELECT * FROM read_csv({_lit(str(path))}, header=true, names={names}, "
+                    f"all_varchar=true, delim={_lit(delim)}, null_padding=true, quote='\"', escape='\"', nullstr='')")
+        con.execute(f"CREATE TABLE sample AS SELECT * FROM raw USING SAMPLE {TYPE_SAMPLE_ROWS} ROWS")
+        masked, kinds = _mask_plan(con, cols) if scrub else (frozenset(), [])
+        out = f"TO {_lit(str(dest))} (FORMAT parquet, COMPRESSION zstd)"
+        try:  # types come from the random sample; a later value that does not fit makes the cast fail loudly
+            con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked)} FROM raw) {out}")
+        except duckdb.ConversionException:
+            con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked, typed=False)} FROM raw) {out}")
+    finally:
+        con.close()
+    return {"mode": "columns", "masked_columns": sorted(masked), "secret_kinds": sorted(set(kinds))}
 
 
 def _ensure_cache(path: Path, sheet: str | None, scrub: bool, cache_dir: Path) -> Path:
-    if path.stat().st_size > MAX_TABLE_BYTES:
-        raise ValueError(f"{path.name} is larger than {MAX_TABLE_BYTES // 1_000_000} MB; split or convert it first")
+    size = path.stat().st_size
+    big = is_big(path)
+    if size > MAX_TABLE_BYTES or (path.suffix.lower() == ".xlsx" and size > MAX_XLSX_BYTES):
+        raise ValueError(f"{path.name} is too large to query ({size // 1_000_000} MB); split or convert it first")
     cache_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(cache_dir, 0o700)
     dest = _cache_file(path, sheet, scrub, cache_dir)
-    if dest.exists():
+    if dest.exists() and _meta_file(dest).exists():
         return dest
-    _build_cache(path, sheet, scrub, dest)
-    for old in cache_dir.glob(f"{dest.name.split('-')[0]}-*.duckdb"):  # the file changed: drop its older caches
-        if old != dest:
+    with _heavy_slot(cache_dir):
+        if dest.exists() and _meta_file(dest).exists():  # another process built it while we waited
+            return dest
+        tmp = Path(tempfile.mkdtemp(dir=cache_dir, prefix=".build-"))
+        try:
+            built = tmp / dest.name
+            info = _run_watched(
+                [sys.executable, "-m", "rag.tables_build"],
+                {"path": str(path), "sheet": sheet, "scrub": scrub, "dest": str(built), "big": big},
+                timeout=BUILD_TIMEOUT_SECONDS, max_rss_mb=MAX_BUILD_RSS_MB, what="the conversion",
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            os.replace(built, dest)
+            _meta_file(dest).write_text(json.dumps(info))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(cache_dir / ".duck-tmp", ignore_errors=True)
+    for old in cache_dir.glob(f"{dest.name.split('-')[0]}-*"):  # the file changed: drop its older caches
+        if old.stem != dest.stem:
             with contextlib.suppress(OSError):
                 old.unlink()
     return dest
-
-
-def _open(cache: Path) -> duckdb.DuckDBPyConnection:
-    """The cache, read-only, with every outside door closed and the settings locked."""
-    con = duckdb.connect(str(cache), read_only=True)
-    con.execute(f"SET memory_limit='{MEMORY_LIMIT}'")
-    con.execute(f"SET threads={QUERY_THREADS}")
-    con.execute("SET enable_external_access=false")
-    con.execute("SET lock_configuration=true")
-    return con
 
 
 def _plain(v: Any) -> Any:
@@ -276,6 +389,53 @@ def _plain(v: Any) -> Any:
     return str(v)
 
 
+def _scan_note(name: str, info: dict[str, Any]) -> str | None:
+    if info["mode"] != "columns":
+        return None
+    masked = ", ".join(info["masked_columns"]) or "none found"
+    return (f"{name}: a large file, so secrets were masked per column, not cell by cell "
+            f"(masked columns: {masked})")
+
+
+# ---------------------------------------------------------------------------------- big-file summary
+def _summarize_big(path: Path, scrub: bool, found: list[str] | None, cache_dir: Path | None) -> str:
+    with contextlib.ExitStack() as stack:
+        folder = cache_dir or Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        cache = _ensure_cache(path, None, scrub, folder)
+        info = cache_info(cache)
+        if found is not None:
+            found.extend(info["secret_kinds"])
+        con = _duck(folder)
+        stack.callback(con.close)
+        con.execute(f"CREATE VIEW t AS SELECT * FROM read_parquet({_lit(str(cache))})")
+        cols = con.execute("DESCRIBE t").fetchall()
+        n = (con.execute("SELECT count(*) FROM t").fetchone() or (0,))[0]
+        lines = [f"# {path.name}", "", f"Table with {n} rows and {len(cols)} columns.", "", "## Columns", ""]
+        masked = set(info["masked_columns"])
+        for name, typ, *_ in cols:
+            q = f'"{name}"'
+            if name in masked:
+                detail = "masked (looks like a secret)"
+            elif typ in ("BIGINT", "DOUBLE"):
+                lo, hi = con.execute(f"SELECT min({q}), max({q}) FROM t").fetchone() or (None, None)
+                detail = f"numeric, min {lo:g}, max {hi:g}" if lo is not None else "numeric, no values"
+            else:
+                distinct = (con.execute(f"SELECT approx_count_distinct({q}) FROM t").fetchone() or (0,))[0]
+                ex = [r[0] for r in con.execute(f"SELECT DISTINCT {q} FROM (SELECT {q} FROM t LIMIT 10000) "
+                                                f"WHERE {q} IS NOT NULL ORDER BY 1 LIMIT 5").fetchall()]
+                detail = f"text, about {distinct} distinct values" + (f", e.g. {', '.join(map(str, ex))}" if ex else "")
+            lines.append(f"- `{name}`: {detail}")
+        sample = con.execute(f"SELECT * FROM t LIMIT {SAMPLE_ROWS}").fetchall()
+        names = [c[0] for c in cols]
+        lines += ["", "## Sample rows", "", "| " + " | ".join(names) + " |", "|" + "---|" * len(names)]
+        lines += ["| " + " | ".join(str(_plain(v)).replace("|", "/") for v in r) + " |" for r in sample]
+        note = _scan_note(path.name, info)
+        if note:
+            lines += ["", f"Note: {note}."]
+        return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------- querying
 class QueryError(Exception):
     """The query was refused, failed, or was stopped for using too much time or memory."""
 
@@ -289,10 +449,12 @@ def _rss_mb(pid: int) -> float:
         return 0.0
 
 
-def _run_worker(request: dict[str, Any]) -> dict[str, Any]:
-    """Run the query in its own process; kill it if it runs too long or grows too large."""
-    proc = subprocess.Popen([sys.executable, "-I", str(WORKER)], stdin=subprocess.PIPE,  # noqa: S603
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def _run_watched(cmd: list[str], request: dict[str, Any], *, timeout: float, max_rss_mb: float, what: str,
+                 env: dict[str, str] | None = None) -> dict[str, Any]:
+    """Run a helper process with a JSON request on stdin and a JSON reply on stdout; kill it if it runs too long
+    or its memory grows past `max_rss_mb`."""
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,  # noqa: S603
+                            stderr=subprocess.PIPE, text=True, env=env)
     box: dict[str, tuple[str, str]] = {}
     thread = threading.Thread(target=lambda: box.update(out=proc.communicate(json.dumps(request))), daemon=True)
     thread.start()
@@ -302,20 +464,96 @@ def _run_worker(request: dict[str, Any]) -> dict[str, Any]:
         thread.join(0.1)
         if not thread.is_alive():
             break
-        if time.monotonic() - started > QUERY_TIMEOUT_SECONDS:
-            stopped = f"it ran longer than {QUERY_TIMEOUT_SECONDS:g} seconds"
-        elif _rss_mb(proc.pid) > MAX_QUERY_RSS_MB:
-            stopped = f"it used more than {MAX_QUERY_RSS_MB} MB of memory"
+        if time.monotonic() - started > timeout:
+            stopped = f"it ran longer than {timeout:g} seconds"
+        elif _rss_mb(proc.pid) > max_rss_mb:
+            stopped = f"it used more than {max_rss_mb:g} MB of memory"
         if stopped:
             proc.kill()
             thread.join()
-            raise QueryError(f"the query was stopped: {stopped}; aggregate or filter more")
+            raise QueryError(f"{what} was stopped: {stopped}")
     stdout, stderr = box.get("out", ("", ""))
     if proc.returncode != 0 or not stdout:
-        raise QueryError(f"the query process failed: {stderr.strip()[-200:] or 'no output'}")
+        raise QueryError(f"{what} failed: {stderr.strip()[-300:] or 'no output'}")
     result: dict[str, Any] = json.loads(stdout)
     if "error" in result:
         raise QueryError(result["error"])
+    return result
+
+
+def _run_worker(request: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return _run_watched([sys.executable, "-I", str(WORKER)], request, timeout=QUERY_TIMEOUT_SECONDS,
+                            max_rss_mb=MAX_QUERY_RSS_MB, what="the query")
+    except QueryError as exc:
+        if "was stopped" in str(exc):
+            raise QueryError(f"{exc}; aggregate or filter more") from exc
+        raise
+
+
+@contextlib.contextmanager
+def _heavy_slot(folder: Path) -> Iterator[None]:
+    """Only ONE conversion or query process runs at a time (across processes, via a lock file), so the total
+    memory the table engine can use is one cap, not several: that is what keeps a small VM alive."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".heavy.lock", "w") as fh:
+        deadline = time.monotonic() + HEAVY_LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise QueryError("the table engine is busy (another conversion or query is running); "
+                                     "try again shortly") from None
+                time.sleep(0.2)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+@dataclass(frozen=True)
+class TableRef:
+    """One file (and worksheet) exposed to a query as a table."""
+
+    path: Path
+    sheet: str | None = None
+    name: str | None = None
+
+
+def table_names(refs: Sequence[TableRef]) -> list[str]:
+    """SQL-safe, unique table names: the given name, else the file name (`orders.csv` -> `orders`)."""
+    names: list[str] = []
+    for ref in refs:
+        base = ref.name or _clean_columns([ref.path.stem])[0]
+        if ref.name is None and ref.sheet:
+            base = f"{base}_{_clean_columns([ref.sheet])[0]}"
+        name, k = base, 1
+        while name in names:
+            k += 1
+            name = f"{base}_{k}"
+        names.append(name)
+    return names
+
+
+def query_many(refs: Sequence[TableRef], sql: str, limit: int = MAX_QUERY_ROWS, scrub: bool = True,
+               cache_dir: Path | None = None) -> dict[str, Any]:
+    """Run ONE read-only SELECT over several files at once (joins work); each file is a table (see table_names)."""
+    if not refs or len(refs) > MAX_FILES_PER_QUERY:
+        raise ValueError(f"give between 1 and {MAX_FILES_PER_QUERY} files")
+    names = table_names(refs)
+    with contextlib.ExitStack() as stack:
+        folder = cache_dir or Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        caches = [_ensure_cache(r.path, r.sheet, scrub, folder) for r in refs]
+        with _heavy_slot(folder):
+            result = _run_worker({"tables": {n: str(c) for n, c in zip(names, caches, strict=True)}, "sql": sql,
+                                  "limit": limit, "memory_limit": MEMORY_LIMIT, "threads": QUERY_THREADS,
+                                  "max_cell_chars": MAX_CELL_CHARS})
+    result["tables"] = names
+    notes = [n for n in (_scan_note(nm, cache_info(c)) for nm, c in zip(names, caches, strict=True)) if n]
+    if notes:
+        result["notes"] = notes
     return result
 
 
@@ -326,11 +564,9 @@ def query(
     """Run ONE read-only SELECT over a whole file or worksheet (default: the first), exposed as a table `t`."""
     if next(_rows(path, sheet), None) is None:
         return {"columns": [], "rows": [], "truncated": False}
-    with contextlib.ExitStack() as stack:
-        folder = cache_dir or Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        cache = _ensure_cache(path, sheet, scrub, folder)
-        return _run_worker({"cache": str(cache), "sql": sql, "limit": limit, "memory_limit": MEMORY_LIMIT,
-                            "threads": QUERY_THREADS, "max_cell_chars": MAX_CELL_CHARS})
+    result = query_many([TableRef(path, sheet, "t")], sql, limit, scrub, cache_dir)
+    result.pop("tables", None)
+    return result
 
 
 def describe(
@@ -342,10 +578,16 @@ def describe(
         return {"sheets": sheets, "columns": [], "rows": 0, "sample": []}
     with contextlib.ExitStack() as stack:
         folder = cache_dir or Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        con = _open(_ensure_cache(path, sheet, scrub, folder))
+        cache = _ensure_cache(path, sheet, scrub, folder)
+        info = cache_info(cache)
+        con = _duck(folder)
         stack.callback(con.close)
+        con.execute(f"CREATE VIEW t AS SELECT * FROM read_parquet({_lit(str(cache))})")
         cols = [{"name": r[0], "type": r[1]} for r in con.execute("DESCRIBE t").fetchall()]
         count = con.execute("SELECT count(*) FROM t").fetchone()
         sample = con.execute(f"SELECT * FROM t LIMIT {SAMPLE_ROWS}").fetchall()
-        return {"sheets": sheets, "sheet": sheet or (sheets[0] if sheets else None), "columns": cols,
-                "rows": int(count[0]) if count else 0, "sample": [[_plain(v) for v in r] for r in sample]}
+        out: dict[str, object] = {
+            "sheets": sheets, "sheet": sheet or (sheets[0] if sheets else None), "columns": cols,
+            "rows": int(count[0]) if count else 0, "sample": [[_plain(v) for v in r] for r in sample],
+            "secret_scan": info["mode"], "masked_columns": info["masked_columns"]}
+        return out

@@ -16,8 +16,8 @@ from rag.tools import Tools
 
 INSTRUCTIONS = (
     "Answer from a private knowledge base. For documents and tables start with search_docs, then read around a hit "
-    "with get_chunk_context / read_section / read_file_range, and use describe_table then query_table to compute "
-    "over tabular data. "
+    "with get_chunk_context / read_section / read_file_range, and use describe_table then query_table "
+    "(query_tables to join files) to compute over tabular data. "
     "Source code is not indexed: explore it like a developer, with glob_files to find files, grep_code to search "
     "their text, and read_code to read only the lines you need (use a line number from grep_code). "
     "Quote the citation (path, section or lines) for every claim. If results are weak or the server abstains, "
@@ -32,7 +32,7 @@ def build_server(app: App, groups: tuple[str, ...] | None = None, *, viewer: str
     server: MCPServer[Any] = MCPServer("rag-knowledge-base", instructions=INSTRUCTIONS)
     for fn in (tools.search_docs, tools.glob_files, tools.grep_code, tools.read_code, tools.get_document_outline,
                tools.read_section, tools.list_documents, tools.get_chunk_context, tools.read_file_range,
-               tools.describe_table, tools.query_table):
+               tools.describe_table, tools.query_table, tools.query_tables):
         server.add_tool(fn, name=fn.__name__, description=(fn.__doc__ or "").strip())
     return server
 

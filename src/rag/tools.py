@@ -252,7 +252,8 @@ class Tools:
         """Run ONE read-only SQL SELECT (DuckDB dialect) over an indexed CSV/TSV/XLSX file. The table is named `t`;
         numeric columns are typed, everything else is text (cast it, e.g. CAST(date AS DATE)). At most 200 rows
         come back, so aggregate (GROUP BY, SUM, COUNT) instead of listing. For a workbook, `sheet` picks the
-        worksheet (default: the first). Use describe_table first to see the columns."""
+        worksheet (default: the first). Use describe_table first to see the columns. To join several files use
+        query_tables."""
         found = self._doc_by_path(path)
         if not found or found[0].source_kind != "data":
             return {"error": f"{path!r} is not an indexed data file you can access"}
@@ -262,6 +263,28 @@ class Tools:
                                   cache_dir=self.app.settings.data_dir / "tables")
             return _untrusted({"path": found[0].source_path, **result})
         except Exception as exc:  # bad SQL, a denied (non-SELECT) statement, a timeout, or an unreadable file
+            return {"error": f"{type(exc).__name__}: {exc}"}
+
+    def query_tables(self, files: list[str], sql: str) -> dict[str, Any]:
+        """Run ONE read-only SQL SELECT (DuckDB dialect) over SEVERAL indexed CSV/TSV/XLSX files at once, so they
+        can be joined. Each file becomes a table named after it (orders.csv -> orders); the reply lists the names.
+        Write "book.xlsx#Sales" to pick a worksheet. Up to 8 files; at most 200 rows come back, so aggregate."""
+        if not isinstance(files, list) or not files or len(files) > tables.MAX_FILES_PER_QUERY:
+            return {"error": f"give between 1 and {tables.MAX_FILES_PER_QUERY} files"}
+        refs = []
+        for entry in files:
+            path, _, sheet = str(entry).partition("#")
+            found = self._doc_by_path(path)
+            if not found or found[0].source_kind != "data":
+                return {"error": f"{path!r} is not an indexed data file you can access"}
+            refs.append(tables.TableRef(Path(found[0].source_path), sheet or None))
+        try:
+            scrub = self.app.settings.secrets_action != "off"
+            result = tables.query_many(refs, sql, scrub=scrub, cache_dir=self.app.settings.data_dir / "tables")
+            names = result["tables"]
+            return _untrusted({**result, "tables": {n: r.path.name + (f"#{r.sheet}" if r.sheet else "")
+                                                    for n, r in zip(names, refs, strict=True)}})
+        except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
     def describe_table(self, path: str, sheet: str | None = None) -> dict[str, Any]:
@@ -280,5 +303,6 @@ class Tools:
 
 
 for _name in ("search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
-              "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table"):
+              "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table",
+              "query_tables"):
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))

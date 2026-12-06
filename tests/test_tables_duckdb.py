@@ -50,15 +50,16 @@ def test_aggregates_joins_windows_and_dates_work(orders: Path, tmp_path: Path) -
 def test_the_cache_follows_the_file_and_is_disposable(orders: Path, tmp_path: Path) -> None:
     c = tmp_path / "c"
     assert tables.query(orders, "SELECT count(*) FROM t", cache_dir=c)["rows"] == [[1000]]
-    first = sorted(c.glob("*.duckdb"))
-    assert len(first) == 1 and not list(c.glob("*.csv")) and not list(c.glob("*.building"))  # no temp leftovers
+    first = sorted(c.glob("*.parquet"))
+    assert len(first) == 1 and not list(c.glob("*.csv")) and not list(c.glob(".build-*"))  # no temp leftovers
     orders.write_text(orders.read_text() + "1001,5,paid,01001,ok\n")  # the file is the source of truth
     st = orders.stat()
     os.utime(orders, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
     assert tables.query(orders, "SELECT count(*) FROM t", cache_dir=c)["rows"] == [[1001]]
-    assert len(list(c.glob("*.duckdb"))) == 1  # the stale cache was removed
-    for f in c.glob("*.duckdb"):
+    assert len(list(c.glob("*.parquet"))) == 1  # the stale cache was removed
+    for f in c.glob("*.parquet"):
         f.unlink()  # deleting the cache loses nothing
+        f.with_suffix(".json").unlink()
     assert tables.query(orders, "SELECT count(*) FROM t", cache_dir=c)["rows"] == [[1001]]
 
 
@@ -70,8 +71,10 @@ def test_credentials_never_reach_the_sql_engine(tmp_path: Path) -> None:
     assert "hunter2" not in everything and FAKE_KEY not in everything and "s3cret" not in everything
     probe = tables.query(p, "SELECT count(*) FROM t WHERE note LIKE 'AKIA%' OR password LIKE 'hunter%'", cache_dir=c)
     assert probe["rows"] == [[0]]  # nothing to probe: the values were redacted before they were stored
-    raw = b"".join(f.read_bytes() for f in c.glob("*.duckdb"))
-    assert b"hunter2" not in raw and FAKE_KEY.encode() not in raw  # nor are they on disk in the cache
+    import duckdb
+
+    cells = str(duckdb.sql(f"SELECT * FROM read_parquet('{next(c.glob('*.parquet'))}')").fetchall())
+    assert "hunter2" not in cells and FAKE_KEY not in cells  # nor are they stored in the cache file
     plain = tables.query(p, "SELECT * FROM t", scrub=False, cache_dir=tmp_path / "c2")  # scrub off: caller's choice
     assert "hunter2" in str(plain["rows"])
 
@@ -140,7 +143,7 @@ def test_workbooks_use_the_chosen_sheet_and_report_their_sheets(tmp_path: Path) 
 
 def test_files_over_the_size_limit_are_refused(orders: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tables, "MAX_TABLE_BYTES", 100)
-    with pytest.raises(ValueError, match="larger than"):
+    with pytest.raises(ValueError, match="too large"):
         tables.query(orders, "SELECT 1", cache_dir=tmp_path / "c")
 
 
@@ -163,8 +166,177 @@ def test_describe_table_and_query_table_tools(tmp_path: Path) -> None:
         assert d["untrusted_content"] is True
         q = t.query_table("orders.csv", "SELECT status, sum(amount) AS total FROM t GROUP BY 1 ORDER BY 1")
         assert q["rows"] == [["paid", 40], ["refunded", 20]]
-        assert list((tmp_path / "data" / "tables").glob("*.duckdb"))  # the cache lives under the data folder
+        assert list((tmp_path / "data" / "tables").glob("*.parquet"))  # the cache lives under the data folder
         assert "error" in t.describe_table("a.md") and "error" in t.describe_table("nope.csv")
         assert "error" not in Tools(app, groups=()).describe_table("orders.csv")  # no ACL rule: public like search
     finally:
         app.close()
+
+
+# ------------------------------------------------------------------------------ several files at once
+def test_files_can_be_joined_in_one_query(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    (tmp_path / "orders.csv").write_text("order_id,customer_id,amount\n1,10,5\n2,11,7\n3,10,9\n")
+    (tmp_path / "customers.csv").write_text("customer_id,name,country\n10,Ann,UK\n11,Bob,DE\n")
+    wb = Workbook()
+    wb.active.title = "Rates"
+    wb.active.append(["country", "vat"])
+    wb.active.append(["UK", 0.2])
+    wb.active.append(["DE", 0.19])
+    wb.save(tmp_path / "tax.xlsx")
+    refs = [tables.TableRef(tmp_path / "orders.csv"), tables.TableRef(tmp_path / "customers.csv"),
+            tables.TableRef(tmp_path / "tax.xlsx", "Rates")]
+    assert tables.table_names(refs) == ["orders", "customers", "tax_rates"]
+    r = tables.query_many(refs, "SELECT c.name, sum(o.amount) AS total, max(x.vat) AS vat FROM orders o "
+                                "JOIN customers c USING (customer_id) JOIN tax_rates x ON x.country = c.country "
+                                "GROUP BY c.name ORDER BY c.name", cache_dir=tmp_path / "c")
+    assert r["rows"] == [["Ann", 14, 0.2], ["Bob", 7, 0.19]] and r["tables"] == ["orders", "customers", "tax_rates"]
+
+
+def test_two_files_with_the_same_name_get_distinct_tables(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "data.csv").write_text("x\n1\n")
+    (tmp_path / "b" / "data.csv").write_text("x\n2\n")
+    refs = [tables.TableRef(tmp_path / "a" / "data.csv"), tables.TableRef(tmp_path / "b" / "data.csv")]
+    assert tables.table_names(refs) == ["data", "data_2"]
+    r = tables.query_many(refs, "SELECT (SELECT x FROM data) + (SELECT x FROM data_2)", cache_dir=tmp_path / "c")
+    assert r["rows"] == [[3]]
+
+
+def test_a_join_cannot_reach_a_file_that_was_not_named(tmp_path: Path) -> None:
+    (tmp_path / "pub.csv").write_text("x\n1\n")
+    (tmp_path / "hr.csv").write_text("salary\n99999\n")
+    c = tmp_path / "c"
+    tables.query_many([tables.TableRef(tmp_path / "hr.csv")], "SELECT 1", cache_dir=c)  # its cache exists on disk
+    cache = next(p for p in c.glob("*.parquet") if "hr" not in p.name)  # (names are hashes: just take any cache)
+    for sql in (f"SELECT * FROM read_parquet('{cache}')", "SELECT * FROM hr", f"SELECT * FROM '{cache}'"):
+        with pytest.raises(tables.QueryError):
+            tables.query_many([tables.TableRef(tmp_path / "pub.csv")], sql, cache_dir=c)
+    with pytest.raises(ValueError, match="between 1 and"):
+        tables.query_many([], "SELECT 1", cache_dir=c)
+    with pytest.raises(ValueError, match="between 1 and"):
+        tables.query_many([tables.TableRef(orders_like(tmp_path, i)) for i in range(9)], "SELECT 1", cache_dir=c)
+
+
+def orders_like(tmp_path: Path, i: int) -> Path:
+    p = tmp_path / f"f{i}.csv"
+    p.write_text("x\n1\n")
+    return p
+
+
+def test_query_tables_tool_checks_access_on_every_file(tmp_path: Path) -> None:
+    from rag.app import build_app, index_paths
+    from rag.config import Settings
+    from rag.tools import Tools
+
+    root = tmp_path / "kb"
+    (root / "hr").mkdir(parents=True)
+    (root / "orders.csv").write_text("order_id,customer_id,amount\n1,10,5\n2,11,7\n")
+    (root / "customers.csv").write_text("customer_id,name\n10,Ann\n11,Bob\n")
+    (root / "hr" / "pay.csv").write_text("customer_id,salary\n10,99999\n")
+    app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing",  # type: ignore[call-arg]
+                             hashing_dimension=64, reranker="lexical", index_backend="memory",
+                             doc_meta_rules={"*/hr/*": {"acl_groups": "hr"}}))
+    try:
+        index_paths(app, [root])
+        sql = "SELECT c.name, sum(o.amount) AS total FROM orders o JOIN customers c USING (customer_id) GROUP BY 1 ORDER BY 1"
+        member, anon = Tools(app, groups=("hr",)), Tools(app, groups=())
+        ok = anon.query_tables(["orders.csv", "customers.csv"], sql)
+        assert ok["rows"] == [["Ann", 5], ["Bob", 7]] and ok["tables"] == {"orders": "orders.csv", "customers": "customers.csv"}
+        assert "error" in anon.query_tables(["orders.csv", "hr/pay.csv"], "SELECT * FROM pay")  # one hidden file blocks all
+        assert member.query_tables(["orders.csv", "hr/pay.csv"], "SELECT sum(salary) FROM pay")["rows"] == [[99999]]
+        assert "error" in anon.query_tables([], "SELECT 1") and "error" in anon.query_tables(["a.md"], "SELECT 1")
+    finally:
+        app.close()
+
+
+# ------------------------------------------------------------------------------ big files (DuckDB conversion)
+@pytest.fixture
+def big(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(tables, "BIG_FILE_BYTES", 1000)  # treat anything over 1 KB as a big file
+    p = tmp_path / "big.csv"
+    rows = ["order_id,amount,status,zip,password,note"]
+    for i in range(1, 3001):
+        key = FAKE_KEY if i == 1500 else "fine"  # one credential hidden deep in the file
+        rows.append(f"{i},{i % 50}.5,{'paid' if i % 4 else 'refunded'},0{1000 + i},pw{i}x,{key}")
+    p.write_text("\n".join(rows) + "\n")
+    return p
+
+
+def test_big_files_are_converted_by_duckdb_and_typed(big: Path, tmp_path: Path) -> None:
+    c = tmp_path / "c"
+    assert tables.is_big(big)
+    d = tables.describe(big, cache_dir=c)
+    types = {col["name"]: col["type"] for col in d["columns"]}  # type: ignore[attr-defined]
+    assert types["order_id"] == "BIGINT" and types["amount"] == "DOUBLE" and types["zip"] == "VARCHAR"
+    assert d["rows"] == 3000 and d["secret_scan"] == "columns"
+    r = tables.query(big, "SELECT status, count(*) AS n FROM t GROUP BY 1 ORDER BY 1", cache_dir=c)
+    assert r["rows"] == [["paid", 2250], ["refunded", 750]]
+    assert tables.query(big, "SELECT zip FROM t WHERE order_id = 1", cache_dir=c)["rows"] == [["01001"]]
+
+
+def test_big_files_mask_secret_columns_and_say_so(big: Path, tmp_path: Path) -> None:
+    c = tmp_path / "c"
+    d = tables.describe(big, cache_dir=c)
+    assert "password" in d["masked_columns"]  # type: ignore[operator]  # named like a secret
+    everything = str(tables.query(big, "SELECT * FROM t", limit=200, cache_dir=c)["rows"])
+    assert "pw1x" not in everything and "[REDACTED]" in everything
+    r = tables.query_many([tables.TableRef(big, None, "t")], "SELECT count(*) FROM t", cache_dir=c)
+    assert any("per column" in n for n in r["notes"])  # the caller is told the scan was column-level
+
+
+def test_big_file_summary_comes_from_the_cache_and_flags_masked_columns(big: Path, tmp_path: Path) -> None:
+    found: list[str] = []
+    s = tables.summarize(big, found=found, cache_dir=tmp_path / "c")
+    assert "Table with 3000 rows and 6 columns." in s and "`password`: masked" in s and "per column" in s
+    assert "numeric, min 1, max 3000" in s and "pw1x" not in s
+    assert "secret-named column" in found
+
+
+def test_a_late_value_that_does_not_fit_the_type_falls_back_to_text_not_to_nulls(tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tables, "BIG_FILE_BYTES", 100)
+    monkeypatch.setattr(tables, "TYPE_SAMPLE_ROWS", 50)  # the sample sees only numbers...
+    p = tmp_path / "late.csv"
+    p.write_text("id,qty\n" + "".join(f"{i},{i}\n" for i in range(1, 2001)) + "2001,n/a\n")  # ...but a late row is text
+    r = tables.query(p, "SELECT count(*), count(qty) FROM t", cache_dir=tmp_path / "c")
+    assert r["rows"] == [[2001, 2001]]  # no value was silently turned into NULL
+
+
+# ------------------------------------------------------------------------------ memory cap and one-at-a-time
+def test_a_helper_process_that_exceeds_the_memory_cap_is_killed_not_the_server() -> None:
+    import sys
+
+    hog = "import sys, time; sys.stdin.read(); x = bytearray(300_000_000); time.sleep(30)"
+    started = __import__("time").monotonic()
+    with pytest.raises(tables.QueryError, match="conversion was stopped: it used more than 100 MB"):
+        tables._run_watched([sys.executable, "-c", hog], {}, timeout=60, max_rss_mb=100, what="the conversion")
+    assert __import__("time").monotonic() - started < 10  # killed promptly, not after its 30 s sleep
+
+
+def test_a_failed_conversion_leaves_no_cache_behind(tmp_path: Path) -> None:
+    p = tmp_path / "broken.xlsx"
+    p.write_bytes(b"this is not a workbook")
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        tables.describe(p, cache_dir=tmp_path / "c")
+    c = tmp_path / "c"
+    assert not c.exists() or not (list(c.glob("*.parquet")) + list(c.glob(".build-*")))
+
+
+def test_only_one_heavy_job_runs_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tables, "HEAVY_LOCK_WAIT_SECONDS", 0.5)
+    with tables._heavy_slot(tmp_path), pytest.raises(tables.QueryError, match="busy"):  # noqa: SIM117
+        with tables._heavy_slot(tmp_path):
+            pass
+    with tables._heavy_slot(tmp_path):  # released afterwards
+        pass
+
+
+def test_a_conversion_reports_its_own_peak_memory(tmp_path: Path) -> None:
+    p = tmp_path / "a.csv"
+    p.write_text("x\n1\n2\n")
+    tables.describe(p, cache_dir=tmp_path / "c")
+    info = tables.cache_info(next((tmp_path / "c").glob("*.parquet")))
+    assert 0 < info["peak_mb"] < tables.MAX_BUILD_RSS_MB

@@ -317,7 +317,8 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         if not tables.supports(path):
             return drop("data format not supported")
         try:
-            text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets)
+            text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets,
+                                    cache_dir=s.data_dir / "tables")
             parser, parser_version = "table-summary", "1"
         except Exception as exc:  # openpyxl / csv raise many types
             raise ParserError(f"cannot read table {path.name}: {exc}") from exc
