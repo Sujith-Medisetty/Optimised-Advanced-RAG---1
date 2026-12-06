@@ -238,7 +238,7 @@ def result_view(s, q: str) -> list[tuple[float, str]]:  # type: ignore[no-untype
 
 @settings(max_examples=scale(60), deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(doc_st, st.lists(st.tuples(st.sampled_from(EDITS), st.integers(0, 10**6)), min_size=1, max_size=3),
-       st.integers(40, 100), st.integers(40, 100), st.sampled_from(BACKENDS))
+       st.integers(40, 100), st.integers(40, 100), st.sampled_from(["memory"] * 7 + ["qdrant"]))  # 1 in 8 on the server: each example creates a collection
 def test_updating_a_real_index_incrementally_equals_building_it_fresh(doc, edits, w1, w2, kind) -> None:  # type: ignore[no-untyped-def]
     new_doc = doc
     for e, seed in edits:
@@ -258,7 +258,10 @@ def test_updating_a_real_index_incrementally_equals_building_it_fresh(doc, edits
         assert result_view(incremental, q) == result_view(fresh, q)
 
 
-def test_persistence_across_restarts_with_sqlite_and_embedded_qdrant(tmp_path: Path) -> None:
+def test_persistence_across_restarts_with_sqlite_and_the_qdrant_server(tmp_path: Path) -> None:
+    from qdrant_env import new_collection, require_server
+
+    url, collection = require_server(), new_collection()
     from rag.embedding.hashing import HashingEmbedder
     from rag.index.qdrant_index import QdrantIndex
     from rag.index.text import SparseEncoder
@@ -267,7 +270,7 @@ def test_persistence_across_restarts_with_sqlite_and_embedded_qdrant(tmp_path: P
 
     def open_stack():  # type: ignore[no-untyped-def]
         store = SqliteStore(tmp_path / "state.sqlite")
-        idx = QdrantIndex(DIM, collection="persist", path=str(tmp_path / "qdrant"))
+        idx = QdrantIndex(DIM, collection=collection, url=url)
         emb = HashingEmbedder(dimension=DIM)
         return store, idx, emb, IndexWriter(idx, store.manifest, store.cache, emb, SparseEncoder())
 

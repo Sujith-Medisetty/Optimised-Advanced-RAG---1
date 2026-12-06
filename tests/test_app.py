@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from qdrant_env import require_server, settings_for
 from rag.app import build_app, doc_id_for, index_paths, meta_rules_for, title_of
 from rag.cli import main
 from rag.config import Settings
@@ -20,7 +21,7 @@ GOLDEN = ROOT / "eval" / "orderflow_golden.json"
 
 def settings(tmp_path: Path, **kw: object) -> Settings:
     base: dict[str, object] = {"data_dir": tmp_path / "data", "embedder": "hashing", "hashing_dimension": 128,
-                               "reranker": "lexical", "index_backend": "qdrant"}
+                               "reranker": "lexical", **settings_for(tmp_path)}
     return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
 
@@ -249,7 +250,8 @@ def test_abstaining_works_end_to_end_on_the_golden_set(tmp_path: Path) -> None:
 @pytest.fixture
 def cli_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for k, v in {"DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "128",
-                 "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": ""}.items():
+                 "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": require_server(),
+                 "QDRANT_COLLECTION": str(settings_for(tmp_path)["qdrant_collection"])}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.chdir(tmp_path)
     return tmp_path

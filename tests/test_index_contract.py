@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from collections.abc import Callable
 
@@ -11,6 +10,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from helpers import scale
+from qdrant_env import new_collection, require_server
 from rag.embedding.hashing import HashingEmbedder
 from rag.index.base import ChunkRecord, SearchFilter, VectorIndex, path_prefixes
 from rag.index.memory import InMemoryIndex
@@ -55,13 +55,8 @@ def corpus_records() -> list[ChunkRecord]:
 Factory = Callable[[], VectorIndex]
 FACTORIES: dict[str, Factory] = {
     "memory": lambda: InMemoryIndex(DIM),
-    "qdrant": lambda: QdrantIndex(DIM, collection=f"t{uuid.uuid4().hex[:8]}"),
+    "qdrant": lambda: QdrantIndex(DIM, collection=new_collection(), url=require_server()),
 }
-
-
-if os.getenv("QDRANT_TEST_URL"):  # also run the whole contract against a real Qdrant server (payload indexes, filters)
-    FACTORIES["qdrant-server"] = lambda: QdrantIndex(DIM, collection=f"t{uuid.uuid4().hex[:8]}",
-                                                     url=os.environ["QDRANT_TEST_URL"])
 
 
 @pytest.fixture(params=sorted(FACTORIES))
@@ -239,7 +234,7 @@ def test_hit_payload_round_trips_the_standard_fields(index: VectorIndex) -> None
 
 
 # -------------------------------------------------------------- the two backends must agree
-@settings(max_examples=scale(40), deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@settings(max_examples=scale(10), deadline=None, suppress_health_check=[HealthCheck.too_slow])  # each example creates a server collection
 @given(
     st.lists(st.lists(st.sampled_from(["refund", "retry", "stock", "webhook", "error", "limit", "minute", "payment", "order"]),
                       min_size=2, max_size=10), min_size=3, max_size=12),

@@ -39,7 +39,7 @@ def test_env_example_loads_as_written(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
     s = Settings(_env_file=ROOT / ".env.example")
-    assert s.store_path is None and s.qdrant_path is None and s.trace_path is None
+    assert s.store_path is None and s.trace_path is None
     assert s.voyage_output_dimension is None and s.tool_acl_groups is None
 
 

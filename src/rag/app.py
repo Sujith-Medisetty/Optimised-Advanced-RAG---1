@@ -91,9 +91,9 @@ def build_index(s: Settings, dimension: int) -> VectorIndex:
     if s.index_backend == "memory":
         return InMemoryIndex(dimension)
     if s.index_backend == "qdrant":
-        if s.qdrant_url:
-            return QdrantIndex(dimension, s.qdrant_collection, url=s.qdrant_url, api_key=s.qdrant_api_key)
-        return QdrantIndex(dimension, s.qdrant_collection, path=str(s.qdrant_path or s.data_dir / "qdrant"))
+        if not s.qdrant_url:
+            raise ValueError("INDEX_BACKEND=qdrant needs QDRANT_URL (there is no embedded mode)")
+        return QdrantIndex(dimension, s.qdrant_collection, url=s.qdrant_url, api_key=s.qdrant_api_key)
     raise ValueError(f"unknown INDEX_BACKEND {s.index_backend!r} (use 'qdrant' or 'memory')")
 
 

@@ -43,7 +43,7 @@ RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tes
 docker compose up -d                       # Postgres + Qdrant on localhost only (needs Docker Desktop running)
 # or without Docker: Postgres via `brew install postgresql@16`; Qdrant from its official release. Set QDRANT_URL,
 # QDRANT_BIN and QDRANT_CONFIG in .env: the app then starts that local Qdrant when it launches (if none answers)
-# and stops it on exit if it started it. QDRANT_URL empty = the embedded Python store (tests / quick tries).
+# and stops it on exit if it started it. There is no embedded mode: tests that need Qdrant use a running server.
 uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPoint / HTML
 ```
 

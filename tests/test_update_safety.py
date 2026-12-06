@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from qdrant_env import settings_for
 from rag.app import build_app, index_paths
 from rag.config import Settings
 from rag.index.text import SparseEncoder
@@ -94,7 +95,7 @@ def test_a_lock_that_cannot_be_taken_times_out(tmp_path: Path) -> None:
 # ------------------------------------------------------------------------------ app-level behaviour
 def cfg(tmp_path: Path, **kw: object) -> Settings:
     base: dict[str, object] = {"data_dir": tmp_path / "data", "embedder": "hashing", "hashing_dimension": DIM,
-                               "reranker": "lexical", "index_backend": "qdrant"}
+                               "reranker": "lexical", **settings_for(tmp_path)}
     return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
 

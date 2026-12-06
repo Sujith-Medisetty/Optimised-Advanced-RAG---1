@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     ragignore_path: Path | None = None
 
     database_url: str = Field(default="postgresql://rag:rag@localhost:5432/rag", repr=False)
-    qdrant_url: str = ""  # empty = embedded store (see QDRANT_PATH); set e.g. http://localhost:6333 for a server
+    qdrant_url: str = "http://127.0.0.1:6333"  # the Qdrant server (there is no embedded mode)
 
     # --- chunking ---------------------------------------------------------------------------
     chunk_target_tokens: int = 500
@@ -64,8 +64,7 @@ class Settings(BaseSettings):
     cohere_rerank_model: str = ""
 
     # --- vector index ------------------------------------------------------------------------
-    # "qdrant" uses QDRANT_URL when set (server), otherwise an embedded on-disk store at QDRANT_PATH.
-    # "memory" keeps everything in RAM (tests / experiments).
+    # "qdrant" talks to the server at QDRANT_URL. "memory" keeps everything in RAM (tests / experiments).
     index_backend: str = "qdrant"
     qdrant_api_key: str = Field(default="", repr=False)
     # Development convenience: when QDRANT_URL is a local address and nothing answers there, the app starts this
@@ -73,7 +72,6 @@ class Settings(BaseSettings):
     # production (a managed service or container), where nothing is ever started from the app.
     qdrant_bin: Path | None = None
     qdrant_config: Path | None = None
-    qdrant_path: Path | None = None  # default: <DATA_DIR>/qdrant
     qdrant_collection: str = "chunks"
     store_path: Path | None = None  # manifest + embedding cache; default: <DATA_DIR>/store.sqlite
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import rag.app as appmod
+from qdrant_env import settings_for
 from rag.app import build_app, index_one, index_paths, rel_path, watch
 from rag.config import Settings
 
@@ -90,14 +91,14 @@ def test_a_real_edit_with_the_same_size_and_a_new_mtime_is_still_detected(tmp_pa
 def test_changing_metadata_rules_or_chunking_config_re_indexes_deliberately(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     make_corpus(root, 2)
-    app = build_app(cfg(tmp_path, index_backend="qdrant"))
+    app = build_app(cfg(tmp_path, **settings_for(tmp_path)))
     index_paths(app, [root])
     app.close()
-    app = build_app(cfg(tmp_path, index_backend="qdrant", doc_meta_rules={"*/doc0.md": {"doc_version": "v9"}}))
+    app = build_app(cfg(tmp_path, **settings_for(tmp_path), doc_meta_rules={"*/doc0.md": {"doc_version": "v9"}}))
     run = index_paths(app, [root])
     assert run.meta_updated == 1 and run.indexed == 0 and run.embedded == 0  # only metadata changed: one bulk patch
     app.close()
-    app = build_app(cfg(tmp_path, index_backend="qdrant", chunk_target_tokens=100, chunk_max_tokens=200,
+    app = build_app(cfg(tmp_path, **settings_for(tmp_path), chunk_target_tokens=100, chunk_max_tokens=200,
                         chunk_min_tokens=30, doc_meta_rules={"*/doc0.md": {"doc_version": "v9"}}))
     run = index_paths(app, [root])
     assert run.indexed >= 2  # a different chunker is a deliberate re-index of everything it touches
@@ -134,7 +135,7 @@ def test_one_unreadable_file_never_stops_the_run(tmp_path: Path) -> None:
 def test_a_run_that_dies_midway_resumes_without_redoing_finished_work(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     make_corpus(root, 10)
-    app = build_app(cfg(tmp_path, index_backend="qdrant"))
+    app = build_app(cfg(tmp_path, **settings_for(tmp_path)))
     written = {"n": 0}
     real_sync = app.writer.sync
 
@@ -160,7 +161,7 @@ def test_a_run_that_dies_midway_resumes_without_redoing_finished_work(tmp_path: 
 def test_a_crash_inside_one_documents_update_is_repaired_on_the_next_run(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     make_corpus(root, 3)
-    app = build_app(cfg(tmp_path, index_backend="qdrant"))
+    app = build_app(cfg(tmp_path, **settings_for(tmp_path)))
     index_paths(app, [root])
     f = root / "doc1.md"
     f.write_text(f.read_text() + "\n\nA newly added closing paragraph about something different.\n")

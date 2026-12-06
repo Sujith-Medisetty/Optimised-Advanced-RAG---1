@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from qdrant_env import new_collection, require_server
 from rag.embedding.hashing import HashingEmbedder
 from rag.index.base import ChunkRecord, Hit, SearchFilter, VectorIndex
 from rag.index.memory import InMemoryIndex
@@ -89,7 +90,7 @@ class Stack:
 def make_stack(backend: str = "memory", manifest: str = "memory", tmp: Path | None = None,
                flaky: bool = False, **embedder_kw: Any) -> Stack:
     emb = CountingEmbedder(**embedder_kw)
-    raw: VectorIndex = (QdrantIndex(DIM, collection=f"t{uuid.uuid4().hex[:8]}") if backend == "qdrant"
+    raw: VectorIndex = (QdrantIndex(DIM, collection=new_collection(), url=require_server()) if backend == "qdrant"
                         else InMemoryIndex(DIM))
     index: Any = FlakyIndex(raw) if flaky else raw
     if manifest == "sqlite":

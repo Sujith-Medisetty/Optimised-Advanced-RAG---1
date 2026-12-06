@@ -285,7 +285,7 @@ FUNCS = [f"def func_{i}(x):\n    \"\"\"Function number {i}.\"\"\"\n    total = x
 
 @settings(max_examples=scale(40), deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(st.lists(st.integers(0, 9), min_size=2, max_size=8), st.lists(st.integers(0, 9), min_size=2, max_size=8),
-       st.sampled_from(["memory", "qdrant"]))
+       st.sampled_from(["memory"] * 7 + ["qdrant"]))  # 1 in 8 on the server: each example creates a collection
 def test_incremental_code_update_equals_fresh_index(before: list[int], after: list[int], backend: str) -> None:
     def source(ids: list[int]) -> str:
         return "import os\n\n\n" + "\n\n".join(FUNCS[i] for i in ids)

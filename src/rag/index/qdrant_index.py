@@ -1,7 +1,7 @@
 """Qdrant index: dense vectors + sparse (BM25-style, IDF applied by Qdrant) vectors in one collection.
 
-Works against a server (`url=`) or fully embedded on disk / in memory (`path=`), with identical behaviour,
-so the same code runs on a laptop and in production. Point ids are the chunk UUIDs.
+Talks to a Qdrant SERVER (`url=`). There is deliberately no embedded mode: the Python-only local mode is a
+different implementation from the real engine, so only the server is tested and used. Point ids are chunk UUIDs.
 """
 
 from __future__ import annotations
@@ -66,28 +66,24 @@ class QdrantIndex:
         collection: str = "chunks",
         url: str | None = None,
         api_key: str | None = None,
-        path: str | None = None,
         client: QdrantClient | None = None,
     ) -> None:
         self.dimension = dimension
         self._collection = collection
-        self._remote = client is not None or bool(url)
         if client is not None:
             self._c = client
         elif url:
-            self._c = QdrantClient(url=url, api_key=api_key or None)
+            self._c = QdrantClient(url=url, api_key=api_key or None, timeout=30)
         else:
-            self._c = QdrantClient(path=path) if path else QdrantClient(":memory:")
+            raise ValueError("QdrantIndex needs a server url (there is no embedded mode)")
         try:
             self._ensure_collection()
         except ValueError:
             raise
         except Exception as exc:
-            if not self._remote:
-                raise
             raise RuntimeError(f"cannot reach the Qdrant server at {url or 'the given client'}: {exc}. "
-                               "Start it (on this machine it normally starts at login) or clear QDRANT_URL "
-                               "to use the embedded store.") from exc
+                               "Start it, or set QDRANT_BIN and QDRANT_CONFIG so the app starts a local "
+                               "one when it launches.") from exc
 
     def _ensure_collection(self) -> None:
         if self._c.collection_exists(self._collection):
@@ -105,9 +101,8 @@ class QdrantIndex:
             vectors_config={DENSE: m.VectorParams(size=self.dimension, distance=m.Distance.COSINE)},
             sparse_vectors_config={SPARSE: m.SparseVectorParams(modifier=m.Modifier.IDF)},
         )
-        if self._remote:  # payload indexes keep filtered search fast on a server (embedded mode ignores them)
-            for field_name in KEYWORD_FIELDS:
-                self._c.create_payload_index(self._collection, field_name, m.PayloadSchemaType.KEYWORD)
+        for field_name in KEYWORD_FIELDS:  # payload indexes keep filtered search fast
+            self._c.create_payload_index(self._collection, field_name, m.PayloadSchemaType.KEYWORD)
 
     # ------------------------------------------------------------------------------ writes
     def upsert(self, records: Sequence[ChunkRecord]) -> None:

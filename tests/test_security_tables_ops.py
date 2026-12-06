@@ -242,10 +242,14 @@ def test_every_search_can_be_traced_as_one_json_line(tmp_path: Path) -> None:
 
 # ------------------------------------------------------------------------------------ backup
 def test_backup_and_restore_round_trip_preserves_search_and_the_paid_cache(tmp_path: Path) -> None:
+    import httpx
+
+    from qdrant_env import settings_for
+
     root = tmp_path / "docs"
     root.mkdir()
     (root / "a.md").write_text("# A\n\nPhysical goods can be refunded within 45 days.\n\n" + "More detail here. " * 40)
-    settings = cfg(tmp_path, index_backend="qdrant")
+    settings = cfg(tmp_path, **settings_for(tmp_path))
     app = build_app(settings)
     index_paths(app, [root])
     before = [r.text for r in app.searcher.search("refunded within 45 days").results]
@@ -253,18 +257,22 @@ def test_backup_and_restore_round_trip_preserves_search_and_the_paid_cache(tmp_p
     app.close()
 
     info = backup(settings, tmp_path / "bk")
-    assert "store.sqlite" in info["files"] and "qdrant/" in info["files"]
+    assert "store.sqlite" in info["files"] and any("reconcile" in n for n in info["notes"])
     with pytest.raises(FileExistsError):
         backup(settings, tmp_path / "bk")  # never overwrite a backup
 
     import shutil
-    shutil.rmtree(settings.data_dir)  # disaster
+    shutil.rmtree(settings.data_dir)  # disaster: the local state AND the search index are gone
+    httpx.delete(f"{settings.qdrant_url}/collections/{settings.qdrant_collection}", timeout=30)
     restore(settings, tmp_path / "bk")
     app2 = build_app(settings)
+    assert not app2.searcher.search("refunded within 45 days").results  # the index is empty until reconciled
+    report = app2.writer.reconcile()
+    assert report.missing_restored >= 1
     assert [r.text for r in app2.searcher.search("refunded within 45 days").results] == before
     assert len(app2.cache) == cached  # type: ignore[arg-type]
     again = index_paths(app2, [root])
-    assert again.unchanged == 1 and again.embedded == 0
+    assert again.unchanged == 1 and again.embedded == 0  # and nothing was paid for again
     app2.close()
     with pytest.raises(FileExistsError):
         restore(settings, tmp_path / "bk")  # refuses to clobber live state unless forced

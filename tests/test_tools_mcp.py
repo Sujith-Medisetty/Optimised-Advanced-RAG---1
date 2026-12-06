@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from qdrant_env import require_server, settings_for
 from rag.app import App, build_app, index_paths
 from rag.config import Settings
 from rag.mcp_server import build_server, groups_from_setting
@@ -19,7 +20,7 @@ from rag.tools import MAX_READ_LINES, Tools
 
 def cfg(tmp_path: Path, **kw: object) -> Settings:
     base: dict[str, object] = {"data_dir": tmp_path / "data", "embedder": "hashing", "hashing_dimension": 128,
-                               "reranker": "lexical", "index_backend": "qdrant",
+                               "reranker": "lexical", **settings_for(tmp_path),
                                "doc_meta_rules": {"*/hr/*": {"acl_groups": "hr", "product": "people"}}}
     return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
@@ -202,11 +203,13 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
     (root / "a.md").write_text("# Refunds\n\nPhysical goods can be refunded within 45 days of delivery.\n")
     (root / "p.py").write_text('def retry_payment(order):\n    """Retry."""\n    return 1\n')
     env = {**os.environ, "DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "64",
-           "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": "", "TOOL_ACL_GROUPS": ""}
+           "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": require_server(),
+           "QDRANT_COLLECTION": str(settings_for(tmp_path)["qdrant_collection"]), "TOOL_ACL_GROUPS": "", "TOOL_TRUSTED": "false",
+           "QDRANT_BIN": "", "QDRANT_CONFIG": ""}  # a developer .env must not leak into the subprocess
     app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=64,
-                             reranker="lexical", index_backend="qdrant"))
+                             reranker="lexical", **settings_for(tmp_path)))
     index_paths(app, [root])
-    app.close()  # release the embedded store so the server process can open it
+    app.close()
 
     async def run() -> tuple[list[str], dict[str, Any], dict[str, Any], dict[str, Any]]:
         params = StdioServerParameters(command=sys.executable, args=["-m", "rag.cli", "mcp"], env=env)
