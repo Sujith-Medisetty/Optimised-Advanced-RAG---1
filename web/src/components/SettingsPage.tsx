@@ -7,6 +7,7 @@ import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, ease, use
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
+const SERVERS: [string, string][] = [["MiniMax (global)", "https://api.minimax.io/v1"], ["MiniMax (China)", "https://api.minimaxi.com/v1"], ["OpenRouter", "https://openrouter.ai/api/v1"], ["DeepSeek", "https://api.deepseek.com"], ["Groq", "https://api.groq.com/openai/v1"], ["Together", "https://api.together.xyz/v1"]];
 const field = "field block w-full h-9 rounded-lg border border-line bg-surface px-3 text-sm";
 
 export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
@@ -105,9 +106,21 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       const list = `models-${scope}`;
       control = (
         <div className="flex items-center gap-2 w-full">
-          <input className={field} list={isModel ? list : undefined} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? "e.g. claude-sonnet-5-5" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
+          <input className={field} list={isModel ? list : undefined} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? (provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5") : i.key === "base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
           {isModel && <><datalist id={list}>{(models[scope] ?? []).map((m) => <option key={m} value={m} />)}</datalist>
             <Button size="sm" onClick={() => void loadModels()} disabled={loadingModels}>{loadingModels ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} Load models</Button></>}
+        </div>);
+    }
+    if (i.key === "base_url") {
+      const url = String(v ?? "").trim();
+      control = (
+        <div className="w-full space-y-2">
+          {control}
+          <div className="flex flex-wrap gap-1.5 items-center">
+            <span className="text-[11px] text-muted">Fill in:</span>
+            {SERVERS.map(([name, address]) => <button key={name} type="button" onClick={() => setDraft({ ...draft, base_url: address })} className={`h-6 px-2 rounded-full border text-[11px] cursor-pointer transition-colors ${url === address ? "border-accent text-accent" : "border-line text-muted hover:text-fg hover:border-linestrong"}`}>{name}</button>)}
+          </div>
+          {!url && <p className="text-xs text-warn flex items-center gap-1.5"><AlertTriangle className="size-3.5 shrink-0" /> Required: without it chat stays off (the key would otherwise go to OpenAI and be rejected).</p>}
         </div>);
     }
     return <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-6 py-3.5">{label}<div className="flex-1 min-w-0">{control}</div></div>;
