@@ -41,6 +41,8 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tests
 .venv/bin/pytest && .venv/bin/ruff check src tests && .venv/bin/mypy
 docker compose up -d                       # Postgres + Qdrant on localhost only (needs Docker Desktop running)
+# or without Docker: Postgres via `brew install postgresql@16`; Qdrant from its official release, run as a launch
+# agent. Then set QDRANT_URL=http://127.0.0.1:6333 in .env (empty = the embedded Python store, for tests/quick tries)
 uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPoint / HTML
 ```
 

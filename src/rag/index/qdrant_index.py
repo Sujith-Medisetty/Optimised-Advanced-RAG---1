@@ -78,7 +78,16 @@ class QdrantIndex:
             self._c = QdrantClient(url=url, api_key=api_key or None)
         else:
             self._c = QdrantClient(path=path) if path else QdrantClient(":memory:")
-        self._ensure_collection()
+        try:
+            self._ensure_collection()
+        except ValueError:
+            raise
+        except Exception as exc:
+            if not self._remote:
+                raise
+            raise RuntimeError(f"cannot reach the Qdrant server at {url or 'the given client'}: {exc}. "
+                               "Start it (on this machine it normally starts at login) or clear QDRANT_URL "
+                               "to use the embedded store.") from exc
 
     def _ensure_collection(self) -> None:
         if self._c.collection_exists(self._collection):

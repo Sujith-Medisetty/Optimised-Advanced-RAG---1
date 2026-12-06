@@ -179,3 +179,10 @@ def test_a_file_that_changes_while_it_is_indexed_is_not_stored_under_the_old_has
     monkeypatch.setattr(appmod, "parse_with_cache", real)
     assert index_paths(app, [root]).indexed == 1  # picked up cleanly next time
     app.close()
+
+
+def test_an_unreachable_qdrant_server_gives_a_clear_error() -> None:
+    from rag.index.qdrant_index import QdrantIndex
+
+    with pytest.raises(RuntimeError, match="cannot reach the Qdrant server"):
+        QdrantIndex(96, url="http://127.0.0.1:9")
