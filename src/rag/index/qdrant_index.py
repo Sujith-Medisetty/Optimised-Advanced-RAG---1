@@ -121,6 +121,13 @@ class QdrantIndex:
         for cid, partial in updates.items():
             self._c.set_payload(self._collection, dict(partial), points=[_pid(cid)], wait=True)
 
+    def set_doc_payload(self, doc_id: str, payload: Mapping[str, Any]) -> None:
+        flt = m.Filter(must=[m.FieldCondition(key="doc_id", match=m.MatchValue(value=doc_id))])
+        self._c.set_payload(self._collection, dict(payload), points=flt, wait=True)
+
+    def doc_ids(self) -> set[str]:
+        return {str(p.payload["doc_id"]) for p in self._scroll(None, with_payload=["doc_id"]) if p.payload}
+
     def delete(self, chunk_ids: Sequence[str]) -> None:
         if chunk_ids:
             self._c.delete(self._collection, m.PointIdsList(points=[_pid(c) for c in chunk_ids]), wait=True)
@@ -157,7 +164,7 @@ class QdrantIndex:
         pts = self._c.retrieve(self._collection, [_pid(c) for c in chunk_ids], with_payload=True)
         return [self._hit(p, 0.0) for p in pts]
 
-    def _scroll(self, flt: m.Filter, with_payload: bool = True) -> list[Any]:
+    def _scroll(self, flt: m.Filter | None, with_payload: bool | list[str] = True) -> list[Any]:
         out: list[Any] = []
         offset = None
         while True:

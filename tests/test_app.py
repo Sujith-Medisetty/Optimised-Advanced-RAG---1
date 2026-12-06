@@ -154,7 +154,7 @@ def test_metadata_rules_drive_filters(tmp_path: Path, corpus: Path) -> None:
         app.close()
         app = build_app(cfg2)  # ...but the rules changed: metadata is patched, nothing is re-embedded
         run = index_paths(app, [corpus])
-        assert run.indexed == 1 and run.embedded == 0
+        assert run.meta_updated == 1 and run.indexed == 0 and run.embedded == 0
         assert app.searcher.search("orders ship", SearchFilter(doc_versions=("v2",))).results[0].citation.doc_title == "Shipping"
     finally:
         app.close()

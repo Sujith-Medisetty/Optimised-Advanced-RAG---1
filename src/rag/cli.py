@@ -218,7 +218,8 @@ def cmd_index(args: argparse.Namespace) -> int:
     finally:
         app.close()
     print(f"documents: {run.seen} seen, {run.indexed} indexed, {run.unchanged} unchanged, "
-          f"{len(run.failed)} failed, {run.pruned} pruned  ({run.seconds:.1f}s)")
+          f"{len(run.failed)} failed, {run.pruned} pruned, "
+          f"{run.meta_updated} metadata-only updates  ({run.seconds:.1f}s)")
     print(f"chunks: kept={run.kept} added={run.added} removed={run.removed}  "
           f"embedded={run.embedded} (cache hits {run.cache_hits})")
     if run.secrets_redacted or run.secrets_skipped:
@@ -230,6 +231,20 @@ def cmd_index(args: argparse.Namespace) -> int:
     for path, err in run.failed[:10]:
         print(f"  FAILED {path}: {err}")
     return 1 if run.failed else 0
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    """Compare the manifest and the search index in both directions and repair any drift."""
+    from rag.app import build_app
+
+    app = build_app(load_settings())
+    try:
+        r = app.writer.reconcile()
+    finally:
+        app.close()
+    print(f"documents checked: {r.docs_checked}; stray chunks deleted: {r.strays_deleted}; "
+          f"missing chunks restored: {r.missing_restored}; orphan documents removed: {r.orphan_docs_removed}")
+    return 0
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -444,10 +459,13 @@ def main(argv: list[str] | None = None) -> int:
     diff.set_defaults(func=cmd_diff)
     index = sub.add_parser("index", help="index documents (only changed text is embedded)")
     index.add_argument("paths", nargs="*", help="override SOURCE_PATHS")
-    index.add_argument("--prune", action="store_true", help="remove documents that no longer exist on disk")
+    index.add_argument("--prune", action=argparse.BooleanOptionalAction, default=True,
+                       help="remove documents that no longer exist on disk (default: on; --no-prune keeps them)")
     index.add_argument("-v", "--verbose", action="store_true")
     index.add_argument("--workers", type=int, default=None, help="parallel preparation workers (default INDEX_WORKERS)")
     index.set_defaults(func=cmd_index)
+    reconcile = sub.add_parser("reconcile", help="repair drift between the manifest and the search index")
+    reconcile.set_defaults(func=cmd_reconcile)
     search = sub.add_parser("search", help="search the index")
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=None)

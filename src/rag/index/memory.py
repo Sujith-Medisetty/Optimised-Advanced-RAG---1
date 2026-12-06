@@ -54,6 +54,14 @@ class InMemoryIndex:
             if cid in self._payloads:
                 self._payloads[cid].update(partial)
 
+    def set_doc_payload(self, doc_id: str, payload: Mapping[str, Any]) -> None:
+        for cid, r in self._records.items():
+            if r.doc_id == doc_id:
+                self._payloads[cid].update(payload)
+
+    def doc_ids(self) -> set[str]:
+        return {r.doc_id for r in self._records.values()}
+
     def delete(self, chunk_ids: Sequence[str]) -> None:
         for cid in chunk_ids:
             if cid in self._records:

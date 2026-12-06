@@ -95,7 +95,7 @@ def test_changing_metadata_rules_or_chunking_config_re_indexes_deliberately(tmp_
     app.close()
     app = build_app(cfg(tmp_path, index_backend="qdrant", doc_meta_rules={"*/doc0.md": {"doc_version": "v9"}}))
     run = index_paths(app, [root])
-    assert run.indexed == 1 and run.embedded == 0  # only metadata changed: patched, nothing re-embedded
+    assert run.meta_updated == 1 and run.indexed == 0 and run.embedded == 0  # only metadata changed: one bulk patch
     app.close()
     app = build_app(cfg(tmp_path, index_backend="qdrant", chunk_target_tokens=100, chunk_max_tokens=200,
                         chunk_min_tokens=30, doc_meta_rules={"*/doc0.md": {"doc_version": "v9"}}))

@@ -46,6 +46,7 @@ from rag.parsing.router import ParserRouter
 from rag.search.rerank import CohereReranker, LexicalReranker, Reranker, VoyageReranker
 from rag.search.searcher import SearchConfig, Searcher
 from rag.security import secrets
+from rag.store.locks import FileDocLocks
 from rag.store.manifest import DocMeta, Manifest, SqliteStore
 from rag.store.postgres import PostgresStore
 from rag.trace import JsonlTracer
@@ -140,7 +141,8 @@ def build_app(s: Settings, ephemeral: bool = False) -> App:
     elif s.manifest_backend not in ("sqlite", "postgres"):
         raise ValueError(f"unknown MANIFEST_BACKEND {s.manifest_backend!r} (use 'sqlite' or 'postgres')")
     encoder = SparseEncoder(avg_len=s.sparse_avg_len)
-    writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s))  # type: ignore[arg-type]
+    locks = None if ephemeral else FileDocLocks(s.data_dir / "locks")
+    writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s), locks)  # type: ignore[arg-type]
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
@@ -234,6 +236,7 @@ class IndexRun:
     cache_hits: int = 0
     secrets_redacted: int = 0
     secrets_skipped: int = 0
+    meta_updated: int = 0  # documents whose access/owner/product/version changed (no parsing, no embedding)
     seconds: float = 0.0
 
     def absorb(self, r: UpdateReport) -> None:
@@ -284,6 +287,14 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     if existing and not dirty and same_settings(existing[0]) and (existing[0].size, existing[0].mtime_ns) == (
             rec.size, rec.mtime_ns):
         return Prepared(path, doc_id, "unchanged")  # not even hashed
+    if (existing and not dirty and not same_settings(existing[0]) and existing[0].source_kind == source_kind
+            and existing[0].pipeline_version == pv
+            and ((existing[0].size, existing[0].mtime_ns) == (rec.size, rec.mtime_ns)
+                 or sha256_file(path) == existing[0].file_hash)):
+        # only the metadata changed (access, owner, product, version): no parsing, no embedding
+        return Prepared(path, doc_id, "meta", replace(
+            existing[0], product=rules.get("product"), doc_version=rules.get("doc_version"), acl_groups=acl,
+            owner_id=owner_id, size=rec.size, mtime_ns=rec.mtime_ns))
     file_hash = sha256_file(path)
     if existing and not dirty and same_settings(existing[0]) and existing[0].file_hash == file_hash:
         return Prepared(path, doc_id, "touch", replace(existing[0], size=rec.size, mtime_ns=rec.mtime_ns))
@@ -363,6 +374,9 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         return
     if p.outcome == "unchanged":
         run.unchanged += 1
+    elif p.outcome == "meta" and p.meta is not None:
+        app.writer.update_meta(p.meta)
+        run.meta_updated += 1
     elif p.outcome == "touch" and p.meta is not None:
         app.manifest.commit(p.meta, app.manifest.chunks(p.doc_id))
         run.unchanged += 1
