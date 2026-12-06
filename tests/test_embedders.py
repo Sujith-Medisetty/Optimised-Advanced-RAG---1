@@ -200,3 +200,25 @@ def test_the_writer_follows_the_embedders_preferred_round_size() -> None:
     inner = Small()
     wrapped = RateLimitedEmbedder(inner, 6000, sleep=lambda _: None)  # type: ignore[arg-type]
     assert wrapped.preferred_batch == 3
+
+
+def test_voyage_forgets_free_tier_limits_once_the_account_is_upgraded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A payment method added while the server runs must speed things up without a restart."""
+    import rag.embedding.voyage as v
+
+    fake = FreeTierVoyage()
+    e = VoyageEmbedder("k", "m", dimension=2, client=httpx.Client(transport=httpx.MockTransport(fake.handler)),
+                       sleep=fake.sleep)
+    e.embed_documents(["word " * 400] * 40)  # taught the free limits
+    assert e._min_interval > 20 and e.preferred_batch < 32
+
+    clock = {"t": 1_000_000.0}  # two quiet minutes pass, and the account now has a payment method
+    monkeypatch.setattr(v.time, "monotonic", lambda: clock["t"])
+    e._learned_at = clock["t"] - v.LIMITS_FORGOTTEN_AFTER - 1
+    fake.handler = lambda req: httpx.Response(200, json={"data": [{"index": i, "embedding": [1.0, 2.0]} for i in range(
+        len(json.loads(req.content)["input"]))], "usage": {"total_tokens": 1}})  # type: ignore[method-assign]
+    e._client = httpx.Client(transport=httpx.MockTransport(fake.handler))
+    before = fake.now
+    assert e.preferred_batch == 32 and e._min_interval == 0.0
+    e.embed_documents(["word " * 400] * 40)
+    assert fake.now == before  # no waiting at all

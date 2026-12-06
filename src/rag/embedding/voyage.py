@@ -20,6 +20,7 @@ from rag import credentials, progress
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
 
+LIMITS_FORGOTTEN_AFTER = 120.0  # seconds without a refusal before the learned limits are dropped and tested again
 ROUND_SIZE = 32  # passages per round the caller stores and reports on, so progress is saved and visible
 MAX_RATE_RETRIES = 8  # waits between tries are 5 s, 10 s, ... up to a minute: a few minutes in all
 QUERY_RATE_RETRIES = 2  # a person is waiting for an answer: do not hold them for minutes
@@ -80,6 +81,7 @@ class VoyageEmbedder:
         self.tokens_used = 0
         self._max_batch_tokens: int | None = None  # learned from the account's own limits when Voyage pushes back
         self._min_interval = 0.0
+        self._learned_at = 0.0
         self._last_call = 0.0
         self._avg_tokens = 400
         self._pace_lock = threading.Lock()
@@ -128,8 +130,16 @@ class VoyageEmbedder:
         self.tokens_used += int(payload.get("usage", {}).get("total_tokens", 0))
         return vectors
 
+    def _forget_stale_limits(self) -> None:
+        """Limits come from the account (a free account, then a payment method added). They are kept only while Voyage
+        keeps refusing: after a quiet spell they are dropped, and if the account is still limited the next refusal
+        teaches them again at the cost of one free request."""
+        if self._learned_at and time.monotonic() - self._learned_at > LIMITS_FORGOTTEN_AFTER:
+            self._max_batch_tokens, self._min_interval, self._learned_at = None, 0.0, 0.0
+
     @property
     def preferred_batch(self) -> int:
+        self._forget_stale_limits()
         """How many passages one round should hold: small once the account's limits are known, so a failure only
         costs a little (the caller stores vectors after every round)."""
         if self._max_batch_tokens is None:
@@ -137,6 +147,7 @@ class VoyageEmbedder:
         return max(1, min(self._batch, ROUND_SIZE, self._max_batch_tokens // max(1, self._avg_tokens)))
 
     def _next_batch(self, texts: Sequence[str], start: int) -> list[str]:
+        self._forget_stale_limits()
         batch: list[str] = []
         used = 0
         for text in texts[start:start + self._batch]:
@@ -150,6 +161,7 @@ class VoyageEmbedder:
         return batch
 
     def _pace(self) -> None:
+        self._forget_stale_limits()
         with self._pace_lock:
             wait = max(0.0, self._last_call + self._min_interval - time.monotonic())
             self._last_call = time.monotonic() + wait
@@ -161,6 +173,7 @@ class VoyageEmbedder:
 
     def _learn(self, rl: _RateLimited, batch: Sequence[str]) -> None:
         """Adapt to what the account allows: space the calls out and keep each one within the token budget."""
+        self._learned_at = time.monotonic()
         if rl.rpm:
             self._min_interval = max(self._min_interval, 60.0 / rl.rpm * 1.15)
         if rl.tpm:
