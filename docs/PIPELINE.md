@@ -109,8 +109,8 @@ correctly re-embeds just that section.
    the result deterministic.
 4. **Matching is exact.** There is no fuzzy "almost the same" pairing. A reworded unit counts as removed
    plus added. (The cost is small, and the result is always exactly the new text.)
-5. **Safety valve:** if more than about half of a document's chunks changed, skip the clever path and do a
-   clean full re-index of that document.
+5. **No rebuild on big edits:** unchanged chunks keep their IDs however much else changed. Only an extremely
+   large diff falls back to a full re-index of that document.
 
 ### Step 8. Embed only what is new
 For every **added** chunk:
@@ -149,7 +149,7 @@ An unchanged chunk keeps its ID, so citations to it keep working after edits.
 | Reformat only (font, margins) | After cleanup the text is identical, so no changes |
 | Rename a heading | That section's embedding keys change, so that section is re-embedded (correct, the context changed) |
 | Same paragraph pasted several times | Several chunk records, one shared vector, each with its own citation |
-| Replace the whole document | Treated as an update of the same path; large diffs trigger the safety-valve full re-index |
+| Replace the whole document | Treated as an update of the same path; every old chunk is removed and every new one added |
 
 ## A4. How we prove the diff is exact
 
@@ -324,20 +324,25 @@ agent says so instead of guessing.
 
 | Area | State |
 |---|---|
-| Parser router + cache; Docling/Azure/LlamaParse adapters | Built. Docling matches the installed library but could not download models here; Azure/LlamaParse tested with mocked HTTP only. |
+| Parser router + cache; Docling/Azure/LlamaParse adapters | Built. Docling checked on small digital PDF, Word and HTML files; Azure/LlamaParse tested with mocked HTTP only. |
 | Normalize, units, chunker, hashing, Myers diff | Built; randomized property tests (incremental update equals full rebuild). |
 | Index writer (kept/added/removed, metadata patching, atomic manifest commit, dirty-marker auto-repair) | Built; crash-injected at every step on both index backends. |
 | Hybrid search: dense + BM25, RRF fusion, rerank (with section context), duplicate grouping, neighbour context, abstention | Built and tested on both backends. |
 | Evaluation: 60 golden questions, hit@k / MRR / recall, abstain-threshold sweep, regression floor | Built. Offline stand-ins score hit@5 = 0.91. Measure again with real embeddings and a real reranker. |
 | Python code track: symbol-aware chunks, symbol index (definitions, name-based references), outline | Built; verified lossless on every Python file in this repository. References are matched by name, not type-resolved. |
 | Config files indexed as code; CSV/TSV/XLSX as searchable summaries plus read-only SQL (`query_table`) | Built. |
-| Secrets scanning (redact / skip / off) before anything is chunked or sent to an API | Built; pattern-based safety net, not a guarantee. |
-| Agent toolbox (10 tools) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
+| Secrets scanning (redact / skip / off): before chunking, on file and table reads, and as a local pre-check that keeps files with findings off paid parsers | Built; pattern-based safety net, not a guarantee. Images and scanned pages cannot be checked. |
+| Agent toolbox (11 tools) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
 | Indexing: change check without hashing, parallel preparation, watch mode, resumable runs, per-file failure isolation, request rate limit, search tracing | Built. |
 | Local backup/restore; Postgres manifest | Backup built and tested. Postgres written to the same contract; needs a live database to run its test. |
 
-Not built: distributed ingestion workers / queue (Temporal), OCR and vision, a type-resolved code index (SCIP),
-Postgres symbol index, dashboards, authentication for the MCP server beyond the configured group list.
+Not built: distributed ingestion workers / queue (Temporal), OCR and vision, a type-resolved code index (SCIP or
+tree-sitter; other languages are searched by lines), trigram exact search, Postgres symbol index, dashboards, authentication for the MCP server beyond the
+configured group list, `git diff` change detection and commit SHAs in citations (file hashes are used instead),
+metadata records for ignored files, rollback to an earlier version,
+"latest version preferred" ranking, automatic escalation between docs and code search,
+surfacing doc-versus-code conflicts, answer-quality metrics, and a 100-300 question golden set (there are 60).
+Spreadsheets are queried with SQLite (not DuckDB). `rag gc` removes unused cached vectors.
 
 Known limits: embedded Qdrant (used for local runs) is brute force and slows with size (p50 about 140 ms at 2.7k
 chunks); a Qdrant server with HNSW is the production path. The offline embedder is lexical, not semantic.

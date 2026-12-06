@@ -13,8 +13,10 @@ code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
 - [x] Phase 3: evaluation harness + 60 golden questions (retrieval metrics, abstain-threshold sweep)
 - [x] Phase 4: Python code track (symbol-aware chunking, symbol index), table data, config files, secrets
       scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
-- [ ] Not verified against live services: Voyage/Azure/LlamaParse/Cohere adapters (tested with mocked HTTP only),
-      Docling (models could not be downloaded), the Postgres manifest (needs TEST_DATABASE_URL), Qdrant server mode
+- [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
+- [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML) and a real Postgres server
+- [ ] Not verified: Voyage/Azure/LlamaParse/Cohere adapters (tested with mocked HTTP only), OCR of scanned pages,
+      Qdrant server mode
 
 ## Quick start
 ```bash
@@ -29,6 +31,7 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag index PATH [--prune]         # parse -> chunk -> diff -> embed only what changed -> write
 .venv/bin/rag search "your question"       # hybrid search with citations (--debug shows why)
 .venv/bin/rag status                       # what is indexed
+.venv/bin/rag gc                           # delete cached vectors nothing uses any more
 .venv/bin/rag eval eval/orderflow_golden.json --docs tests/fixtures/orderflow_docs   # measure retrieval quality
 .venv/bin/rag watch                        # keep the index fresh (polls; cheap when nothing changed)
 .venv/bin/rag mcp                          # serve the knowledge base to an agent over MCP (stdio)
@@ -36,7 +39,8 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag backup ./bk && .venv/bin/rag restore ./bk --force
 RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tests
 .venv/bin/pytest && .venv/bin/ruff check src tests && .venv/bin/mypy
-docker compose up -d                       # Postgres + Qdrant (needs Docker Desktop running)
+docker compose up -d                       # Postgres + Qdrant on localhost only (needs Docker Desktop running)
+uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPoint / HTML
 ```
 
 ## Layout
@@ -50,6 +54,6 @@ docker compose up -d                       # Postgres + Qdrant (needs Docker Des
 - `src/rag/code/`: Python AST chunker + symbol index; `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
-- `eval/`: golden questions; `tests/fixtures/`: sample docs
+- `eval/`: golden questions; `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
 - `scripts/make_sample_corpus.py`: synthetic pilot data
