@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     llm_price_in_per_mtok: float | None = None  # USD per million input tokens (cost shown only if both are set)
     llm_price_out_per_mtok: float | None = None
     # --- web app / API ------------------------------------------------------------------------
+    settings_key: str = Field(default="", repr=False)  # seals keys saved in the UI; empty = generated in data_dir
     session_secret: str = Field(default="", repr=False)  # empty = generated once and kept in data_dir
     session_hours: int = 12
     upload_max_mb: int = 200

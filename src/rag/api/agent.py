@@ -1,11 +1,17 @@
-"""The chat agent: a bounded tool-use loop over the same Tools the MCP server exposes.
+"""The chat agent, built on LangChain (chat models, messages, tools) and LangGraph (the loop).
 
-One question runs like this: the model may call tools (search, read, query, grep), each call runs as the CALLER
-(so permissions apply exactly as everywhere else), the results come back numbered ("ref"), and the model answers
-with [n] markers that the UI turns into source cards. The loop stops after `max_tool_calls` and forces an answer.
+The graph has three nodes:
 
-`LLM` is a small interface so the loop is tested with a scripted model and no network. Without an API key the
-agent cannot run: chat says so plainly and points to the Sources page, instead of guessing what a message means.
+    compact  ->  model  <->  tools  ->  (end)
+
+* `compact` folds the older part of a long conversation into a short running summary (made by a smaller model if the
+  person chose one), so context stays small and cheap however long the chat gets.
+* `model` streams the answer token by token. It may ask for tools (search, read, query, grep, files).
+* `tools` runs each requested tool AS THE CALLER (permissions apply exactly as everywhere else); results come back
+  numbered ("ref"), and the model answers with [n] markers that the UI turns into source cards.
+
+The loop is bounded: after `max_tool_calls` the model is told to answer with what it has. Which model runs (provider,
+key, model id) is each person's own choice; without any model chat says so plainly instead of guessing.
 """
 
 from __future__ import annotations
@@ -18,10 +24,18 @@ import types
 import typing
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
 
 from rag.api.filetools import FileTools
+from rag.api.models import LLMError, build_chat_model, explain_error
 from rag.api.prompts import system_prompt
+from rag.api.settings import ModelSetup
 from rag.tools import Tools
 
 TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
@@ -33,9 +47,19 @@ MAX_TOOL_RESULT_CHARS = 14_000
 MAX_HISTORY_TURNS = 16
 SNIPPET_CHARS = 320
 
+KEEP_RECENT = 4  # messages kept word for word when a long chat is summarised
+LIMIT_NUDGE = ("You have used all the lookups you are allowed for this question. Do not call any more tools: answer "
+               "now with what you already have, and say plainly what you could not find.")
+STYLE_NOTES = {"concise": "\n\nAnswer style: be brief. Lead with the answer; skip preamble.",
+               "balanced": "",
+               "detailed": "\n\nAnswer style: be thorough. Explain the reasoning and give the supporting details."}
+SUMMARY_PROMPT = ("Summarise this conversation so far for the assistant's own later use. Keep every fact, file name, "
+                  "file id, number, decision and open question that a follow-up could depend on. Under 250 words. "
+                  "Write only the summary.")
+
 NO_MODEL_REPLY = (
-    "No language model is connected, so I can't work out what you're asking. Add ANTHROPIC_API_KEY to the server's "
-    ".env file and restart it, then ask again. Meanwhile the Sources page can search inside your files."
+    "No language model is connected, so I can't work out what you're asking. Open Settings, add your API key and "
+    "choose a model, then ask again. Meanwhile the Sources page can search inside your files."
 )
 
 
@@ -169,7 +193,7 @@ def summarize_result(tool: str, result: dict[str, Any]) -> str:
     return "ok"
 
 
-# ------------------------------------------------------------------------------------------ LLM
+# ------------------------------------------------------------------------------------------ agent
 @dataclass
 class ToolCall:
     id: str
@@ -178,80 +202,13 @@ class ToolCall:
 
 
 @dataclass
-class LLMTurn:
-    text: str
-    tool_calls: list[ToolCall]
-    usage: dict[str, int]
-    content: list[dict[str, Any]]  # what to send back as the assistant message
-
-
-class LLMError(Exception):
-    """A model call failed in a way worth showing the user (never contains a key)."""
-
-
-class LLM(Protocol):
-    def turn(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-             on_text: Callable[[str], None], allow_tools: bool) -> LLMTurn: ...
-
-
-class AnthropicLLM:
-    def __init__(self, api_key: str, model: str, max_tokens: int) -> None:
-        import anthropic
-
-        self._anthropic = anthropic
-        self._client = anthropic.Anthropic(api_key=api_key, max_retries=2, timeout=90.0)
-        self.model, self.max_tokens = model, max_tokens
-
-    def turn(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-             on_text: Callable[[str], None], allow_tools: bool) -> LLMTurn:
-        a = self._anthropic
-        cached = [dict(t) for t in tools]
-        if cached:
-            cached[-1]["cache_control"] = {"type": "ephemeral"}  # tools + system are the same every turn: cache them
-        kwargs: dict[str, Any] = {"tools": cached} if cached else {}
-        if cached and not allow_tools:
-            kwargs["tool_choice"] = {"type": "none"}
-        try:
-            with self._client.messages.stream(
-                    model=self.model, max_tokens=self.max_tokens,
-                    system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                    messages=messages, **kwargs) as stream:  # type: ignore[arg-type]
-                for piece in stream.text_stream:
-                    on_text(piece)
-                final = stream.get_final_message()
-        except a.AuthenticationError as exc:
-            raise LLMError("The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.") from exc
-        except a.RateLimitError as exc:
-            raise LLMError("The model is rate limited right now. Try again in a moment.") from exc
-        except a.APIConnectionError as exc:
-            raise LLMError("Could not reach the Anthropic API.") from exc
-        except a.APIStatusError as exc:
-            raise LLMError(f"The model API returned an error ({exc.status_code}).") from exc
-        text = ""
-        calls: list[ToolCall] = []
-        content: list[dict[str, Any]] = []
-        for b in final.content:
-            if b.type == "text":
-                text += b.text
-                content.append({"type": "text", "text": b.text})
-            elif b.type == "tool_use":
-                calls.append(ToolCall(b.id, b.name, dict(b.input)))
-                content.append({"type": "tool_use", "id": b.id, "name": b.name, "input": dict(b.input)})
-        u = final.usage
-        usage: dict[str, int] = {"input_tokens": u.input_tokens or 0, "output_tokens": u.output_tokens or 0,
-                 "cache_read_tokens": getattr(u, "cache_read_input_tokens", 0) or 0,
-                 "cache_write_tokens": getattr(u, "cache_creation_input_tokens", 0) or 0}
-        return LLMTurn(text, calls, usage, content)
-
-
-# ------------------------------------------------------------------------------------------ agent
-@dataclass
 class AgentConfig:
     max_tool_calls: int = 12
     price_in: float | None = None
     price_out: float | None = None
     uploads_root: str = ""  # absolute prefix that is hidden from the model and the user (see relativize)
     code_enabled: bool = False
+    context_budget: int = 24000
 
 
 def cost_usd(usage: dict[str, int], price_in: float | None, price_out: float | None) -> float | None:
@@ -262,9 +219,47 @@ def cost_usd(usage: dict[str, int], price_in: float | None, price_out: float | N
     return round((billed_in * price_in + usage["output_tokens"] * price_out) / 1_000_000, 6)
 
 
+def normalize_usage(message: AIMessage | AIMessageChunk | None) -> dict[str, int]:
+    """LangChain reports input tokens INCLUDING cached ones; the UI and cost want them apart."""
+    meta = getattr(message, "usage_metadata", None) or {}
+    details = meta.get("input_token_details") or {}
+    cache_read, cache_write = int(details.get("cache_read") or 0), int(details.get("cache_creation") or 0)
+    total_in = int(meta.get("input_tokens") or 0)
+    return {"input_tokens": max(total_in - cache_read - cache_write, 0),
+            "output_tokens": int(meta.get("output_tokens") or 0), "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write}
+
+
+def to_message(m: dict[str, Any]) -> BaseMessage:
+    return HumanMessage(m["text"]) if m["role"] == "user" else AIMessage(m["text"])
+
+
+def estimate_tokens(messages: list[BaseMessage]) -> int:
+    return sum(len(str(m.content)) for m in messages) // 4
+
+
+class GraphState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]  # history, then this question, then the turn's work
+    history_len: int  # messages[:history_len] are earlier turns (candidates for summarising)
+    summary: str  # running summary of what came before `keep_from`
+    keep_from: int  # messages[keep_from:] are sent word for word
+    calls_made: int
+
+
+@dataclass
+class RunOptions:
+    max_tool_calls: int
+    context_budget: int
+    answer_style: str = "balanced"
+    price_in: float | None = None
+    price_out: float | None = None
+    compaction_model: BaseChatModel | None = None
+
+
 class Agent:
-    def __init__(self, llm: LLM | None, cfg: AgentConfig) -> None:
-        self.llm, self.cfg = llm, cfg
+    def __init__(self, llm: BaseChatModel | None, cfg: AgentConfig,
+                 factory: Callable[[ModelSetup, str | None], BaseChatModel] = build_chat_model) -> None:
+        self.llm, self.cfg, self.factory = llm, cfg, factory  # `llm` forces one model for everyone (tests)
 
     def _names(self, files: FileTools | None = None) -> list[str]:
         names = [n for n in TOOL_NAMES if self.cfg.code_enabled or n not in CODE_TOOLS]
@@ -288,69 +283,162 @@ class Agent:
             text = text[:MAX_TOOL_RESULT_CHARS] + '… [result cut: narrow the request]'
         return result, text
 
-    def run(self, question: str, history: list[dict[str, str]], tools: Tools, refs: Refs,
-            files: FileTools | None = None, note: str = "") -> Iterator[dict[str, Any]]:
+    def _options(self, setup: ModelSetup | None) -> RunOptions:
+        if setup is None:
+            return RunOptions(self.cfg.max_tool_calls, self.cfg.context_budget, "balanced", self.cfg.price_in,
+                              self.cfg.price_out)
+        small = None
+        if setup.compaction_model and setup.compaction_model != setup.model:
+            small = self.factory(setup, setup.compaction_model)
+        return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
+                          setup.price_out, small)
+
+    def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
+            files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
+            summary: str = "") -> Iterator[dict[str, Any]]:
+        """`history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
         started = time.monotonic()
-        if self.llm is None:
-            yield from self._no_model(started)
-            return
-        system, prompt_version = system_prompt()
-        messages: list[dict[str, Any]] = [{"role": m["role"], "content": m["text"]}
-                                          for m in history[-MAX_HISTORY_TURNS * 2:]]
-        messages.append({"role": "user", "content": question + note})
-        totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
-        specs = tool_specs(self._names(files))
-        calls_made = 0
-        text = ""
-        timeline: list[dict[str, Any]] = []  # every model call and tool call of this turn, in order, with its time
         try:
-            while True:
-                buffer: list[str] = []
-                allow = calls_made < self.cfg.max_tool_calls
-                t_model = time.monotonic()
-                turn = self.llm.turn(system, messages, specs, buffer.append, allow)
-                model_ms = int((time.monotonic() - t_model) * 1000)
-                for k in totals:
-                    totals[k] += turn.usage.get(k, 0)
-                wants_tools = bool(turn.tool_calls) and allow
-                step = {"kind": "model", "n": sum(1 for e in timeline if e["kind"] == "model") + 1, "ms": model_ms,
-                        **{k: turn.usage.get(k, 0) for k in totals},
-                        "action": "tools" if wants_tools else "answer",
-                        "tools": [c.name for c in turn.tool_calls] if wants_tools else []}
-                timeline.append(step)
-                yield {"type": "model_call", **step}
-                for piece in buffer:
-                    yield {"type": "delta", "text": piece}
-                if not turn.tool_calls or not allow:
-                    text = turn.text
-                    break
-                messages.append({"role": "assistant", "content": turn.content})
-                results = []
-                for call in turn.tool_calls:
-                    calls_made += 1
-                    yield {"type": "tool", "id": call.id, "name": call.name, "input": call.input}
-                    t0 = time.monotonic()
-                    result, payload = self._run_tool(tools, call, refs, files)
-                    ms = int((time.monotonic() - t0) * 1000)
-                    ok = "error" not in result
-                    timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
-                    yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
-                           "summary": summarize_result(call.name, result)}
-                    results.append({"type": "tool_result", "tool_use_id": call.id, "is_error": not ok,
-                                    "content": payload or json.dumps(result)})
-                messages.append({"role": "user", "content": results})
+            model = self.llm or (self.factory(setup, None) if setup else None)
+            opts = self._options(setup) if model is not None else None
         except LLMError as exc:
             yield {"type": "error", "message": str(exc)}
             return
+        if model is None or opts is None:
+            yield from self._no_model(started)
+            return
+        system_text, prompt_version = system_prompt()
+        system_text += STYLE_NOTES.get(opts.answer_style, "")
+        specs = [{"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}
+                 for t in tool_specs(self._names(files))]
+        bound = model.bind_tools(specs)
+        small = opts.compaction_model or model
+        cacheable = getattr(model, "_llm_type", "") == "anthropic-chat"
+        timeline: list[dict[str, Any]] = []
+        totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+        outcome: dict[str, Any] = {"text": ""}
+
+        def record(step: dict[str, Any]) -> dict[str, Any]:
+            step["n"] = sum(1 for e in timeline if e["kind"] == "model") + 1
+            for k in totals:
+                totals[k] += step.get(k, 0)
+            timeline.append(step)
+            return {"type": "model_call", **step}
+
+        def system_message(extra: str) -> SystemMessage:
+            text = system_text + extra
+            if cacheable:  # the prompt is the same on every call of a conversation: let the provider cache it
+                return SystemMessage([{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}])
+            return SystemMessage(text)
+
+        # ---------------------------------------------------------------------------- nodes
+        def compact(state: GraphState) -> dict[str, Any]:
+            msgs, n_hist = state["messages"], state["history_len"]
+            live = msgs[state["keep_from"]:n_hist]
+            if estimate_tokens(live) + len(state["summary"]) // 4 <= opts.context_budget or len(live) <= KEEP_RECENT:
+                return {}
+            old, upto = live[:-KEEP_RECENT], n_hist - KEEP_RECENT
+            transcript = "\n".join(f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content}"
+                                   for m in old)
+            prior = f"Earlier summary:\n{state['summary']}\n\n" if state["summary"] else ""
+            t0 = time.monotonic()
+            try:
+                out = small.invoke([SystemMessage(SUMMARY_PROMPT), HumanMessage(prior + transcript)])
+            except Exception as exc:
+                raise LLMError(explain_error(exc)) from exc
+            usage = normalize_usage(out)
+            write = get_stream_writer()
+            write(record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **usage, "action": "summary",
+                          "tools": []}))
+            last_id = history[upto - 1].get("id") if 0 < upto <= len(history) else None
+            write({"type": "compacted", "summary": str(out.text), "upto": last_id, "folded": len(old)})
+            return {"summary": str(out.text), "keep_from": upto}
+
+        def call_model(state: GraphState) -> dict[str, Any]:
+            write = get_stream_writer()
+            allow = state["calls_made"] < opts.max_tool_calls
+            extra = f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
+            prompt = [system_message(extra), *state["messages"][state["keep_from"]:]]
+            if not allow:
+                prompt.append(HumanMessage(LIMIT_NUDGE))
+            t0 = time.monotonic()
+            acc: AIMessageChunk | None = None
+            try:
+                for chunk in bound.stream(prompt):
+                    if piece := str(chunk.text):
+                        write({"type": "delta", "text": piece})
+                    acc = chunk if acc is None else acc + chunk  # type: ignore[assignment]
+            except Exception as exc:
+                raise LLMError(explain_error(exc)) from exc
+            if acc is None:
+                raise LLMError("The model returned nothing. Try again.")
+            wants = bool(acc.tool_calls) and allow
+            write(record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(acc),
+                          "action": "tools" if wants else "answer",
+                          "tools": [c["name"] for c in acc.tool_calls] if wants else []}))
+            if not wants:
+                outcome["text"] = str(acc.text)
+            return {"messages": [AIMessage(content=acc.content, tool_calls=acc.tool_calls, id=acc.id)]
+                    if wants else []}
+
+        def run_tools(state: GraphState) -> dict[str, Any]:
+            write = get_stream_writer()
+            last = state["messages"][-1]
+            out: list[BaseMessage] = []
+            made = state["calls_made"]
+            for tc in getattr(last, "tool_calls", []):
+                made += 1
+                call = ToolCall(tc["id"] or f"call_{made}", tc["name"], dict(tc["args"]))
+                write({"type": "tool", "id": call.id, "name": call.name, "input": call.input})
+                t0 = time.monotonic()
+                result, payload = self._run_tool(tools, call, refs, files)
+                ms = int((time.monotonic() - t0) * 1000)
+                ok = "error" not in result
+                timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
+                write({"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
+                       "summary": summarize_result(call.name, result)})
+                out.append(ToolMessage(payload or json.dumps(result), tool_call_id=call.id,
+                                       status="success" if ok else "error"))
+            return {"messages": out, "calls_made": made}
+
+        def after_model(state: GraphState) -> str:
+            last = state["messages"][-1]
+            asks = isinstance(last, AIMessage) and bool(last.tool_calls)
+            return "tools" if asks and state["calls_made"] < opts.max_tool_calls else END
+
+        graph = StateGraph(GraphState)
+        graph.add_node("compact", compact)
+        graph.add_node("model", call_model)
+        graph.add_node("tools", run_tools)
+        graph.add_edge(START, "compact")
+        graph.add_edge("compact", "model")
+        graph.add_conditional_edges("model", after_model, {"tools": "tools", END: END})
+        graph.add_edge("tools", "model")
+        app = graph.compile()
+
+        past = [to_message(m) for m in history if m.get("text")]
+        initial: GraphState = {"messages": [*past, HumanMessage(question + note)], "history_len": len(past),
+                               "summary": summary, "keep_from": 0, "calls_made": 0}
+        try:
+            yield from app.stream(initial, {"recursion_limit": 2 * opts.max_tool_calls + 12}, stream_mode="custom")
+        except LLMError as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
+        except Exception as exc:
+            yield {"type": "error", "message": explain_error(exc)}
+            return
+        text = outcome["text"]
         used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))
         total_ms = int((time.monotonic() - started) * 1000)
         model_total = sum(e["ms"] for e in timeline if e["kind"] == "model")
         tool_total = sum(e["ms"] for e in timeline if e["kind"] == "tool")
+        calls_made = sum(1 for e in timeline if e["kind"] == "tool")
         usage: dict[str, Any] = {**totals, "tool_calls": calls_made, "seconds": round(total_ms / 1000, 2),
                                  "total_ms": total_ms, "model_ms": model_total, "tool_ms": tool_total,
                                  "model_calls": sum(1 for e in timeline if e["kind"] == "model"), "timeline": timeline,
-                                 "model": getattr(self.llm, "model", "?"), "prompt": prompt_version}
-        usage["cost_usd"] = cost_usd(totals, self.cfg.price_in, self.cfg.price_out)
+                                 "model": getattr(model, "model_name", None) or getattr(model, "model", "?"),
+                                 "prompt": prompt_version}
+        usage["cost_usd"] = cost_usd(totals, opts.price_in, opts.price_out)
         yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "usage": usage,
                "mode": "answer"}
 

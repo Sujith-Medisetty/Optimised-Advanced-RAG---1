@@ -15,14 +15,18 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 
 from rag.api import auth
-from rag.api.agent import LLM, Agent, AgentConfig, AnthropicLLM, Refs, annotate, relativize
+from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
+from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
+from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import UploadError, UploadManager
+from rag.api.vault import load_box
 from rag.app import App, build_app
 from rag.config import Settings
 from rag.tools import Tools
@@ -41,6 +45,8 @@ class Ctx:
     uploads: UploadManager
     agent: Agent
     secret: bytes
+    prefs: SettingsService
+    base_settings: Settings  # what the server environment says; saved workspace settings are layered on top
     limiter: auth.LoginLimiter
     chat_slots: threading.BoundedSemaphore
     owns_rag: bool
@@ -59,6 +65,22 @@ class ChatBody(BaseModel):
     attachments: list[str] = Field(default_factory=list, max_length=5)  # ids of files uploaded for this message
 
 
+class SettingsBody(BaseModel):
+    values: dict[str, Any] = Field(max_length=40)
+
+
+class RevealBody(BaseModel):
+    scope: str
+    key: str = Field(max_length=60)
+
+
+class ModelsBody(BaseModel):
+    scope: str = "user"
+    provider: str | None = None
+    api_key: str | None = Field(default=None, max_length=600)
+    base_url: str | None = Field(default=None, max_length=300)
+
+
 class RenameBody(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
@@ -70,26 +92,26 @@ class NewUserBody(BaseModel):
     role: str = "user"
 
 
-def make_llm(s: Settings) -> LLM | None:
-    return AnthropicLLM(s.anthropic_api_key, s.llm_model, s.llm_max_tokens) if s.anthropic_api_key else None
-
-
-def create_app(settings: Settings, *, rag: App | None = None, llm: LLM | None | str = "auto",
+def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel | None | str = "auto",
                demo: bool = False) -> FastAPI:
-    """`rag` and `llm` can be given (tests); otherwise they are built from the settings at startup."""
+    """`rag` and `llm` can be given (tests); otherwise they are built from the settings at startup. `llm` forces one
+    chat model for everybody; normally each person's own model (Settings page) is used."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> Any:
-        built = rag or build_app(settings)
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
         db = AppDB(settings.data_dir / "app.db")
+        prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+        effective = settings if rag else settings.model_copy(update=prefs.workspace_overrides())
+        built = rag or build_app(effective)
         root = settings.data_dir / "uploads"
         mgr = UploadManager(built, db, root, settings.upload_max_mb)
-        model: LLM | None = make_llm(settings) if isinstance(llm, str) else llm
+        model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/", built.code is not None)
-        app.state.ctx = Ctx(settings, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
-                            settings.data_dir), auth.LoginLimiter(), threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
-                            rag is None, demo, CodeOverview())
+        app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
+                            settings.data_dir), prefs, settings, auth.LoginLimiter(),
+                            threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None, demo, CodeOverview())
         mgr.start()
         if demo:
             from rag.api.demo import seed
@@ -182,7 +204,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def health(request: Request) -> dict[str, Any]:
         c = ctx_of(request)
         s = c.settings
-        return {"ok": True, "llm": c.agent.llm is not None, "model": s.llm_model if c.agent.llm else None,
+        shared = c.prefs.shared_ready()
+        return {"ok": True, "llm": c.agent.llm is not None or shared is not None, "model": shared,
                 "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None, "demo": c.demo}
 
     @api.post("/api/auth/login")
@@ -211,9 +234,12 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.get("/api/me")
     def me(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        return {"user": user_json(user), "llm": c.agent.llm is not None,
-                "model": c.settings.llm_model if c.agent.llm else None, "code": c.rag.code is not None,
-                "upload_max_mb": c.settings.upload_max_mb}
+        setup = c.prefs.user_model(user)
+        forced = c.agent.llm is not None
+        return {"user": user_json(user), "llm": forced or setup is not None,
+                "model": setup.model if setup else None, "model_source": setup.source if setup else None,
+                "model_hint": None if forced or setup else c.prefs.model_hint(user),
+                "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb}
 
     # ----------------------------------------------------------------------------------- documents
     @api.get("/api/documents")
@@ -386,10 +412,12 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         def stream() -> Iterator[str]:
             try:
                 conv = cid or c.db.new_conversation(user.id, body.message.strip().splitlines()[0])
+                summary, upto = c.db.conversation_summary(conv)
                 prior = c.db.messages(conv)
                 refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
-                history = [{"role": m["role"], "text": m["text"] + attachment_note(m.get("attachments", []))}
-                           for m in prior if m.get("text") and not m.get("error")]
+                history = [{"id": m["id"], "role": m["role"],
+                            "text": m["text"] + attachment_note(m.get("attachments", []))}
+                           for m in prior if m.get("text") and not m.get("error") and m["id"] > upto]
                 attached = [{"id": r["id"], "filename": r["filename"]}
                             for r in (c.db.upload(i) for i in body.attachments) if r]
                 c.db.add_message(conv, "user", {"text": body.message, "attachments": attached})
@@ -410,7 +438,14 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 trace: dict[str, dict[str, Any]] = {}
                 final: dict[str, Any] | None = None
                 failure = ""
-                for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note):
+                setup = c.prefs.user_model(user)
+                for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
+                                      summary=summary):
+                    if ev["type"] == "compacted":  # older messages were folded into a summary: keep it for next time
+                        if ev["upto"] is not None:
+                            c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
+                        yield sse({"type": "compacted", "folded": ev["folded"]})
+                        continue
                     if ev["type"] == "tool":
                         trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
                     elif ev["type"] == "tool_result":
@@ -434,6 +469,70 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    # ------------------------------------------------------------------------------------- settings
+    def apply_workspace(c: Ctx) -> None:
+        """Saved workspace settings (keys, code folders) take effect immediately, without a restart."""
+        effective = c.base_settings.model_copy(update=c.prefs.workspace_overrides())
+        c.rag.refresh(effective)
+        c.settings = effective
+        c.agent.cfg.code_enabled = c.rag.code is not None
+        c.code_overview = CodeOverview()
+
+    @api.get("/api/settings")
+    def get_settings(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        return ctx_of(request).prefs.view(user)
+
+    @api.put("/api/settings/{scope}")
+    def put_settings(scope: str, body: SettingsBody, request: Request, user: User = Depends(current_user),
+                     _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        if scope not in ("user", "workspace"):
+            raise HTTPException(404, "No such settings group.")
+        try:
+            changed = c.prefs.update(user, scope, body.values)
+        except SettingsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if scope == "workspace":
+            apply_workspace(c)
+        return {"changed": changed, "settings": c.prefs.view(user)}
+
+    @api.post("/api/settings/reveal")
+    def reveal_secret(body: RevealBody, request: Request, user: User = Depends(current_user),
+                      _: None = Depends(csrf)) -> dict[str, str]:
+        """The eye icon: the plaintext of one secret, only to its owner (workspace secrets: admins)."""
+        try:
+            return {"value": ctx_of(request).prefs.reveal(user, body.scope, body.key)}
+        except SettingsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @api.post("/api/settings/models")
+    def models(body: ModelsBody, request: Request, user: User = Depends(current_user),
+               _: None = Depends(csrf)) -> dict[str, Any]:
+        """List the models the key can use. Uses the saved key unless one is typed in (so it can be tested first)."""
+        c = ctx_of(request)
+        if body.scope == "workspace" and not user.is_admin:
+            raise HTTPException(403, "Only admins can do this.")
+        saved_provider, saved_key, saved_url = c.prefs.connection(user, body.scope)
+        provider, key = body.provider or saved_provider, body.api_key or saved_key
+        url = body.base_url if body.base_url is not None else saved_url
+        if provider == "openai_compatible" and not user.is_admin:
+            raise HTTPException(403, "Only admins can use an OpenAI-compatible server.")
+        if not key:
+            raise HTTPException(400, "Enter an API key first.")
+        try:
+            return {"models": list_models(provider, key, url)}
+        except LLMError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @api.post("/api/settings/import-environment")
+    def import_environment(request: Request, user: User = Depends(admin_only),
+                           _: None = Depends(csrf)) -> dict[str, Any]:
+        """Move keys that still sit in the server's .env into the encrypted settings (they never reach the browser)."""
+        c = ctx_of(request)
+        moved = c.prefs.import_environment(user)
+        apply_workspace(c)
+        return {"moved": moved}
 
     # ------------------------------------------------------------------------------- stats / admin
     @api.get("/api/stats")

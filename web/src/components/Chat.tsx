@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, Code2, FileText, FolderGit2, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
+import { ArrowUp, BookOpen, KeyRound, Code2, FileText, FolderGit2, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, streamChat, uploadFile, type ChatEvent } from "../api";
@@ -18,7 +18,7 @@ const CODE_SUGGESTION: Suggestion = { icon: <Code2 className="size-4" />, text: 
 let seq = 0;
 const uid = () => `m${Date.now()}-${seq++}`;
 
-export function Chat({ me, health, overview, convId, title, onConv, onConvsChanged, onNew, onDelete, go }: { me: Me; health: Health | null; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNew: () => void; onDelete: () => void; go: (view: "sources") => void }) {
+export function Chat({ me, health, overview, convId, title, onConv, onConvsChanged, onNew, onDelete, go }: { me: Me; health: Health | null; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNew: () => void; onDelete: () => void; go: (view: "sources" | "settings") => void }) {
   const toast = useToast();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -81,7 +81,8 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
       switch (e.type) {
         case "conversation": if (!convId) { skipLoad.current = e.id; onConv(e.id); onConvsChanged(); } break;
         case "attachments": { const waiting = e.files.filter((f) => f.status === "queued" || f.status === "indexing"); patch(aid, (m) => ({ ...m, note: waiting.length ? `Reading ${waiting.map((f) => f.filename).join(", ")}…` : undefined })); break; }
-        case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
+        case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, text: e.action === "tools" ? "" : m.text, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
+        case "compacted": patch(aid, (m) => ({ ...m, note: "Older messages were summarised to keep this chat fast." })); break;
         case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
         case "tool_result": patch(aid, (m) => ({ ...m,
           tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary } : s)),
@@ -147,7 +148,7 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
                     {overview.repos.length > 0 && <span className="inline-flex items-center gap-1.5"><FolderGit2 className="size-3.5" /><b className="text-fg font-semibold tabular">{overview.repos.length}</b> code {overview.repos.length === 1 ? "repo" : "repos"}</span>}
                   </button>
                 )}
-                {!me.llm && <div className="mt-4"><Badge tone="warn">No language model is connected, so chat cannot answer yet. Add ANTHROPIC_API_KEY to .env and restart. The Sources page can still search inside your files.</Badge></div>}
+                {!me.llm && <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><Badge tone="warn">{me.model_hint ?? "Add your API key in Settings to start chatting."}</Badge><Button size="sm" variant="primary" onClick={() => go("settings")}><KeyRound className="size-3.5" /> Open Settings</Button></div>}
                 {suggestions.length > 0 && (
                   <div className="mt-8 grid gap-2.5">
                     {suggestions.map((s, i) => (

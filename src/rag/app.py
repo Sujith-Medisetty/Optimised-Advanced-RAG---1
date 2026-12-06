@@ -11,12 +11,13 @@ A file is skipped without even being hashed when its size and modification time 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
@@ -42,7 +43,7 @@ from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_p
 from rag.ingest.sync import UpdateReport
 from rag.ingest.trace import StageTrace, span
 from rag.ingest.writer import IndexWriter
-from rag.interfaces import Embedder, ParserError
+from rag.interfaces import Embedder, EmbeddingError, ParserError
 from rag.parsing.cache import ParseCache, parse_with_cache
 from rag.parsing.factory import build_router
 from rag.parsing.router import ParserRouter
@@ -60,10 +61,62 @@ PIPELINE_REVISION = "3"  # bump when cleanup or chunking CODE changes, so stored
 
 
 # ----------------------------------------------------------------------------------- builders
+class KeylessEmbedder:
+    """Stands in for a managed embedder until its key is saved (Settings -> Workspace). It knows the vector size, so
+    the index still opens and files can be browsed, but it refuses to embed and says what to do."""
+
+    version = "keyless"
+
+    def __init__(self, model: str, dimension: int) -> None:
+        self.model, self._dimension = model, dimension
+
+    @property
+    def dimension(self) -> int:
+        return self._dimension
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        raise EmbeddingError(KEY_NEEDED)
+
+    def embed_query(self, text: str) -> list[float]:
+        raise EmbeddingError(KEY_NEEDED)
+
+
+KEY_NEEDED = "The embedding key is not set. An admin can add the Voyage API key in Settings, under Workspace."
+
+
+def _dimension_file(s: Settings) -> Path:
+    return s.data_dir / ".embed_dimension"
+
+
+def remember_dimension(s: Settings, embedder: Embedder) -> None:
+    """Keep the vector size once known, so the app can start (and show Settings) before the key is saved."""
+    if isinstance(embedder, KeylessEmbedder):
+        return
+    _dimension_file(s).parent.mkdir(parents=True, exist_ok=True)
+    _dimension_file(s).write_text(json.dumps({"model": s.voyage_embed_model, "dimension": embedder.dimension}))
+
+
+def known_dimension(s: Settings) -> int | None:
+    if s.voyage_output_dimension:
+        return s.voyage_output_dimension
+    try:
+        saved = json.loads(_dimension_file(s).read_text())
+    except (OSError, ValueError):
+        return None
+    return int(saved["dimension"]) if saved.get("model") == s.voyage_embed_model else None
+
+
 def build_embedder(s: Settings) -> Embedder:
     inner: Embedder
     if s.embedder == "hashing":
         inner = HashingEmbedder(dimension=s.hashing_dimension)
+    elif s.embedder == "voyage" and not s.voyage_api_key:
+        dim = known_dimension(s)
+        if dim is None:
+            raise ValueError("First start with Voyage needs an API key: set VOYAGE_API_KEY once (or "
+                             "VOYAGE_OUTPUT_DIMENSION) so the vector size can be learned. After that keys live in "
+                             "Settings, not in .env.")
+        return KeylessEmbedder(s.voyage_embed_model, dim)
     elif s.embedder == "voyage":
         inner = VoyageEmbedder(
             s.voyage_api_key, s.voyage_embed_model, output_dimension=s.voyage_output_dimension,
@@ -79,10 +132,10 @@ def build_reranker(s: Settings) -> Reranker | None:
         return None
     if s.reranker == "lexical":
         return LexicalReranker()
-    if s.reranker == "voyage":
-        return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model)
+    if s.reranker == "voyage":  # until the key is saved in Settings, rank with the offline reranker
+        return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model) if s.voyage_api_key else LexicalReranker()
     if s.reranker == "cohere":
-        return CohereReranker(s.cohere_api_key, s.cohere_rerank_model)
+        return CohereReranker(s.cohere_api_key, s.cohere_rerank_model) if s.cohere_api_key else LexicalReranker()
     raise ValueError(f"unknown RERANKER {s.reranker!r} (use lexical, voyage, cohere or none)")
 
 
@@ -121,6 +174,16 @@ class App:
     pg: PostgresStore | None = None
     qdrant_proc: Any = None  # a Qdrant server this app started (stopped again on close); None if it was already up
 
+    def refresh(self, s: Settings) -> None:
+        """Pick up changed credentials and code folders while running (used when an admin saves workspace settings).
+        The embedding model and index shape are NOT changed here: they are fixed at startup."""
+        if s.embedder == "voyage":
+            self.embedder = self.writer.embedder = self.searcher._embedder = build_embedder(s)  # noqa: SLF001
+        self.searcher._reranker = build_reranker(s)  # noqa: SLF001
+        self.router = build_router(s)
+        self.settings = s
+        self.code = CodeNavigator(s.code_roots, redact=_redactor(s)) if s.code_roots else None
+
     def close(self) -> None:
         close = getattr(self.index, "close", None)
         if callable(close):
@@ -134,6 +197,8 @@ class App:
 def build_app(s: Settings, ephemeral: bool = False) -> App:
     """`ephemeral=True` keeps everything in memory (used to evaluate a document set without touching disk)."""
     embedder = build_embedder(s)
+    if not ephemeral:
+        remember_dimension(s, embedder)
     qdrant_proc = None
     if (not ephemeral and s.index_backend == "qdrant" and s.qdrant_url and s.qdrant_bin and s.qdrant_config):
         qdrant_proc = ensure_qdrant_running(s.qdrant_url, s.qdrant_bin, s.qdrant_config)  # no-op if already up

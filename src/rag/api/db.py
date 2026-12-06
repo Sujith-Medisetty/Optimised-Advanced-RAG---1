@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS runs (
   stages TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL, started REAL, finished REAL);
 CREATE INDEX IF NOT EXISTS run_upload ON runs(upload_id, created DESC);
 CREATE INDEX IF NOT EXISTS run_time ON runs(created DESC);
+CREATE TABLE IF NOT EXISTS app_settings (
+  scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, secret INTEGER NOT NULL DEFAULT 0,
+  updated REAL NOT NULL, updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY (scope, key));
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS conv_user ON conversations(user_id, updated DESC);
@@ -65,6 +68,10 @@ class AppDB:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(SCHEMA)
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(conversations)")}
+            if "summary" not in cols:  # running summary of the older part of a long chat (context compaction)
+                self._conn.execute("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+                self._conn.execute("ALTER TABLE conversations ADD COLUMN summarized_upto INTEGER NOT NULL DEFAULT 0")
         path.chmod(0o600)
 
     def close(self) -> None:
@@ -192,7 +199,8 @@ class AppDB:
     # ------------------------------------------------------------------------------ conversations
     def new_conversation(self, user_id: str, title: str) -> str:
         cid, now = new_id("c"), time.time()
-        self._run("INSERT INTO conversations VALUES (?,?,?,?,?)", (cid, user_id, title[:80], now, now))
+        self._run("INSERT INTO conversations (id, user_id, title, created, updated) VALUES (?,?,?,?,?)",
+                  (cid, user_id, title[:80], now, now))
         return cid
 
     def conversation(self, cid: str, user_id: str) -> dict[str, Any] | None:
@@ -210,6 +218,32 @@ class AppDB:
         if self.conversation(cid, user_id):
             self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
             self._run("DELETE FROM conversations WHERE id = ?", (cid,))
+
+    def conversation_summary(self, cid: str) -> tuple[str, int]:
+        r = self._one("SELECT summary, summarized_upto FROM conversations WHERE id = ?", (cid,))
+        return (r["summary"], r["summarized_upto"]) if r else ("", 0)
+
+    def set_conversation_summary(self, cid: str, summary: str, upto_message_id: int) -> None:
+        self._run("UPDATE conversations SET summary = ?, summarized_upto = ? WHERE id = ?",
+                  (summary, upto_message_id, cid))
+
+    # --------------------------------------------------------------------------------- settings
+    def get_setting(self, scope: str, key: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM app_settings WHERE scope = ? AND key = ?", (scope, key))
+
+    def settings(self, scope: str) -> dict[str, sqlite3.Row]:
+        return {r["key"]: r for r in self._all("SELECT * FROM app_settings WHERE scope = ?", (scope,))}
+
+    def put_setting(self, scope: str, key: str, value: str, secret: bool, by: str) -> None:
+        self._run("INSERT INTO app_settings VALUES (?,?,?,?,?,?) ON CONFLICT(scope, key) DO UPDATE SET "
+                  "value=excluded.value, secret=excluded.secret, updated=excluded.updated, "
+                  "updated_by=excluded.updated_by", (scope, key, value, int(secret), time.time(), by))
+
+    def delete_setting(self, scope: str, key: str) -> None:
+        self._run("DELETE FROM app_settings WHERE scope = ? AND key = ?", (scope, key))
+
+    def delete_user_settings(self, scope: str) -> None:
+        self._run("DELETE FROM app_settings WHERE scope = ?", (scope,))
 
     def delete_all_conversations(self, user_id: str) -> int:
         """Remove every conversation (and its messages) of one user. Returns how many there were."""

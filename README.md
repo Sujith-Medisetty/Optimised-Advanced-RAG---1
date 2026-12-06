@@ -56,16 +56,30 @@ cd web && npm install && npm run build && cd ..
 # try it now: offline, free, fictional data, localhost only (demo logins are shown on the sign-in page)
 rag serve --demo            # http://127.0.0.1:8000
 
-# for real use: your .env settings (Voyage, Qdrant, ...), your own accounts
+# for real use: your .env (storage and index locations), your own accounts; keys are added in the app (Settings)
 rag user-add you@company.com --role admin --name "You"      # asks for a password
 rag serve
 ```
 
-* **Chat** streams the agent's steps (searches, table queries, code lookups), then the answer with numbered
-  citations; click a number to see the exact lines. Needs `ANTHROPIC_API_KEY` in `.env`: every message goes to the model, which
-  decides what to search, read or query. Without a key chat says so instead of guessing; the Sources page can still
-  search inside files. `LLM_MODEL`, `LLM_MAX_TOOL_CALLS` and
-  `LLM_PRICE_IN_PER_MTOK` / `LLM_PRICE_OUT_PER_MTOK` (to show cost) are optional.
+* **Chat** streams the answer token by token, with the agent's steps (searches, table queries, code lookups) and
+  numbered citations; click a number to see the exact lines. The agent is a LangGraph graph over LangChain chat
+  models (`src/rag/api/agent.py`): `compact -> model <-> tools`. Every message goes to the model, which decides what to
+  search, read or query; the loop is bounded (a limit on lookups per question, then it must answer). Long chats are
+  compacted: older messages are folded into a running summary (by a smaller model if you pick one), so context and
+  cost stay small. Tokens and time are shown per model call and per tool.
+* **Settings** (every user) is where models and keys live, not `.env`. Each person picks a provider (Anthropic,
+  OpenAI, Google; admins can also use any OpenAI-compatible server), pastes their own key, picks a model ("Load
+  models" lists what the key can use), and sets answer style, lookup limit, answer length, when to summarise, and
+  optional prices for cost display. Keys are encrypted in the database, shown only as the last four characters, and
+  revealed only by their owner with the eye icon. Without a key of their own, members use the workspace's shared
+  model if an admin set one. **Workspace** (admins) holds the shared model, the Voyage / Cohere / Azure / LlamaParse
+  keys, and the **code folders** the assistant may explore (checked when saved, applied immediately, never copied or
+  indexed). `.env` keeps only infrastructure (data and index locations, tuning); `SETTINGS_KEY` optionally seals the
+  saved keys, otherwise a key is generated once in `DATA_DIR/.settings_key`. Embeddings are workspace-wide (one
+  index serves everyone), so the embedding model is chosen in `.env` and only its key is editable. On the very first
+  start with Voyage the vector size must be learnable: set `VOYAGE_API_KEY` (or `VOYAGE_OUTPUT_DIMENSION`) once;
+  after that the app starts without it and Settings -> Workspace holds the key. Old keys still in `.env` can be moved
+  into the encrypted settings with one click, then deleted from the file.
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking
@@ -89,6 +103,7 @@ rag serve
 - `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
+- `src/rag/api/`: the web API; `agent.py` (LangGraph agent), `models.py` (LangChain chat models per provider), `settings.py` + `vault.py` (per-user and workspace settings, encrypted keys)
 - `eval/`: golden questions; `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
 - `scripts/make_sample_corpus.py`: synthetic pilot data

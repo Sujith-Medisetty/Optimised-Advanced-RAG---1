@@ -66,7 +66,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                       <div className="flex items-start gap-2.5">
                         <span className="size-5 rounded-md bg-accentsoft text-accent grid place-items-center shrink-0 mt-px"><Sparkles className="size-3" /></span>
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
+                          <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : t.action === "summary" ? "summarised the earlier chat" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
                           <div className="text-[11.5px] text-muted tabular mt-0.5">
                             read {tok(promptTokens(t))} tokens{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} from cache)` : ""} · wrote {tok(t.output_tokens)}
                           </div>

@@ -8,18 +8,19 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
+from langchain_core.language_models.chat_models import BaseChatModel, generate_from_stream
+from langchain_core.messages import AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
-from qdrant_env import settings_for
 from rag.api import auth
-from rag.api.agent import Agent, AgentConfig, LLMError, LLMTurn, Refs, ToolCall, annotate, tool_specs
-from rag.api.server import create_app, upload_json
-from rag.app import build_app
-from rag.config import Settings
+from rag.api.agent import LIMIT_NUDGE, Agent, AgentConfig, Refs, ToolCall, annotate, tool_specs
+from rag.api.models import LLMError
+from rag.api.server import upload_json
 
 H = {"X-Requested-With": "rag-ui"}
 POLICY = ("# Refund policy\n\nPhysical goods can be returned within 45 days of delivery for a full refund. "
@@ -27,53 +28,79 @@ POLICY = ("# Refund policy\n\nPhysical goods can be returned within 45 days of d
 SALARY = "# Salary bands\n\nSenior engineers earn between 70,000 and 92,000 EUR.\n"
 
 
-class Scripted:
-    """A fake model: each call to turn() returns the next scripted step (a function of the request)."""
+@dataclass
+class LLMTurn:
+    text: str
+    tool_calls: list[ToolCall]
+    usage: dict[str, int]
+    content: Any = None
 
-    model = "fake-model"
+
+def as_plain(m: BaseMessage) -> dict[str, Any] | None:
+    """The shape the tests read: what the model was sent, without the system prompt."""
+    if isinstance(m, SystemMessage):
+        return None
+    if isinstance(m, HumanMessage):
+        return {"role": "user", "content": m.content}
+    if isinstance(m, ToolMessage):
+        return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": m.tool_call_id,
+                                             "content": m.content}]}
+    return {"role": "assistant", "content": m.content or [{"type": "tool_use", "name": c["name"]}
+                                                          for c in getattr(m, "tool_calls", [])]}
+
+
+class Scripted(BaseChatModel):
+    """A fake chat model: each call returns the next scripted step (a function of what the model was sent)."""
+
+    steps: list[Any]
+    seen: list[list[dict[str, Any]]] = []
+    model: str = "fake-model"
 
     def __init__(self, steps: list[Callable[[list[dict[str, Any]], bool], LLMTurn | Exception]]) -> None:
-        self.steps = list(steps)
-        self.seen: list[list[dict[str, Any]]] = []
+        super().__init__(steps=list(steps), seen=[])  # type: ignore[call-arg]
 
-    def turn(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
-             on_text: Callable[[str], None], allow_tools: bool) -> LLMTurn:
-        self.seen.append(json.loads(json.dumps(messages)))
-        out = self.steps.pop(0)(messages, allow_tools)
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any) -> ChatResult:
+        return generate_from_stream(self._stream(messages, stop, run_manager, **kw))
+
+    def _stream(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None,
+                **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        plain = [x for x in map(as_plain, messages) if x is not None]
+        self.seen.append(json.loads(json.dumps(plain)))
+        allow = not (plain and plain[-1]["content"] == LIMIT_NUDGE)
+        out = self.steps.pop(0)(plain, allow)
         if isinstance(out, Exception):
             raise out
-        if out.text:
-            on_text(out.text)
-        return out
+        half = len(out.text) // 2
+        for piece in (out.text[:half], out.text[half:]):
+            if piece:
+                yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
+        u = out.usage
+        read, write = u.get("cache_read_tokens", 0), u.get("cache_write_tokens", 0)
+        meta = {"input_tokens": u["input_tokens"] + read + write, "output_tokens": u["output_tokens"],
+                "total_tokens": 0, "input_token_details": {"cache_read": read, "cache_creation": write}}
+        yield ChatGenerationChunk(message=AIMessageChunk(
+            content="", usage_metadata=meta,  # type: ignore[arg-type]
+            tool_call_chunks=[{"name": c.name, "args": json.dumps(c.input), "id": c.id, "index": i,
+                               "type": "tool_call_chunk"} for i, c in enumerate(out.tool_calls)]))
 
 
 def calls(*tc: ToolCall) -> Callable[[list[dict[str, Any]], bool], LLMTurn]:
-    return lambda m, a: LLMTurn("", list(tc), {"input_tokens": 100, "output_tokens": 20},
-                                [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.input} for c in tc])
+    return lambda m, a: LLMTurn("", list(tc), {"input_tokens": 100, "output_tokens": 20})
 
 
 def says(text: str) -> Callable[[list[dict[str, Any]], bool], LLMTurn]:
-    return lambda m, a: LLMTurn(text, [], {"input_tokens": 150, "output_tokens": 30, "cache_read_tokens": 90},
-                                [{"type": "text", "text": text}])
+    return lambda m, a: LLMTurn(text, [], {"input_tokens": 150, "output_tokens": 30, "cache_read_tokens": 90})
 
 
 def events(resp: Any) -> list[dict[str, Any]]:
     return [json.loads(b[6:]) for b in resp.text.split("\n\n") if b.startswith("data: ")]
-
-
-@pytest.fixture
-def stack(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
-    s = Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=128,  # type: ignore[call-arg]
-                 reranker="lexical", upload_max_mb=1, **settings_for(tmp_path))
-    rag = build_app(s)
-    api = create_app(s, rag=rag, llm=None)
-    with TestClient(api) as client:
-        ctx = client.app.state.ctx  # type: ignore[attr-defined]
-        ctx.db.add_user("admin@x.test", "Admin", auth.hash_password("admin-pass-1"), "admin")
-        ctx.db.add_user("alice@x.test", "Alice", auth.hash_password("alice-pass-1"), "user")
-        ctx.db.add_user("bob@x.test", "Bob", auth.hash_password("bob-pass-123"), "user")
-        yield client, ctx
-    rag.close()
 
 
 def login(api: Any, email: str, password: str) -> TestClient:
@@ -402,7 +429,7 @@ def test_without_a_language_model_chat_says_so_and_does_not_search_blindly(stack
     for text in ("hi", "refund physical goods 45 days"):  # nothing is hardcoded: no model, no judgement, no search
         evs = events(alice.post("/api/chat", json={"message": text}))
         final = next(e for e in evs if e["type"] == "final")
-        assert final["mode"] == "no_model" and "ANTHROPIC_API_KEY" in final["text"] and final["sources"] == []
+        assert final["mode"] == "no_model" and "Settings" in final["text"] and final["sources"] == []
         assert not any(e["type"] in ("tool", "tool_result", "model_call") for e in evs)
         u = final["usage"]
         assert u["model_calls"] == 0 and u["input_tokens"] == 0 and u["timeline"] == [] and u["total_ms"] >= 0

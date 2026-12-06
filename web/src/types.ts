@@ -1,5 +1,5 @@
 export type User = { id: string; email: string; name: string; role: "admin" | "user" };
-export type Me = { user: User; llm: boolean; model: string | null; code: boolean; upload_max_mb: number };
+export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | "workspace" | null; model_hint: string | null; code: boolean; upload_max_mb: number };
 export type Health = { ok: boolean; llm: boolean; model: string | null; embedder: string; reranker: string; code: boolean; demo: boolean };
 
 export type Doc = {
@@ -29,7 +29,7 @@ export type Step = { id: string; name: string; input: Record<string, unknown>; o
 /** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
 export type ModelCall = {
   kind: "model"; n: number; ms: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
-  action: "tools" | "answer"; tools: string[];
+  action: "tools" | "answer" | "summary"; tools: string[];
 };
 export type ToolCallRow = { kind: "tool"; id: string; name: string; ms?: number; ok?: boolean };
 export type TimelineItem = ModelCall | ToolCallRow;
@@ -59,3 +59,11 @@ export function prettyPath(path: string) {
   const name = rest.join("/") || clean;
   return { name, space: space === "company" ? "Everyone" : space === "personal" ? "My files" : "Code", full: clean };
 }
+
+export type SettingItem = {
+  key: string; label: string; help: string; group: string; editable: boolean;
+  kind: "text" | "secret" | "number" | "choice" | "bool" | "list";
+  choices: string[]; default: unknown; lo: number | null; hi: number | null;
+  set: boolean; hint?: string; source?: "saved" | "environment" | "none"; value?: unknown;
+};
+export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null };

@@ -1,18 +1,19 @@
-import { BarChart3, BookMarked, FolderOpen, LogOut, Menu, MessageSquare, Moon, Plus, Sun, Trash2, Users, Workflow, X } from "lucide-react";
+import { BarChart3, BookMarked, FolderOpen, LogOut, Menu, MessageSquare, Moon, Plus, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, setUnauthorizedHandler } from "./api";
 import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { PeoplePage } from "./components/PeoplePage";
+import { SettingsPage } from "./components/SettingsPage";
 import { PipelinePage } from "./components/PipelinePage";
 import { SourcesPage } from "./components/SourcesPage";
 import { UsagePage } from "./components/UsagePage";
 import type { Conversation, Health, Me, Overview } from "./types";
 import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
 
-type View = "chat" | "sources" | "pipeline" | "usage" | "people";
-const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people"];
+type View = "chat" | "sources" | "pipeline" | "usage" | "people" | "settings";
+const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people", "settings"];
 const parse = (): { view: View; arg: string | null } => {
   const [, v, arg] = location.hash.split("/");
   return { view: (VIEWS.includes(v as View) ? v : "chat") as View, arg: arg || null };
@@ -82,6 +83,7 @@ export default function App() {
     { id: "pipeline", label: "Pipeline", icon: <Workflow className="size-4" /> },
     { id: "usage", label: "Usage", icon: <BarChart3 className="size-4" /> },
     ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" /> }] : []),
+    { id: "settings", label: "Settings", icon: <Settings className="size-4" /> },
   ];
 
   const sidebar = (
@@ -116,8 +118,8 @@ export default function App() {
         </AnimatePresence>
       </div>
       <div className="border-t border-line p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}` : "No language model connected: chat cannot answer until ANTHROPIC_API_KEY is set"}>
-          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : "No model connected"}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
+        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}${me.model_source === "workspace" ? " (shared by your workspace)" : " (your own key)"}` : "No language model yet: add your API key in Settings"}>
+          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : <button onClick={() => go("settings")} className="hover:text-fg underline-offset-2 hover:underline cursor-pointer">Add your API key</button>}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
         </div>
         <div className="flex items-center gap-2.5">
           <div className="size-8 rounded-full bg-accentsoft text-accent grid place-items-center text-sm font-semibold shrink-0">{me.user.name[0]?.toUpperCase()}</div>
@@ -156,6 +158,7 @@ export default function App() {
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "usage" && <UsagePage me={me} />}
                 {route.view === "people" && isAdmin && <PeoplePage />}
+                {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
               </motion.div>
             </AnimatePresence>
           </div>

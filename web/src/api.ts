@@ -36,6 +36,7 @@ export type ChatEvent =
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string }
   | { type: "delta"; text: string }
+  | { type: "compacted"; folded: number }
   | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "no_model" }
   | { type: "error"; message: string }
   | { type: "done" };
