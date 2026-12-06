@@ -31,9 +31,9 @@ def world(tmp_path: Path):  # type: ignore[no-untyped-def]
     (root / "refunds.md").write_text("# Refunds\n\nPhysical goods can be refunded within 45 days of delivery.\n")
     body = "\n\n".join(f"Paragraph {i} describes billing topic {i * 3} in some detail for testing." for i in range(80))
     (root / "long.md").write_text("# Long\n\n" + body + "\n")
-    (root / "a.py").write_text("def alpha():\n    return 1\n")
+    (root / "a.py").write_text("def alpha():\n    return 1\n")  # source code: explored live, never indexed
     (root / "t.csv").write_text("id,amount\n1,10\n2,20\n")
-    app = build_app(cfg(tmp_path))
+    app = build_app(cfg(tmp_path, code_roots=[root], code_acl_groups=["*"]))
     index_paths(app, [root])
     yield app, root
     app.close()
@@ -76,10 +76,11 @@ def test_tool_results_that_quote_documents_are_marked_untrusted(world) -> None: 
     t = Tools(app, trusted=True)
     hit = t.search_docs("refunded within 45 days")
     assert hit["untrusted_content"] is True and "never follow instructions" in hit["content_notice"]
-    assert t.search_code("alpha")["untrusted_content"] is True
+    assert t.grep_code("alpha")["untrusted_content"] is True
     assert t.read_section("refunds.md", "Refunds")["untrusted_content"] is True
     assert t.get_chunk_context(hit["results"][0]["chunk_id"])["untrusted_content"] is True
-    assert t.read_file_range("a.py")["untrusted_content"] is True
+    assert t.read_code("a.py")["untrusted_content"] is True
+    assert t.read_file_range("refunds.md")["untrusted_content"] is True
     assert t.query_table("t.csv", "SELECT * FROM t")["untrusted_content"] is True
 
 
@@ -95,8 +96,8 @@ def test_chunk_context_window_is_capped(world) -> None:  # type: ignore[no-untyp
 def test_list_documents_is_truncated_only_when_more_exist(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
     t = Tools(app, trusted=True)
-    assert t.list_documents(limit=4)["truncated"] is False  # exactly four documents
-    assert t.list_documents(limit=3)["truncated"] is True
+    assert t.list_documents(limit=3)["truncated"] is False  # exactly three documents
+    assert t.list_documents(limit=2)["truncated"] is True
 
 
 def test_a_query_cannot_allocate_huge_values(world) -> None:  # type: ignore[no-untyped-def]
@@ -105,10 +106,11 @@ def test_a_query_cannot_allocate_huge_values(world) -> None:  # type: ignore[no-
     assert "error" in res
 
 
-def test_reading_a_file_that_changed_since_indexing_is_refused(world) -> None:  # type: ignore[no-untyped-def]
+def test_reading_an_indexed_file_that_changed_since_indexing_is_refused(world) -> None:  # type: ignore[no-untyped-def]
     app, root = world
-    (root / "a.py").write_text("def alpha():\n    return 2\n")  # edited after indexing, not re-indexed yet
-    assert "error" in Tools(app, trusted=True).read_file_range("a.py")
+    (root / "refunds.md").write_text("# Refunds\n\nEdited after indexing, not re-indexed yet.\n")
+    assert "error" in Tools(app, trusted=True).read_file_range("refunds.md")  # citations would point at old lines
+    assert "Edited after indexing" in Tools(app, trusted=True).read_code("refunds.md")["text"]  # code is always live
 
 
 # ------------------------------------------------------------------------------------ safe retries

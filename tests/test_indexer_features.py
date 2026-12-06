@@ -11,7 +11,7 @@ import pytest
 
 import rag.app as appmod
 from qdrant_env import settings_for
-from rag.app import build_app, index_one, index_paths, rel_path, watch
+from rag.app import build_app, index_one, index_paths, watch
 from rag.config import Settings
 
 DOC = "# Notes\n\nPhysical goods can be refunded within 45 days.\n\n" + "\n\n".join(
@@ -51,7 +51,7 @@ def test_unchanged_files_are_not_even_hashed(tmp_path: Path, monkeypatch: pytest
     real = appmod.sha256_file
     monkeypatch.setattr(appmod, "sha256_file", lambda p: (calls.append(str(p)), real(p))[1])
     run = index_paths(app, [root])
-    assert run.unchanged == 7 and run.embedded == 0 and calls == []  # 5 docs + 1 py + 1 yml, zero bytes read
+    assert run.unchanged == 5 and run.embedded == 0 and calls == []  # 5 docs, zero bytes read (code is skipped)
     app.close()
 
 
@@ -127,7 +127,7 @@ def test_one_unreadable_file_never_stops_the_run(tmp_path: Path) -> None:
     (root / "docs.md").mkdir()  # a directory with a document-like name
     app = build_app(cfg(tmp_path))
     run = index_paths(app, [root])
-    assert run.indexed == 6 and [Path(p).name for p, _ in run.failed] == ["bad.pdf"]
+    assert run.indexed == 4 and [Path(p).name for p, _ in run.failed] == ["bad.pdf"]
     app.close()
 
 
@@ -152,8 +152,8 @@ def test_a_run_that_dies_midway_resumes_without_redoing_finished_work(tmp_path: 
     assert done == 5
     app.writer.sync = real_sync  # type: ignore[method-assign]
     run = index_paths(app, [root])
-    assert run.unchanged == done and run.indexed == 12 - done + 0 or run.indexed == len(list(root.rglob("*.*"))) - done
-    assert len(app.manifest.doc_ids()) == 12
+    assert run.unchanged == done and run.indexed == 10 - done  # the 10 documents; the code files are never indexed
+    assert len(app.manifest.doc_ids()) == 10
     assert app.index.count() == sum(len(app.manifest.chunks(d)) for d in app.manifest.doc_ids())
     app.close()
 
@@ -200,8 +200,8 @@ def test_watch_picks_up_new_edited_and_deleted_files_between_passes(tmp_path: Pa
 
     n = watch(app, [root], interval=0.0, stop=lambda: passes["n"] >= 2, on_run=on_run, sleep=lambda _s: None)
     assert n == 2
-    assert runs[0].indexed == 4 and runs[0].pruned == 0
-    assert runs[1].indexed == 2 and runs[1].pruned == 1 and runs[1].unchanged == 2  # new + edited; doc1 pruned
+    assert runs[0].indexed == 2 and runs[0].pruned == 0
+    assert runs[1].indexed == 2 and runs[1].pruned == 1 and runs[1].unchanged == 0  # new + edited; doc1 pruned
     assert app.searcher.search("gardening").results[0].citation.source_path.endswith("new.md")
     assert all("doc1.md" not in r.citation.source_path for r in app.searcher.search("Notes 1 detail").results)
     app.close()
@@ -253,47 +253,24 @@ def test_the_indexer_never_indexes_its_own_data_directory(tmp_path: Path) -> Non
     app = build_app(cfg(tmp_path, data_dir=root / ".ragdata"))  # state lives INSIDE the indexed folder
     index_paths(app, [root])
     run = index_paths(app, [root])  # second pass: the parse cache and store now exist on disk inside the root
-    assert run.unchanged == 4 and run.indexed == 0
+    assert run.unchanged == 2 and run.indexed == 0
     assert all(".ragdata" not in app.manifest.get_doc(d)[0].source_path for d in app.manifest.doc_ids())  # type: ignore[index]
     app.close()
 
 
-def test_citation_names_are_repository_relative_and_unique_across_repos(tmp_path: Path) -> None:
-    for name in ("alpha", "beta"):
-        (tmp_path / name / ".git").mkdir(parents=True)
-        (tmp_path / name / "src").mkdir()
-        (tmp_path / name / "src" / "main.py").write_text(f"def run_{name}():\n    return 1\n")
-    app = build_app(cfg(tmp_path))
-    index_paths(app, [tmp_path / "alpha", tmp_path / "beta"])
-    titles = {app.manifest.get_doc(d)[0].title for d in app.manifest.doc_ids()}  # type: ignore[index]
-    assert titles == {"alpha/src/main.py", "beta/src/main.py"}
-    assert rel_path(tmp_path / "alpha" / "src" / "main.py", None, [tmp_path / "alpha"]) == "alpha/src/main.py"
-    app.close()
-
-
-def test_config_files_are_searchable_as_code(tmp_path: Path) -> None:
-    from rag.index.base import SearchFilter
-
+def test_config_and_source_files_are_not_indexed_but_are_found_live(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     root.mkdir()
     (root / "Dockerfile").write_text("FROM python:3.11-slim\nRUN pip install uvicorn\nCMD [\"uvicorn\", \"app:main\"]\n")
     (root / "settings.toml").write_text("[server]\nport = 8443\nworkers = 4\n")
-    app = build_app(cfg(tmp_path))
-    assert index_paths(app, [root]).indexed == 2
-    hit = app.searcher.search("uvicorn base image", SearchFilter(source_kinds=("code",))).results[0]
-    assert hit.citation.source_path.endswith("Dockerfile")
-    app.close()
-
-
-def test_huge_generated_files_are_skipped_not_indexed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "kb"
-    root.mkdir()
-    (root / "bundle.js").write_text("x" * 100)
-    monkeypatch.setattr(appmod, "MAX_TEXT_FILE_BYTES", 50)
-    (root / "min.yml").write_text("a: " + "b" * 200)
-    app = build_app(cfg(tmp_path))
+    app = build_app(cfg(tmp_path, code_roots=[root], code_acl_groups=["*"]))
     run = index_paths(app, [root])
-    assert run.indexed == 0 and any("too large" in k for k in run.skipped)
+    assert run.indexed == 0 and app.index.count() == 0
+    from rag.tools import Tools
+
+    tools = Tools(app, groups=())
+    assert tools.grep_code("uvicorn", glob="Dockerfile")["matches"][0]["line"] == 2
+    assert tools.glob_files("*.toml")["files"] == ["kb/settings.toml"]
     app.close()
 
 

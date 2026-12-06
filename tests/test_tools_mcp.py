@@ -40,7 +40,7 @@ def world(tmp_path: Path):  # type: ignore[no-untyped-def]
         "def next_delay(order):\n    return 60\n\n\nclass Service:\n    def refund(self, order):\n"
         "        return retry_payment(order)\n")
     (root / "data" / "orders.csv").write_text("id,amount,status\n1,10,paid\n2,20,refunded\n3,30,paid\n")
-    app = build_app(cfg(tmp_path))
+    app = build_app(cfg(tmp_path, code_roots=[root], code_acl_groups=["*"]))
     index_paths(app, [root])
     yield app, root
     app.close()
@@ -51,21 +51,21 @@ def paths(res: dict[str, Any]) -> set[str]:
 
 
 # ------------------------------------------------------------------------------------- search
-def test_search_docs_never_returns_code_and_search_code_never_returns_docs(world) -> None:  # type: ignore[no-untyped-def]
+def test_search_docs_never_returns_code_because_code_is_not_indexed(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
     t = Tools(app, trusted=True)
     docs = t.search_docs("retry payment refund", top_k=10)
     assert docs["results"] and not any(p.endswith(".py") for p in paths(docs))
-    code = t.search_code("retry payment refund", top_k=10)
-    assert code["results"] and all(p.endswith(".py") for p in paths(code))
+    assert not hasattr(t, "search_code")  # code is explored with grep_code / glob_files / read_code instead
+    assert t.grep_code("def retry_payment")["matches"][0]["path"] == "kb/docs/payments.py"
 
 
 def test_results_are_json_serialisable_and_carry_one_based_lines(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    res = Tools(app, trusted=True).search_code("retry_payment")
+    res = Tools(app, trusted=True).search_docs("refunded within 45 days")
     json.dumps(res)
     c = res["results"][0]["citation"]
-    assert c["start_line"] >= 1 and c["source_path"].endswith("payments.py") and c["section"].endswith("retry_payment")
+    assert c["start_line"] >= 1 and c["source_path"].endswith("refunds.md") and c["section"].startswith("Refund Policy")
 
 
 def test_data_summaries_are_found_by_search_docs(world) -> None:  # type: ignore[no-untyped-def]
@@ -95,7 +95,7 @@ def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped
     assert out["title"] == "Refund Policy" and [s["section"] for s in out["sections"]] == [
         "Refund Policy", "Refund Policy > Exceptions"]
     kinds = {d["kind"] for d in t.list_documents()["documents"]}
-    assert kinds == {"doc", "code", "data"}
+    assert kinds == {"doc", "data"}  # source code is never in the index
     assert {d["title"] for d in t.list_documents(source_kind="data")["documents"]} == {"orders.csv"}
     assert t.list_documents(limit=1)["truncated"] is True
 
@@ -116,14 +116,14 @@ def test_chunk_context_returns_neighbours(world) -> None:  # type: ignore[no-unt
 def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> None:  # type: ignore[no-untyped-def]
     app, root = world
     t = Tools(app, trusted=True)
-    r = t.read_file_range("docs/payments.py", 1, 3)
-    assert r["start_line"] == 1 and r["end_line"] == 3 and "def retry_payment" in r["text"] and r["total_lines"] > 5
-    big = root / "docs" / "big.py"
-    big.write_text("\n".join(f"x{i} = {i}" for i in range(2000)))
+    r = t.read_file_range("docs/refunds.md", 1, 3)
+    assert r["start_line"] == 1 and r["end_line"] == 3 and "# Refund Policy" in r["text"] and r["total_lines"] > 5
+    big = root / "docs" / "big.md"
+    big.write_text("\n\n".join(f"Paragraph number {i} is here." for i in range(2000)))
     index_paths(app, [root])
-    wide = t.read_file_range("docs/big.py", 1, 2000)
+    wide = t.read_file_range("docs/big.md", 1, 2000)
     assert wide["end_line"] - wide["start_line"] + 1 == MAX_READ_LINES
-    for hostile in ("/etc/passwd", "../../../etc/passwd", str(root / "docs" / "nope.py"), "payments.py/../../x"):
+    for hostile in ("/etc/passwd", "../../../etc/passwd", str(root / "docs" / "nope.md"), "refunds.md/../../x"):
         assert "error" in t.read_file_range(hostile), hostile
     secret = root.parent / "outside.txt"
     secret.write_text("top secret")
@@ -132,12 +132,13 @@ def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> 
 
 def test_an_ambiguous_path_suffix_is_refused_not_guessed(world) -> None:  # type: ignore[no-untyped-def]
     app, root = world
-    (root / "hr" / "payments.py").write_text("def x():\n    return 1\n")
+    (root / "hr" / "notes.md").write_text("# Notes\n\nHR notes.\n")
     (root / "docs" / "sub").mkdir()
-    (root / "docs" / "sub" / "payments.py").write_text("def y():\n    return 2\n")
+    (root / "docs" / "sub" / "notes.md").write_text("# Notes\n\nSub notes.\n")
+    (root / "docs" / "notes.md").write_text("# Notes\n\nDocs notes.\n")
     index_paths(app, [root])
-    assert "error" in Tools(app, trusted=True).read_file_range("payments.py")  # three files end with payments.py
-    assert "text" in Tools(app, trusted=True).read_file_range("sub/payments.py")
+    assert "error" in Tools(app, trusted=True).read_file_range("notes.md")  # three files end with notes.md
+    assert "text" in Tools(app, trusted=True).read_file_range("sub/notes.md")
 
 
 def test_query_table_runs_sql_and_refuses_everything_else(world) -> None:  # type: ignore[no-untyped-def]
@@ -147,7 +148,7 @@ def test_query_table_runs_sql_and_refuses_everything_else(world) -> None:  # typ
     assert r["rows"] == [["paid", 40], ["refunded", 20]]
     assert "error" in t.query_table("data/orders.csv", "DROP TABLE t")
     assert "error" in t.query_table("data/orders.csv", "SELECT nope FROM t")
-    assert "error" in t.query_table("docs/payments.py", "SELECT 1")  # not a data file
+    assert "error" in t.query_table("docs/refunds.md", "SELECT 1")  # not a data file
     assert t.query_table("data/orders.csv", "SELECT COUNT(*) FROM t")["rows"] == [[3]]
 
 
@@ -178,8 +179,9 @@ def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # typ
     server = build_server(app, trusted=True)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"search_docs", "search_code", "find_symbol", "find_references", "get_code_outline",
-                     "get_document_outline", "read_section", "list_documents", "get_chunk_context", "read_file_range", "query_table"}
+    assert names == {"search_docs", "glob_files", "grep_code", "read_code", "find_symbol", "find_references",
+                     "get_code_outline", "get_document_outline", "read_section", "list_documents",
+                     "get_chunk_context", "read_file_range", "query_table"}
     assert all(t.description for t in tools)
 
 
@@ -205,6 +207,7 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
     env = {**os.environ, "DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "64",
            "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": require_server(),
            "QDRANT_COLLECTION": str(settings_for(tmp_path)["qdrant_collection"]), "TOOL_ACL_GROUPS": "", "TOOL_TRUSTED": "false",
+           "CODE_ROOTS": str(root), "CODE_ACL_GROUPS": "*",
            "QDRANT_BIN": "", "QDRANT_CONFIG": ""}  # a developer .env must not leak into the subprocess
     app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=64,
                              reranker="lexical", **settings_for(tmp_path)))
@@ -222,7 +225,7 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
             return names, search, sym, bad
 
     names, search, sym, bad = asyncio.run(run())
-    assert "search_docs" in names and len(names) == 11
+    assert "search_docs" in names and len(names) == 13
     assert search["results"][0]["citation"]["source_path"].endswith("a.md")
     assert sym["definitions"][0]["qualname"] == "retry_payment"
     assert "error" in bad
@@ -241,7 +244,7 @@ def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: p
 
 def test_the_tools_object_has_no_hidden_surface() -> None:
     public = {n for n in dir(Tools) if not n.startswith("_")}
-    assert public == {"search_docs", "search_code", "find_symbol", "find_references", "get_code_outline",
-                      "get_document_outline", "read_section", "list_documents", "get_chunk_context", "read_file_range",
-                      "query_table"}
+    assert public == {"search_docs", "glob_files", "grep_code", "read_code", "find_symbol", "find_references",
+                     "get_code_outline", "get_document_outline", "read_section", "list_documents",
+                     "get_chunk_context", "read_file_range", "query_table"}
     assert isinstance(App, type)

@@ -168,7 +168,7 @@ An unchanged chunk keeps its ID, so citations to it keep working after edits.
 |---|---|
 | **Prose** | Steps above |
 | **Code snippets inside documents** | Kept whole, attached to the paragraph that explains them; tagged `code_snippet` + language; exact identifiers are matched by keyword search; identifiers linked to the symbol index |
-| **Python source files** | Chunked by function/method (with path, class, signature, docstring); `git diff` finds changed files; diffs by symbol; separate code index (see B7) |
+| **Source code files** | Not indexed. Explored live with glob / grep / read / symbol tools (see B7) |
 | **Tables** | One unit, kept whole; embedded as text with a short description |
 | **Spreadsheets/CSV** | A query tool (DuckDB) rather than embedding every row |
 | **Images, scans, video** | Out of scope for now; recorded as metadata-only, scanned PDFs flagged "needs OCR" |
@@ -252,16 +252,23 @@ agent says so instead of guessing.
 `search_docs`, `get_chunk_context`, `get_document_outline`, `read_section`, `list_documents`,
 `query_table`, plus code tools below. Exposed through an MCP server and plain function schemas.
 
-## B7. Code search (a separate track, same front door)
-1. **Exact search** (trigram index) for identifiers, error strings, and config keys across all repos.
-2. **Symbol index** (tree-sitter / SCIP for Python): definitions, references, callers, imports.
-3. **Semantic search over code:** function-level chunks embedded with path, class, signature, and
-   docstring, plus cached plain-English descriptions that bridge question wording to code wording.
-4. **Agentic exploration** with `search_code`, `find_symbol`, `find_references`, `read_file_range`.
-5. Doc and code results are returned as **separate labelled sections** with cross-links; conflicts between
-   a doc and the code are surfaced, not hidden.
-6. Which source to search: the agent decides, with automatic escalation to the other source when the first
-   returns weak evidence.
+## B7. Code: explored live, not indexed
+**Decision:** source code is NOT chunked, embedded or stored in the vector index. An agent explores it the way a
+developer (or Claude Code) does, with tools that read the files as they are right now:
+1. `glob_files`: find files by path pattern (`*.py`, `src/**/test_*.py`, `Dockerfile`).
+2. `grep_code`: search file text with a regular expression or plain string (path, line, matching line, optional
+   context). Runs in a separate process with a hard deadline, so a hostile pattern cannot hang the server.
+3. `read_code`: read only the lines needed (at most 400 per call), usually around a grep or symbol hit.
+4. `find_symbol`, `find_references`, `get_code_outline`: Python structure from the real syntax tree, computed on
+   demand from the live files (cached per file by modification time, so an edited file is never stale).
+Why: code changes constantly, so an index is always slightly wrong and costs money to refresh; exact names and
+error strings are what grep is best at; a small repository fits an agent's step budget. Trade-off: vague
+"where do we handle X?" questions need the agent to guess good search words, and a very large repository makes
+each question slower and more token-hungry. If measurements show that, an embedding index for code can be
+added later behind the same tools (it would need its own collection and its own model).
+Safety: only files under `CODE_ROOTS`; `..`, outside absolute paths and symlinks that leave a root are refused;
+symlinks are never followed; `.env`, private keys and credential files are invisible; secrets inside code are
+redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_GROUPS`).
 
 ---
 
@@ -329,8 +336,8 @@ agent says so instead of guessing.
 | Index writer (kept/added/removed, metadata patching, atomic manifest commit, dirty-marker auto-repair) | Built; crash-injected at every step on both index backends. |
 | Hybrid search: dense + BM25, RRF fusion, rerank (with section context), duplicate grouping, neighbour context, abstention | Built and tested on both backends. |
 | Evaluation: 60 golden questions, hit@k / MRR / recall, abstain-threshold sweep, regression floor | Built. Offline stand-ins score hit@5 = 0.91. Measure again with real embeddings and a real reranker. |
-| Python code track: symbol-aware chunks, symbol index (definitions, name-based references), outline | Built; verified lossless on every Python file in this repository. References are matched by name, not type-resolved. |
-| Config files indexed as code; CSV/TSV/XLSX as searchable summaries plus read-only SQL (`query_table`) | Built. |
+| Live code navigation: `glob_files`, `grep_code` (sandboxed process, deadline), `read_code`, Python `find_symbol` / `find_references` / `get_code_outline` computed on demand | Built; no code is chunked or embedded. References are matched by name, not type-resolved; structure is Python-only (other languages: grep). |
+| CSV/TSV/XLSX as searchable summaries plus read-only SQL (`query_table`) | Built. |
 | Secrets scanning (redact / skip / off): before chunking, on file and table reads, and as a local pre-check that keeps files with findings off paid parsers | Built; pattern-based safety net, not a guarantee. Images and scanned pages cannot be checked. |
 | Agent toolbox (11 tools) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
 | Indexing: change check without hashing, parallel preparation, watch mode, resumable runs, per-file failure isolation, request rate limit, search tracing | Built. |

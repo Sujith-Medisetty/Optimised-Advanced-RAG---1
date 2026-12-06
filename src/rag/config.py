@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     # --- sources / storage -------------------------------------------------------------------
     source_paths: Annotated[list[Path], NoDecode] = []
+    # Source code is NOT indexed: agents explore it live (glob / grep / read / symbols) under these folders.
+    code_roots: Annotated[list[Path], NoDecode] = []
+    # Who may use the code tools: group names, or "*" for everyone. Empty = trusted callers only.
+    code_acl_groups: Annotated[list[str], NoDecode] = []
     data_dir: Path = Path("./data")
     ragignore_path: Path | None = None
 
@@ -156,7 +160,12 @@ class Settings(BaseSettings):
             return data
         return {k: v for k, v in data.items() if v != "" or k.lower() == "tool_acl_groups"}
 
-    @field_validator("source_paths", mode="before")
+    @field_validator("code_acl_groups", mode="before")
+    @classmethod
+    def _split_code_groups(cls, v: object) -> object:
+        return _split_csv_str(v) if isinstance(v, str) else v
+
+    @field_validator("source_paths", "code_roots", mode="before")
     @classmethod
     def _split_paths(cls, v: object) -> object:
         if isinstance(v, str):

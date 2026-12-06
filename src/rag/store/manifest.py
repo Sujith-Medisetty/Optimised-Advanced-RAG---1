@@ -121,16 +121,6 @@ class SqliteStore:
                     PRIMARY KEY (doc_id, chunk_id));
                 CREATE INDEX IF NOT EXISTS chunks_doc_ord ON chunks (doc_id, ordinal);
                 CREATE TABLE IF NOT EXISTS dirty (doc_id TEXT PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS symbols (
-                    path TEXT NOT NULL, name TEXT NOT NULL, qualname TEXT NOT NULL, kind TEXT NOT NULL,
-                    start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, signature TEXT NOT NULL, doc TEXT NOT NULL);
-                CREATE INDEX IF NOT EXISTS symbols_name ON symbols (name);
-                CREATE INDEX IF NOT EXISTS symbols_path ON symbols (path);
-                CREATE TABLE IF NOT EXISTS refs (
-                    path TEXT NOT NULL, name TEXT NOT NULL, line INTEGER NOT NULL, context TEXT NOT NULL,
-                    kind TEXT NOT NULL);
-                CREATE INDEX IF NOT EXISTS refs_name ON refs (name);
-                CREATE INDEX IF NOT EXISTS refs_path ON refs (path);
                 CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, dim INTEGER NOT NULL, vec BLOB NOT NULL);
                 """
             )

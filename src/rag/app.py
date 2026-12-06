@@ -24,8 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from rag import tables
-from rag.code.pychunk import FileSymbols, analyze_python, chunk_plain_code
-from rag.code.symbols import SymbolIndex
+from rag.code.nav import CodeNavigator
 from rag.config import Settings
 from rag.discovery.classify import classify
 from rag.discovery.scanner import FileRecord, sha256_file, walk
@@ -56,7 +55,6 @@ from rag.trace import JsonlTracer
 
 _DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
 MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
-MAX_TEXT_FILE_BYTES = 4_000_000  # code/config files above this are skipped (generated or minified files)
 PIPELINE_REVISION = "3"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
 
 
@@ -118,7 +116,7 @@ class App:
     ingest: IngestConfig
     parse_cache: ParseCache
     store: SqliteStore  # local SQLite: symbol index (and manifest/cache unless Postgres is configured)
-    symbols: SymbolIndex
+    code: CodeNavigator | None
     pg: PostgresStore | None = None
     qdrant_proc: Any = None  # a Qdrant server this app started (stopped again on close); None if it was already up
 
@@ -158,11 +156,16 @@ def build_app(s: Settings, ephemeral: bool = False) -> App:
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
+    code = CodeNavigator(s.code_roots, redact=_redactor(s)) if s.code_roots else None
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s), ingest_config(s),
-               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, SymbolIndex(store), pg, qdrant_proc)
+               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, code, pg, qdrant_proc)
 
 
 # ---------------------------------------------------------------------------------- helpers
+def _redactor(s: Settings) -> Callable[[str], str] | None:
+    return (lambda text: secrets.redact(text)[0]) if s.secrets_action != "off" else None
+
+
 def doc_id_for(path: Path) -> str:
     return uuid.uuid5(_DOC_NS, str(path.resolve())).hex
 
@@ -203,19 +206,6 @@ def meta_rules_for(path: Path, rules: dict[str, dict[str, str]]) -> dict[str, st
     return merged
 
 
-def rel_path(path: Path, repo_root: str | None, roots: Iterable[Path]) -> str:
-    """Name shown in citations: relative to the repository (keeping its folder name), else to the indexed root."""
-    p = path.resolve()
-    if repo_root:
-        return p.relative_to(Path(repo_root).resolve().parent).as_posix()
-    best: Path | None = None
-    for r in roots:
-        rr = r.resolve()
-        if rr in p.parents and (best is None or len(rr.parts) > len(best.parts)):
-            best = rr
-    return p.relative_to(best.parent if best else p.parent).as_posix()
-
-
 def pipeline_versions(app: App) -> dict[str, str]:
     base = "|".join([
         f"rev={PIPELINE_REVISION}", f"bm25len={app.settings.sparse_avg_len:g}", app.ingest.chunker.fingerprint,
@@ -224,11 +214,11 @@ def pipeline_versions(app: App) -> dict[str, str]:
     return {
         "doc": f"{base}|{app.ingest.normalize!r}",
         "data": f"{base}|{app.ingest.normalize!r}|table=2",
-        "code": f"{base}|pychunk=1",
     }
 
 
 _SOURCE_KIND = {"doc": "doc", "data": "data", "code_python": "code", "code_other": "code", "config": "code"}
+CODE_NOT_INDEXED = "source code is not indexed (agents search it live: see CODE_ROOTS)"
 
 
 # ------------------------------------------------------------------------------------ results
@@ -269,7 +259,6 @@ class Prepared:
     outcome: str  # index | unchanged | touch | remove | skip
     meta: DocMeta | None = None
     chunks: list[Chunk] = field(default_factory=list)
-    symbols: FileSymbols | None = None
     note: str = ""
     redacted: int = 0
 
@@ -286,11 +275,13 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     path = Path(rec.path)
     doc_id = doc_id_for(path)
     source_kind = _SOURCE_KIND[rec.kind]
-    pv = versions[source_kind]
     rules = meta_rules_for(path, s.doc_meta_rules)
     acl = tuple(x.strip() for x in rules.get("acl_groups", "").split(",") if x.strip())
     existing = app.manifest.get_doc(doc_id)
     dirty = app.manifest.is_dirty(doc_id)
+    if source_kind == "code":  # code is explored live by the code tools; an older indexed copy must go
+        return Prepared(path, doc_id, "remove" if existing else "skip", note=CODE_NOT_INDEXED)
+    pv = versions[source_kind]
 
     def same_settings(m: DocMeta) -> bool:
         return (m.product, m.doc_version, m.acl_groups, m.source_kind, m.pipeline_version, m.owner_id) == (
@@ -317,8 +308,6 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
 
     parser, parser_version = "", ""
     table_secrets: list[str] = []
-    symbols: FileSymbols | None = None
-    shown = rel_path(path, rec.repo_root, roots)
     if source_kind == "doc":
         doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
         text, parser, parser_version = doc.markdown, doc.parser, doc.parser_version
@@ -332,12 +321,6 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
             parser, parser_version = "table-summary", "1"
         except Exception as exc:  # openpyxl / csv raise many types
             raise ParserError(f"cannot read table {path.name}: {exc}") from exc
-    else:
-        if rec.size > MAX_TEXT_FILE_BYTES:
-            return drop("file too large (generated or minified?)")
-        text = path.read_text(encoding="utf-8", errors="replace")
-        parser, parser_version = "source", "1"
-
     now = path.stat()
     if (now.st_size, now.st_mtime_ns) != (rec.size, rec.mtime_ns):
         # hashed and parsed at different moments: storing this would pair new text with the old file hash
@@ -353,16 +336,8 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
             redacted = len(found)
         redacted += len(table_secrets)
 
-    if source_kind in ("doc", "data"):
-        chunks = chunk_markdown(text, for_parser(app.ingest, parser))
-        title = title_of(text, path)
-    elif rec.kind == "code_python":
-        chunks, symbols = analyze_python(text, shown, app.ingest.chunker)
-        symbols.path = str(path.resolve())
-        title = shown
-    else:
-        chunks = chunk_plain_code(text, shown, app.ingest.chunker, rec.ext.lstrip(".") or "text")
-        title = shown
+    chunks = chunk_markdown(text, for_parser(app.ingest, parser))
+    title = title_of(text, path)
     if not chunks:
         return drop("empty after parsing")
     meta = DocMeta(
@@ -370,7 +345,7 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         rules.get("doc_version"), acl, file_hash, parser, parser_version, pv, source_kind, rec.size, rec.mtime_ns,
         owner_id,
     )
-    return Prepared(path, doc_id, "index", meta, chunks, symbols, redacted=redacted)
+    return Prepared(path, doc_id, "index", meta, chunks, redacted=redacted)
 
 
 def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str],
@@ -397,7 +372,6 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         app.manifest.commit(p.meta, app.manifest.chunks(p.doc_id))
         run.unchanged += 1
     elif p.outcome == "remove":
-        app.symbols.remove_file(str(p.path.resolve()))  # first: if the next line fails, the file is retried
         app.writer.remove(p.doc_id)
         run.secrets_skipped += 1 if p.redacted else 0
         run.skip(p.note)
@@ -405,8 +379,6 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         run.secrets_skipped += 1 if p.redacted else 0
         run.skip(p.note)
     elif p.meta is not None:
-        if p.symbols is not None:  # before the commit: after a failure the file is processed again
-            app.symbols.replace_file(p.symbols)
         run.absorb(app.writer.sync(p.meta, p.chunks))
         run.secrets_redacted += p.redacted
         run.indexed += 1
@@ -520,7 +492,6 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
             continue
         if any(_under(path, p) for p in protected):
             continue
-        app.symbols.remove_file(str(path))
         app.writer.remove(doc_id)
         run.pruned += 1
 

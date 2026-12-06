@@ -121,19 +121,14 @@ def test_restricted_callers_never_see_chunks_that_lack_an_owner_field(world) -> 
     assert shared.chunk_id in {h.chunk_id for h in app.index.search_dense(vector, None, 200)}  # trusted still can
 
 
-def test_symbol_search_filters_before_limiting(tmp_path: Path) -> None:
-    root = tmp_path / "code"
-    (root / "bob").mkdir(parents=True)
-    (root / "alice").mkdir(parents=True)
-    for i in range(60):  # bob's files sort before alice's and would fill a 50-row window
-        (root / "bob" / f"a{i:02d}.py").write_text("def helper():\n    return 1\n")
-    (root / "alice" / "zz.py").write_text("def helper():\n    return 2\n")
+def test_a_personal_upload_of_source_code_is_not_indexed(tmp_path: Path) -> None:
+    up = tmp_path / "up"
+    up.mkdir()
+    (up / "script.py").write_text("def helper():\n    return 1\n")
     app = build_app(cfg(tmp_path))
-    index_paths(app, [root / "bob"], owner_id="bob")
-    index_paths(app, [root / "alice"], owner_id="alice")
-    found = Tools(app, groups=(), viewer="alice").find_symbol("helper")["definitions"]
+    run = index_one(app, up / "script.py", owner_id="alice")
     app.close()
-    assert [Path(d["path"]).parent.name for d in found] == ["alice"]
+    assert run.indexed == 0 and sum(run.skipped.values()) == 1  # code is explored live, only by permitted callers
 
 
 def test_overlapping_rules_cannot_make_a_restricted_document_public() -> None:
