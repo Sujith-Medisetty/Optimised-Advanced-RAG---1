@@ -38,6 +38,7 @@ class DocMeta:
     source_kind: str = "doc"  # doc | code | data
     size: int = 0  # file size and mtime let an unchanged file be skipped without hashing it
     mtime_ns: int = 0
+    owner_id: str = ""  # "" = shared (company) document; otherwise the user who owns a private document
 
 
 class Manifest(Protocol):

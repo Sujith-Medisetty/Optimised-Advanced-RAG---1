@@ -2,8 +2,9 @@
 (and `{"error": ...}` instead of raising), so any agent framework, or the MCP server, can use them directly.
 
 Safety rules enforced here, not left to the model:
-  * permissions: every search carries the caller's groups, and file/table tools refuse documents the caller
-    may not see (groups=None means a trusted internal caller with no restriction)
+  * permissions: every search carries the caller's identity, and file/table tools refuse documents the caller
+    may not see. Deny by default: a caller that states no identity sees public shared documents only, and only
+    an explicitly `trusted` caller is unrestricted. The one visibility rule is `rag.index.base.visible`.
   * file access: only files that are in the index can be read, never arbitrary paths
   * tables: SELECT only, row-limited
 """
@@ -16,34 +17,37 @@ from typing import Any
 
 from rag import tables
 from rag.app import App, doc_id_for
-from rag.index.base import SearchFilter
+from rag.index.base import SearchFilter, visible
 from rag.search.searcher import Citation, SearchResponse
 from rag.security import secrets
+from rag.store.manifest import DocMeta
 
 MAX_READ_LINES = 400
 MAX_SECTION_CHARS = 12_000
 
 
 class Tools:
-    def __init__(self, app: App, groups: tuple[str, ...] | None = None) -> None:
+    def __init__(self, app: App, groups: tuple[str, ...] | None = None, *, viewer: str | None = None,
+                 trusted: bool = False) -> None:
         self.app = app
-        self.groups = groups
+        self.viewer = viewer or None
+        self.groups: tuple[str, ...] | None = None if trusted else tuple(groups or ())
 
     # ------------------------------------------------------------------------------- helpers
-    def _visible(self, acl: tuple[str, ...]) -> bool:
-        return self.groups is None or not acl or bool(set(acl) & set(self.groups))
+    def _visible(self, meta: DocMeta) -> bool:
+        return visible(meta.owner_id, meta.acl_groups, self.groups, self.viewer)
 
     def _doc_by_path(self, path: str) -> tuple[Any, int] | None:
-        """Find an indexed document by absolute path or by a unique path suffix."""
+        """Find a document the caller can see by absolute path or by a unique path suffix. Only visible
+        documents are considered, so two users' `notes.md` never collide and a hidden one cannot be probed."""
         wanted = path.replace("\\", "/")
         matches = []
         for doc_id in self.app.manifest.doc_ids():
             state = self.app.manifest.get_doc(doc_id)
-            if state and (state[0].source_path == wanted or state[0].source_path.endswith("/" + wanted.lstrip("/"))):
+            if (state and self._visible(state[0])
+                    and (state[0].source_path == wanted or state[0].source_path.endswith("/" + wanted.lstrip("/")))):
                 matches.append(state)
-        if len(matches) == 1 and self._visible(matches[0][0].acl_groups):
-            return matches[0]
-        return None
+        return matches[0] if len(matches) == 1 else None
 
     def _flt(self, **kw: Any) -> SearchFilter:
         def tup(v: Any) -> tuple[str, ...] | None:
@@ -52,7 +56,7 @@ class Tools:
         return SearchFilter(
             products=tup(kw.get("product")), doc_versions=tup(kw.get("doc_version")),
             source_kinds=tup(kw.get("source_kinds")), languages=tup(kw.get("language")),
-            path_prefix=kw.get("path_prefix"), acl_groups=self.groups,
+            path_prefix=kw.get("path_prefix"), acl_groups=self.groups, viewer=self.viewer,
         )
 
     @staticmethod
@@ -89,20 +93,29 @@ class Tools:
     # --------------------------------------------------------------------------- code structure
     def find_symbol(self, name: str, exact: bool = True) -> dict[str, Any]:
         """Where is a function/class/method defined? `name` may be qualified ("PaymentService.refund")."""
-        hits = [h.to_dict() for h in self.app.symbols.find_symbol(name, exact=exact)
-                if self._path_visible(h.path)]
-        return {"name": name, "definitions": hits}
+        hits = self._visible_hits(lambda off, n: self.app.symbols.find_symbol(name, exact=exact, limit=n, offset=off),
+                                  50)
+        return {"name": name, "definitions": [h.to_dict() for h in hits]}
 
     def find_references(self, name: str, limit: int = 50) -> dict[str, Any]:
         """Where is a name called or used? Matching is by name (not type-resolved), so check the context."""
-        hits = [h.to_dict() for h in self.app.symbols.find_references(name, limit=limit * 2)
-                if self._path_visible(h.path)][:limit]
-        return {"name": name, "references": hits,
+        hits = self._visible_hits(lambda off, n: self.app.symbols.find_references(name, limit=n, offset=off), limit)
+        return {"name": name, "references": [h.to_dict() for h in hits],
                 "note": "matched by name, not resolved through types; same-named symbols may be unrelated"}
 
     def _path_visible(self, path: str) -> bool:
         state = self.app.manifest.get_doc(doc_id_for(Path(path)))  # exact lookup, not a scan of every document
-        return state is not None and self._visible(state[0].acl_groups)
+        return state is not None and self._visible(state[0])
+
+    def _visible_hits(self, fetch: Any, limit: int, page: int = 200, max_pages: int = 50) -> list[Any]:
+        """Page through symbol hits, keeping only visible ones, so other users' files cannot fill the window."""
+        out: list[Any] = []
+        for i in range(max_pages):
+            batch = fetch(i * page, page)
+            out += [h for h in batch if self._path_visible(h.path)]
+            if len(out) >= limit or len(batch) < page:
+                break
+        return out[:limit]
 
     def get_code_outline(self, path: str) -> dict[str, Any]:
         """List the classes, functions and methods in an indexed Python file."""
@@ -146,7 +159,7 @@ class Tools:
             if not state:
                 continue
             m = state[0]
-            if not self._visible(m.acl_groups):
+            if not self._visible(m):
                 continue
             if path_prefix and not m.source_path.startswith(path_prefix):
                 continue
@@ -165,8 +178,9 @@ class Tools:
             return {"error": f"unknown chunk {chunk_id!r}"}
         hit = got[0]
         state = self.app.manifest.get_doc(hit.doc_id)
-        if state and not self._visible(state[0].acl_groups):
-            return {"error": f"unknown chunk {chunk_id!r}"}
+        if state is None or not self._visible(state[0]) or not visible(
+                hit.payload.get("owner_id"), hit.payload.get("acl_groups"), self.groups, self.viewer):
+            return {"error": f"unknown chunk {chunk_id!r}"}  # unknown, orphaned, or not yours: indistinguishable
         ords = range(max(0, hit.ordinal - max(0, before)), hit.ordinal + max(0, after) + 1)
         chunks = self.app.index.neighbors(hit.doc_id, list(ords))
         return {"doc_id": hit.doc_id, "source_path": hit.payload.get("source_path"),

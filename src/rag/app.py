@@ -53,7 +53,7 @@ from rag.trace import JsonlTracer
 _DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
 MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
 MAX_TEXT_FILE_BYTES = 4_000_000  # code/config files above this are skipped (generated or minified files)
-PIPELINE_REVISION = "2"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
+PIPELINE_REVISION = "3"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
 
 
 # ----------------------------------------------------------------------------------- builders
@@ -178,11 +178,15 @@ def title_of(markdown: str, path: Path) -> str:
 
 
 def meta_rules_for(path: Path, rules: dict[str, dict[str, str]]) -> dict[str, str]:
+    """Merge every matching rule. For each key the FIRST rule that sets it wins, so a broad rule that says nothing
+    about acl_groups can never shadow (and so make public) a narrower rule that restricts the document."""
     posix = path.resolve().as_posix()
+    merged: dict[str, str] = {}
     for pattern, meta in rules.items():
         if fnmatch(posix, pattern) or fnmatch(posix, "*/" + pattern):
-            return meta
-    return {}
+            for key, value in meta.items():
+                merged.setdefault(key, value)
+    return merged
 
 
 def rel_path(path: Path, repo_root: str | None, roots: Iterable[Path]) -> str:
@@ -262,7 +266,7 @@ class Failed:
 
 
 # ----------------------------------------------------------------------------------- prepare
-def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str]) -> Prepared:
+def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "") -> Prepared:
     s = app.settings
     path = Path(rec.path)
     doc_id = doc_id_for(path)
@@ -274,8 +278,8 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     dirty = app.manifest.is_dirty(doc_id)
 
     def same_settings(m: DocMeta) -> bool:
-        return (m.product, m.doc_version, m.acl_groups, m.source_kind, m.pipeline_version) == (
-            rules.get("product"), rules.get("doc_version"), acl, source_kind, pv)
+        return (m.product, m.doc_version, m.acl_groups, m.source_kind, m.pipeline_version, m.owner_id) == (
+            rules.get("product"), rules.get("doc_version"), acl, source_kind, pv, owner_id)
 
     if existing and not dirty and same_settings(existing[0]) and (existing[0].size, existing[0].mtime_ns) == (
             rec.size, rec.mtime_ns):
@@ -337,13 +341,15 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     meta = DocMeta(
         doc_id, str(path.resolve()), title, rec.ext.lstrip(".") or "txt", rules.get("product"),
         rules.get("doc_version"), acl, file_hash, parser, parser_version, pv, source_kind, rec.size, rec.mtime_ns,
+        owner_id,
     )
     return Prepared(path, doc_id, "index", meta, chunks, symbols, redacted=redacted)
 
 
-def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str]) -> Prepared | Failed:
+def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str],
+                  owner_id: str = "") -> Prepared | Failed:
     try:
-        return prepare(app, rec, roots, versions)
+        return prepare(app, rec, roots, versions, owner_id)
     except (ParserError, OSError) as exc:
         return Failed(Path(rec.path), str(exc))
     except Exception as exc:  # a malformed file must never abort a whole run
@@ -385,8 +391,10 @@ def index_paths(
     prune: bool = False,
     on_file: Callable[[str, str], None] | None = None,
     workers: int | None = None,
+    owner_id: str = "",
 ) -> IndexRun:
-    """Index every supported file under `roots`: docs, Python code, config, and tables."""
+    """Index every supported file under `roots`: docs, Python code, config, and tables. `owner_id` makes the
+    documents private to that user ("" = shared company documents)."""
     started = time.perf_counter()
     root_list = [Path(r).expanduser() for r in roots]
     n_workers = max(1, workers if workers is not None else app.settings.index_workers)
@@ -434,14 +442,14 @@ def index_paths(
     if n_workers == 1:
         for rec in records:
             if eligible(rec):
-                handle(_safe_prepare(app, rec, root_list, versions))
+                handle(_safe_prepare(app, rec, root_list, versions, owner_id))
     else:
         window: deque[Future[Prepared | Failed]] = deque()
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
             for rec in records:
                 if not eligible(rec):
                     continue
-                window.append(pool.submit(_safe_prepare, app, rec, root_list, versions))
+                window.append(pool.submit(_safe_prepare, app, rec, root_list, versions, owner_id))
                 while len(window) >= n_workers * 4:  # bounded memory; results are applied in order
                     handle(window.popleft().result())
             while window:
@@ -487,19 +495,22 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
         run.pruned += 1
 
 
-def index_one(app: App, path: Path, roots: Iterable[Path] | None = None) -> IndexRun:
+def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_id: str = "") -> IndexRun:
     """Index (or refresh) a single file. Used by workers and watchers that react to one change event."""
     path = Path(path).expanduser()
+    run = IndexRun()
+    if path.is_symlink():  # an upload must never pull in a file from somewhere else
+        run.skip("symlink")
+        return run
     st = path.stat()
     kind, _ = classify(path)
-    run = IndexRun()
     if kind == "excluded":
         run.skip("excluded")
         return run
     repo = next((str(p) for p in [path.parent, *path.parents] if (p / ".git").exists()), None)
     rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns, repo_root=repo)
     run.seen = 1
-    apply(app, _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app)), run, None)
+    apply(app, _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id), run, None)
     return run
 
 

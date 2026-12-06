@@ -91,8 +91,12 @@ class Settings(BaseSettings):
     secrets_action: str = "redact"  # redact | skip | off  (what to do when a credential is found)
     watch_interval_seconds: float = 30.0
     trace_path: Path | None = None  # append every search (query, results, latency) here as JSON lines
-    # Who the agent tools act as. Unset = trusted (no permission filtering); "" = anonymous; "a,b" = member of a, b.
+    # Who the agent tools act as. Deny by default: unset or "" = anonymous (public shared documents only);
+    # "a,b" = member of groups a, b; tool_user = the caller's user id (sees their own private documents);
+    # tool_trusted = true disables permission filtering (a local single-user setup only).
     tool_acl_groups: str | None = None
+    tool_user: str | None = None
+    tool_trusted: bool = False
     manifest_backend: str = "sqlite"  # sqlite | postgres (postgres uses DATABASE_URL)
 
     # --- per-document metadata rules ---------------------------------------------------------

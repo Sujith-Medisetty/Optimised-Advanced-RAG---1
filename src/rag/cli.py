@@ -372,7 +372,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     s = load_settings()
     app = build_app(s)
     try:
-        build_server(app, groups_from_setting(s.tool_acl_groups)).run("stdio")
+        build_server(app, groups_from_setting(s.tool_acl_groups), viewer=s.tool_user,
+                     trusted=s.tool_trusted).run("stdio")
     finally:
         app.close()
     return 0
@@ -387,7 +388,7 @@ def cmd_tool(args: argparse.Namespace) -> int:
     s = load_settings()
     app = build_app(s)
     try:
-        tools = Tools(app, groups_from_setting(s.tool_acl_groups))
+        tools = Tools(app, groups_from_setting(s.tool_acl_groups), viewer=s.tool_user, trusted=s.tool_trusted)
         fn = getattr(tools, args.name, None)
         if fn is None or args.name.startswith("_"):
             print(f"unknown tool {args.name!r}", file=sys.stderr)

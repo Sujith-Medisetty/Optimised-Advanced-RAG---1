@@ -13,6 +13,25 @@ from typing import Any, Protocol
 from rag.index.text import SparseVector
 
 PUBLIC = "*"  # an acl_groups entry meaning "visible to everyone"
+SHARED = ""  # owner_id of a shared (company) document; a private document carries its owner's id
+
+
+def visible(owner_id: str | None, acl_groups: Sequence[str] | None, groups: Sequence[str] | None,
+            viewer: str | None) -> bool:
+    """THE visibility rule, used by the index, the in-memory index and every tool.
+
+    groups=None is a trusted internal caller (no restriction). Otherwise: a private document (it has an owner)
+    is visible only to that owner; a shared document is visible if its acl_groups is empty, contains "*", or
+    overlaps the caller's groups. A stored owner_id of None (a point written before owners existed) is never
+    visible to a restricted caller.
+    """
+    if groups is None:
+        return True
+    if owner_id is None:
+        return False
+    if owner_id != SHARED:
+        return bool(viewer) and owner_id == viewer
+    return not acl_groups or bool({PUBLIC, *groups} & set(acl_groups))
 
 
 @dataclass(frozen=True)
@@ -43,8 +62,8 @@ class Hit:
 class SearchFilter:
     """Every field that is set must match (AND); within a field any listed value matches (OR).
 
-    `acl_groups` is the CALLER's groups. A chunk is visible if its acl_groups contains "*" or any of the
-    caller's groups. Leave it None only for trusted internal callers (it disables the check).
+    `acl_groups` is the CALLER's groups and `viewer` the caller's user id (see `visible`). Leave `acl_groups`
+    None only for trusted internal callers: it disables the access check.
     """
 
     doc_ids: tuple[str, ...] | None = None
@@ -56,6 +75,7 @@ class SearchFilter:
     languages: tuple[str, ...] | None = None
     path_prefix: str | None = None
     acl_groups: tuple[str, ...] | None = None
+    viewer: str | None = None
 
     def is_empty(self) -> bool:
         return all(getattr(self, f) is None for f in self.__dataclass_fields__)
@@ -93,7 +113,7 @@ def matches(payload: Mapping[str, Any], doc_id: str, f: SearchFilter | None) -> 
         and one_of(f.source_kinds, payload.get("source_kind"))
         and one_of(f.languages, payload.get("language"))
         and (f.path_prefix is None or f.path_prefix.rstrip("/") in (payload.get("path_prefixes") or ()))
-        and (f.acl_groups is None or bool({PUBLIC, *f.acl_groups} & set(payload.get("acl_groups") or (PUBLIC,))))
+        and visible(payload.get("owner_id"), payload.get("acl_groups"), f.acl_groups, f.viewer)
     )
 
 

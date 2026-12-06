@@ -1,7 +1,8 @@
 """MCP server: exposes the toolbox to any MCP-capable agent (stdio by default).
 
-Run it with `rag mcp`. Configure access with TOOL_ACL_GROUPS: unset = trusted (no permission filtering),
-empty = anonymous (public documents only), "a,b" = a caller who belongs to groups a and b.
+Run it with `rag mcp`. Access is deny-by-default: with nothing configured the caller is anonymous and sees public
+shared documents only. TOOL_ACL_GROUPS="a,b" = a member of groups a and b, TOOL_USER = the caller's user id (their
+own private documents), TOOL_TRUSTED=true = no permission filtering (local single-user use only).
 """
 
 from __future__ import annotations
@@ -23,8 +24,9 @@ INSTRUCTIONS = (
 )
 
 
-def build_server(app: App, groups: tuple[str, ...] | None = None) -> MCPServer[Any]:
-    tools = Tools(app, groups)
+def build_server(app: App, groups: tuple[str, ...] | None = None, *, viewer: str | None = None,
+                 trusted: bool = False) -> MCPServer[Any]:
+    tools = Tools(app, groups, viewer=viewer, trusted=trusted)
     server: MCPServer[Any] = MCPServer("rag-knowledge-base", instructions=INSTRUCTIONS)
     for fn in (tools.search_docs, tools.search_code, tools.find_symbol, tools.find_references,
                tools.get_code_outline, tools.get_document_outline, tools.read_section,

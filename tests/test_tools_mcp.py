@@ -52,7 +52,7 @@ def paths(res: dict[str, Any]) -> set[str]:
 # ------------------------------------------------------------------------------------- search
 def test_search_docs_never_returns_code_and_search_code_never_returns_docs(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    t = Tools(app)
+    t = Tools(app, trusted=True)
     docs = t.search_docs("retry payment refund", top_k=10)
     assert docs["results"] and not any(p.endswith(".py") for p in paths(docs))
     code = t.search_code("retry payment refund", top_k=10)
@@ -61,7 +61,7 @@ def test_search_docs_never_returns_code_and_search_code_never_returns_docs(world
 
 def test_results_are_json_serialisable_and_carry_one_based_lines(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    res = Tools(app).search_code("retry_payment")
+    res = Tools(app, trusted=True).search_code("retry_payment")
     json.dumps(res)
     c = res["results"][0]["citation"]
     assert c["start_line"] >= 1 and c["source_path"].endswith("payments.py") and c["section"].endswith("retry_payment")
@@ -69,14 +69,14 @@ def test_results_are_json_serialisable_and_carry_one_based_lines(world) -> None:
 
 def test_data_summaries_are_found_by_search_docs(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    res = Tools(app).search_docs("table with id amount status columns")
+    res = Tools(app, trusted=True).search_docs("table with id amount status columns")
     assert any(p == "orders.csv" for p in paths(res))
 
 
 # ----------------------------------------------------------------------------- code navigation
 def test_symbol_tools(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    t = Tools(app)
+    t = Tools(app, trusted=True)
     defs = t.find_symbol("retry_payment")["definitions"]
     assert [d["qualname"] for d in defs] == ["retry_payment"] and defs[0]["doc"] == "Retry a failed payment."
     assert t.find_symbol("Service.refund")["definitions"][0]["kind"] == "method"
@@ -89,7 +89,7 @@ def test_symbol_tools(world) -> None:  # type: ignore[no-untyped-def]
 
 def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    t = Tools(app)
+    t = Tools(app, trusted=True)
     out = t.get_document_outline("docs/refunds.md")
     assert out["title"] == "Refund Policy" and [s["section"] for s in out["sections"]] == [
         "Refund Policy", "Refund Policy > Exceptions"]
@@ -104,17 +104,17 @@ def test_chunk_context_returns_neighbours(world) -> None:  # type: ignore[no-unt
     (root / "docs" / "long.md").write_text("# Long\n\n" + "\n\n".join(
         f"Paragraph {i} talks about subject {i * 13} with plenty of words in it." for i in range(400)))
     index_paths(app, [root])
-    hit = Tools(app).search_docs("Paragraph 200 talks about subject 2600", top_k=1)["results"][0]
-    ctx = Tools(app).get_chunk_context(hit["chunk_id"], before=1, after=1)
+    hit = Tools(app, trusted=True).search_docs("Paragraph 200 talks about subject 2600", top_k=1)["results"][0]
+    ctx = Tools(app, trusted=True).get_chunk_context(hit["chunk_id"], before=1, after=1)
     assert [c["is_target"] for c in ctx["chunks"]].count(True) == 1 and len(ctx["chunks"]) == 3
     assert [c["ordinal"] for c in ctx["chunks"]] == sorted(c["ordinal"] for c in ctx["chunks"])
-    assert "error" in Tools(app).get_chunk_context("0" * 32)
+    assert "error" in Tools(app, trusted=True).get_chunk_context("0" * 32)
 
 
 # --------------------------------------------------------------------------------- file access
 def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> None:  # type: ignore[no-untyped-def]
     app, root = world
-    t = Tools(app)
+    t = Tools(app, trusted=True)
     r = t.read_file_range("docs/payments.py", 1, 3)
     assert r["start_line"] == 1 and r["end_line"] == 3 and "def retry_payment" in r["text"] and r["total_lines"] > 5
     big = root / "docs" / "big.py"
@@ -135,13 +135,13 @@ def test_an_ambiguous_path_suffix_is_refused_not_guessed(world) -> None:  # type
     (root / "docs" / "sub").mkdir()
     (root / "docs" / "sub" / "payments.py").write_text("def y():\n    return 2\n")
     index_paths(app, [root])
-    assert "error" in Tools(app).read_file_range("payments.py")  # three files end with payments.py
-    assert "text" in Tools(app).read_file_range("sub/payments.py")
+    assert "error" in Tools(app, trusted=True).read_file_range("payments.py")  # three files end with payments.py
+    assert "text" in Tools(app, trusted=True).read_file_range("sub/payments.py")
 
 
 def test_query_table_runs_sql_and_refuses_everything_else(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    t = Tools(app)
+    t = Tools(app, trusted=True)
     r = t.query_table("data/orders.csv", "SELECT status, SUM(amount) FROM t GROUP BY status ORDER BY status")
     assert r["rows"] == [["paid", 40], ["refunded", 20]]
     assert "error" in t.query_table("data/orders.csv", "DROP TABLE t")
@@ -153,7 +153,7 @@ def test_query_table_runs_sql_and_refuses_everything_else(world) -> None:  # typ
 # ------------------------------------------------------------------------------- permissions
 def test_permissions_apply_to_every_tool(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    anon, member, trusted = Tools(app, ()), Tools(app, ("hr",)), Tools(app, None)
+    anon, member, trusted = Tools(app, ()), Tools(app, ("hr",)), Tools(app, trusted=True)
     q = "confidential salary band"
     assert all("salaries.md" not in p for p in paths(anon.search_docs(q)))
     assert "salaries.md" in paths(member.search_docs(q)) and "salaries.md" in paths(trusted.search_docs(q))
@@ -167,14 +167,14 @@ def test_permissions_apply_to_every_tool(world) -> None:  # type: ignore[no-unty
 
 
 def test_acl_setting_parsing() -> None:
-    assert groups_from_setting(None) is None and groups_from_setting("") == ()
+    assert groups_from_setting(None) is None and groups_from_setting("") == ()  # None = not set: tools then deny by default
     assert groups_from_setting(" hr , admin ") == ("hr", "admin")
 
 
 # ----------------------------------------------------------------------------------------- MCP
 def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # type: ignore[no-untyped-def]
     app, _ = world
-    server = build_server(app)
+    server = build_server(app, trusted=True)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
     assert names == {"search_docs", "search_code", "find_symbol", "find_references", "get_code_outline",

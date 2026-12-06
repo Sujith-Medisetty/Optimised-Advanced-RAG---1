@@ -53,9 +53,9 @@ def test_title_and_doc_id_helpers(tmp_path: Path) -> None:
     assert doc_id_for(p) == doc_id_for(p) and len(doc_id_for(p)) == 32 and doc_id_for(p) != doc_id_for(tmp_path / "b.md")
 
 
-def test_meta_rules_first_match_wins() -> None:
+def test_meta_rules_merge_with_the_first_rule_winning_per_key() -> None:
     rules = {"*/legacy/*": {"doc_version": "v1"}, "*/docs/*": {"doc_version": "v2", "product": "p"}}
-    assert meta_rules_for(Path("/x/docs/legacy/a.md"), rules) == {"doc_version": "v1"}
+    assert meta_rules_for(Path("/x/docs/legacy/a.md"), rules) == {"doc_version": "v1", "product": "p"}
     assert meta_rules_for(Path("/x/docs/a.md"), rules) == {"doc_version": "v2", "product": "p"}
     assert meta_rules_for(Path("/x/other/a.md"), rules) == {}
 

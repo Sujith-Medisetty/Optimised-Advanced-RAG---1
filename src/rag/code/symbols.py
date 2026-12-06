@@ -62,21 +62,22 @@ class SymbolIndex:
     def remove_file(self, path: str) -> None:
         self._s.transaction([("DELETE FROM symbols WHERE path=?", (path,)), ("DELETE FROM refs WHERE path=?", (path,))])
 
-    def find_symbol(self, name: str, exact: bool = True, limit: int = 50) -> list[DefHit]:
+    def find_symbol(self, name: str, exact: bool = True, limit: int = 50, offset: int = 0) -> list[DefHit]:
         """`name` may be a bare name ("refund") or qualified ("PaymentService.refund")."""
         if exact:
             rows = self._s.run(
-                "SELECT * FROM symbols WHERE name=? OR qualname=? OR qualname LIKE ? ORDER BY path, start_line LIMIT ?",
-                (name, name, f"%.{name}", limit))
+                "SELECT * FROM symbols WHERE name=? OR qualname=? OR qualname LIKE ? ORDER BY path, start_line "
+                "LIMIT ? OFFSET ?", (name, name, f"%.{name}", limit, offset))
         else:
             rows = self._s.run("SELECT * FROM symbols WHERE name LIKE ? OR qualname LIKE ? ORDER BY path, start_line "
-                               "LIMIT ?", (f"%{name}%", f"%{name}%", limit))
+                               "LIMIT ? OFFSET ?", (f"%{name}%", f"%{name}%", limit, offset))
         return [DefHit(*r) for r in rows]
 
-    def find_references(self, name: str, limit: int = 100, kinds: tuple[str, ...] | None = None) -> list[RefHit]:
+    def find_references(self, name: str, limit: int = 100, kinds: tuple[str, ...] | None = None,
+                        offset: int = 0) -> list[RefHit]:
         bare = name.rsplit(".", 1)[-1]
-        rows = self._s.run("SELECT path, name, line, context, kind FROM refs WHERE name=? ORDER BY path, line LIMIT ?",
-                           (bare, limit * 3 if kinds else limit))
+        rows = self._s.run("SELECT path, name, line, context, kind FROM refs WHERE name=? ORDER BY path, line "
+                           "LIMIT ? OFFSET ?", (bare, limit * 3 if kinds else limit, offset))
         hits = [RefHit(*r) for r in rows if kinds is None or r[4] in kinds]
         return hits[:limit]
 

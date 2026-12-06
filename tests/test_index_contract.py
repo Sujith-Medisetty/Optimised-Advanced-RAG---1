@@ -38,7 +38,7 @@ def hexid() -> str:
 
 def record(key: str, text: str, doc: str = "d1", ordinal: int = 0, **payload: object) -> ChunkRecord:
     base = {"doc_title": doc, "source_path": f"/data/{doc}.md", "path_prefixes": path_prefixes(f"/data/{doc}.md"),
-            "doc_type": "md", "acl_groups": ["*"], "kinds": ["paragraph"], "section_path": ["T"],
+            "doc_type": "md", "acl_groups": ["*"], "owner_id": "", "kinds": ["paragraph"], "section_path": ["T"],
             "content_hash": key}
     return ChunkRecord(
         chunk_id=uuid.uuid5(uuid.NAMESPACE_URL, f"{doc}/{key}/{ordinal}").hex, doc_id=doc, ordinal=ordinal,

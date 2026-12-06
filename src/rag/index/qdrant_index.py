@@ -13,12 +13,12 @@ from typing import Any
 from qdrant_client import QdrantClient
 from qdrant_client import models as m
 
-from rag.index.base import PUBLIC, ChunkRecord, Hit, SearchFilter
+from rag.index.base import PUBLIC, SHARED, ChunkRecord, Hit, SearchFilter
 from rag.index.text import SparseVector
 
 DENSE, SPARSE = "dense", "sparse"
 KEYWORD_FIELDS = ("doc_id", "product", "doc_version", "doc_type", "kinds", "language", "path_prefixes",
-                  "acl_groups", "content_hash", "source_kind", "symbol")
+                  "acl_groups", "owner_id", "content_hash", "source_kind", "symbol")
 
 
 def _pid(chunk_id: str) -> str:
@@ -47,8 +47,15 @@ def _flt(f: SearchFilter | None) -> m.Filter | None:
     any_of("language", f.languages)
     if f.path_prefix is not None:
         must.append(m.FieldCondition(key="path_prefixes", match=m.MatchValue(value=f.path_prefix.rstrip("/"))))
-    if f.acl_groups is not None:
-        any_of("acl_groups", [PUBLIC, *f.acl_groups])
+    if f.acl_groups is not None:  # mirrors rag.index.base.visible
+        shared = m.Filter(must=[
+            m.FieldCondition(key="owner_id", match=m.MatchValue(value=SHARED)),
+            m.FieldCondition(key="acl_groups", match=m.MatchAny(any=[PUBLIC, *f.acl_groups])),
+        ])
+        own: list[m.Condition] = [shared]
+        if f.viewer:
+            own.append(m.FieldCondition(key="owner_id", match=m.MatchValue(value=f.viewer)))
+        must.append(m.Filter(should=own))
     return m.Filter(must=must)
 
 

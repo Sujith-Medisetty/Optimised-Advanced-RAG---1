@@ -45,7 +45,7 @@ def chunk_payload(meta: DocMeta, c: StoredChunk) -> dict[str, Any]:
         "doc_title": meta.title, "source_path": meta.source_path,
         "path_prefixes": path_prefixes(meta.source_path),
         "product": meta.product, "doc_version": meta.doc_version, "doc_type": meta.doc_type,
-        "acl_groups": list(meta.acl_groups) or [PUBLIC],
+        "acl_groups": list(meta.acl_groups) or [PUBLIC], "owner_id": meta.owner_id,
         "section_path": list(c.section_path), "section": " > ".join(c.section_path),
         "kinds": list(c.kinds), "language": c.language,
         "page_start": c.page_start, "page_end": c.page_end,

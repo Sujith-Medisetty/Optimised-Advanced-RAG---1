@@ -31,7 +31,7 @@ def authored(md: str) -> str:
 
 
 def paths(app) -> list[str]:  # type: ignore[no-untyped-def]
-    return sorted(Path(d["path"]).name for d in Tools(app).list_documents()["documents"])
+    return sorted(Path(d["path"]).name for d in Tools(app, trusted=True).list_documents()["documents"])
 
 
 # ------------------------------------------------------------------------------- configuration
@@ -128,7 +128,7 @@ def test_an_emptied_file_stops_being_searchable(tmp_path: Path) -> None:
     index_paths(app, [root])
     (root / "a.py").write_text("")
     index_paths(app, [root])
-    assert app.index.count() == 0 and not Tools(app).find_symbol("walrus")["definitions"]
+    assert app.index.count() == 0 and not Tools(app, trusted=True).find_symbol("walrus")["definitions"]
 
 
 def test_a_single_file_can_be_indexed_and_pruned(tmp_path: Path) -> None:
@@ -230,9 +230,9 @@ def test_read_section_includes_subsections(tmp_path: Path) -> None:
     f.write_text("# Billing\n\nintro\n\n## Refunds\n\ndetail\n\n# Other\n\nnope\n")
     app = build_app(settings(tmp_path))
     index_paths(app, [f])
-    text = Tools(app).read_section("a.md", "Billing")["text"]
+    text = Tools(app, trusted=True).read_section("a.md", "Billing")["text"]
     assert "intro" in text and "detail" in text and "nope" not in text
-    assert "error" in Tools(app).read_section("a.md", "Missing")
+    assert "error" in Tools(app, trusted=True).read_section("a.md", "Missing")
 
 
 def test_every_worksheet_is_searchable_and_queryable(tmp_path: Path) -> None:
@@ -251,7 +251,7 @@ def test_every_worksheet_is_searchable_and_queryable(tmp_path: Path) -> None:
     wb.save(root / "book.xlsx")
     app = build_app(settings(tmp_path))
     index_paths(app, [root])
-    tools = Tools(app)
+    tools = Tools(app, trusted=True)
     assert any("tusker" in r["text"] for r in tools.search_docs("walruses tusker")["results"])
     assert tools.query_table("book.xlsx", "select name from t", sheet="Walruses")["rows"] == [["tusker"]]
     assert "sheets are" in tools.query_table("book.xlsx", "select 1", sheet="Nope")["error"]
@@ -263,7 +263,7 @@ def test_other_languages_are_searchable_as_code(tmp_path: Path) -> None:
     (root / "pay.ts").write_text("export function retryPayment(id: string) { return id }\n")
     app = build_app(settings(tmp_path))
     index_paths(app, [root])
-    hit = Tools(app).search_code("retry payment")["results"][0]
+    hit = Tools(app, trusted=True).search_code("retry payment")["results"][0]
     assert hit["citation"]["source_path"].endswith("pay.ts")
 
 
