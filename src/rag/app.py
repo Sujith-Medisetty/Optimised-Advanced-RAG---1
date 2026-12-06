@@ -40,6 +40,7 @@ from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
 from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_parser, ingest_config
 from rag.ingest.sync import UpdateReport
+from rag.ingest.trace import StageTrace, span
 from rag.ingest.writer import IndexWriter
 from rag.interfaces import Embedder, ParserError
 from rag.parsing.cache import ParseCache, parse_with_cache
@@ -270,7 +271,8 @@ class Failed:
 
 
 # ----------------------------------------------------------------------------------- prepare
-def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "") -> Prepared:
+def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "",
+            trace: StageTrace | None = None) -> Prepared:
     s = app.settings
     path = Path(rec.path)
     doc_id = doc_id_for(path)
@@ -298,7 +300,9 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         return Prepared(path, doc_id, "meta", replace(
             existing[0], product=rules.get("product"), doc_version=rules.get("doc_version"), acl_groups=acl,
             owner_id=owner_id, size=rec.size, mtime_ns=rec.mtime_ns))
-    file_hash = sha256_file(path)
+    with span(trace, "fingerprint") as step:
+        file_hash = sha256_file(path)
+        step.update(sha256=file_hash[:12], bytes=rec.size, previous=existing[0].file_hash[:12] if existing else None)
     if existing and not dirty and same_settings(existing[0]) and existing[0].file_hash == file_hash:
         return Prepared(path, doc_id, "touch", replace(existing[0], size=rec.size, mtime_ns=rec.mtime_ns))
 
@@ -309,7 +313,9 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     parser, parser_version = "", ""
     table_secrets: list[str] = []
     if source_kind == "doc":
-        doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
+        with span(trace, "parse") as step:
+            doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
+            step.update(parser=doc.parser, characters=len(doc.markdown))
         text, parser, parser_version = doc.markdown, doc.parser, doc.parser_version
         if parser != "plain" and rec.size and not text.strip():
             raise ParserError(f"{parser} returned no text for {path.name}; keeping what was indexed before")
@@ -317,8 +323,11 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         if not tables.supports(path):
             return drop("data format not supported")
         try:
-            text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets,
-                                    cache_dir=s.data_dir / "tables")
+            with span(trace, "parse") as step:
+                text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets,
+                                        cache_dir=s.data_dir / "tables")
+                step.update(engine="DuckDB + Parquet" if tables.is_big(path) else "streaming read",
+                            secrets_masked=len(table_secrets))
             parser, parser_version = "table-summary", "1"
         except Exception as exc:  # openpyxl / csv raise many types
             raise ParserError(f"cannot read table {path.name}: {exc}") from exc
@@ -327,17 +336,22 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
         # hashed and parsed at different moments: storing this would pair new text with the old file hash
         raise OSError(f"{path.name} changed while it was being indexed; it is picked up on the next run")
     redacted = 0
-    if s.secrets_action != "off":
-        findings = secrets.scan(text)
-        kinds = {f.kind for f in findings} | set(table_secrets)
-        if kinds and s.secrets_action == "skip":
-            return drop(f"secrets ({','.join(sorted(kinds))})", redacted=len(findings) + len(table_secrets))
-        if findings:
-            text, found = secrets.redact(text)
-            redacted = len(found)
-        redacted += len(table_secrets)
+    with span(trace, "redact") as step:
+        if s.secrets_action != "off":
+            findings = secrets.scan(text)
+            kinds = {f.kind for f in findings} | set(table_secrets)
+            if kinds and s.secrets_action == "skip":
+                step.update(found=len(findings) + len(table_secrets), action="skipped the file")
+                return drop(f"secrets ({','.join(sorted(kinds))})", redacted=len(findings) + len(table_secrets))
+            if findings:
+                text, found = secrets.redact(text)
+                redacted = len(found)
+            redacted += len(table_secrets)
+        step.update(found=redacted, action=s.secrets_action)
 
-    chunks = chunk_markdown(text, for_parser(app.ingest, parser))
+    with span(trace, "chunk") as step:
+        chunks = chunk_markdown(text, for_parser(app.ingest, parser))
+        step.update(chunks=len(chunks), strategy="sections are hard walls, 300-800 tokens")
     title = title_of(text, path)
     if not chunks:
         return drop("empty after parsing")
@@ -350,9 +364,9 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
 
 
 def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str],
-                  owner_id: str = "") -> Prepared | Failed:
+                  owner_id: str = "", trace: StageTrace | None = None) -> Prepared | Failed:
     try:
-        return prepare(app, rec, roots, versions, owner_id)
+        return prepare(app, rec, roots, versions, owner_id, trace)
     except (ParserError, OSError) as exc:
         return Failed(Path(rec.path), str(exc))
     except Exception as exc:  # a malformed file must never abort a whole run
@@ -360,7 +374,8 @@ def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[s
 
 
 # ------------------------------------------------------------------------------------- apply
-def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str, str], None] | None) -> None:
+def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str, str], None] | None,
+          trace: StageTrace | None = None) -> None:
     if isinstance(p, Failed):
         run.failed.append((str(p.path), p.error))
         return
@@ -380,7 +395,7 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         run.secrets_skipped += 1 if p.redacted else 0
         run.skip(p.note)
     elif p.meta is not None:
-        run.absorb(app.writer.sync(p.meta, p.chunks))
+        run.absorb(app.writer.sync(p.meta, p.chunks, trace=trace))
         run.secrets_redacted += p.redacted
         run.indexed += 1
         if on_file:
@@ -497,7 +512,8 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
         run.pruned += 1
 
 
-def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_id: str = "") -> IndexRun:
+def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_id: str = "",
+              trace: StageTrace | None = None) -> IndexRun:
     """Index (or refresh) a single file. Used by workers and watchers that react to one change event."""
     path = Path(path).expanduser()
     run = IndexRun()
@@ -512,7 +528,15 @@ def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_i
     repo = next((str(p) for p in [path.parent, *path.parents] if (p / ".git").exists()), None)
     rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns, repo_root=repo)
     run.seen = 1
-    apply(app, _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id), run, None)
+    prepared = _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id, trace)
+    apply(app, prepared, run, None, trace)
+    if trace is not None:
+        outcome = "failed" if isinstance(prepared, Failed) else prepared.outcome
+        reasons = {"unchanged": "the file is identical to the indexed version", "touch": "same content as before",
+                   "meta": "only access or labels changed", "failed": "an earlier step failed",
+                   "remove": "the file must not be searchable",
+                   "skip": prepared.note if isinstance(prepared, Prepared) else ""}
+        trace.finish(reasons.get(outcome) or "not needed")
     return run
 
 

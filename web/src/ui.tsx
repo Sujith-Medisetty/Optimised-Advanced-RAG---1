@@ -1,0 +1,156 @@
+import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.8 } as const;
+export const ease = { duration: 0.2, ease: [0.22, 1, 0.36, 1] } as const;
+
+export function fmtBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
+}
+export const fmtNum = (n: number) => n.toLocaleString("en-US");
+export function fmtAgo(ts: number) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 10) return "just now";
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+export function fmtMs(ms: number | null | undefined) {
+  if (ms == null) return "–";
+  if (ms < 1) return "<1 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
+  return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+}
+export const fmtCost = (c: number | null | undefined) => (c == null ? null : c < 0.01 ? `$${c.toFixed(4)}` : `$${c.toFixed(2)}`);
+
+type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart"> & { variant?: "primary" | "ghost" | "outline" | "danger"; size?: "sm" | "md" | "icon" };
+export function Button({ variant = "outline", size = "md", className, ...p }: BtnProps) {
+  const base = "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-150 disabled:opacity-45 disabled:pointer-events-none cursor-pointer select-none whitespace-nowrap";
+  const sizes = { sm: "h-8 px-3 text-[13px]", md: "h-9 px-3.5 text-sm", icon: "size-8 text-sm" }[size];
+  const v = {
+    primary: "bg-accent text-accentfg hover:brightness-110 shadow-sm",
+    outline: "border border-line bg-surface hover:bg-surface2 hover:border-linestrong",
+    ghost: "text-muted hover:bg-surface2 hover:text-fg",
+    danger: "border border-line bg-surface text-bad hover:bg-badsoft",
+  }[variant];
+  return <motion.button whileTap={{ scale: 0.97 }} transition={{ duration: 0.1 }} className={cx(base, sizes, v, className)} {...p} />;
+}
+
+export function Spinner({ className }: { className?: string }) {
+  return <Loader2 className={cx("spin size-4", className)} aria-label="Loading" />;
+}
+export const Skeleton = ({ className }: { className?: string }) => <div className={cx("skeleton", className)} aria-hidden />;
+
+export function Badge({ tone = "neutral", children, className }: { tone?: "neutral" | "ok" | "warn" | "bad" | "accent"; children: ReactNode; className?: string }) {
+  const t = { neutral: "bg-surface2 text-muted", ok: "bg-oksoft text-ok", warn: "bg-warnsoft text-warn", bad: "bg-badsoft text-bad", accent: "bg-accentsoft text-accent" }[tone];
+  return <span className={cx("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap leading-4", t, className)}>{children}</span>;
+}
+
+export function Card({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cx("rounded-2xl border border-line bg-surface", className)} style={{ boxShadow: "var(--shadow-sm)" }}>{children}</div>;
+}
+
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+      <div className="min-w-0"><h1 className="text-[1.65rem] font-semibold tracking-tight leading-tight">{title}</h1>{subtitle && <p className="text-sm text-muted mt-1.5 max-w-2xl">{subtitle}</p>}</div>
+      {actions && <div className="flex items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Empty({ icon, title, hint, action }: { icon: ReactNode; title: string; hint?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center text-center gap-2 py-14 px-6">
+      <div className="size-11 rounded-2xl bg-surface2 text-muted grid place-items-center">{icon}</div>
+      <h3 className="font-semibold text-[15px]">{title}</h3>
+      {hint && <p className="text-sm text-muted max-w-sm">{hint}</p>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}
+
+/** A tab strip whose highlight slides to the chosen item. */
+export function Segmented<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode; count?: number }[]; label: string }) {
+  const id = useId();
+  return (
+    <div role="tablist" aria-label={label} className="relative inline-flex rounded-xl bg-surface2 p-1 gap-0.5">
+      {items.map((it) => (
+        <button key={it.id} role="tab" aria-selected={value === it.id} onClick={() => onChange(it.id)}
+          className={cx("relative h-7 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors", value === it.id ? "text-fg" : "text-muted hover:text-fg")}>
+          {value === it.id && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-lg bg-surface" style={{ boxShadow: "var(--shadow-sm)" }} transition={spring} />}
+          <span className="relative inline-flex items-center gap-1.5">{it.label}{it.count !== undefined && <span className="text-[11px] text-muted tabular">{it.count}</span>}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type Toast = { id: number; tone: "ok" | "bad" | "info"; text: string };
+const ToastCtx = createContext<(tone: Toast["tone"], text: string) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<Toast[]>([]);
+  const next = useRef(1);
+  const push = useCallback((tone: Toast["tone"], text: string) => {
+    const id = next.current++;
+    setItems((x) => [...x, { id, tone, text }]);
+    setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), tone === "bad" ? 7000 : 3500);
+  }, []);
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 w-[min(92vw,380px)]" role="status" aria-live="polite">
+        <AnimatePresence initial={false}>
+          {items.map((t) => (
+            <motion.div key={t.id} layout initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: 40, scale: 0.97 }} transition={spring}
+              className="flex items-start gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 text-sm" style={{ boxShadow: "var(--shadow)" }}>
+              {t.tone === "ok" ? <CheckCircle2 className="size-4 mt-0.5 text-ok shrink-0" /> : t.tone === "bad" ? <AlertCircle className="size-4 mt-0.5 text-bad shrink-0" /> : <Info className="size-4 mt-0.5 text-accent shrink-0" />}
+              <span className="flex-1">{t.text}</span>
+              <button className="text-muted hover:text-fg cursor-pointer" onClick={() => setItems((x) => x.filter((i) => i.id !== t.id))} aria-label="Dismiss"><X className="size-4" /></button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+
+export function usePoll(fn: () => void, ms: number, active: boolean) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => ref.current(), ms);
+    return () => clearInterval(t);
+  }, [ms, active]);
+}
+
+export function Dialog({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open, onClose]);
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div className="fixed inset-0 z-50 grid place-items-center p-4 bg-black/45 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }} onMouseDown={onClose} role="presentation">
+          <motion.div role="dialog" aria-modal="true" aria-label={title} initial={{ opacity: 0, scale: 0.96, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97, y: 4 }} transition={spring}
+            className={cx("w-full rounded-2xl border border-line bg-surface p-5 max-h-[90vh] overflow-y-auto", wide ? "max-w-xl" : "max-w-md")} style={{ boxShadow: "var(--shadow-lg)" }} onMouseDown={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4"><h2 className="font-semibold text-[15px]">{title}</h2><button onClick={onClose} className="text-muted hover:text-fg cursor-pointer" aria-label="Close"><X className="size-4" /></button></div>
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

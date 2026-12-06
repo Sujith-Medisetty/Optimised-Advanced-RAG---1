@@ -47,6 +47,30 @@ docker compose up -d                       # Postgres + Qdrant on localhost only
 uv pip install -e ".[dev,docling]"         # needed to read PDF / Word / PowerPoint / HTML
 ```
 
+## Web app (chat, library, search, insights)
+
+```bash
+# once: build the UI (Node 20+)
+cd web && npm install && npm run build && cd ..
+
+# try it now: offline, free, fictional data, localhost only (demo logins are shown on the sign-in page)
+rag serve --demo            # http://127.0.0.1:8000
+
+# for real use: your .env settings (Voyage, Qdrant, ...), your own accounts
+rag user-add you@company.com --role admin --name "You"      # asks for a password
+rag serve
+```
+
+* **Chat** streams the agent's steps (searches, table queries, code lookups), then the answer with numbered
+  citations; click a number to see the exact lines. Needs `ANTHROPIC_API_KEY` in `.env`; without it chat shows the
+  best matching passages and says it is not an answer. `LLM_MODEL`, `LLM_MAX_TOOL_CALLS` and
+  `LLM_PRICE_IN_PER_MTOK` / `LLM_PRICE_OUT_PER_MTOK` (to show cost) are optional.
+* **Library**: company files (admin uploads, per-group access) and personal files (private to one user).
+  Re-uploading a file updates it incrementally.
+* Development: `npm run dev` in `web/` serves the UI on :5173 and proxies `/api` to the Python server on :8000.
+* Sessions are signed HttpOnly cookies, state-changing requests need an `X-Requested-With` header, logins are
+  rate-limited. Set `COOKIE_SECURE=true` behind HTTPS.
+
 ## Layout
 - `src/rag/interfaces.py`: Parser / Chunker / Embedder / Reranker / VectorIndex contracts
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection

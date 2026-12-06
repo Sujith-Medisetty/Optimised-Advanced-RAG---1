@@ -1,0 +1,606 @@
+"""The web API: login and sessions, permissions, uploads, streamed chat with citations, and failure handling.
+Everything runs offline: the language model is a scripted fake."""
+
+from __future__ import annotations
+
+import io
+import json
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from qdrant_env import settings_for
+from rag.api import auth
+from rag.api.agent import Agent, AgentConfig, LLMError, LLMTurn, Refs, ToolCall, annotate, tool_specs
+from rag.api.server import create_app, upload_json
+from rag.app import build_app
+from rag.config import Settings
+
+H = {"X-Requested-With": "rag-ui"}
+POLICY = ("# Refund policy\n\nPhysical goods can be returned within 45 days of delivery for a full refund. "
+          "Digital goods are refundable within 14 days.\n")
+SALARY = "# Salary bands\n\nSenior engineers earn between 70,000 and 92,000 EUR.\n"
+
+
+class Scripted:
+    """A fake model: each call to turn() returns the next scripted step (a function of the request)."""
+
+    model = "fake-model"
+
+    def __init__(self, steps: list[Callable[[list[dict[str, Any]], bool], LLMTurn | Exception]]) -> None:
+        self.steps = list(steps)
+        self.seen: list[list[dict[str, Any]]] = []
+
+    def turn(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+             on_text: Callable[[str], None], allow_tools: bool) -> LLMTurn:
+        self.seen.append(json.loads(json.dumps(messages)))
+        out = self.steps.pop(0)(messages, allow_tools)
+        if isinstance(out, Exception):
+            raise out
+        if out.text:
+            on_text(out.text)
+        return out
+
+
+def calls(*tc: ToolCall) -> Callable[[list[dict[str, Any]], bool], LLMTurn]:
+    return lambda m, a: LLMTurn("", list(tc), {"input_tokens": 100, "output_tokens": 20},
+                                [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.input} for c in tc])
+
+
+def says(text: str) -> Callable[[list[dict[str, Any]], bool], LLMTurn]:
+    return lambda m, a: LLMTurn(text, [], {"input_tokens": 150, "output_tokens": 30, "cache_read_tokens": 90},
+                                [{"type": "text", "text": text}])
+
+
+def events(resp: Any) -> list[dict[str, Any]]:
+    return [json.loads(b[6:]) for b in resp.text.split("\n\n") if b.startswith("data: ")]
+
+
+@pytest.fixture
+def stack(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
+    s = Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=128,  # type: ignore[call-arg]
+                 reranker="lexical", upload_max_mb=1, **settings_for(tmp_path))
+    rag = build_app(s)
+    api = create_app(s, rag=rag, llm=None)
+    with TestClient(api) as client:
+        ctx = client.app.state.ctx  # type: ignore[attr-defined]
+        ctx.db.add_user("admin@x.test", "Admin", auth.hash_password("admin-pass-1"), "admin", ("admin",))
+        ctx.db.add_user("alice@x.test", "Alice", auth.hash_password("alice-pass-1"), "user", ("eng",))
+        ctx.db.add_user("bob@x.test", "Bob", auth.hash_password("bob-pass-123"), "user", ("hr",))
+        yield client, ctx
+    rag.close()
+
+
+def login(api: Any, email: str, password: str) -> TestClient:
+    c = TestClient(api, headers=H)
+    r = c.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def as_user(stack: tuple[Any, Any], who: str) -> TestClient:
+    pw = {"admin": "admin-pass-1", "alice": "alice-pass-1", "bob": "bob-pass-123"}[who]
+    return login(stack[0].app, f"{who}@x.test", pw)
+
+
+def upload(c: TestClient, ctx: Any, name: str, text: str, space: str = "personal", groups: str = "") -> dict[str, Any]:
+    r = c.post("/api/documents", files={"file": (name, io.BytesIO(text.encode()))},
+               data={"space": space, "groups": groups})
+    assert r.status_code == 202, r.text
+    ctx.uploads.wait_idle()
+    return upload_json(ctx.db.upload(r.json()["document"]["id"]))
+
+
+# ------------------------------------------------------------------------------------------- auth
+def test_login_sets_a_http_only_session_and_me_works(stack: Any) -> None:
+    c = as_user(stack, "alice")
+    assert c.get("/api/me").json()["user"]["email"] == "alice@x.test"
+    cookie = c.cookies.jar._cookies["testserver.local"]["/"]["rag_session"]  # type: ignore[attr-defined]
+    assert cookie.has_nonstandard_attr("HttpOnly")
+    assert c.post("/api/auth/logout").status_code == 200
+    assert c.get("/api/me").status_code == 401
+
+
+def test_wrong_passwords_are_refused_and_rate_limited(stack: Any) -> None:
+    c = TestClient(stack[0].app, headers=H)
+    for _ in range(8):
+        assert c.post("/api/auth/login", json={"email": "alice@x.test", "password": "nope"}).status_code == 401
+    assert c.post("/api/auth/login", json={"email": "alice@x.test", "password": "alice-pass-1"}).status_code == 429
+    assert c.post("/api/auth/login", json={"email": "ghost@x.test", "password": "x"}).status_code == 401  # no hint
+
+
+def test_state_changing_requests_need_the_csrf_header(stack: Any) -> None:
+    c = as_user(stack, "alice")
+    bare = TestClient(stack[0].app)
+    bare.cookies.update(c.cookies)
+    assert bare.post("/api/conversations/x", json={}).status_code in (404, 405)
+    r = bare.post("/api/chat", json={"message": "hi"})
+    assert r.status_code == 403
+    assert bare.post("/api/auth/login", json={"email": "a@b.c", "password": "x"}).status_code == 403
+
+
+def test_everything_needs_a_session(stack: Any) -> None:
+    anon = TestClient(stack[0].app, headers=H)
+    for path in ("/api/me", "/api/documents", "/api/search?q=x", "/api/conversations", "/api/stats", "/api/users"):
+        assert anon.get(path).status_code == 401, path
+    assert anon.get("/api/health").status_code == 200
+
+
+def test_tokens_cannot_be_forged_or_reused_after_expiry() -> None:
+    secret = b"s3cret"
+    t = auth.make_token(secret, "u_1", 1, now=1000.0)
+    assert auth.read_token(secret, t, now=1100.0) == "u_1"
+    assert auth.read_token(secret, t, now=1000.0 + 3601) is None  # expired
+    assert auth.read_token(b"other", t, now=1100.0) is None  # wrong secret
+    body, sig = t.split(".")
+    assert auth.read_token(secret, body + "x." + sig, now=1100.0) is None  # tampered
+    assert auth.read_token(secret, None) is None and auth.read_token(secret, "garbage") is None
+
+
+def test_only_admins_manage_users(stack: Any) -> None:
+    alice, admin = as_user(stack, "alice"), as_user(stack, "admin")
+    assert alice.get("/api/users").status_code == 403
+    body = {"email": "new@x.test", "name": "New", "password": "long-enough-1", "role": "user", "groups": "eng"}
+    assert alice.post("/api/users", json=body).status_code == 403
+    assert admin.post("/api/users", json=body).status_code == 201
+    assert admin.post("/api/users", json=body).status_code == 409
+    assert admin.post("/api/users", json={**body, "email": "z@x.test", "password": "short"}).status_code == 422
+    assert login(stack[0].app, "new@x.test", "long-enough-1")
+
+
+# ---------------------------------------------------------------------------- uploads and access
+def test_a_personal_upload_is_indexed_searchable_and_private(stack: Any) -> None:
+    _, ctx = stack
+    alice, bob = as_user(stack, "alice"), as_user(stack, "bob")
+    doc = upload(alice, ctx, "notes.md", POLICY)
+    assert doc["status"] == "ready" and doc["chunks"] >= 1 and doc["space"] == "personal"
+    hit = alice.get("/api/search", params={"q": "refund within 45 days"}).json()
+    assert hit["results"] and hit["results"][0]["citation"]["source_path"].startswith("personal/")  # no server path
+    assert "/data/" not in json.dumps(hit)
+    assert bob.get("/api/search", params={"q": "refund within 45 days"}).json()["results"] == []
+    assert bob.get("/api/documents").json()["documents"] == []
+    assert bob.get(f"/api/documents/{doc['id']}/file").status_code == 404
+    assert bob.delete(f"/api/documents/{doc['id']}").status_code == 404
+    assert alice.get(f"/api/documents/{doc['id']}/file").content.decode() == POLICY
+
+
+def test_company_uploads_are_admin_only_and_respect_groups(stack: Any) -> None:
+    _, ctx = stack
+    alice, bob, admin = as_user(stack, "alice"), as_user(stack, "bob"), as_user(stack, "admin")
+    r = alice.post("/api/documents", files={"file": ("x.md", io.BytesIO(b"# x\n\nhello there world\n"))},
+                   data={"space": "company"})
+    assert r.status_code == 403
+    pub = upload(admin, ctx, "refunds.md", POLICY, "company")
+    hr = upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    assert hr["groups"] == ["hr"]
+    names = lambda c: {d["filename"] for d in c.get("/api/documents").json()["documents"]}  # noqa: E731
+    assert names(alice) == {"refunds.md"} and names(bob) == {"refunds.md", "salaries.md"}
+    assert names(admin) == {"refunds.md", "salaries.md"}
+    q = {"q": "senior engineers salary"}
+    assert alice.get("/api/search", params=q).json()["results"] == [] or all(
+        "salaries" not in r["citation"]["source_path"] for r in alice.get("/api/search", params=q).json()["results"])
+    assert any("salaries" in r["citation"]["source_path"] for r in bob.get("/api/search", params=q).json()["results"])
+    assert alice.delete(f"/api/documents/{pub['id']}").status_code == 403
+    # changing who can see a document updates access without re-embedding
+    assert admin.patch(f"/api/documents/{hr['id']}", json={"groups": ""}).status_code == 200
+    ctx.uploads.wait_idle()
+    assert "salaries.md" in names(alice)
+    assert admin.patch(f"/api/documents/{hr['id']}", json={"groups": "nonexistent"}).status_code == 400
+
+
+def test_bad_uploads_are_refused_with_a_clear_reason(stack: Any) -> None:
+    _, ctx = stack
+    c = as_user(stack, "alice")
+
+    def post(name: str, data: bytes) -> Any:
+        return c.post("/api/documents", files={"file": (name, io.BytesIO(data))}, data={"space": "personal"})
+
+    assert post("app.py", b"print(1)").status_code == 415 and "explored live" in post("app.py", b"x").json()["detail"]
+    assert post("movie.mp4", b"xx").status_code == 415
+    assert post("empty.md", b"").status_code == 400
+    assert post("big.md", b"a" * (1024 * 1024 + 10)).status_code == 413  # limit is 1 MB in this fixture
+    r = post("../../evil.md", b"# Evil\n\ntext that is long enough to index properly\n")
+    ctx.uploads.wait_idle()
+    assert r.status_code == 202 and r.json()["document"]["filename"] == "evil.md"
+    assert not (ctx.uploads.root.parent / "evil.md").exists()  # nothing written outside the uploads folder
+    assert list((ctx.uploads.root / "personal").rglob("evil.md"))
+
+
+def test_uploading_a_secret_never_makes_it_searchable(stack: Any) -> None:
+    _, ctx = stack
+    c = as_user(stack, "alice")
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"
+    doc = upload(c, ctx, "deploy.md", f"# Deploy notes\n\nThe aws access key is {key} and the region is eu-west-1.\n")
+    assert doc["status"] == "ready" and "redacted" in doc["note"]
+    assert key not in json.dumps(c.get("/api/search", params={"q": "aws access key"}).json())
+
+
+def test_uploading_a_file_again_updates_it_and_deleting_removes_it(stack: Any) -> None:
+    _, ctx = stack
+    c = as_user(stack, "alice")
+    first = upload(c, ctx, "policy.md", POLICY)
+    second = upload(c, ctx, "policy.md", POLICY.replace("45 days", "30 days"))
+    assert second["id"] == first["id"] and len(c.get("/api/documents").json()["documents"]) == 1
+    texts = json.dumps(c.get("/api/search", params={"q": "returned within days of delivery"}).json())
+    assert "30 days" in texts and "45 days" not in texts
+    assert c.delete(f"/api/documents/{first['id']}").status_code == 200
+    assert c.get("/api/search", params={"q": "returned within days of delivery"}).json()["results"] == []
+    assert not list(ctx.uploads.root.rglob("policy.md"))
+
+
+def test_tables_can_be_uploaded_and_joined_through_the_agent_tools(stack: Any) -> None:
+    _, ctx = stack
+    c = as_user(stack, "alice")
+    upload(c, ctx, "orders.csv", "order_id,customer_id,amount\n1,10,5\n2,11,7\n3,10,9\n")
+    upload(c, ctx, "customers.csv", "customer_id,name\n10,Ann\n11,Bob\n")
+    from rag.api.server import tools_for
+
+    alice = ctx.db.user_by_email("alice@x.test")[0]
+    r = tools_for(ctx, alice).query_tables(
+        ["personal/" + alice.id + "/orders.csv", "personal/" + alice.id + "/customers.csv"],
+        "SELECT c.name, sum(o.amount) AS total FROM orders o JOIN customers c USING (customer_id) "
+        "GROUP BY 1 ORDER BY 1")
+    assert r["rows"] == [["Ann", 14], ["Bob", 7]]
+
+
+# --------------------------------------------------------------------------------------------- chat
+def make_chat_stack(stack: Any, steps: list[Any]) -> tuple[Scripted, TestClient, Any]:
+    _, ctx = stack
+    fake = Scripted(steps)
+    ctx.agent.llm = fake
+    return fake, as_user(stack, "alice"), ctx
+
+
+def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
+    _, ctx = stack
+    fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund window for physical goods"})),
+                     says("Physical goods can be returned within 45 days of delivery [1].")])
+    ctx.agent.llm = fake
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    alice = as_user(stack, "alice")
+    r = alice.post("/api/chat", json={"message": "What is the refund window?"})
+    evs = events(r)
+    kinds = [e["type"] for e in evs]
+    assert kinds[0] == "conversation" and kinds[-1] == "done"
+    assert kinds.index("tool") < kinds.index("tool_result") < kinds.index("delta") < kinds.index("final")
+    final = next(e for e in evs if e["type"] == "final")
+    assert final["sources"][0]["n"] == 1 and final["sources"][0]["path"] == "company/refunds.md"
+    assert "45 days" in final["sources"][0]["snippet"] and final["mode"] == "answer"
+    assert final["usage"]["tool_calls"] == 1 and final["usage"]["input_tokens"] == 250
+    assert final["usage"]["cache_read_tokens"] == 90 and final["usage"]["model"] == "fake-model"
+    # the model saw the refs and NO absolute server paths
+    payload = json.loads(fake.seen[1][-1]["content"][0]["content"])
+    assert payload["results"][0]["ref"] == 1 and str(ctx.uploads.root) not in json.dumps(payload)
+    # saved and reloadable
+    cid = evs[0]["id"]
+    saved = alice.get(f"/api/conversations/{cid}").json()
+    assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
+    assert saved["messages"][1]["sources"][0]["path"] == "company/refunds.md" and saved["messages"][1]["tools"][0]["ok"]
+    assert as_user(stack, "bob").get(f"/api/conversations/{cid}").status_code == 404  # not someone else's chat
+
+
+def test_the_agent_cannot_reach_documents_the_user_cannot_see(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "senior engineer salary"}),
+                           ToolCall("t2", "read_section", {"path": "company/salaries.md", "section": "Salary bands"})),
+                     says("I could not find that.")])
+    ctx.agent.llm = fake
+    alice = as_user(stack, "alice")
+    evs = events(alice.post("/api/chat", json={"message": "What do senior engineers earn?"}))
+    assert "70,000" not in json.dumps(fake.seen[1])  # nothing from the hidden document reached the model
+    results = [e for e in evs if e["type"] == "tool_result"]
+    assert results[1]["ok"] is False  # read_section refused exactly like an unknown document
+
+
+def test_follow_up_questions_keep_the_history_and_continue_source_numbers(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund physical goods"})), says("45 days [1]."),
+                     calls(ToolCall("t2", "search_docs", {"query": "refund digital goods"})), says("14 days [2].")])
+    ctx.agent.llm = fake
+    alice = as_user(stack, "alice")
+    cid = events(alice.post("/api/chat", json={"message": "Physical refunds?"}))[0]["id"]
+    second = events(alice.post("/api/chat", json={"message": "And digital?", "conversation_id": cid}))
+    assert fake.seen[2][0] == {"role": "user", "content": "Physical refunds?"}  # earlier turn is in the context
+    assert fake.seen[2][1]["role"] == "assistant"
+    final = next(e for e in second if e["type"] == "final")
+    assert [s["n"] for s in final["sources"]] == [2]  # numbering continues, so old [1] stays valid
+
+
+def test_the_agent_stops_calling_tools_after_the_limit_and_answers(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.cfg.max_tool_calls = 2
+    seen_allow: list[bool] = []
+
+    def again(m: list[dict[str, Any]], allow: bool) -> LLMTurn:
+        seen_allow.append(allow)
+        return calls(ToolCall(f"t{len(seen_allow)}", "list_documents", {}))(m, allow) if allow else says("Best effort.")(m, allow)
+
+    ctx.agent.llm = Scripted([again, again, again])
+    alice = as_user(stack, "alice")
+    evs = events(alice.post("/api/chat", json={"message": "list everything forever"}))
+    assert seen_allow == [True, True, False]
+    assert next(e for e in evs if e["type"] == "final")["usage"]["tool_calls"] == 2
+
+
+def test_a_model_failure_is_reported_and_does_not_break_the_conversation(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.llm = Scripted([lambda m, a: LLMError("The model is rate limited right now. Try again in a moment.")])
+    alice = as_user(stack, "alice")
+    evs = events(alice.post("/api/chat", json={"message": "hello"}))
+    assert any(e["type"] == "error" and "rate limited" in e["message"] for e in evs) and evs[-1]["type"] == "done"
+    cid = evs[0]["id"]
+    ctx.agent.llm = Scripted([says("Hello! [none]")])
+    again = events(alice.post("/api/chat", json={"message": "hello again", "conversation_id": cid}))
+    assert next(e for e in again if e["type"] == "final")["sources"] == []  # an invented [none] cites nothing
+
+
+def test_bad_tool_arguments_from_the_model_are_handled(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.llm = Scripted([calls(ToolCall("t1", "search_docs", {"nonsense": 1}),
+                                    ToolCall("t2", "delete_everything", {})), says("Sorry.")])
+    alice = as_user(stack, "alice")
+    evs = events(alice.post("/api/chat", json={"message": "x"}))
+    res = [e for e in evs if e["type"] == "tool_result"]
+    assert [r["ok"] for r in res] == [False, False] and evs[-1]["type"] == "done"
+
+
+def test_without_a_language_model_chat_shows_cited_passages_and_says_so(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    assert ctx.agent.llm is None
+    alice = as_user(stack, "alice")
+    evs = events(alice.post("/api/chat", json={"message": "refund physical goods 45 days"}))
+    final = next(e for e in evs if e["type"] == "final")
+    assert final["mode"] == "search_only" and "not an answer" in final["text"] and final["sources"]
+    assert alice.get("/api/me").json()["llm"] is False
+
+
+def test_invalid_chat_requests_are_rejected(stack: Any) -> None:
+    alice = as_user(stack, "alice")
+    assert alice.post("/api/chat", json={"message": ""}).status_code == 422
+    assert alice.post("/api/chat", json={"message": "x" * 9000}).status_code == 422
+    assert alice.post("/api/chat", json={"message": "x", "conversation_id": "c_nope"}).status_code == 404
+
+
+def test_busy_server_says_so_instead_of_queueing_forever(stack: Any) -> None:
+    _, ctx = stack
+    held = [ctx.chat_slots.acquire() for _ in range(8)]
+    try:
+        assert as_user(stack, "alice").post("/api/chat", json={"message": "x"}).status_code == 429
+    finally:
+        for _ in held:
+            ctx.chat_slots.release()
+
+
+def test_conversations_can_be_renamed_listed_and_deleted(stack: Any) -> None:
+    alice = as_user(stack, "alice")
+    cid = events(alice.post("/api/chat", json={"message": "first question"}))[0]["id"]
+    assert alice.get("/api/conversations").json()["conversations"][0]["title"] == "first question"
+    alice.patch(f"/api/conversations/{cid}", json={"title": "Renamed"})
+    assert alice.get(f"/api/conversations/{cid}").json()["conversation"]["title"] == "Renamed"
+    assert alice.delete(f"/api/conversations/{cid}").status_code == 200
+    assert alice.get(f"/api/conversations/{cid}").status_code == 404
+
+
+def test_citation_viewer_returns_the_exact_lines_as_the_user(stack: Any) -> None:
+    _, ctx = stack
+    admin, bob = as_user(stack, "admin"), as_user(stack, "bob")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    got = as_user(stack, "alice").get("/api/source", params={"path": "company/refunds.md", "start": 3, "end": 3})
+    assert got.status_code == 200 and "45 days" in got.json()["text"]
+    assert as_user(stack, "alice").get("/api/source", params={"path": "company/salaries.md"}).status_code == 404
+    assert bob.get("/api/source", params={"path": "company/salaries.md"}).status_code == 200
+
+
+def test_usage_totals_are_tracked_per_user_and_for_admins(stack: Any) -> None:
+    _, ctx = stack
+    ctx.agent.llm = Scripted([says("a"), says("b")])
+    ctx.agent.cfg.price_in, ctx.agent.cfg.price_out = 3.0, 15.0
+    alice = as_user(stack, "alice")
+    alice.post("/api/chat", json={"message": "one"})
+    alice.post("/api/chat", json={"message": "two"})
+    mine = alice.get("/api/stats").json()
+    assert mine["mine"]["answers"] == 2 and mine["mine"]["input_tokens"] == 300 and "everyone" not in mine
+    assert mine["mine"]["cost_usd"] > 0
+    assert as_user(stack, "admin").get("/api/stats").json()["everyone"]["answers"] == 2
+
+
+# ----------------------------------------------------------------------------------- agent pieces
+def test_every_tool_has_a_valid_schema() -> None:
+    from rag.api.agent import TOOL_NAMES
+
+    specs = {s["name"]: s for s in tool_specs(TOOL_NAMES)}
+    assert set(specs) == set(TOOL_NAMES)
+    q = specs["query_tables"]["input_schema"]
+    assert q["properties"]["files"] == {"type": "array", "items": {"type": "string"}} and q["required"] == ["files", "sql"]
+    assert specs["search_docs"]["input_schema"]["properties"]["top_k"] == {"type": "integer"}
+    assert specs["grep_code"]["input_schema"]["properties"]["ignore_case"] == {"type": "boolean"}
+    assert all(s["description"] for s in specs.values())
+
+
+def test_sources_are_numbered_once_per_distinct_citation() -> None:
+    refs = Refs()
+    cite = {"chunk_id": "c1", "doc_title": "T", "source_path": "company/a.md", "section": "S", "page_start": None,
+            "page_end": None, "start_line": 3, "end_line": 4}
+    r1 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha", "context_before": "x"}]}, refs)
+    r2 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha"}]}, refs)
+    assert r1["results"][0]["ref"] == r2["results"][0]["ref"] == 1 and "context_before" not in r1["results"][0]
+    g = annotate("grep_code", {"matches": [{"path": "repo/a.py", "line": 9, "text": "def f():"}]}, refs)
+    assert g["matches"][0]["ref"] == 2 and refs.sources[2]["kind"] == "code"
+    assert annotate("search_docs", {"error": "boom"}, refs) == {"error": "boom"}
+
+
+def test_the_agent_without_code_roots_does_not_offer_code_tools(tmp_path: Path) -> None:
+    agent = Agent(None, AgentConfig(code_enabled=False))
+    assert "grep_code" not in agent._names() and "search_docs" in agent._names()
+    assert "grep_code" in Agent(None, AgentConfig(code_enabled=True))._names()
+
+
+def test_slow_logins_do_not_leak_whether_an_email_exists(stack: Any) -> None:
+    c = TestClient(stack[0].app, headers=H)
+    t0 = time.perf_counter()
+    c.post("/api/auth/login", json={"email": "ghost@x.test", "password": "x"})
+    ghost = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    c.post("/api/auth/login", json={"email": "alice@x.test", "password": "wrong-password"})
+    real = time.perf_counter() - t0
+    assert abs(ghost - real) < 0.25  # both do one password hash
+
+
+def test_search_only_answers_are_plain_readable_text(stack: Any) -> None:
+    from rag.api.agent import plain_passage
+
+    raw = "## Physical goods\n\nCan be returned within 45 days.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    out = plain_passage(raw)
+    assert out.startswith("Can be returned within 45 days.") and "1" in out and "2" in out
+    assert "#" not in out and "---" not in out and "|" not in out
+
+
+# --------------------------------------------------------------------------- pipeline runs and overview
+def last_run(client: TestClient, name: str) -> dict[str, Any]:
+    runs = client.get("/api/pipeline/runs").json()["runs"]
+    return next(r for r in runs if r["filename"] == name)
+
+
+def stage_map(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {s["key"]: s for s in run["stages"]}
+
+
+def test_every_upload_gets_a_run_with_timed_stages_in_order(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "notes.md", POLICY)
+    run = last_run(alice, "notes.md")
+    assert run["status"] == "success" and run["kind"] == "document" and run["space"] == "personal"
+    assert [s["key"] for s in run["stages"]] == ["upload", "fingerprint", "parse", "redact", "chunk", "diff", "embed",
+                                                 "index"]
+    assert all(s["status"] == "ok" and s["ms"] is not None and s["ms"] >= 0 for s in run["stages"])
+    st = stage_map(run)
+    assert st["chunk"]["detail"]["chunks"] >= 1 and st["parse"]["detail"]["parser"]
+    assert st["diff"]["detail"]["added"] == st["chunk"]["detail"]["chunks"] and st["diff"]["detail"]["kept"] == 0
+    assert st["embed"]["detail"]["embedded"] == st["diff"]["detail"]["added"]
+    assert run["summary"]["outcome"] == "indexed" and run["summary"]["chunks"] == st["chunk"]["detail"]["chunks"]
+
+
+def test_re_uploading_an_edited_file_embeds_only_the_changed_chunks(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    body = "\n\n".join(f"## Topic {i}\n\n" + " ".join(f"fact{i}x{j}" for j in range(60)) for i in range(6))
+    upload(alice, ctx, "big.md", "# Guide\n\n" + body + "\n")
+    first = stage_map(last_run(alice, "big.md"))
+    total = first["chunk"]["detail"]["chunks"]
+    assert total >= 6
+    edited = body.replace("fact3x10", "CHANGED")  # one word in one section
+    upload(alice, ctx, "big.md", "# Guide\n\n" + edited + "\n")
+    run = last_run(alice, "big.md")
+    diff, emb = stage_map(run)["diff"]["detail"], stage_map(run)["embed"]["detail"]
+    assert diff["added"] == 1 and diff["removed"] == 1 and diff["kept"] == total - 1
+    assert emb["embedded"] == 1  # exactly one chunk was sent to the embedder
+    assert run["summary"]["embedded"] == 1 and run["summary"]["kept"] == total - 1
+
+
+def test_uploading_identical_content_again_skips_everything_after_the_fingerprint(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "same.md", POLICY)
+    upload(alice, ctx, "same.md", POLICY)
+    run = last_run(alice, "same.md")
+    st = stage_map(run)
+    assert run["status"] == "success" and run["summary"]["outcome"] == "unchanged"
+    assert st["fingerprint"]["status"] in ("ok", "skipped") and st["embed"]["status"] == "skipped"
+    assert st["embed"]["detail"]["reason"] and st["index"]["status"] == "skipped"
+    assert run["summary"]["embedded"] == 0 and run["summary"]["added"] == 0
+
+
+def test_a_table_run_has_its_own_stages_and_a_failed_run_stops_at_the_failing_step(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "t.csv", "a,b\n1,2\n3,4\n")
+    t = last_run(alice, "t.csv")
+    assert t["kind"] == "table" and stage_map(t)["parse"]["label"] == "Profile the table" and t["status"] == "success"
+    orig = ctx.rag.embedder.embed_documents
+    ctx.rag.embedder.embed_documents = lambda texts: (_ for _ in ()).throw(RuntimeError("embedding service down"))  # type: ignore[method-assign]
+    try:
+        upload(alice, ctx, "boom.md", POLICY)
+    finally:
+        ctx.rag.embedder.embed_documents = orig  # type: ignore[method-assign]
+    run = last_run(alice, "boom.md")
+    st = stage_map(run)
+    assert run["status"] == "failed" and st["chunk"]["status"] == "ok" and st["embed"]["status"] == "failed"
+    assert "embedding service down" in st["embed"]["detail"]["error"] and st["index"]["status"] == "skipped"
+    assert [d["status"] for d in alice.get("/api/documents").json()["documents"] if d["filename"] == "boom.md"] == ["failed"]
+
+
+def test_runs_are_only_visible_to_people_who_can_see_the_file(stack: Any) -> None:
+    _, ctx = stack
+    admin, alice, bob = as_user(stack, "admin"), as_user(stack, "alice"), as_user(stack, "bob")
+    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    upload(alice, ctx, "mine.md", POLICY)
+    names = lambda c: {r["filename"] for r in c.get("/api/pipeline/runs").json()["runs"]}  # noqa: E731
+    assert names(alice) == {"mine.md"} and names(bob) == {"salaries.md"}
+    assert names(admin) == {"salaries.md"}  # an admin does not see other people's personal files' runs
+
+
+def test_changing_access_is_a_short_run_that_does_not_parse_or_embed(stack: Any) -> None:
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    doc = upload(admin, ctx, "policy.md", POLICY, "company", "hr")
+    assert admin.patch(f"/api/documents/{doc['id']}", json={"groups": ""}).status_code == 200
+    ctx.uploads.wait_idle()
+    run = next(r for r in admin.get("/api/pipeline/runs").json()["runs"] if r["kind"] == "access")
+    assert [s["key"] for s in run["stages"]] == ["access", "index"] and run["status"] == "success"
+    assert run["summary"]["embedded"] == 0
+
+
+def test_runs_disappear_with_their_file_and_the_list_has_counts(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    doc = upload(alice, ctx, "gone.md", POLICY)
+    body = alice.get("/api/pipeline/runs").json()
+    assert body["counts"]["succeeded"] == 1 and body["counts"]["running"] == 0
+    alice.delete(f"/api/documents/{doc['id']}")
+    assert alice.get("/api/pipeline/runs").json()["runs"] == []
+
+
+def test_overview_counts_what_the_user_can_ask_about_and_lists_code_repositories(stack: Any, tmp_path: Path) -> None:
+    _, ctx = stack
+    admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    upload(admin, ctx, "salaries.md", SALARY, "company", "hr")
+    upload(alice, ctx, "t.csv", "a,b\n1,2\n")
+    o = alice.get("/api/overview").json()
+    assert (o["documents"], o["tables"], o["company"], o["personal"], o["repos"]) == (1, 1, 1, 1, [])
+    from rag.code.nav import CodeNavigator
+
+    repo = tmp_path / "svc"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    (repo / "src" / "b.py").write_text("y = 2\n")
+    (repo / "README.md").write_text("# hi\n")
+    (repo / ".env").write_text("SECRET=1\n")
+    ctx.rag.code = CodeNavigator([repo])
+    ctx.settings.code_acl_groups[:] = ["*"]
+    o = alice.get("/api/overview").json()
+    assert o["repos"][0]["name"] == "svc" and o["repos"][0]["files"] == 3  # the secret file is not counted
+    assert o["repos"][0]["languages"][0] == {"name": "Python", "files": 2}
+    ctx.settings.code_acl_groups[:] = ["ops"]
+    ctx.code_overview._cache = None  # type: ignore[union-attr]
+    assert alice.get("/api/overview").json()["repos"] == []  # no access, no listing
+
+
+def test_blueprint_describes_documents_tables_and_code(stack: Any) -> None:
+    lanes = as_user(stack, "alice").get("/api/pipeline/blueprint").json()["lanes"]
+    assert [lane["kind"] for lane in lanes] == ["document", "table", "code"]
+    assert lanes[2]["indexed"] is False and [s["key"] for s in lanes[2]["stages"]] == ["discover", "search", "read"]
+    assert [s["key"] for s in lanes[0]["stages"]][-3:] == ["diff", "embed", "index"]

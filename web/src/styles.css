@@ -1,0 +1,125 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #fbfbfa;
+  --surface: #ffffff;
+  --surface-2: #f4f4f2;
+  --surface-3: #ececea;
+  --line: #e8e8e4;
+  --line-strong: #d6d6d0;
+  --fg: #171715;
+  --muted: #6b6b66;
+  --accent: #4f46e5;
+  --accent-soft: #eeeefd;
+  --accent-fg: #ffffff;
+  --ok: #16794a;
+  --ok-soft: #e3f5ea;
+  --warn: #a35f08;
+  --warn-soft: #fdf1d6;
+  --bad: #c0302c;
+  --bad-soft: #fde8e6;
+  --code-bg: #f4f4f2;
+  --shadow-sm: 0 1px 2px rgb(20 20 15 / 0.05);
+  --shadow: 0 1px 2px rgb(20 20 15 / 0.04), 0 8px 24px -8px rgb(20 20 15 / 0.08);
+  --shadow-lg: 0 24px 60px -12px rgb(20 20 15 / 0.25);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0b0b0a;
+  --surface: #141413;
+  --surface-2: #1c1c1a;
+  --surface-3: #262624;
+  --line: #262624;
+  --line-strong: #353532;
+  --fg: #f2f2ef;
+  --muted: #9a9a93;
+  --accent: #8b8ff8;
+  --accent-soft: #1d1d3d;
+  --accent-fg: #0b0b0a;
+  --ok: #52d68a;
+  --ok-soft: #0e2a1b;
+  --warn: #f0b84a;
+  --warn-soft: #302208;
+  --bad: #f47b73;
+  --bad-soft: #321412;
+  --code-bg: #1c1c1a;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px -8px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 24px 60px -12px rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-surface3: var(--surface-3);
+  --color-line: var(--line);
+  --color-linestrong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accentsoft: var(--accent-soft);
+  --color-accentfg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-oksoft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warnsoft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-badsoft: var(--bad-soft);
+  --font-sans: "Inter Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html, body, #root { height: 100%; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-sans); font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overscroll-behavior: none;
+}
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+button, a, [role="tab"] { -webkit-tap-highlight-color: transparent; }
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* ONE focus style for the whole app: a ring on keyboard focus only, never a second ring on the same control. */
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.field { transition: border-color .15s, box-shadow .15s; }
+.field:focus, .field:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), var(--shadow); }
+.composer textarea:focus-visible { outline: none; }
+input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-text-fill-color: var(--fg); -webkit-box-shadow: 0 0 0 1000px var(--surface) inset; transition: background-color 9999s; }
+
+.scroll-smooth { scroll-behavior: smooth; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* rendered answers */
+.prose-answer { line-height: 1.7; font-size: 0.94rem; overflow-wrap: anywhere; }
+.prose-answer > * + * { margin-top: 0.8em; }
+.prose-answer h1, .prose-answer h2, .prose-answer h3 { font-weight: 650; line-height: 1.3; margin-top: 1.2em; letter-spacing: -0.01em; }
+.prose-answer h1 { font-size: 1.2rem; } .prose-answer h2 { font-size: 1.08rem; } .prose-answer h3 { font-size: 1rem; }
+.prose-answer ul { list-style: disc; padding-left: 1.3em; } .prose-answer ol { list-style: decimal; padding-left: 1.4em; }
+.prose-answer li + li { margin-top: 0.35em; } .prose-answer li::marker { color: var(--muted); }
+.prose-answer a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.prose-answer strong { font-weight: 620; }
+.prose-answer code { font-family: var(--font-mono); font-size: 0.84em; background: var(--code-bg); padding: 0.15em 0.4em; border-radius: 6px; }
+.prose-answer pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 12px; padding: 0.9em 1.1em; overflow-x: auto; }
+.prose-answer pre code { background: none; padding: 0; font-size: 0.82em; }
+.prose-answer table { width: 100%; border-collapse: collapse; font-size: 0.86rem; display: block; overflow-x: auto; }
+.prose-answer th, .prose-answer td { border-bottom: 1px solid var(--line); padding: 0.5em 0.8em; text-align: left; white-space: nowrap; }
+.prose-answer th { color: var(--muted); font-weight: 560; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.prose-answer blockquote { border-left: 3px solid var(--line-strong); padding-left: 0.9em; color: var(--muted); }
+
+@keyframes pulse-dot { 0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1); } }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--muted); animation: pulse-dot 1.2s infinite; }
+.dot:nth-child(2) { animation-delay: 0.15s; } .dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+.ring-pulse { animation: ring 1.4s ease-out infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.skeleton { background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; border-radius: 8px; }
+@keyframes flow { to { background-position: 24px 0; } }
+.flow-line { background-image: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 12px); background-size: 24px 2px; animation: flow 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .dot, .spin, .ring-pulse, .skeleton, .flow-line { animation: none; } .scroll-smooth { scroll-behavior: auto; } }

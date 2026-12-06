@@ -1,0 +1,100 @@
+"""Passwords and sessions. Standard library only: scrypt for passwords, an HMAC-signed cookie for sessions.
+
+Why a signed cookie and not a server-side table: nothing to look up or clean up, it expires by itself, and it
+cannot be forged without the secret. Logging out clears the cookie; to revoke every session, change the secret.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
+MIN_PASSWORD = 8
+
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, n, r, p, salt, digest = stored.split("$")
+        got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+        return hmac.compare_digest(got, bytes.fromhex(digest))
+    except (ValueError, TypeError):
+        return False
+
+
+def load_secret(configured: str, data_dir: Path) -> bytes:
+    """The signing secret: from settings, else generated once and kept (owner-only) in the data folder."""
+    if configured:
+        return configured.encode()
+    path = data_dir / ".session_secret"
+    if not path.exists():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_hex(32))
+        path.chmod(0o600)
+    return path.read_text().strip().encode()
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def make_token(secret: bytes, user_id: str, hours: int, now: float | None = None) -> str:
+    body = _b64(json.dumps({"u": user_id, "exp": int((now or time.time()) + hours * 3600)}).encode())
+    sig = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
+    return f"{body}.{sig}"
+
+
+def read_token(secret: bytes, token: str | None, now: float | None = None) -> str | None:
+    """The user id in a valid, unexpired token, else None."""
+    if not token or "." not in token:
+        return None
+    body, _, sig = token.partition(".")
+    want = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
+    if not hmac.compare_digest(sig, want):
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if data["exp"] < (now or time.time()):
+            return None
+        return str(data["u"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+class LoginLimiter:
+    """At most `limit` failed logins per key (client + email) in `window` seconds."""
+
+    def __init__(self, limit: int = 8, window: float = 300.0) -> None:
+        self.limit, self.window = limit, window
+        self._fails: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> list[float]:
+        fresh = [t for t in self._fails.get(key, []) if now - t < self.window]
+        self._fails[key] = fresh
+        return fresh
+
+    def blocked(self, key: str, now: float | None = None) -> bool:
+        with self._lock:
+            return len(self._recent(key, now or time.time())) >= self.limit
+
+    def fail(self, key: str, now: float | None = None) -> None:
+        with self._lock:
+            self._recent(key, now or time.time()).append(now or time.time())
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._fails.pop(key, None)

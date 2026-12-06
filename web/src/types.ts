@@ -1,0 +1,45 @@
+export type User = { id: string; email: string; name: string; role: "admin" | "user"; groups: string[] };
+export type Me = { user: User; llm: boolean; model: string | null; code: boolean; groups: string[]; upload_max_mb: number };
+export type Health = { ok: boolean; llm: boolean; model: string | null; embedder: string; reranker: string; code: boolean; demo: boolean };
+
+export type Doc = {
+  id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
+  status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
+  groups: string[]; created: number; updated: number;
+};
+export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
+export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };
+
+export type StageStatus = "pending" | "running" | "ok" | "failed" | "skipped";
+export type Stage = { key: string; label: string; status: StageStatus; ms: number | null; detail: Record<string, unknown> };
+export type Run = {
+  id: string; upload_id: string; filename: string; kind: "document" | "table" | "access";
+  status: "queued" | "running" | "success" | "failed" | "skipped"; stages: Stage[];
+  summary: { outcome?: string; kept?: number; added?: number; removed?: number; embedded?: number; cache_hits?: number; chunks?: number; seconds?: number; error?: string; reason?: string; secrets_redacted?: number };
+  created: number; started: number | null; finished: number | null; space: "company" | "personal"; groups: string[];
+};
+export type RunsResponse = { runs: Run[]; counts: { running: number; queued: number; succeeded: number; failed: number } };
+export type Lane = { kind: "document" | "table" | "code"; title: string; subtitle: string; indexed: boolean; stages: { key: string; label: string; what: string }[] };
+
+export type Source = {
+  n: number; kind: "doc" | "code" | "table"; path: string; title: string | null; section: string | null;
+  page_start?: number | null; page_end?: number | null; start_line?: number | null; end_line?: number | null; snippet: string;
+};
+export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string };
+export type Usage = {
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; seconds: number;
+  model: string | null; prompt: string | null; cost_usd: number | null;
+};
+export type ChatMsg = {
+  id: string; role: "user" | "assistant"; text: string; sources?: Source[]; tools?: Step[]; usage?: Usage;
+  mode?: "answer" | "search_only"; error?: string; streaming?: boolean;
+};
+export type Conversation = { id: string; title: string; updated: number };
+
+export type SearchHit = {
+  chunk_id: string; score: number; text: string; ref: number;
+  citation: { source_path: string; doc_title: string; section: string; page_start: number | null; start_line: number | null; end_line: number | null };
+};
+export type SearchResult = { query: string; abstained: boolean; reason: string | null; results: SearchHit[]; ms: number };
+export type UsageTotals = { answers: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; cost_usd: number; seconds: number };
+export type Stats = { documents: number; ready: number; chunks: number; mine: UsageTotals; everyone?: UsageTotals; users?: number };

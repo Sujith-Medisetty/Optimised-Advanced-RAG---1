@@ -106,6 +106,19 @@ class Settings(BaseSettings):
     tool_trusted: bool = False
     manifest_backend: str = "sqlite"  # sqlite | postgres (postgres uses DATABASE_URL)
 
+    # --- LLM answers (the chat agent) -------------------------------------------------------
+    anthropic_api_key: str = Field(default="", repr=False)  # empty = chat runs in search-only mode (no LLM)
+    llm_model: str = "claude-sonnet-5-5"
+    llm_max_tokens: int = 2048
+    llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls
+    llm_price_in_per_mtok: float | None = None  # USD per million input tokens (cost shown only if both are set)
+    llm_price_out_per_mtok: float | None = None
+    # --- web app / API ------------------------------------------------------------------------
+    session_secret: str = Field(default="", repr=False)  # empty = generated once and kept in data_dir
+    session_hours: int = 12
+    upload_max_mb: int = 200
+    cookie_secure: bool = False  # set true behind HTTPS
+
     # --- per-document metadata rules ---------------------------------------------------------
     # JSON: path glob -> metadata. First match wins. e.g.
     #   {"*/api-guide-v1.md": {"doc_version": "v1", "product": "orderflow"}, "*/hr/*": {"acl_groups": "hr,admin"}}

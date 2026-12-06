@@ -27,6 +27,7 @@ from rag.ingest.chunker import Chunk
 from rag.ingest.diff import DiffPolicy, plan_update
 from rag.ingest.hashing import embedding_key, embedding_text
 from rag.ingest.sync import StoredChunk, UpdateReport
+from rag.ingest.trace import StageTrace, span
 from rag.interfaces import Embedder
 from rag.store.locks import DocLocks, NoLocks
 from rag.store.manifest import DocMeta, Manifest
@@ -115,11 +116,13 @@ class IndexWriter:
         )
 
     # -------------------------------------------------------------------------------------- sync
-    def sync(self, meta: DocMeta, chunks: Sequence[Chunk], *, force_full: bool = False) -> UpdateReport:
+    def sync(self, meta: DocMeta, chunks: Sequence[Chunk], *, force_full: bool = False,
+             trace: StageTrace | None = None) -> UpdateReport:
         with self.locks.hold(meta.doc_id):
-            return self._sync(meta, chunks, force_full)
+            return self._sync(meta, chunks, force_full, trace)
 
-    def _sync(self, meta: DocMeta, chunks: Sequence[Chunk], force_full: bool) -> UpdateReport:
+    def _sync(self, meta: DocMeta, chunks: Sequence[Chunk], force_full: bool,
+              trace: StageTrace | None = None) -> UpdateReport:
         if self.manifest.is_dirty(meta.doc_id):
             self._repair(meta.doc_id, deep=True)  # an earlier update was interrupted
         state = self.manifest.get_doc(meta.doc_id)
@@ -128,17 +131,20 @@ class IndexWriter:
         new_version = old_version + 1
         keys = [self._key(c, meta.title) for c in chunks]
 
-        if force_full:
-            plan = plan_update([], [c.content_hash for c in chunks])
-            keep_map: dict[int, int] = {}
-            removed_idx = list(range(len(old)))
-            reason, full = "forced", True
-        else:
-            plan = plan_update([c.content_hash for c in old], [c.content_hash for c in chunks], self.policy)
-            keep_map = {j: i for i, j in plan.keep}
-            removed_idx = list(plan.remove)
-            reason, full = plan.reason, plan.full_reindex
-        added = list(plan.add)
+        with span(trace, "diff") as step:
+            if force_full:
+                plan = plan_update([], [c.content_hash for c in chunks])
+                keep_map: dict[int, int] = {}
+                removed_idx = list(range(len(old)))
+                reason, full = "forced", True
+            else:
+                plan = plan_update([c.content_hash for c in old], [c.content_hash for c in chunks], self.policy)
+                keep_map = {j: i for i, j in plan.keep}
+                removed_idx = list(plan.remove)
+                reason, full = plan.reason, plan.full_reindex
+            added = list(plan.add)
+            step.update(kept=len(keep_map), added=len(added), removed=len(removed_idx), before=len(old),
+                        after=len(chunks), full_reindex=full, reason=reason)
 
         stored: list[StoredChunk] = []
         for j, c in enumerate(chunks):
@@ -152,7 +158,9 @@ class IndexWriter:
         refresh = old_meta is not None and old_meta.pipeline_version != meta.pipeline_version
         in_place = [j for j, i in keep_map.items() if refresh or old[i].embed_key != keys[j]]
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
-        embedded, hits = self._embed_missing(need)
+        with span(trace, "embed") as step:
+            embedded, hits = self._embed_missing(need)
+            step.update(embedded=embedded, cache_hits=hits, model=type(self.embedder).__name__)
 
         records = [self._record(meta, stored[j]) for j in [*added, *in_place]]
         updates: dict[str, dict[str, Any]] = {}
@@ -166,16 +174,19 @@ class IndexWriter:
                 updates[stored[j].chunk_id] = diff
 
         # steps 3-6 (see module docstring)
-        if records or updates or removed_idx:
-            self.manifest.mark_dirty(meta.doc_id)
-        if records:
-            self.index.upsert(records)
-        if updates:
-            self.index.update_payload(updates)
         removed_ids = [old[i].chunk_id for i in removed_idx]
-        if removed_ids:
-            self.index.delete(removed_ids)
-        self.manifest.commit(meta, stored)
+        with span(trace, "index") as step:
+            if records or updates or removed_idx:
+                self.manifest.mark_dirty(meta.doc_id)
+            if records:
+                self.index.upsert(records)
+            if updates:
+                self.index.update_payload(updates)
+            if removed_ids:
+                self.index.delete(removed_ids)
+            self.manifest.commit(meta, stored)
+            step.update(written=len(records), removed=len(removed_ids), metadata_updates=len(updates),
+                        total_chunks=len(stored))
         return UpdateReport(
             kept=len(keep_map), added=len(added), removed=len(removed_ids), embedded=embedded,
             cache_hits=hits, reembedded_in_place=len(in_place), full_reindex=full, reason=reason,

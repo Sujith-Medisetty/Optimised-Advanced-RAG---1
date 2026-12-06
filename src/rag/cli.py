@@ -432,9 +432,61 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    """Run the web app (API + UI)."""
+    import uvicorn
+
+    from rag.api.server import create_app
+
+    s = load_settings()
+    if args.demo:  # offline and free: fake embeddings, fictional data, localhost only, well-known demo logins
+        if args.host not in ("127.0.0.1", "localhost"):
+            print("demo mode only runs on localhost")
+            return 2
+        root = Path(__file__).resolve().parents[2]
+        s = s.model_copy(update={"data_dir": Path("./data/demo"), "embedder": "hashing", "hashing_dimension": 512,
+                                 "reranker": "lexical", "qdrant_collection": "demo_chunks", "code_roots": [root],
+                                 "code_acl_groups": ["*"]})
+    uvicorn.run(create_app(s, demo=args.demo), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def cmd_user_add(args: argparse.Namespace) -> int:
+    """Create an account (the first admin has to come from here)."""
+    import getpass
+
+    from rag.api import auth
+    from rag.api.db import AppDB
+
+    s = load_settings()
+    password = getpass.getpass("Password (min 8 characters): ")
+    if len(password) < auth.MIN_PASSWORD or password != getpass.getpass("Repeat: "):
+        print("Passwords differ or are too short.")
+        return 2
+    db = AppDB(s.data_dir / "app.db")
+    if db.user_by_email(args.email):
+        print("That email already has an account.")
+        return 2
+    groups = tuple(g.strip() for g in args.groups.split(",") if g.strip())
+    db.add_user(args.email, args.name or args.email.split("@")[0], auth.hash_password(password), args.role, groups)
+    print(f"created {args.role} {args.email}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rag")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    serve = sub.add_parser("serve", help="run the web app (API + UI)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--demo", action="store_true", help="offline demo with fictional data and demo logins")
+    serve.set_defaults(func=cmd_serve)
+    user_add = sub.add_parser("user-add", help="create an account")
+    user_add.add_argument("email")
+    user_add.add_argument("--name", default="")
+    user_add.add_argument("--role", choices=["admin", "user"], default="user")
+    user_add.add_argument("--groups", default="", help="comma-separated group names")
+    user_add.set_defaults(func=cmd_user_add)
     scan = sub.add_parser("scan", help="Phase 0: discover and size the corpus (no API calls)")
     scan.add_argument("paths", nargs="*", help="override SOURCE_PATHS")
     scan.add_argument("--no-hash", action="store_true", help="skip duplicate hashing")

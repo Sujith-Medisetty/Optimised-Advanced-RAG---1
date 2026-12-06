@@ -1,0 +1,157 @@
+import { BarChart3, BookMarked, FolderOpen, LogOut, Menu, MessageSquare, Moon, Plus, Sun, Trash2, Users, Workflow, X } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ApiError, api, setUnauthorizedHandler } from "./api";
+import { Chat } from "./components/Chat";
+import { Login } from "./components/Login";
+import { PeoplePage } from "./components/PeoplePage";
+import { PipelinePage } from "./components/PipelinePage";
+import { SourcesPage } from "./components/SourcesPage";
+import { UsagePage } from "./components/UsagePage";
+import type { Conversation, Health, Me, Overview } from "./types";
+import { Spinner, cx, ease, spring, useToast } from "./ui";
+
+type View = "chat" | "sources" | "pipeline" | "usage" | "people";
+const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people"];
+const parse = (): { view: View; arg: string | null } => {
+  const [, v, arg] = location.hash.split("/");
+  return { view: (VIEWS.includes(v as View) ? v : "chat") as View, arg: arg || null };
+};
+
+function useTheme() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const toggle = () => {
+    const next = !dark;
+    document.documentElement.classList.toggle("dark", next);
+    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch { /* private mode */ }
+    setDark(next);
+  };
+  return { dark, toggle };
+}
+
+export default function App() {
+  const toast = useToast();
+  const theme = useTheme();
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [route, setRoute] = useState(parse);
+  const [convs, setConvs] = useState<Conversation[]>([]);
+  const [menu, setMenu] = useState(false);
+
+  const loadMe = useCallback(() => api<Me>("/api/me").then(setMe).catch((e) => { if (e instanceof ApiError && e.status === 401) setMe(null); else toast("bad", e.message); }), [toast]);
+  useEffect(() => {
+    setUnauthorizedHandler(() => setMe(null));
+    api<Health>("/api/health").then(setHealth).catch(() => {});
+    void loadMe();
+    const h = () => { setRoute(parse()); setMenu(false); };
+    window.addEventListener("hashchange", h);
+    return () => window.removeEventListener("hashchange", h);
+  }, [loadMe]);
+  useEffect(() => { document.body.style.overflow = menu ? "hidden" : ""; const k = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [menu]);
+
+  const loadConvs = useCallback(() => api<{ conversations: Conversation[] }>("/api/conversations").then((r) => setConvs(r.conversations)).catch(() => {}), []);
+  const loadOverview = useCallback(() => api<Overview>("/api/overview").then(setOverview).catch(() => {}), []);
+  useEffect(() => { if (me) { void loadConvs(); void loadOverview(); } }, [me, loadConvs, loadOverview]);
+  useEffect(() => { if (me && (route.view === "chat" || route.view === "sources")) void loadOverview(); }, [route.view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const go = (view: View, arg?: string | null) => { location.hash = arg ? `#/${view}/${arg}` : `#/${view}`; };
+  async function logout() { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); setMe(null); setConvs([]); setOverview(null); location.hash = ""; }
+  async function removeConv(c: Conversation) {
+    await api(`/api/conversations/${c.id}`, { method: "DELETE" }).catch(() => {});
+    if (route.view === "chat" && route.arg === c.id) go("chat");
+    void loadConvs();
+  }
+
+  if (me === undefined) return <div className="h-full grid place-items-center"><Spinner className="size-6 text-muted" /></div>;
+  if (me === null) return <Login health={health} onLogin={() => void loadMe()} />;
+
+  const isAdmin = me.user.role === "admin";
+  const nav: { id: View; label: string; icon: ReactNode; badge?: number }[] = [
+    { id: "chat", label: "Chat", icon: <MessageSquare className="size-4" /> },
+    { id: "sources", label: "Sources", icon: <FolderOpen className="size-4" />, badge: overview?.problems || undefined },
+    { id: "pipeline", label: "Pipeline", icon: <Workflow className="size-4" /> },
+    { id: "usage", label: "Usage", icon: <BarChart3 className="size-4" /> },
+    ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" /> }] : []),
+  ];
+
+  const sidebar = (
+    <div className="h-full flex flex-col bg-surface border-r border-line">
+      <div className="h-14 px-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5 font-semibold tracking-tight"><span className="size-7 rounded-lg bg-accent text-accentfg grid place-items-center"><BookMarked className="size-4" /></span>Knowledge</div>
+        <button onClick={() => setMenu(false)} className="md:hidden size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 cursor-pointer" aria-label="Close menu"><X className="size-4" /></button>
+      </div>
+      <div className="px-3"><motion.button whileTap={{ scale: 0.98 }} onClick={() => go("chat")} className="w-full h-9 rounded-lg border border-line hover:border-linestrong hover:bg-surface2 text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"><Plus className="size-4" /> New chat</motion.button></div>
+      <nav className="px-3 mt-3 space-y-0.5" aria-label="Main">
+        {nav.map((n) => {
+          const active = route.view === n.id;
+          return (
+            <button key={n.id} onClick={() => go(n.id)} aria-current={active ? "page" : undefined} className={cx("relative w-full h-9 px-2.5 rounded-lg text-sm inline-flex items-center gap-2.5 cursor-pointer transition-colors duration-150", active ? "text-accent font-medium" : "text-muted hover:text-fg hover:bg-surface2")}>
+              {active && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-lg bg-accentsoft" transition={spring} />}
+              <span className="relative">{n.icon}</span><span className="relative">{n.label}</span>
+              {n.badge ? <span className="relative ml-auto text-[10.5px] font-semibold bg-warnsoft text-warn rounded-full px-1.5 py-px tabular">{n.badge}</span> : null}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="px-4 mt-5 mb-1.5 text-[11px] uppercase tracking-wider text-muted font-medium">Recent chats</div>
+      <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-0.5">
+        {convs.length === 0 && <p className="text-xs text-muted px-2.5 py-2">Your conversations appear here.</p>}
+        <AnimatePresence initial={false}>
+          {convs.map((c) => (
+            <motion.div key={c.id} layout="position" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} transition={ease} className={cx("group flex items-center rounded-lg transition-colors", route.view === "chat" && route.arg === c.id ? "bg-surface2" : "hover:bg-surface2/70")}>
+              <button onClick={() => go("chat", c.id)} className="flex-1 min-w-0 text-left h-9 px-2.5 text-[13px] truncate cursor-pointer" title={c.title}>{c.title}</button>
+              <button onClick={() => void removeConv(c)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 size-7 mr-1 grid place-items-center text-muted hover:text-bad cursor-pointer transition-opacity" aria-label={`Delete chat ${c.title}`}><Trash2 className="size-3.5" /></button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+      <div className="border-t border-line p-3 space-y-2.5">
+        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model}` : "No language model configured: chat shows matching passages"}>
+          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : "Search only"}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
+        </div>
+        <div className="flex items-center gap-2.5">
+          <div className="size-8 rounded-full bg-accentsoft text-accent grid place-items-center text-sm font-semibold shrink-0">{me.user.name[0]?.toUpperCase()}</div>
+          <div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{me.user.name}</div><div className="text-xs text-muted truncate">{isAdmin ? "Admin" : me.user.groups.join(", ") || "Member"}</div></div>
+          <button onClick={theme.toggle} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" aria-label={theme.dark ? "Switch to light mode" : "Switch to dark mode"}>
+            <AnimatePresence mode="wait" initial={false}><motion.span key={theme.dark ? "s" : "m"} initial={{ rotate: -80, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 80, opacity: 0 }} transition={{ duration: 0.15 }}>{theme.dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</motion.span></AnimatePresence>
+          </button>
+          <button onClick={logout} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" aria-label="Sign out"><LogOut className="size-4" /></button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="h-full flex">
+        <div className="hidden md:block w-[264px] shrink-0">{sidebar}</div>
+        <AnimatePresence>
+          {menu && (
+            <div className="md:hidden fixed inset-0 z-40">
+              <motion.div className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onClick={() => setMenu(false)} />
+              <motion.div className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw]" initial={{ x: "-100%" }} animate={{ x: 0 }} exit={{ x: "-100%" }} transition={{ type: "spring", stiffness: 380, damping: 38 }} drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={{ left: 0.4, right: 0 }} onDragEnd={(_, i) => i.offset.x < -70 && setMenu(false)}>{sidebar}</motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+        <main className="flex-1 min-w-0 flex flex-col relative">
+          <header className="h-14 shrink-0 border-b border-line px-3 flex items-center gap-2 md:hidden bg-surface">
+            <button onClick={() => setMenu(true)} className="size-9 grid place-items-center rounded-lg hover:bg-surface2 cursor-pointer transition-colors" aria-label="Open menu"><Menu className="size-5" /></button>
+            <span className="font-semibold tracking-tight">Knowledge</span>
+          </header>
+          <div className="flex-1 min-h-0 relative">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
+                {route.view === "chat" && <Chat me={me} health={health} overview={overview} convId={route.arg} onConv={(id) => go("chat", id)} onConvsChanged={() => void loadConvs()} go={(v) => go(v)} />}
+                {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
+                {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
+                {route.view === "usage" && <UsagePage me={me} />}
+                {route.view === "people" && isAdmin && <PeoplePage />}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
+      </div>
+    </MotionConfig>
+  );
+}

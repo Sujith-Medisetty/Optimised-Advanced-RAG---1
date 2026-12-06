@@ -1,0 +1,243 @@
+"""The web app's own database (SQLite): users, uploads, conversations and messages.
+
+It is separate from the retrieval manifest on purpose: that one describes documents and chunks, this one describes
+people and what they did. Everything is parameterised SQL behind one lock.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','user')), groups TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS uploads (
+  id TEXT PRIMARY KEY, filename TEXT NOT NULL, stored_path TEXT UNIQUE NOT NULL, space TEXT NOT NULL,
+  owner_id TEXT NOT NULL DEFAULT '', acl_groups TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL,
+  status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', chunks INTEGER NOT NULL DEFAULT 0,
+  created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, upload_id TEXT NOT NULL, filename TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  stages TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL, started REAL, finished REAL);
+CREATE INDEX IF NOT EXISTS run_upload ON runs(upload_id, created DESC);
+CREATE INDEX IF NOT EXISTS run_time ON runs(created DESC);
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS conv_user ON conversations(user_id, updated DESC);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, role TEXT NOT NULL,
+  body TEXT NOT NULL, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS msg_conv ON messages(conversation_id, id);
+"""
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(6)}"
+
+
+@dataclass(frozen=True)
+class User:
+    id: str
+    email: str
+    name: str
+    role: str
+    groups: tuple[str, ...]
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+
+class AppDB:
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.executescript(SCHEMA)
+        path.chmod(0o600)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _all(self, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    def _one(self, sql: str, args: tuple[Any, ...] = ()) -> sqlite3.Row | None:
+        with self._lock:
+            row: sqlite3.Row | None = self._conn.execute(sql, args).fetchone()
+            return row
+
+    def _run(self, sql: str, args: tuple[Any, ...] = ()) -> None:
+        with self._lock:
+            self._conn.execute(sql, args)
+
+    # ------------------------------------------------------------------------------------ users
+    @staticmethod
+    def _user(r: sqlite3.Row) -> User:
+        return User(r["id"], r["email"], r["name"], r["role"], tuple(g for g in r["groups"].split(",") if g))
+
+    def add_user(self, email: str, name: str, password_hash: str, role: str = "user",
+                 groups: tuple[str, ...] = ()) -> User:
+        uid = new_id("u")
+        self._run("INSERT INTO users VALUES (?,?,?,?,?,?,?)",
+                  (uid, email.strip().lower(), name, password_hash, role, ",".join(groups), time.time()))
+        return User(uid, email.strip().lower(), name, role, groups)
+
+    def user_by_email(self, email: str) -> tuple[User, str] | None:
+        r = self._one("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
+        return (self._user(r), r["password_hash"]) if r else None
+
+    def user_by_id(self, uid: str) -> User | None:
+        r = self._one("SELECT * FROM users WHERE id = ?", (uid,))
+        return self._user(r) if r else None
+
+    def users(self) -> list[User]:
+        return [self._user(r) for r in self._all("SELECT * FROM users ORDER BY created")]
+
+    def all_groups(self) -> list[str]:
+        return sorted({g for u in self.users() for g in u.groups} | {"admin"})
+
+    # ---------------------------------------------------------------------------------- uploads
+    def put_upload(self, filename: str, stored_path: str, space: str, owner_id: str, acl_groups: str,
+                   size: int) -> dict[str, Any]:
+        """Create the record, or reset it when the same file is uploaded again (that is how a file is updated)."""
+        now = time.time()
+        old = self._one("SELECT id FROM uploads WHERE stored_path = ?", (stored_path,))
+        if old:
+            self._run("UPDATE uploads SET size=?, acl_groups=?, status='queued', note='', updated=? WHERE id=?",
+                      (size, acl_groups, now, old["id"]))
+            return self.upload(old["id"]) or {}
+        uid = new_id("f")
+        self._run("INSERT INTO uploads VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (uid, filename, stored_path, space, owner_id, acl_groups, size, "queued", "", 0, now, now))
+        return self.upload(uid) or {}
+
+    def upload(self, upload_id: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
+        return dict(r) if r else None
+
+    def upload_by_path(self, stored_path: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM uploads WHERE stored_path = ?", (stored_path,))
+        return dict(r) if r else None
+
+    def set_upload(self, upload_id: str, status: str, note: str = "", chunks: int | None = None) -> None:
+        self._run("UPDATE uploads SET status=?, note=?, chunks=COALESCE(?, chunks), updated=? WHERE id=?",
+                  (status, note[:500], chunks, time.time(), upload_id))
+
+    def uploads(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._all("SELECT * FROM uploads ORDER BY updated DESC")]
+
+    def delete_upload(self, upload_id: str) -> None:
+        self._run("DELETE FROM uploads WHERE id = ?", (upload_id,))
+        self.delete_runs_of(upload_id)
+
+    # --------------------------------------------------------------------------------------- runs
+    def new_run(self, upload_id: str, filename: str, kind: str, stages: list[dict[str, Any]]) -> str:
+        rid = new_id("r")
+        self._run("INSERT INTO runs (id, upload_id, filename, kind, status, stages, created) VALUES (?,?,?,?,?,?,?)",
+                  (rid, upload_id, filename, kind, "queued", json.dumps(stages), time.time()))
+        self._run("DELETE FROM runs WHERE id IN (SELECT id FROM runs ORDER BY created DESC LIMIT -1 OFFSET 500)")
+        return rid
+
+    def update_run(self, rid: str, *, status: str | None = None, stages: list[dict[str, Any]] | None = None,
+                   summary: dict[str, Any] | None = None) -> None:
+        now = time.time()
+        sets: list[str] = []
+        args: list[Any] = []
+        if status:
+            sets.append("status=?")
+            args.append(status)
+            if status == "running":
+                sets.append("started=?")
+                args.append(now)
+            if status in ("success", "failed", "skipped"):
+                sets.append("finished=?")
+                args.append(now)
+        if stages is not None:
+            sets.append("stages=?")
+            args.append(json.dumps(stages))
+        if summary is not None:
+            sets.append("summary=?")
+            args.append(json.dumps(summary))
+        if sets:
+            self._run(f"UPDATE runs SET {', '.join(sets)} WHERE id=?", (*args, rid))
+
+    @staticmethod
+    def _run_row(r: sqlite3.Row) -> dict[str, Any]:
+        d = dict(r)
+        d["stages"] = json.loads(d["stages"])
+        d["summary"] = json.loads(d["summary"])
+        return d
+
+    def runs(self, limit: int = 100) -> list[dict[str, Any]]:
+        return [self._run_row(r) for r in self._all("SELECT * FROM runs ORDER BY created DESC LIMIT ?", (limit,))]
+
+    def run(self, rid: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM runs WHERE id = ?", (rid,))
+        return self._run_row(r) if r else None
+
+    def delete_runs_of(self, upload_id: str) -> None:
+        self._run("DELETE FROM runs WHERE upload_id = ?", (upload_id,))
+
+    # ------------------------------------------------------------------------------ conversations
+    def new_conversation(self, user_id: str, title: str) -> str:
+        cid, now = new_id("c"), time.time()
+        self._run("INSERT INTO conversations VALUES (?,?,?,?,?)", (cid, user_id, title[:80], now, now))
+        return cid
+
+    def conversation(self, cid: str, user_id: str) -> dict[str, Any] | None:
+        r = self._one("SELECT * FROM conversations WHERE id = ? AND user_id = ?", (cid, user_id))
+        return dict(r) if r else None
+
+    def conversations(self, user_id: str) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._all(
+            "SELECT * FROM conversations WHERE user_id = ? ORDER BY updated DESC LIMIT 200", (user_id,))]
+
+    def rename_conversation(self, cid: str, user_id: str, title: str) -> None:
+        self._run("UPDATE conversations SET title=? WHERE id=? AND user_id=?", (title[:80], cid, user_id))
+
+    def delete_conversation(self, cid: str, user_id: str) -> None:
+        if self.conversation(cid, user_id):
+            self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
+            self._run("DELETE FROM conversations WHERE id = ?", (cid,))
+
+    def add_message(self, cid: str, role: str, body: dict[str, Any]) -> None:
+        now = time.time()
+        self._run("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",
+                  (cid, role, json.dumps(body, default=str), now))
+        self._run("UPDATE conversations SET updated=? WHERE id=?", (now, cid))
+
+    def messages(self, cid: str) -> list[dict[str, Any]]:
+        return [{"id": r["id"], "role": r["role"], "created": r["created"], **json.loads(r["body"])}
+                for r in self._all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+
+    def usage_summary(self, user_id: str | None = None) -> dict[str, Any]:
+        """Token totals over assistant messages (for the user, or for everyone when user_id is None)."""
+        sql = ("SELECT m.body FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+               "WHERE m.role = 'assistant'" + (" AND c.user_id = ?" if user_id else ""))
+        total = {"answers": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "tool_calls": 0,
+                 "cost_usd": 0.0, "seconds": 0.0}
+        for r in self._all(sql, (user_id,) if user_id else ()):
+            body = json.loads(r["body"])
+            u = body.get("usage") or {}
+            total["answers"] += 1
+            total["input_tokens"] += int(u.get("input_tokens", 0))
+            total["output_tokens"] += int(u.get("output_tokens", 0))
+            total["cache_read_tokens"] += int(u.get("cache_read_tokens", 0))
+            total["tool_calls"] += int(u.get("tool_calls", 0))
+            total["cost_usd"] += float(u.get("cost_usd") or 0.0)
+            total["seconds"] += float(u.get("seconds") or 0.0)
+        return total

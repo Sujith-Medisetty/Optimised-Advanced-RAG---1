@@ -1,0 +1,464 @@
+"""The HTTP API (FastAPI). Every route except login and health needs a session; state-changing routes also need the
+`X-Requested-With: rag-ui` header, which a web page on another site cannot send (CSRF protection on top of
+SameSite cookies). Permissions are enforced by the same Tools the MCP server uses, as the logged-in user."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from rag.api import auth
+from rag.api.agent import LLM, Agent, AgentConfig, AnthropicLLM, Refs, annotate, relativize
+from rag.api.db import AppDB, User
+from rag.api.overview import BLUEPRINT, CodeOverview
+from rag.api.uploads import UploadError, UploadManager
+from rag.app import App, build_app
+from rag.config import Settings
+from rag.tools import Tools
+
+COOKIE = "rag_session"
+CSRF_HEADER = ("x-requested-with", "rag-ui")
+MAX_CHATS_AT_ONCE = 8
+WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
+
+
+@dataclass
+class Ctx:
+    settings: Settings
+    rag: App
+    db: AppDB
+    uploads: UploadManager
+    agent: Agent
+    secret: bytes
+    limiter: auth.LoginLimiter
+    chat_slots: threading.BoundedSemaphore
+    owns_rag: bool
+    demo: bool = False
+    code_overview: CodeOverview | None = None
+
+
+class LoginBody(BaseModel):
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)
+
+
+class ChatBody(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
+    conversation_id: str | None = None
+
+
+class RenameBody(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+class GroupsBody(BaseModel):
+    groups: str = Field(default="", max_length=200)
+
+
+class NewUserBody(BaseModel):
+    email: str = Field(max_length=200)
+    name: str = Field(max_length=100)
+    password: str = Field(min_length=auth.MIN_PASSWORD, max_length=200)
+    role: str = "user"
+    groups: str = ""
+
+
+def make_llm(s: Settings) -> LLM | None:
+    return AnthropicLLM(s.anthropic_api_key, s.llm_model, s.llm_max_tokens) if s.anthropic_api_key else None
+
+
+def create_app(settings: Settings, *, rag: App | None = None, llm: LLM | None | str = "auto",
+               demo: bool = False) -> FastAPI:
+    """`rag` and `llm` can be given (tests); otherwise they are built from the settings at startup."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> Any:
+        built = rag or build_app(settings)
+        db = AppDB(settings.data_dir / "app.db")
+        root = settings.data_dir / "uploads"
+        mgr = UploadManager(built, db, root, settings.upload_max_mb)
+        model: LLM | None = make_llm(settings) if isinstance(llm, str) else llm
+        cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
+                          str(mgr.root) + "/", built.code is not None)
+        app.state.ctx = Ctx(settings, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
+                            settings.data_dir), auth.LoginLimiter(), threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
+                            rag is None, demo, CodeOverview())
+        mgr.start()
+        if demo:
+            from rag.api.demo import seed
+
+            seed(db, mgr)
+        try:
+            yield
+        finally:
+            mgr.stop()
+            db.close()
+            if rag is None:
+                built.close()
+
+    api = FastAPI(title="Knowledge workspace", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    register(api)
+    return api
+
+
+# ------------------------------------------------------------------------------------ dependencies
+def ctx_of(request: Request) -> Ctx:
+    c: Ctx = request.app.state.ctx
+    return c
+
+
+def current_user(request: Request) -> User:
+    c = ctx_of(request)
+    uid = auth.read_token(c.secret, request.cookies.get(COOKIE))
+    user = c.db.user_by_id(uid) if uid else None
+    if user is None:
+        raise HTTPException(401, "Please sign in.")
+    return user
+
+
+def csrf(request: Request) -> None:
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get(CSRF_HEADER[0]) != CSRF_HEADER[1]:
+        raise HTTPException(403, "Missing X-Requested-With header.")
+
+
+def admin_only(user: User = Depends(current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(403, "Only admins can do this.")
+    return user
+
+
+def tools_for(c: Ctx, user: User) -> Tools:
+    groups = set(user.groups)
+    if user.is_admin:
+        groups |= set(c.db.all_groups())  # admins see every group's company documents
+    return Tools(c.rag, tuple(sorted(groups)), viewer=user.id)
+
+
+def user_json(u: User) -> dict[str, Any]:
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "groups": list(u.groups)}
+
+
+def can_see(rec: dict[str, Any], user: User, groups: set[str]) -> bool:
+    if rec["space"] == "personal":
+        return bool(rec["owner_id"] == user.id)
+    acl = {g for g in rec["acl_groups"].split(",") if g}
+    return bool(not acl or user.is_admin or acl & groups)
+
+
+def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
+    return {"id": rec["id"], "filename": rec["filename"], "space": rec["space"], "size": rec["size"],
+            "status": rec["status"], "note": rec["note"], "chunks": rec["chunks"], "updated": rec["updated"],
+            "created": rec["created"], "groups": [g for g in rec["acl_groups"].split(",") if g],
+            "kind": "table" if rec["filename"].lower().endswith((".csv", ".tsv", ".xlsx")) else "document"}
+
+
+def sse(event: dict[str, Any]) -> str:
+    return f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
+
+
+# ------------------------------------------------------------------------------------------ routes
+def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes reads better than many files
+    @api.middleware("http")
+    async def headers(request: Request, call_next: Any) -> Response:
+        resp: Response = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "same-origin"
+        if request.url.path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    # ----------------------------------------------------------------------------- health / auth
+    @api.get("/api/health")
+    def health(request: Request) -> dict[str, Any]:
+        c = ctx_of(request)
+        s = c.settings
+        return {"ok": True, "llm": c.agent.llm is not None, "model": s.llm_model if c.agent.llm else None,
+                "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None, "demo": c.demo}
+
+    @api.post("/api/auth/login")
+    def login(body: LoginBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        key = f"{request.client.host if request.client else '?'}|{body.email.strip().lower()}"
+        if c.limiter.blocked(key):
+            raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
+        found = c.db.user_by_email(body.email)
+        ok = auth.verify_password(body.password, found[1]) if found else auth.verify_password(
+            body.password, auth.hash_password("x"))  # same work for unknown emails: no user enumeration by timing
+        if not found or not ok:
+            c.limiter.fail(key)
+            raise HTTPException(401, "Wrong email or password.")
+        c.limiter.clear(key)
+        token = auth.make_token(c.secret, found[0].id, c.settings.session_hours)
+        response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
+                            secure=c.settings.cookie_secure, path="/")
+        return {"user": user_json(found[0])}
+
+    @api.post("/api/auth/logout")
+    def logout(response: Response, _: None = Depends(csrf)) -> dict[str, bool]:
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @api.get("/api/me")
+    def me(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        return {"user": user_json(user), "llm": c.agent.llm is not None,
+                "model": c.settings.llm_model if c.agent.llm else None, "code": c.rag.code is not None,
+                "groups": c.db.all_groups() if user.is_admin else list(user.groups),
+                "upload_max_mb": c.settings.upload_max_mb}
+
+    # ----------------------------------------------------------------------------------- documents
+    @api.get("/api/documents")
+    def documents(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        groups = set(user.groups)
+        rows = [upload_json(r) for r in c.db.uploads() if can_see(r, user, groups)]
+        return {"documents": rows}
+
+    @api.post("/api/documents", status_code=202)
+    def upload(request: Request, file: UploadFile = File(...), space: str = Form("personal"),
+               groups: str = Form(""), user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        if space == "company" and not user.is_admin:
+            raise HTTPException(403, "Only admins can upload to the company space.")
+        known = set(c.db.all_groups())
+        acl = ",".join(g for g in dict.fromkeys(x.strip() for x in groups.split(",")) if g)
+        if any(g not in known for g in acl.split(",") if g):
+            raise HTTPException(400, "Unknown group.")
+        if space == "personal":
+            acl = ""
+        try:
+            rec = c.uploads.save(file.filename or "", file.file, space=space, user_id=user.id, acl_groups=acl)
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"document": upload_json(rec)}
+
+    def own_or_admin(c: Ctx, doc_id: str, user: User) -> dict[str, Any]:
+        rec = c.db.upload(doc_id)
+        if rec is None or not can_see(rec, user, set(user.groups)):
+            raise HTTPException(404, "No such document.")
+        if rec["space"] == "company" and not user.is_admin:
+            raise HTTPException(403, "Only admins can change company documents.")
+        return rec
+
+    @api.delete("/api/documents/{doc_id}")
+    def delete_document(doc_id: str, request: Request, user: User = Depends(current_user),
+                        _: None = Depends(csrf)) -> dict[str, bool]:
+        c = ctx_of(request)
+        own_or_admin(c, doc_id, user)
+        c.uploads.remove(doc_id)
+        return {"ok": True}
+
+    @api.patch("/api/documents/{doc_id}")
+    def change_access(doc_id: str, body: GroupsBody, request: Request, user: User = Depends(admin_only),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        rec = own_or_admin(c, doc_id, user)
+        if rec["space"] != "company":
+            raise HTTPException(400, "Personal documents are always private.")
+        known = set(c.db.all_groups())
+        acl = [g for g in dict.fromkeys(x.strip() for x in body.groups.split(",")) if g]
+        if any(g not in known for g in acl):
+            raise HTTPException(400, "Unknown group.")
+        c.uploads.set_groups(doc_id, ",".join(acl))
+        return {"document": upload_json(c.db.upload(doc_id) or rec)}
+
+    @api.get("/api/documents/{doc_id}/file")
+    def download(doc_id: str, request: Request, user: User = Depends(current_user)) -> FileResponse:
+        c = ctx_of(request)
+        rec = c.db.upload(doc_id)
+        if rec is None or not can_see(rec, user, set(user.groups)):
+            raise HTTPException(404, "No such document.")
+        return FileResponse(rec["stored_path"], filename=rec["filename"])
+
+    # ------------------------------------------------------------------------- overview / pipeline
+    def code_allowed(c: Ctx, user: User) -> bool:
+        allowed = set(c.settings.code_acl_groups)
+        return c.rag.code is not None and ("*" in allowed or bool(set(user.groups) & allowed) or user.is_admin
+                                           and bool(allowed))
+
+    @api.get("/api/overview")
+    def overview(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        """Everything the user can ask about: documents, tables and code repositories."""
+        c = ctx_of(request)
+        docs = [r for r in c.db.uploads() if can_see(r, user, set(user.groups))]
+        kinds = [upload_json(r)["kind"] for r in docs]
+        repos: list[dict[str, Any]] = []
+        if code_allowed(c, user) and c.rag.code is not None and c.code_overview is not None:
+            repos = c.code_overview.repos(c.rag.code)
+        return {"documents": kinds.count("document"), "tables": kinds.count("table"), "repos": repos,
+                "problems": sum(r["status"] in ("failed", "skipped") for r in docs),
+                "company": sum(r["space"] == "company" for r in docs),
+                "personal": sum(r["space"] == "personal" for r in docs)}
+
+    @api.get("/api/pipeline/blueprint")
+    def blueprint(_: User = Depends(current_user)) -> dict[str, Any]:
+        return {"lanes": BLUEPRINT}
+
+    @api.get("/api/pipeline/runs")
+    def pipeline_runs(request: Request, limit: int = 60, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        groups = set(user.groups)
+        visible_uploads = {r["id"]: r for r in c.db.uploads() if can_see(r, user, groups)}
+        out = []
+        for r in c.db.runs(500):
+            up = visible_uploads.get(r["upload_id"])
+            if up is None:
+                continue
+            out.append({**r, "space": up["space"], "groups": [g for g in up["acl_groups"].split(",") if g]})
+        recent = [r for r in out if (r["created"] or 0) > time.time() - 86400]
+        counts = {s: sum(r["status"] == s for r in out) for s in ("running", "queued")}
+        counts["succeeded"] = sum(r["status"] == "success" for r in recent)
+        counts["failed"] = sum(r["status"] == "failed" for r in recent)
+        return {"runs": out[: max(1, min(limit, 200))], "counts": counts}
+
+    # ------------------------------------------------------------------------------------- search
+    @api.get("/api/search")
+    def search(q: str, request: Request, top_k: int = 8, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        if not q.strip() or len(q) > 2000:
+            raise HTTPException(400, "Give a question of 1 to 2000 characters.")
+        t0 = time.monotonic()
+        found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k, 20)))
+        result: dict[str, Any] = relativize(found, str(c.uploads.root) + "/")
+        annotate("search_docs", result, Refs())
+        result["ms"] = int((time.monotonic() - t0) * 1000)
+        return result
+
+    @api.get("/api/source")
+    def source(path: str, request: Request, start: int = 1, end: int = 0, kind: str = "doc",
+               user: User = Depends(current_user)) -> dict[str, Any]:
+        """The exact lines a citation points to, with a little context, read as the logged-in user."""
+        c = ctx_of(request)
+        lo = max(1, start - 4)
+        hi = (end or start) + 4
+        tools = tools_for(c, user)
+        out = tools.read_code(path, lo, hi) if kind == "code" else tools.read_file_range(path, lo, hi)
+        out = relativize(out, str(c.uploads.root) + "/")
+        if "error" in out:
+            raise HTTPException(404, str(out["error"]))
+        return {"path": out["path"], "start_line": out["start_line"], "end_line": out["end_line"],
+                "highlight": [start, end or start], "text": out["text"]}
+
+    # -------------------------------------------------------------------------------------- chat
+    @api.get("/api/conversations")
+    def conversations(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        return {"conversations": ctx_of(request).db.conversations(user.id)}
+
+    @api.get("/api/conversations/{cid}")
+    def conversation(cid: str, request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        conv = c.db.conversation(cid, user.id)
+        if conv is None:
+            raise HTTPException(404, "No such conversation.")
+        return {"conversation": conv, "messages": c.db.messages(cid)}
+
+    @api.patch("/api/conversations/{cid}")
+    def rename(cid: str, body: RenameBody, request: Request, user: User = Depends(current_user),
+               _: None = Depends(csrf)) -> dict[str, bool]:
+        ctx_of(request).db.rename_conversation(cid, user.id, body.title)
+        return {"ok": True}
+
+    @api.delete("/api/conversations/{cid}")
+    def delete_conversation(cid: str, request: Request, user: User = Depends(current_user),
+                            _: None = Depends(csrf)) -> dict[str, bool]:
+        ctx_of(request).db.delete_conversation(cid, user.id)
+        return {"ok": True}
+
+    @api.post("/api/chat")
+    def chat(body: ChatBody, request: Request, user: User = Depends(current_user),
+             _: None = Depends(csrf)) -> StreamingResponse:
+        c = ctx_of(request)
+        cid = body.conversation_id
+        if cid and c.db.conversation(cid, user.id) is None:
+            raise HTTPException(404, "No such conversation.")
+        if not c.chat_slots.acquire(blocking=False):
+            raise HTTPException(429, "The assistant is busy. Try again in a few seconds.")
+
+        def stream() -> Iterator[str]:
+            try:
+                conv = cid or c.db.new_conversation(user.id, body.message.strip().splitlines()[0])
+                prior = c.db.messages(conv)
+                refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
+                history = [{"role": m["role"], "text": m["text"]} for m in prior
+                           if m.get("text") and not m.get("error")]
+                c.db.add_message(conv, "user", {"text": body.message})
+                yield sse({"type": "conversation", "id": conv})
+                trace: dict[str, dict[str, Any]] = {}
+                final: dict[str, Any] | None = None
+                failure = ""
+                for ev in c.agent.run(body.message, history, tools_for(c, user), refs):
+                    if ev["type"] == "tool":
+                        trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
+                    elif ev["type"] == "tool_result":
+                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"])
+                    elif ev["type"] == "final":
+                        final = ev
+                    elif ev["type"] == "error":
+                        failure = ev["message"]
+                    yield sse(ev)
+                if final:
+                    c.db.add_message(conv, "assistant", {"text": final["text"], "sources": final["sources"],
+                                                          "tools": list(trace.values()), "usage": final["usage"],
+                                                          "mode": final["mode"]})
+                elif failure:
+                    c.db.add_message(conv, "assistant", {"text": "", "error": failure, "tools": list(trace.values())})
+                yield sse({"type": "done"})
+            except Exception as exc:  # never leave the browser hanging on a broken stream
+                yield sse({"type": "error", "message": f"Something went wrong ({type(exc).__name__})."})
+            finally:
+                c.chat_slots.release()
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    # ------------------------------------------------------------------------------- stats / admin
+    @api.get("/api/stats")
+    def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        c = ctx_of(request)
+        docs = [r for r in c.db.uploads() if can_see(r, user, set(user.groups))]
+        out: dict[str, Any] = {
+            "documents": len(docs), "ready": sum(r["status"] == "ready" for r in docs),
+            "chunks": sum(r["chunks"] for r in docs), "mine": c.db.usage_summary(user.id)}
+        if user.is_admin:
+            out["everyone"] = c.db.usage_summary(None)
+            out["users"] = len(c.db.users())
+        return out
+
+    @api.get("/api/users")
+    def users(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        return {"users": [user_json(u) for u in ctx_of(request).db.users()]}
+
+    @api.post("/api/users", status_code=201)
+    def add_user(body: NewUserBody, request: Request, _: User = Depends(admin_only),
+                 __: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        if body.role not in ("admin", "user"):
+            raise HTTPException(400, "Role must be admin or user.")
+        if c.db.user_by_email(body.email):
+            raise HTTPException(409, "That email already has an account.")
+        groups = tuple(g.strip() for g in body.groups.split(",") if g.strip())
+        return {"user": user_json(c.db.add_user(body.email, body.name, auth.hash_password(body.password),
+                                                body.role, groups))}
+
+    # ----------------------------------------------------------------------------- web app files
+    @api.exception_handler(404)
+    async def not_found(request: Request, exc: Any) -> Response:
+        path = request.url.path
+        if not path.startswith("/api/") and WEB_DIST.exists():
+            asset = (WEB_DIST / path.lstrip("/")).resolve()
+            if path != "/" and WEB_DIST in asset.parents and asset.is_file():
+                return FileResponse(asset)
+            return FileResponse(WEB_DIST / "index.html")
+        detail = getattr(exc, "detail", "Not found")
+        return JSONResponse({"detail": detail}, status_code=404)
