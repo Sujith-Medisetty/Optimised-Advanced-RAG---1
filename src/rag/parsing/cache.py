@@ -81,5 +81,6 @@ def parse_with_cache(
         if hit is not None:
             return hit, True
     doc = router.parse(path, decision)
-    cache.put(file_hash, doc)
+    if doc.markdown.strip() or doc.parser == "plain":  # an empty conversion is retried, not remembered
+        cache.put(file_hash, doc)
     return doc, False

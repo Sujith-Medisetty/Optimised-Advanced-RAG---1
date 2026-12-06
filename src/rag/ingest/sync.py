@@ -56,6 +56,13 @@ class EmbeddingCache:
     def put(self, key: str, vector: list[float]) -> None:
         self._vectors[key] = vector
 
+    def all_keys(self) -> list[str]:
+        return list(self._vectors)
+
+    def delete(self, keys: Sequence[str]) -> None:
+        for key in keys:
+            self._vectors.pop(key, None)
+
     def __len__(self) -> int:
         return len(self._vectors)
 

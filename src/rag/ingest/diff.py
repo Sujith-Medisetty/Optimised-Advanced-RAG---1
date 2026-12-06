@@ -7,9 +7,9 @@ are ordinary: three identical paragraphs are three entries, and ties are broken 
 
 Matching is exact. There is no "almost the same" pairing.
 
-Safety valve: if the edit distance is very large, or more than `max_changed_ratio` of the document
-changed, the plan says `full_reindex=True` and callers rebuild the document from scratch (the embedding
-cache still prevents paying twice for unchanged text).
+Unchanged chunks are kept however much of the document changed. Only a very large edit distance (which would
+make the diff itself expensive) gives `full_reindex=True`; the embedding cache still prevents paying twice.
+`max_changed_ratio` below 1.0 adds a stricter limit for anyone who wants it.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ class TooDifferent(Exception):
 
 @dataclass(frozen=True)
 class DiffPolicy:
-    max_changed_ratio: float = 0.5
+    # 1.0 = never: rebuilding gives unchanged chunks new IDs (breaking citations) and saves nothing
+    max_changed_ratio: float = 1.0
     max_edit_distance: int = 3000
 
 

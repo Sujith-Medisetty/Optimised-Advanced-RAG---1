@@ -14,6 +14,7 @@ import json
 import sqlite3
 import threading
 from array import array
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -219,6 +220,13 @@ class SqliteEmbeddingCache:
     def put(self, key: str, vector: list[float]) -> None:
         self._s.run("INSERT OR REPLACE INTO embeddings (key, dim, vec) VALUES (?,?,?)",
                     (key, len(vector), array("d", vector).tobytes()))
+
+    def all_keys(self) -> list[str]:
+        return [str(r[0]) for r in self._s.run("SELECT key FROM embeddings")]
+
+    def delete(self, keys: Sequence[str]) -> None:
+        for key in keys:
+            self._s.run("DELETE FROM embeddings WHERE key=?", (key,))
 
     def __len__(self) -> int:
         return int(self._s.run("SELECT COUNT(*) FROM embeddings")[0][0])

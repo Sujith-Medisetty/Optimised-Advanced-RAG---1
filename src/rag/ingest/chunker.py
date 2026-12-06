@@ -27,9 +27,14 @@ from rag.ingest.units import Unit
 TokenCounter = Callable[[str], int]
 
 
+_WIDE = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+
+
 def approx_tokens(text: str) -> int:
-    """~4 characters per token. Replace with the embedding model's tokenizer when known."""
-    return max(1, (len(text) + 3) // 4)
+    """An estimate: ~4 characters per token, but one per Chinese, Japanese or Korean character. Replace with the
+    embedding model's tokenizer when the model is chosen."""
+    wide = 0 if text.isascii() else len(_WIDE.findall(text))
+    return max(1, wide + (len(text) - wide + 3) // 4)
 
 
 @dataclass(frozen=True)
@@ -40,7 +45,7 @@ class ChunkerConfig:
     overlap_ratio: float = 0.12
     merge_tail: bool = True
     version: str = "1"
-    counter_name: str = "approx4"
+    counter_name: str = "approx4cjk"
     count: TokenCounter = field(default=approx_tokens, compare=False, hash=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -106,12 +111,24 @@ def split_sentences(text: str) -> list[str]:
 
 
 # --------------------------------------------------------------------- splitting oversized units
+def _split_word(word: str, limit_tokens: int, cfg: ChunkerConfig) -> list[str]:
+    """A run with no spaces at all (minified code, base64, Chinese or Japanese text): cut by characters."""
+    parts: list[str] = []
+    while cfg.count(word) > limit_tokens and len(word) > 1:
+        cut = min(len(word) - 1, limit_tokens * 4)  # then shrink until it fits
+        while cut > 1 and cfg.count(word[:cut]) > limit_tokens:
+            cut = int(cut * 0.8) or 1
+        parts.append(word[:cut])
+        word = word[cut:]
+    return [*parts, word]
+
+
 def _hard_split(text: str, limit_tokens: int, cfg: ChunkerConfig) -> list[str]:
     """Last resort for a single run of text with no usable boundary: split on words."""
     words = text.split(" ")
     parts: list[str] = []
     cur: list[str] = []
-    for w in words:
+    for w in (piece for word in words for piece in _split_word(word, limit_tokens, cfg)):
         trial = " ".join([*cur, w])
         if cur and cfg.count(trial) > limit_tokens:
             parts.append(" ".join(cur))
@@ -159,6 +176,12 @@ def _split_by_lines(
     cur: list[str] = []
     fixed = cfg.count("\n".join(header + footer)) if (header or footer) else 0
     for ln in lines:
+        if fixed + cfg.count(ln) > cfg.max_tokens:  # one line alone is too big: it must be cut
+            if cur:
+                groups.append(cur)
+                cur = []
+            groups.extend([part] for part in _hard_split(ln, max(16, cfg.target_tokens - fixed), cfg))
+            continue
         trial = "\n".join([*cur, ln])
         if cur and fixed + cfg.count(trial) > cfg.target_tokens:
             groups.append(cur)
@@ -266,8 +289,11 @@ def chunk_units(units: list[Unit], cfg: ChunkerConfig | None = None) -> list[Chu
     chunks: list[Chunk] = []
     sections = _sections(units)
     has_body = any(any(u.kind != "heading" for u in sec) for sec in sections)
-    for section in sections:
-        if has_body and all(u.kind == "heading" for u in section):
+    for index, section in enumerate(sections):
+        path = section[-1].section_path
+        below = sections[index + 1][0].section_path if index + 1 < len(sections) else ()
+        has_children = len(below) > len(path) and below[: len(path)] == path
+        if has_body and has_children and all(u.kind == "heading" for u in section):
             # A heading with no body of its own (e.g. a chapter title directly above a subsection) would
             # be a one-line chunk of pure noise. Its text lives on in the section path of every chunk below.
             continue

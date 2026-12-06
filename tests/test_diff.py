@@ -79,10 +79,15 @@ def test_first_ingest_is_all_adds_not_a_full_reindex() -> None:
     assert plan.add == (0, 1) and not plan.full_reindex and plan.reason == "first ingest"
 
 
-def test_safety_valve_when_most_of_the_document_changed() -> None:
+def test_by_default_unchanged_chunks_are_kept_however_much_changed() -> None:
+    plan = plan_update(["a", "b", "c", "d"], ["a", "X", "Y", "Z"])
+    assert not plan.full_reindex and plan.keep == ((0, 0),)
+
+
+def test_safety_valve_when_enabled_and_most_of_the_document_changed() -> None:
     old = [f"o{i}" for i in range(10)]
     new = [f"n{i}" for i in range(10)]
-    plan = plan_update(old, new)
+    plan = plan_update(old, new, DiffPolicy(max_changed_ratio=0.5))
     assert plan.full_reindex and plan.keep == () and len(plan.add) == 10 and len(plan.remove) == 10
 
 

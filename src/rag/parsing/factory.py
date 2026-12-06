@@ -11,6 +11,7 @@ from rag.parsing.docling_parser import DoclingParser
 from rag.parsing.llamaparse import LlamaParseParser
 from rag.parsing.plain import PlainTextParser
 from rag.parsing.router import ParserRouter, RouterConfig
+from rag.security.secrets import upload_blocker
 
 
 def build_parsers(s: Settings) -> dict[str, Parser]:
@@ -18,6 +19,7 @@ def build_parsers(s: Settings) -> dict[str, Parser]:
         "plain": PlainTextParser(),
         "docling": DoclingParser(
             do_ocr=s.docling_do_ocr,
+            force_full_ocr=s.docling_force_full_ocr,
             do_table_structure=s.docling_do_table_structure,
             device=s.docling_device,
             num_threads=s.docling_num_threads,
@@ -56,4 +58,5 @@ def build_router(s: Settings) -> ParserRouter:
         hard_if_scanned=s.parser_hard_if_scanned,
         managed_max_pages=s.parser_managed_max_pages,
     )
-    return ParserRouter(build_parsers(s), cfg)
+    blocker = upload_blocker if s.secrets_action != "off" else None
+    return ParserRouter(build_parsers(s), cfg, upload_blocker=blocker)

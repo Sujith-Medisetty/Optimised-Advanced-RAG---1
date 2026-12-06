@@ -107,23 +107,40 @@ def _load_ignore(ragignore: Path | None) -> pathspec.GitIgnoreSpec | None:
     return None
 
 
-def walk(roots: list[Path], ragignore: Path | None = None) -> Iterator[FileRecord]:
+def walk(
+    roots: list[Path], ragignore: Path | None = None, errors: list[Path] | None = None
+) -> Iterator[FileRecord]:
+    """Every file under each root (a root may also be a single file). Paths that could not be read are added
+    to `errors`, so callers never mistake "unreadable" for "deleted"."""
     spec = _load_ignore(ragignore)
     for root in roots:
         root = root.expanduser().resolve()
-        if not root.exists():
-            continue
-        yield from _walk_dir(root, root, spec, repo_root=None)
+        if root.is_file():
+            repo = next((str(p) for p in root.parents if (p / ".git").exists()), None)
+            yield _record(root, root.stat(), repo)
+        elif root.is_dir():
+            yield from _walk_dir(root, root, spec, None, errors)
+
+
+def _record(path: Path, st: os.stat_result, repo_root: str | None) -> FileRecord:
+    kind, _ = classify(path)
+    return FileRecord(
+        path=str(path), kind=kind, ext=path.suffix.lower(), size=st.st_size, mtime_ns=st.st_mtime_ns,
+        repo_root=repo_root, status="metadata_only" if kind == "excluded" else "discovered",
+    )
 
 
 def _walk_dir(
-    root: Path, current: Path, spec: pathspec.GitIgnoreSpec | None, repo_root: str | None
+    root: Path, current: Path, spec: pathspec.GitIgnoreSpec | None, repo_root: str | None,
+    errors: list[Path] | None,
 ) -> Iterator[FileRecord]:
     if repo_root is None and (current / ".git").exists():
         repo_root = str(current)
     try:
         entries = sorted(os.scandir(current), key=lambda e: e.name)
     except OSError:
+        if errors is not None:
+            errors.append(current)
         return
     for e in entries:
         p = Path(e.path)
@@ -134,18 +151,14 @@ def _walk_dir(
             if e.is_dir(follow_symlinks=False):
                 if e.name in DEFAULT_IGNORE_DIRS or (spec and spec.match_file(rel + "/")):
                     continue
-                yield from _walk_dir(root, p, spec, repo_root)
+                yield from _walk_dir(root, p, spec, repo_root, errors)
             elif e.is_file(follow_symlinks=False):
                 if e.name in DEFAULT_IGNORE_FILES or (spec and spec.match_file(rel)):
                     continue
-                st = e.stat(follow_symlinks=False)
-                kind, _ = classify(p)
-                yield FileRecord(
-                    path=str(p), kind=kind, ext=p.suffix.lower(), size=st.st_size,
-                    mtime_ns=st.st_mtime_ns, repo_root=repo_root,
-                    status="metadata_only" if kind == "excluded" else "discovered",
-                )
+                yield _record(p, e.stat(follow_symlinks=False), repo_root)
         except OSError:
+            if errors is not None:
+                errors.append(p)
             continue
 
 

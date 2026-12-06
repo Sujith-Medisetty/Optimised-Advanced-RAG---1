@@ -8,10 +8,13 @@ line, so line numbers (and therefore citations) never shift.
 
 from __future__ import annotations
 
+import html
 import math
 import re
+import zipfile
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
 REDACTED = "[REDACTED]"
 
@@ -95,3 +98,29 @@ def redact(text: str) -> tuple[str, list[Finding]]:
         cursor = end
     out.append(text[cursor:])
     return "".join(out), [Finding(k, text.count("\n", 0, s) + 1, _mask(r)) for k, s, _e, r in matches]
+
+
+def _readable_text(path: Path) -> str:
+    """Best-effort local text of a file, without any external parser."""
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        from pypdf import PdfReader
+
+        return "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+    if ext in (".docx", ".pptx", ".xlsx"):
+        with zipfile.ZipFile(path) as z:
+            xml = "\n".join(z.read(n).decode("utf-8", errors="replace") for n in z.namelist() if n.endswith(".xml"))
+        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w:p|a:p|row|si)>", "\n", xml)))
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def upload_blocker(path: Path) -> str | None:
+    """Why this file must not be sent to an external service, or None. If the file cannot be checked it is
+    blocked. A scanned PDF has no local text, so nothing in its images can be detected."""
+    try:
+        findings = scan(_readable_text(path))
+    except Exception as exc:  # unreadable or malformed file
+        return f"could not check for secrets before upload ({type(exc).__name__})"
+    if findings:
+        return f"not uploaded: contains secrets ({', '.join(sorted({f.kind for f in findings}))})"
+    return None

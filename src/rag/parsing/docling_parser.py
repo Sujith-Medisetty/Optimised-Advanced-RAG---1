@@ -1,15 +1,15 @@
 """Docling adapter (local, free). Heavy dependencies are imported lazily, so the rest of the system
 works without Docling installed. Install with:  uv pip install -e ".[docling]"
 
-NOTE: written against Docling's documented public API but NOT yet exercised against the real library
-in this repo. The first run on real files (see docs/PIPELINE.md, build step 1) should confirm the
-option names below for the installed Docling version.
+Checked with Docling 2.156 on small digital PDF, Word and HTML files. OCR of scanned pages and large or
+complex layouts have not been checked: look at `rag chunks FILE` on your own documents.
 """
 
 from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,60 @@ def _accelerator_class() -> Any:
     return None
 
 
+_MARK = re.compile("\ue000(\\d+)\ue001")
+_SENTENCE_GAP = re.compile(r"[.!?][\"')\]”’]*\s+")
+_LINE_PREFIX = re.compile(r"^(\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)?)$")
+
+
+def _mark_pages(document: Any) -> None:
+    """Write a marker into the document wherever a new page starts. Docling can merge many pages of text into one
+    item, but records which characters came from which page. A marker inside running text is moved forward to the
+    next sentence end, so no sentence is cut: a sentence belongs to the page it starts on."""
+    current = 1
+    for item, _level in document.iterate_items():
+        provs = getattr(item, "prov", None)
+        if not provs:
+            continue
+        cells = getattr(getattr(item, "data", None), "table_cells", None)
+        holder = item if isinstance(getattr(item, "text", None), str) else (cells[0] if cells else None)
+        if holder is None:
+            continue
+        text: str = holder.text
+        inserts: list[tuple[int, int]] = []
+        floor = 0
+        for prov in provs:
+            if prov.page_no <= current:
+                continue
+            current = prov.page_no
+            start = prov.charspan[0] if holder is item else 0
+            if start > 0:
+                gap = _SENTENCE_GAP.search(text, max(floor, start - 1))
+                start = gap.end() if gap else min(start, len(text))
+            floor = max(floor, min(start, len(text)))
+            inserts.append((floor, current))
+        for position, page in reversed(inserts):
+            text = f"{text[:position]}\ue000{page}\ue001{text[position:]}"
+        if inserts:
+            holder.text = text
+
+
+def _page_comments(markdown: str) -> str:
+    """Turn the markers into `<!-- Page N -->` lines, which the normalizer reads."""
+    out: list[str] = []
+    for line in markdown.split("\n"):
+        pieces = _MARK.split(line)
+        head = pieces[0]
+        for page, rest in zip(pieces[1::2], pieces[2::2], strict=True):
+            if _LINE_PREFIX.match(head) or head.lstrip().startswith("|"):  # keep headings and tables whole
+                out.append(f"<!-- Page {page} -->")
+                head += rest
+            else:
+                out.extend([head.rstrip(), "", f"<!-- Page {page} -->", ""])
+                head = rest
+        out.append(head)
+    return "\n".join(out)
+
+
 class DoclingParser:
     name = "docling"
 
@@ -40,7 +94,9 @@ class DoclingParser:
         do_table_structure: bool = True,
         device: str = "auto",
         num_threads: int = 4,
+        force_full_ocr: bool = False,
     ) -> None:
+        self._full_ocr = force_full_ocr
         self._do_ocr = do_ocr
         self._do_tables = do_table_structure
         self._device = device
@@ -52,7 +108,7 @@ class DoclingParser:
         except importlib.metadata.PackageNotFoundError:
             lib = "not-installed"
         # Every setting that changes output is part of the version, so changing config re-parses.
-        self.version = f"{lib}|ocr={int(do_ocr)}|tables={int(do_table_structure)}"
+        self.version = f"{lib}|ocr={int(do_ocr)}|full={int(force_full_ocr)}|tables={int(do_table_structure)}|pages=2"
 
     def supports(self, path: Path) -> bool:
         return path.suffix.lower() in SUPPORTED
@@ -70,7 +126,9 @@ class DoclingParser:
             ) from exc
 
         opts = PdfPipelineOptions()
-        opts.do_ocr = self._do_ocr
+        opts.do_ocr = self._do_ocr or self._full_ocr
+        if self._full_ocr:  # read every page as an image: for PDFs whose text layer is damaged (slow)
+            opts.ocr_options.force_full_page_ocr = True
         opts.do_table_structure = self._do_tables
         accelerator_cls = _accelerator_class()
         if accelerator_cls is not None:
@@ -85,7 +143,8 @@ class DoclingParser:
             with self._lock:
                 converter = self._get_converter()
                 result = converter.convert(str(path))
-            markdown = result.document.export_to_markdown()
+            _mark_pages(result.document)
+            markdown = _page_comments(result.document.export_to_markdown())
             pages = len(getattr(result.document, "pages", {}) or {}) or None
         except ParserError:
             raise

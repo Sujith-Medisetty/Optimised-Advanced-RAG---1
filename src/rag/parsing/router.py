@@ -46,7 +46,9 @@ class ParserRouter:
         parsers: dict[str, Parser],
         config: RouterConfig,
         probe: Callable[[Path], PdfProbe | None] = probe_pdf,
+        upload_blocker: Callable[[Path], str | None] | None = None,
     ) -> None:
+        self._upload_blocker = upload_blocker
         self._parsers = parsers
         self._cfg = config
         self._probe = probe
@@ -111,6 +113,9 @@ class ParserRouter:
             raise ParserError(f"no parser available for {path.name}: {decision.reason}")
         errors: list[str] = []
         for name in decision.chain:
+            if name in MANAGED and self._upload_blocker and (why := self._upload_blocker(path)):
+                errors.append(f"{name}: {why}")
+                continue
             try:
                 return self._parsers[name].parse(path)
             except ParserError as exc:

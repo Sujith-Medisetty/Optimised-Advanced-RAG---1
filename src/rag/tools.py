@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from rag import tables
-from rag.app import App
+from rag.app import App, doc_id_for
 from rag.index.base import SearchFilter
 from rag.search.searcher import Citation, SearchResponse
+from rag.security import secrets
 
 MAX_READ_LINES = 400
+MAX_SECTION_CHARS = 12_000
 
 
 class Tools:
@@ -99,8 +101,8 @@ class Tools:
                 "note": "matched by name, not resolved through types; same-named symbols may be unrelated"}
 
     def _path_visible(self, path: str) -> bool:
-        found = self._doc_by_path(path)
-        return found is not None
+        state = self.app.manifest.get_doc(doc_id_for(Path(path)))  # exact lookup, not a scan of every document
+        return state is not None and self._visible(state[0].acl_groups)
 
     def get_code_outline(self, path: str) -> dict[str, Any]:
         """List the classes, functions and methods in an indexed Python file."""
@@ -121,6 +123,19 @@ class Tools:
             seen.setdefault(c.section_path, c.ordinal)
         return {"path": found[0].source_path, "title": found[0].title,
                 "sections": [{"section": " > ".join(sp), "first_chunk_ordinal": o} for sp, o in seen.items()]}
+
+    def read_section(self, path: str, section: str) -> dict[str, Any]:
+        """Read a whole section of a document, including its subsections. Use a name from get_document_outline."""
+        found = self._doc_by_path(path)
+        if not found:
+            return {"error": f"{path!r} is not an indexed document you can access"}
+        chunks = [c for c in self.app.manifest.chunks(found[0].doc_id)
+                  if (name := " > ".join(c.section_path)) == section or name.startswith(section + " > ")]
+        if not chunks:
+            return {"error": f"no section {section!r}; see get_document_outline"}
+        text = "\n\n".join(c.text for c in chunks)
+        return {"path": found[0].source_path, "section": section, "text": text[:MAX_SECTION_CHARS],
+                "truncated": len(text) > MAX_SECTION_CHARS, "chunk_ids": [c.chunk_id for c in chunks]}
 
     def list_documents(self, path_prefix: str | None = None, source_kind: str | None = None,
                        limit: int = 50) -> dict[str, Any]:
@@ -163,22 +178,37 @@ class Tools:
         found = self._doc_by_path(path)
         if not found:
             return {"error": f"{path!r} is not an indexed file you can access"}
+        meta = found[0]
+        if meta.source_kind == "data":
+            return {"error": f"{path!r} is a data file; use query_table"}
         start = max(1, start_line)
         end = min(end_line, start + MAX_READ_LINES - 1)
-        try:
-            lines = Path(found[0].source_path).read_text(encoding="utf-8", errors="replace").split("\n")
-        except OSError as exc:
-            return {"error": str(exc)}
+        if meta.source_kind == "doc" and meta.parser != "plain":  # citations refer to the parsed Markdown
+            parsed = self.app.parse_cache.get(meta.file_hash, meta.parser, meta.parser_version)
+            if parsed is None:
+                return {"error": f"the parsed text of {path!r} is no longer cached; index it again"}
+            text = parsed.markdown
+        else:
+            try:
+                text = Path(meta.source_path).read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                return {"error": str(exc)}
+        if self.app.settings.secrets_action != "off":  # the same protection the index has
+            text = secrets.redact(text)[0]
+        lines = text.split("\n")
         window = lines[start - 1:end]
         return {"path": found[0].source_path, "start_line": start, "end_line": start + len(window) - 1,
                 "total_lines": len(lines), "text": "\n".join(f"{start + i:>5}  {ln}" for i, ln in enumerate(window))}
 
-    def query_table(self, path: str, sql: str) -> dict[str, Any]:
-        """Run a read-only SQL SELECT over an indexed CSV/TSV/XLSX file. The table is named `t`."""
+    def query_table(self, path: str, sql: str, sheet: str | None = None) -> dict[str, Any]:
+        """Run a read-only SQL SELECT over an indexed CSV/TSV/XLSX file. The table is named `t`. For a workbook,
+        `sheet` picks the worksheet (default: the first)."""
         found = self._doc_by_path(path)
         if not found or found[0].source_kind != "data":
             return {"error": f"{path!r} is not an indexed data file you can access"}
         try:
-            return {"path": found[0].source_path, **tables.query(Path(found[0].source_path), sql)}
+            scrub = self.app.settings.secrets_action != "off"
+            result = tables.query(Path(found[0].source_path), sql, scrub=scrub, sheet=sheet)
+            return {"path": found[0].source_path, **result}
         except Exception as exc:  # sqlite3 errors: bad SQL, or a denied (non-SELECT) statement
             return {"error": f"{type(exc).__name__}: {exc}"}

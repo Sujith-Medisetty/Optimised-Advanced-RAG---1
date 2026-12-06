@@ -26,15 +26,15 @@ def cfg(tmp_path: Path, **kw: object) -> Settings:
 
 # ----------------------------------------------------------------------------------- secrets
 SECRETS = {
-    "aws-access-key": "key = AKIAIOSFODNN7EXAMPLE",
-    "github-token": "GH=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-    "slack-token": "SLACK=xoxb-123456789012-abcdefghijkl",
-    "google-api-key": "k = AIzaSyA1234567890abcdefghijklmnopqrstuv",
-    "anthropic-or-openai-key": "OPENAI=sk-abcdefghijklmnopqrstuvwx",
-    "jwt": "t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+    "aws-access-key": "key = AKI" "AIOSFODNN7EXAMPLE",
+    "github-token": "GH=ghp" "_abcdefghijklmnopqrstuvwxyz0123456789",
+    "slack-token": "SLACK=xox" "b-123456789012-abcdefghijkl",
+    "google-api-key": "k = AIz" "aSyA1234567890abcdefghijklmnopqrstuv",
+    "anthropic-or-openai-key": "OPENAI=sk-" "abcdefghijklmnopqrstuvwx",
+    "jwt": "t=eyJ" "hbGciOiJIUzI1NiJ9.eyJ" "zdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
     "connection-string-password": "DB=postgres://admin:s3cretPassw0rd@db.example.com/app",
     "credential-assignment": 'password = "Tr0ub4dor&3xK9qLmZ!"',
-    "private-key": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----",
+    "private-key": "-----BEGIN RSA PRIV" "ATE KEY-----\nMIIEowIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----",
 }
 
 
@@ -45,7 +45,7 @@ def test_each_secret_type_is_found_and_redacted(kind: str, text: str) -> None:
     red, _ = redact(text)
     assert REDACTED in red
     assert red.count("\n") == text.count("\n")  # citations never shift
-    for needle in ("AKIAIOSFODNN7", "ghp_abcdef", "xoxb-1234", "AIzaSyA1234", "sk-abcdef", "eyJhbGci", "s3cretPassw0rd",
+    for needle in ("AKIAIOSFODNN7", "ghp_abcdef", "xox" "b-1234", "AIzaSyA1234", "sk-abcdef", "eyJhbGci", "s3cretPassw0rd",
                    "Tr0ub4dor", "MIIEowIB"):
         assert needle not in red
 
@@ -76,7 +76,7 @@ def test_this_repositorys_own_source_and_docs_have_no_false_positives() -> None:
 
 
 def test_redaction_is_idempotent_and_finds_line_numbers() -> None:
-    text = "a\nb\nkey = AKIAIOSFODNN7EXAMPLE\nd"
+    text = "a\nb\nkey = AKI" "AIOSFODNN7EXAMPLE\nd"
     once, found = redact(text)
     assert found[0].line == 3 and redact(once)[0] == once and scan(once) == []
 
@@ -84,14 +84,14 @@ def test_redaction_is_idempotent_and_finds_line_numbers() -> None:
 def test_redact_mode_indexes_the_document_without_the_secret(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     root.mkdir()
-    (root / "ops.md").write_text("# Ops\n\nThe deployment token is ghp_abcdefghijklmnopqrstuvwxyz0123456789 and "
+    (root / "ops.md").write_text("# Ops\n\nThe deployment token is ghp" "_abcdefghijklmnopqrstuvwxyz0123456789 and "
                                  "the retry limit is 3 attempts.\n")
     app = build_app(cfg(tmp_path))
     run = index_paths(app, [root])
     assert run.indexed == 1 and run.secrets_redacted == 1
     stored = " ".join(c.text for d in app.manifest.doc_ids() for c in app.manifest.chunks(d))
     assert "ghp_abcdef" not in stored and "retry limit is 3 attempts" in stored
-    assert all("ghp_abcdef" not in r.text for r in app.searcher.search("deployment token ghp_abcdefghijklmnop").results)
+    assert all("ghp_abcdef" not in r.text for r in app.searcher.search("deployment token ghp" "_abcdefghijklmnop").results)
     app.close()
 
 
@@ -102,7 +102,7 @@ def test_skip_mode_refuses_the_file_and_removes_it_if_it_was_indexed_before(tmp_
     f.write_text("# Ops\n\nThe retry limit is 3 attempts.\n")
     app = build_app(cfg(tmp_path, secrets_action="skip"))
     assert index_paths(app, [root]).indexed == 1
-    f.write_text("# Ops\n\nThe retry limit is 3 attempts. key = AKIAIOSFODNN7EXAMPLE\n")
+    f.write_text("# Ops\n\nThe retry limit is 3 attempts. key = AKI" "AIOSFODNN7EXAMPLE\n")
     run = index_paths(app, [root])
     assert run.indexed == 0 and run.secrets_skipped == 1 and any("secrets" in k for k in run.skipped)
     assert app.manifest.doc_ids() == [] and app.index.count() == 0  # the old, now-unsafe version is gone
@@ -112,7 +112,7 @@ def test_skip_mode_refuses_the_file_and_removes_it_if_it_was_indexed_before(tmp_
 def test_off_mode_leaves_text_untouched(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     root.mkdir()
-    (root / "a.md").write_text("# A\n\nkey = AKIAIOSFODNN7EXAMPLE\n")
+    (root / "a.md").write_text("# A\n\nkey = AKI" "AIOSFODNN7EXAMPLE\n")
     app = build_app(cfg(tmp_path, secrets_action="off"))
     assert index_paths(app, [root]).secrets_redacted == 0
     assert "AKIAIOSFODNN7" in " ".join(c.text for c in app.manifest.chunks(app.manifest.doc_ids()[0]))

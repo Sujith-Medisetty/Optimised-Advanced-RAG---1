@@ -180,6 +180,8 @@ class Searcher:
         for fused, score, extra, dupes in groups:
             h = fused.hit
             before, after = before_after.get(h.chunk_id, ("", ""))
+            if self.config.expand <= 0:  # no neighbours requested: still give a split paragraph its lead-in
+                before = h.payload.get("overlap_before") or ""
             out.append(SearchResult(
                 chunk_id=h.chunk_id, text=h.text, score=score, citation=Citation.from_hit(h),
                 also_found_in=tuple(Citation.from_hit(d) for d in dupes),

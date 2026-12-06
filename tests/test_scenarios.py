@@ -210,15 +210,15 @@ def test_moving_a_paragraph_within_its_section_costs_at_most_a_couple_of_embeddi
     assert spent <= 5
 
 
-def test_replacing_the_whole_document_triggers_the_safety_valve_but_the_cache_still_helps() -> None:
+def test_replacing_the_whole_document_and_going_back_is_free_the_second_time() -> None:
     w = World()
     first = [para(i) for i in range(60)]
     w.ingest(doc(first))
     report, spent = w.ingest(doc([para(i + 1000) for i in range(60)]))
-    assert report.full_reindex and spent > 0
+    assert report.kept == 0 and spent > 0
     # going back to the original text is free: every vector is still in the cache
     report2, spent2 = w.ingest(doc(first))
-    assert report2.full_reindex and spent2 == 0
+    assert report2.kept == 0 and spent2 == 0
 
 
 def test_documents_are_independent() -> None:

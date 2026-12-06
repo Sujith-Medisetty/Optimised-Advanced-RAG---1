@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -40,11 +40,18 @@ class NormalizedDoc:
     text: str
     line_pages: tuple[int, ...]  # 1-based page of each line of `text`
     pages: int  # number of pages seen (1 if the parser gave no page markers)
+    # (first, last) 0-based line of the INPUT text behind each line of `text`, so citations point at the real file
+    line_src: tuple[tuple[int, int], ...] = ()
 
 
 # ------------------------------------------------------------------------------------- patterns
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_DEEP_FENCE = re.compile(r"^\s{4,}(`{3,}|~{3,})")  # a fence nested inside a list item
+_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+\1")
+_SETEXT = re.compile(r"^\s{0,3}(=+|-{2,})\s*$")
+_YAML_KEY = re.compile(r"^[A-Za-z_][\w.-]*\s*:")
 _PAGE_BREAK = re.compile(r"^\s*<!--\s*PageBreak\s*-->\s*$", re.IGNORECASE)
+_PAGE_NUMBER = re.compile(r"^\s*<!--\s*Page (\d+)\s*-->\s*$")  # "page N starts here"
 _COMMENT_INLINE = re.compile(r"<!--.*?-->")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}(\s|$)")
 _HR = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
@@ -63,6 +70,7 @@ class _Ln:
     page: int
     fence_id: int | None = None  # set for every line inside (and including) a fenced block
     break_before: bool = False  # a page break was removed just before this line
+    src: int = 0  # line number in the input text
 
 
 @dataclass
@@ -73,6 +81,7 @@ class _Block:
     blank_before: bool
     break_before: bool = False
     bridge: bool = False  # a header/footer was removed just before this block
+    srcs: list[tuple[int, int]] = field(default_factory=list)  # (first, last) input line behind each of `lines`
 
 
 def _clean_line(line: str) -> str:
@@ -84,49 +93,92 @@ def _clean_line(line: str) -> str:
 
 
 # ------------------------------------------------------------------- pass 1: lines, pages, noise
+def _fence_closes(line: str, fence: tuple[str, int]) -> bool:
+    body = line.strip()
+    return len(body) >= fence[1] and body.strip(fence[0]) == ""
+
+
+def _front_matter(lines: list[str]) -> list[str]:
+    """YAML front matter is data, not prose: keep its lines intact by treating it as a fenced block."""
+    if len(lines) < 3 or lines[0].rstrip() != "---" or not _YAML_KEY.match(lines[1]):
+        return lines
+    for i in range(2, len(lines)):
+        if lines[i].rstrip() in ("---", "..."):
+            return ["```yaml", *lines[1:i], "```", *lines[i + 1:]]
+    return lines
+
+
+def _mask_code_spans(line: str) -> tuple[str, list[str]]:
+    spans: list[str] = []
+
+    def hide(m: re.Match[str]) -> str:
+        spans.append(m.group(0))
+        return f"\x00{len(spans) - 1}\x00"
+
+    return _CODE_SPAN.sub(hide, line), spans
+
+
+def _unmask(line: str, spans: list[str]) -> str:
+    return re.sub("\x00(\\d+)\x00", lambda g: spans[int(g.group(1))], line)
+
+
 def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
-    text = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n\f\n")
+    source = _front_matter(raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+    pieces: list[tuple[int, str]] = []
+    for number, whole in enumerate(source):
+        parts = whole.replace("\f", "\n\f\n").split("\n") if "\f" in whole else [whole]
+        pieces.extend((number, part) for part in parts)
+    last_comment_close = max((i for i, (_, t) in enumerate(pieces) if "-->" in t), default=-1)
     out: list[_Ln] = []
     page, pages_seen = 1, 1
     fence_id = 0
     open_fence: tuple[str, int] | None = None  # (char, length)
+    deep = False
     in_comment = False
     pending_break = False
-    for line in text.split("\n"):
+    for index, (number, line) in enumerate(pieces):
         if open_fence is not None:
-            m = _FENCE.match(line)
-            closing = bool(
-                m and m.group(1)[0] == open_fence[0] and len(m.group(1)) >= open_fence[1]
-                and line.strip().strip(open_fence[0]) == ""
-            )
-            out.append(_Ln(line.rstrip(), page, fence_id))
+            closing = _fence_closes(line, open_fence) and (deep or _FENCE.match(line) is not None)
+            out.append(_Ln(line.rstrip(), page, fence_id, src=number))
             if closing:
                 open_fence = None
             continue
         if in_comment:
-            if "-->" in line:
-                in_comment = False
-                out.append(_Ln("", page))  # a removed comment still separates blocks
-            continue
-        if line == "\f" or _PAGE_BREAK.match(line):
-            page += 1
+            if "-->" not in line:
+                continue
+            in_comment = False
+            line = line.split("-->", 1)[1]  # text after the closing marker is real content
+            if not line.strip():
+                out.append(_Ln("", page, src=number))  # a removed comment still separates blocks
+                continue
+        numbered = _PAGE_NUMBER.match(line)
+        if line == "\f" or numbered or _PAGE_BREAK.match(line):
+            page = int(numbered.group(1)) if numbered else page + 1
             pages_seen = max(pages_seen, page)
             pending_break = True
             continue
         m = _FENCE.match(line)
+        deep = False
+        if m is None and (nested := _DEEP_FENCE.match(line)):
+            marker = (nested.group(1)[0], len(nested.group(1)))
+            if any(_fence_closes(t, marker) for _, t in pieces[index + 1:]):
+                m, deep = nested, True
         if m:
             fence_id += 1
             open_fence = (m.group(1)[0], len(m.group(1)))
-            out.append(_Ln(line.rstrip(), page, fence_id, break_before=pending_break))
+            out.append(_Ln(line.rstrip(), page, fence_id, break_before=pending_break, src=number))
             pending_break = False
             continue
-        if cfg.drop_html_comments:
-            if "<!--" in line and "-->" not in line.split("<!--", 1)[1]:
+        if cfg.drop_html_comments and "<!--" in line:
+            # `<!--` inside inline code is text. An unclosed marker is also text: never swallow the rest.
+            masked, spans = _mask_code_spans(line)
+            masked = _COMMENT_INLINE.sub("", masked)
+            if "<!--" in masked and index < last_comment_close:
                 in_comment = True
-                line = line.split("<!--", 1)[0]
-            line = _COMMENT_INLINE.sub("", line)
+                masked = masked.split("<!--", 1)[0]
+            line = _unmask(masked, spans)
         cleaned = _clean_line(line)
-        out.append(_Ln(cleaned, page, None, break_before=pending_break and bool(cleaned)))
+        out.append(_Ln(cleaned, page, None, break_before=pending_break and bool(cleaned), src=number))
         if cleaned:
             pending_break = False
     return out, pages_seen
@@ -187,9 +239,13 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
     i, n = 0, len(lines)
     blank_pending = False
 
-    def mk(k: str, text_lines: list[str], page: int, brk: bool) -> None:
+    def mk(k: str, text_lines: list[str], page: int, brk: bool, first: int, end: int) -> None:
         nonlocal blank_pending
-        blocks.append(_Block(k, text_lines, page, blank_pending, brk))
+        if len(text_lines) == end - first:  # kept line for line (not necessarily adjacent in the input)
+            srcs = [(x.src, x.src) for x in lines[first:end]]
+        else:  # joined into one line
+            srcs = [(lines[first].src, lines[end - 1].src)]
+        blocks.append(_Block(k, text_lines, page, blank_pending, brk, srcs=srcs))
         blank_pending = False
 
     while i < n:
@@ -198,9 +254,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
             j = i
             while j < n and lines[j].fence_id == ln.fence_id:
                 j += 1
-            blocks.append(_Block("fence", [x.text for x in lines[i:j]], ln.page,
-                                 blank_pending, ln.break_before))
-            blank_pending = False
+            mk("fence", [x.text for x in lines[i:j]], ln.page, ln.break_before, i, j)
             i = j
             continue
         if not ln.text.strip():
@@ -214,13 +268,14 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
             and _TABLE_SEP.match(lines[i + 1].text) and "|" in lines[i + 1].text
         ):
             kind = "table"
-        if kind == "para" and ln.text.startswith("    ") and (blank_pending or not blocks):
+        after_list = bool(blocks) and blocks[-1].kind == "list_item" and not blank_pending
+        if kind == "para" and ln.text.startswith("    ") and not after_list:
             kind = "indented"
         start, page = i, ln.page
         brk = ln.break_before
 
         if kind in ("heading", "hr"):
-            mk(kind, [ln.text.strip()], page, brk)
+            mk(kind, [ln.text.strip()], page, brk, i, i + 1)
             i += 1
         elif kind == "table":
             j = i
@@ -228,19 +283,19 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 "|" in lines[j].text
             ):
                 j += 1
-            mk("table", [x.text.strip() for x in lines[start:j]], page, brk)
+            mk("table", [x.text.strip() for x in lines[start:j]], page, brk, start, j)
             i = j
         elif kind == "quote":
             j = i
             while j < n and lines[j].fence_id is None and _QUOTE.match(lines[j].text):
                 j += 1
-            mk("quote", [x.text.strip() for x in lines[start:j]], page, brk)
+            mk("quote", [x.text.strip() for x in lines[start:j]], page, brk, start, j)
             i = j
         elif kind == "html":
             j = i
             while j < n and lines[j].fence_id is None and lines[j].text.strip():
                 j += 1
-            mk("html", [x.text.strip() for x in lines[start:j]], page, brk)
+            mk("html", [lines[start].text.strip(), *(x.text for x in lines[start + 1:j])], page, brk, start, j)
             i = j
         elif kind == "indented":
             j = i
@@ -250,7 +305,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 j += 1
             while j > i and not lines[j - 1].text.strip():
                 j -= 1
-            mk("indented", [x.text for x in lines[start:j]], page, brk)
+            mk("indented", [x.text for x in lines[start:j]], page, brk, start, j)
             i = j
         elif kind == "list_item":
             j = i + 1
@@ -258,15 +313,24 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 _classify(lines[j].text) == "para"
             ):
                 j += 1
-            mk("list_item", [_join([x.text for x in lines[start:j]], cfg)], page, brk)
+            mk("list_item", [_join([x.text for x in lines[start:j]], cfg)], page, brk, start, j)
             i = j
         else:  # para
             j = i + 1
-            while j < n and lines[j].fence_id is None and lines[j].text.strip() and (
-                _classify(lines[j].text) == "para" and not lines[j].break_before
-            ):
+            level = 0
+            while j < n and lines[j].fence_id is None and lines[j].text.strip() and not lines[j].break_before:
+                if underline := _SETEXT.match(lines[j].text):  # "Title" over "=====" or "-----" is a heading
+                    level = 1 if underline.group(1)[0] == "=" else 2
+                    break
+                if _classify(lines[j].text) != "para":
+                    break
                 j += 1
-            mk("para", [_join([x.text for x in lines[start:j]], cfg)], page, brk)
+            joined = _join([x.text for x in lines[start:j]], cfg)
+            if level:
+                mk("heading", [f"{'#' * level} {joined.strip()}"], page, brk, start, j + 1)
+                j += 1
+            else:
+                mk("para", [joined], page, brk, start, j)
             i = j
     return blocks
 
@@ -339,13 +403,28 @@ def _merge_split_paragraphs(blocks: list[_Block], cfg: NormalizeConfig) -> list[
             and b.lines[0][:1].islower()
         ):
             prev.lines = [_concat(prev.lines[0], b.lines[0], cfg)]
+            prev.srcs = [(prev.srcs[0][0], b.srcs[-1][1])]
             continue
         merged.append(b)
     return merged
 
 
 def normalize_markdown(raw: str, cfg: NormalizeConfig | None = None) -> NormalizedDoc:
+    """Clean until nothing changes. One pass is enough for ordinary documents; in unusual ones, removing a
+    line changes how its neighbours read, and a second pass settles it. Pages and source lines are carried through."""
     cfg = cfg or NormalizeConfig()
+    doc = _normalize_once(raw, cfg)
+    for _ in range(4):
+        again = _normalize_once(doc.text, cfg)
+        if again.text == doc.text:
+            break
+        doc = NormalizedDoc(
+            again.text, tuple(doc.line_pages[first] for first, _ in again.line_src), doc.pages,
+            tuple((doc.line_src[first][0], doc.line_src[last][1]) for first, last in again.line_src))
+    return doc
+
+
+def _normalize_once(raw: str, cfg: NormalizeConfig) -> NormalizedDoc:
     lines, pages = _first_pass(raw, cfg)
     blocks = _build_blocks(lines, cfg)
     if cfg.drop_thematic_breaks:
@@ -355,6 +434,7 @@ def normalize_markdown(raw: str, cfg: NormalizeConfig | None = None) -> Normaliz
 
     out_lines: list[str] = []
     out_pages: list[int] = []
+    out_src: list[tuple[int, int]] = []
     prev: _Block | None = None
     for b in blocks:
         if prev is not None:
@@ -362,8 +442,10 @@ def normalize_markdown(raw: str, cfg: NormalizeConfig | None = None) -> Normaliz
             if not tight:
                 out_lines.append("")
                 out_pages.append(prev.page)
-        for text in b.lines:
+                out_src.append((prev.srcs[-1][1], prev.srcs[-1][1]))
+        for text, src in zip(b.lines, b.srcs, strict=True):
             out_lines.append(text)
             out_pages.append(b.page)
+            out_src.append(src)
         prev = b
-    return NormalizedDoc("\n".join(out_lines), tuple(out_pages), pages)
+    return NormalizedDoc("\n".join(out_lines), tuple(out_pages), pages, tuple(out_src))

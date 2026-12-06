@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -23,7 +23,6 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://rag:rag@localhost:5432/rag"
     qdrant_url: str = ""  # empty = embedded store (see QDRANT_PATH); set e.g. http://localhost:6333 for a server
-    temporal_address: str = "localhost:7233"
 
     # --- chunking ---------------------------------------------------------------------------
     chunk_target_tokens: int = 500
@@ -42,7 +41,7 @@ class Settings(BaseSettings):
     normalize_merge_across_breaks: bool = True
 
     # --- diff / safety valve -----------------------------------------------------------------
-    diff_max_changed_ratio: float = 0.5  # more than this share changed -> clean full re-index
+    diff_max_changed_ratio: float = 1.0  # below 1.0: rebuild a document when more than this share changed
     diff_max_edit_distance: int = 3000
 
     embed_price_per_mtok: float = 0.12
@@ -74,6 +73,7 @@ class Settings(BaseSettings):
     store_path: Path | None = None  # manifest + embedding cache; default: <DATA_DIR>/store.sqlite
 
     # --- search ------------------------------------------------------------------------------
+    sparse_avg_len: float = 110.0  # average keyword tokens per chunk (BM25); `rag status` shows yours
     search_candidates: int = 60
     search_fuse_k: int = 60
     search_dense_weight: float = 1.0
@@ -123,6 +123,7 @@ class Settings(BaseSettings):
 
     # --- parsing: Docling (local) ------------------------------------------------------------
     docling_do_ocr: bool = False
+    docling_force_full_ocr: bool = False  # OCR every page: for damaged text layers; much slower
     docling_do_table_structure: bool = True
     docling_device: str = "auto"  # auto | cpu | mps | cuda
     docling_num_threads: int = 4
@@ -139,6 +140,15 @@ class Settings(BaseSettings):
     llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
     llamaparse_options: dict[str, str] = {}  # form fields passed on upload, e.g. the parse mode
 
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_means_default(cls, data: object) -> object:
+        """`NAME=` in .env means "not set". The exception is TOOL_ACL_GROUPS, where empty means anonymous:
+        treating it as unset would silently remove all permission filtering."""
+        if not isinstance(data, dict):
+            return data
+        return {k: v for k, v in data.items() if v != "" or k.lower() == "tool_acl_groups"}
+
     @field_validator("source_paths", mode="before")
     @classmethod
     def _split_paths(cls, v: object) -> object:
@@ -150,12 +160,6 @@ class Settings(BaseSettings):
     @classmethod
     def _split_fallback(cls, v: object) -> object:
         return _split_csv_str(v) if isinstance(v, str) else v
-
-    @field_validator("ragignore_path", mode="before")
-    @classmethod
-    def _empty_to_none(cls, v: object) -> object:
-        return None if v in ("", None) else v
-
 
 def load_settings() -> Settings:
     return Settings()

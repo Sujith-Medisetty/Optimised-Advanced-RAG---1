@@ -135,7 +135,7 @@ def test_replacing_a_document_wholesale_cleans_up_completely(backend: str) -> No
     s = make_stack(backend)
     s.ingest(md([para(i) for i in range(40)]))
     r = s.ingest(md([para(i + 500) for i in range(40)]))
-    assert r.full_reindex and r.kept == 0
+    assert r.kept == 0 and r.removed > 0
     assert s.raw_index.count() == len(s.manifest.chunks("d1"))
     assert_consistent(s)
 

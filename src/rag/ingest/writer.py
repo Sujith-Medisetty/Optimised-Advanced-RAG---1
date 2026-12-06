@@ -35,6 +35,8 @@ _NAMESPACE = uuid.UUID("6f1c5f6e-2b0a-4a63-9a53-0d6f2f1e7d11")
 class VectorCache(Protocol):
     def get(self, key: str) -> list[float] | None: ...
     def put(self, key: str, vector: list[float]) -> None: ...
+    def all_keys(self) -> list[str]: ...
+    def delete(self, keys: Sequence[str]) -> None: ...
 
 
 def chunk_payload(meta: DocMeta, c: StoredChunk) -> dict[str, Any]:
@@ -122,7 +124,9 @@ class IndexWriter:
                                       c.page_start, c.page_end, c.start_line, c.end_line, c.overlap_before,
                                       c.language, c.symbol, c.symbol_kind))
 
-        in_place = [j for j, i in keep_map.items() if old[i].embed_key != keys[j]]
+        # a changed pipeline (cleanup, chunking, keyword settings) rewrites the stored vectors of kept chunks too
+        refresh = old_meta is not None and old_meta.pipeline_version != meta.pipeline_version
+        in_place = [j for j, i in keep_map.items() if refresh or old[i].embed_key != keys[j]]
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
         embedded, hits = self._embed_missing(need)
 
@@ -152,6 +156,13 @@ class IndexWriter:
             kept=len(keep_map), added=len(added), removed=len(removed_ids), embedded=embedded,
             cache_hits=hits, reembedded_in_place=len(in_place), full_reindex=full, reason=reason,
         )
+
+    def collect_garbage(self) -> int:
+        """Delete cached vectors that no stored chunk refers to. Run it when nothing else is indexing."""
+        used = {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
+        dead = [k for k in self.cache.all_keys() if k not in used]
+        self.cache.delete(dead)
+        return len(dead)
 
     def remove(self, doc_id: str) -> int:
         """Delete a document everywhere. Index first, manifest last, so a crash can be retried."""

@@ -25,7 +25,7 @@ class Unit:
     text: str
     section_path: tuple[str, ...]
     page: int | None
-    start_line: int  # 0-based, in the normalized text
+    start_line: int  # 0-based, in the original (pre-normalization) text
     end_line: int  # exclusive
     language: str | None = None
     overlap_before: str = ""  # only set on fragments of an oversized unit (never hashed)
@@ -96,5 +96,9 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
             continue
         language = extra if kind == "code" else None
         page = doc.line_pages[start] if start < len(doc.line_pages) else None
-        units.append(Unit(kind, text, path, page, start, end, language))
+        last = start + len(text.split("\n")) - 1
+        first_line, end_line = start, end
+        if doc.line_src and last < len(doc.line_src):  # report lines of the original text, not the cleaned one
+            first_line, end_line = doc.line_src[start][0], doc.line_src[last][1] + 1
+        units.append(Unit(kind, text, path, page, first_line, end_line, language))
     return units

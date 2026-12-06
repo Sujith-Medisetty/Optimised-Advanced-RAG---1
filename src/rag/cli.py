@@ -131,23 +131,24 @@ def cmd_parse(args: argparse.Namespace) -> int:
     return 0
 
 
-def _markdown_for(path: Path) -> str:
+def _markdown_for(path: Path) -> tuple[str, str]:
     """Markdown for any supported file: text formats directly, others via the configured parser."""
     from rag.parsing.cache import ParseCache, parse_with_cache
     from rag.parsing.factory import build_router
 
     s = load_settings()
     doc, _ = parse_with_cache(build_router(s), ParseCache(s.data_dir / "parse_cache"), path)
-    return doc.markdown
+    return doc.markdown, doc.parser
 
 
 def cmd_chunks(args: argparse.Namespace) -> int:
     """Show exactly how a document is normalized and chunked (the inspection view)."""
-    from rag.ingest.pipeline import chunk_markdown, ingest_config
+    from rag.ingest.pipeline import chunk_markdown, for_parser, ingest_config
 
     s = load_settings()
     cfg = ingest_config(s)
-    chunks = chunk_markdown(_markdown_for(Path(args.file).expanduser()), cfg)
+    markdown, parser = _markdown_for(Path(args.file).expanduser())
+    chunks = chunk_markdown(markdown, for_parser(cfg, parser))
     print(f"{len(chunks)} chunks  [{cfg.chunker.fingerprint}]")
     for c in chunks[: args.limit]:
         path = " > ".join(c.section_path) or "(preamble)"
@@ -165,12 +166,14 @@ def cmd_diff(args: argparse.Namespace) -> int:
     """Show what updating from OLD to NEW would do: kept / added / removed chunks and embeddings needed."""
     from rag.ingest.diff import plan_update
     from rag.ingest.hashing import embedding_key
-    from rag.ingest.pipeline import chunk_markdown, diff_policy, ingest_config
+    from rag.ingest.pipeline import chunk_markdown, diff_policy, for_parser, ingest_config
 
     s = load_settings()
     cfg = ingest_config(s)
-    old = chunk_markdown(_markdown_for(Path(args.old).expanduser()), cfg)
-    new = chunk_markdown(_markdown_for(Path(args.new).expanduser()), cfg)
+    old_md, old_parser = _markdown_for(Path(args.old).expanduser())
+    new_md, new_parser = _markdown_for(Path(args.new).expanduser())
+    old = chunk_markdown(old_md, for_parser(cfg, old_parser))
+    new = chunk_markdown(new_md, for_parser(cfg, new_parser))
     plan = plan_update([c.content_hash for c in old], [c.content_hash for c in new], diff_policy(s))
     old_keys = {embedding_key(c, args.title, "m") for c in old}
     to_embed = {embedding_key(new[j], args.title, "m") for j in plan.add} - old_keys
@@ -222,6 +225,8 @@ def cmd_index(args: argparse.Namespace) -> int:
         print(f"  secrets: {run.secrets_redacted} value(s) redacted, {run.secrets_skipped} file(s) skipped")
     for kind, n in sorted(run.skipped.items()):
         print(f"  skipped {n} x {kind}")
+    for warning in run.warnings[:10]:
+        print(f"  WARNING: {warning}")
     for path, err in run.failed[:10]:
         print(f"  FAILED {path}: {err}")
     return 1 if run.failed else 0
@@ -287,18 +292,39 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     from rag.app import build_app
+    from rag.index.text import tokenize
+    from rag.ingest.hashing import embedding_text
 
     s = load_settings()
     app = build_app(s)
     try:
         ids = app.manifest.doc_ids()
-        chunks = sum(len(app.manifest.chunks(d)) for d in ids)
+        lengths: list[int] = []
+        for d in ids:
+            state = app.manifest.get_doc(d)
+            title = state[0].title if state else ""
+            lengths += [len(tokenize(embedding_text(c, title))) for c in app.manifest.chunks(d)]
+        chunks = len(lengths)
         print(f"documents={len(ids)} chunks(manifest)={chunks} points(index)={app.index.count()}")
+        if chunks:
+            print(f"average keyword tokens per chunk={sum(lengths) / chunks:.0f} (SPARSE_AVG_LEN={s.sparse_avg_len:g})")
         dirty = [d for d in ids if app.manifest.is_dirty(d)]
         if dirty:
             print(f"WARNING: {len(dirty)} document(s) have an interrupted update; the next index run repairs them")
         if chunks != app.index.count():
             print("WARNING: manifest and index disagree on chunk count; run `rag index` to repair")
+    finally:
+        app.close()
+    return 0
+
+
+def cmd_gc(args: argparse.Namespace) -> int:
+    """Delete cached vectors that no indexed chunk uses any more."""
+    from rag.app import build_app
+
+    app = build_app(load_settings())
+    try:
+        print(f"removed {app.writer.collect_garbage()} unused cached vector(s)")
     finally:
         app.close()
     return 0
@@ -321,6 +347,8 @@ def cmd_watch(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGTERM, lambda *_: stopping.update(flag=True))
 
     def report(run) -> None:  # type: ignore[no-untyped-def]
+        for warning in run.warnings[:5]:
+            print(f"   WARNING: {warning}", flush=True)
         if run.indexed or run.pruned or run.failed:
             print(f"[{time.strftime('%H:%M:%S')}] indexed={run.indexed} pruned={run.pruned} "
                   f"embedded={run.embedded} failed={len(run.failed)}", flush=True)
@@ -441,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
     ev.set_defaults(func=cmd_eval)
     status = sub.add_parser("status", help="show what is indexed")
     status.set_defaults(func=cmd_status)
+    gc = sub.add_parser("gc", help="delete cached vectors no chunk uses (do not run while indexing)")
+    gc.set_defaults(func=cmd_gc)
     watch = sub.add_parser("watch", help="keep the index fresh by re-checking folders periodically")
     watch.add_argument("paths", nargs="*")
     watch.add_argument("--interval", type=float, default=0.0, help="seconds between passes")

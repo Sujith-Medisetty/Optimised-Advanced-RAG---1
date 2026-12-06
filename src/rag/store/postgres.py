@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 from array import array
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
@@ -143,6 +144,13 @@ class PostgresEmbeddingCache:
         self._s.run("INSERT INTO embeddings (key, dim, vec) VALUES (%s,%s,%s) "
                     "ON CONFLICT (key) DO UPDATE SET dim=EXCLUDED.dim, vec=EXCLUDED.vec",
                     (key, len(vector), array("d", vector).tobytes()))
+
+    def all_keys(self) -> list[str]:
+        return [str(r[0]) for r in self._s.run("SELECT key FROM embeddings")]
+
+    def delete(self, keys: Sequence[str]) -> None:
+        for key in keys:
+            self._s.run("DELETE FROM embeddings WHERE key=%s", (key,))
 
     def __len__(self) -> int:
         return int(self._s.run("SELECT COUNT(*) FROM embeddings")[0][0])

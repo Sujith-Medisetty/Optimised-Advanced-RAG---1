@@ -218,8 +218,12 @@ def _emit(seg: _Seg, lines: list[str], rel_path: str, cfg: ChunkerConfig, ordina
     unit = Unit("code", text, (rel_path, seg.qualname), None, seg.start, seg.end, "python")
     pieces = explode(unit, cfg)
     out: list[Chunk] = []
-    cursor = seg.start
+    cursor, searched = seg.start, 0
     for n, piece in enumerate(pieces):
+        found = text.find(piece.text, searched)  # pieces may be several lines, or part of one long line
+        if found >= 0:
+            cursor = seg.start + text.count("\n", 0, found)
+            searched = found + len(piece.text)
         span = piece.text.count("\n") + 1
         symbol = seg.qualname if len(pieces) == 1 else f"{seg.qualname} (part {n + 1}/{len(pieces)})"
         out.append(Chunk(
