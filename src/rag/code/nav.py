@@ -54,12 +54,17 @@ class CodeError(Exception):
 
 class CodeNavigator:
     def __init__(self, roots: Sequence[Path], redact: Callable[[str], str] | None = None,
-                 search_timeout: float = SEARCH_TIMEOUT_S) -> None:
+                 search_timeout: float = SEARCH_TIMEOUT_S, blocked: Sequence[Path] = ()) -> None:
+        """`blocked`: folders that are never shown even when they sit inside a root (the app's own data and keys)."""
         self.roots = [Path(r).expanduser().resolve() for r in roots]
+        self._blocked = [Path(b).expanduser().resolve() for b in blocked]
         self._redact = redact or (lambda s: s)
         self._timeout = search_timeout
 
     # ---------------------------------------------------------------------------------- paths
+    def _is_blocked(self, p: Path) -> bool:
+        return any(p == b or b in p.parents for b in self._blocked)
+
     def _root_of(self, p: Path) -> Path | None:
         return next((r for r in self.roots if r == p or r in p.parents), None)
 
@@ -92,7 +97,7 @@ class CodeNavigator:
                 continue
             if any(part in IGNORE_DIRS for part in real.relative_to(self._root_of(real) or real).parts[:-1]):
                 continue
-            if is_sensitive(real):
+            if is_sensitive(real) or self._is_blocked(real):
                 continue
             return real
         raise CodeError(f"{path!r} is not a file or folder under the code roots")
@@ -106,7 +111,8 @@ class CodeNavigator:
                 yield start
                 continue
             for dirpath, dirnames, filenames in os.walk(start, followlinks=False):
-                dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS)
+                dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS
+                                     and not self._is_blocked(Path(dirpath, d).resolve()))
                 for fn in sorted(filenames):
                     p = Path(dirpath, fn)
                     if p.is_symlink() or is_sensitive(p):

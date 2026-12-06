@@ -216,7 +216,7 @@ class App:
         self.ingest = ingest_config(s)
         self.router = router
         self.settings = s
-        self.code = CodeNavigator(s.code_roots, redact=_redactor(s)) if s.code_roots else None
+        self.code = CodeNavigator(s.code_roots, redact=_redactor(s), blocked=[s.data_dir]) if s.code_roots else None
         if switched and not ephemeral:
             remember_dimension(s, embedder)
         return switched
@@ -272,7 +272,7 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
-    code = CodeNavigator(s.code_roots, redact=_redactor(s)) if s.code_roots else None
+    code = CodeNavigator(s.code_roots, redact=_redactor(s), blocked=[s.data_dir]) if s.code_roots else None
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s, deferred), ingest_config(s),
                ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, code, pg, qdrant_proc,
                identity, collection, pending, deferred)

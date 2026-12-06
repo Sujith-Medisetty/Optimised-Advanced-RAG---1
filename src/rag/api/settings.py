@@ -251,8 +251,8 @@ def validate_code_root(raw: str, data_dir: Path | None = None) -> str:
         raise SettingsError(f"{real} is a hidden folder in your home directory (it may hold keys). Choose a project.")
     if data_dir is not None:
         mine = data_dir.resolve()
-        if real == mine or mine in real.parents or real in mine.parents:
-            raise SettingsError("That folder holds this app's own data and keys. Choose a project folder.")
+        if real == mine or mine in real.parents:  # a project that contains the data folder is fine: it is hidden
+            raise SettingsError("That folder is this app's own data and keys. Choose a project folder.")
     return name
 
 

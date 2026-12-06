@@ -154,7 +154,7 @@ def test_admins_add_code_folders_from_the_ui_and_the_assistant_can_use_them(stac
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     assert ctx.rag.code is None
     for bad in ("relative/path", "/definitely/not/here", str(repo / "pay.py"), "/", "/etc", "/private/etc",
-                str(Path.home()), str(ctx.settings.data_dir), str(ctx.settings.data_dir.parent)):
+                str(Path.home()), str(ctx.settings.data_dir), str(ctx.settings.data_dir / "uploads")):
         assert put(admin, "workspace", code_roots=[bad]).status_code == 400, bad
     assert put(alice, "workspace", code_roots=[str(repo)]).status_code == 400  # members cannot
     assert put(admin, "workspace", code_roots=[str(repo)]).status_code == 200
@@ -166,6 +166,25 @@ def test_admins_add_code_folders_from_the_ui_and_the_assistant_can_use_them(stac
     assert alice.get("/api/overview").json()["repos"]
     put(admin, "workspace", code_roots=[])
     assert ctx.rag.code is None and not ctx.agent.cfg.code_enabled
+
+
+def test_a_project_that_contains_the_apps_data_folder_is_allowed_but_the_data_stays_hidden(stack: Any) -> None:
+    """The app's own repository holds ./data: adding it must work, without exposing the keys and database."""
+    _, ctx = stack
+    project = ctx.settings.data_dir.parent  # contains data/ (app.db, .settings_key, uploads)
+    (project / "app.py").write_text("def main():\n    return 1\n")
+    (ctx.settings.data_dir / "notes.txt").write_text("the database password is hunter2\n")
+    admin = as_user(stack, "admin")
+    assert put(admin, "workspace", code_roots=[str(project)]).status_code == 200
+    code = ctx.rag.code
+    assert code is not None
+    seen = [p.name for p in code.walk()]
+    assert "app.py" in seen and "notes.txt" not in seen and "app.db" not in seen and ".settings_key" not in seen
+    from rag.code.nav import CodeError
+
+    for hidden in (ctx.settings.data_dir / "notes.txt", ctx.settings.data_dir / ".settings_key"):
+        with pytest.raises(CodeError):
+            code.resolve(str(hidden))
 
 
 # ------------------------------------------------------------------- everyone brings their own keys
