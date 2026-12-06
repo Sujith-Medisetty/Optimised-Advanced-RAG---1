@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMsg, Step } from "../types";
+import type { ChatMsg, Step, TimelineItem } from "../types";
 import { Badge, Spinner, cx, ease, fmtCost, fmtMs, fmtNum } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
@@ -33,56 +33,113 @@ function stepInfo(s: Step): { icon: ReactNode; label: string; detail?: string } 
   }
 }
 
-function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
-  const [open, setOpen] = useState(false);
-  const show = open || live;
-  if (!steps.length) return null;
-  const total = steps.reduce((a, s) => a + (s.ms ?? 0), 0);
+const tok = (n: number) => fmtNum(n);
+/** What the model read for one call: new text plus anything served from the prompt cache. */
+const promptTokens = (x: { input_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number }) =>
+  x.input_tokens + (x.cache_read_tokens ?? 0) + (x.cache_write_tokens ?? 0);
+
+/** The turn laid out in the order it happened: each model call and each tool call, with its time and tokens. */
+function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean }) {
+  const items: TimelineItem[] = m.usage?.timeline ?? m.timeline ?? (m.tools ?? []).map((t) => ({ kind: "tool" as const, id: t.id, name: t.name, ms: t.ms, ok: t.ok }));
+  const tools = new Map((m.tools ?? []).map((t) => [t.id, t]));
+  const total = m.usage?.total_ms ?? items.reduce((a, t) => a + (t.ms ?? 0), 0);
+  if (!items.length) return null;
+  const barItems = items.filter((t) => (t.ms ?? 0) > 0);
   return (
-    <div className="mb-3">
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={show} className="flex items-center gap-1.5 text-xs text-muted hover:text-fg cursor-pointer transition-colors">
-        <ChevronRight className={cx("size-3.5 transition-transform duration-200", show && "rotate-90")} />
-        {live ? "Working…" : `${steps.length} step${steps.length > 1 ? "s" : ""}`}
-        {!live && <span className="text-muted/70">· {fmtMs(total)}</span>}
-      </button>
-      <AnimatePresence initial={false}>
-        {show && (
-          <motion.ol initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="overflow-hidden ml-1.5 border-l border-line pl-4 mt-2 space-y-2.5">
-            {steps.map((s) => {
-              const info = stepInfo(s);
-              return (
-                <motion.li key={s.id} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={ease} className="text-[13px]">
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted">{info.icon}</span><span>{info.label}</span>
-                    {s.ok === undefined ? <Spinner className="size-3.5 text-muted" /> : s.ok ? <Check className="size-3.5 text-ok" /> : <AlertTriangle className="size-3.5 text-warn" />}
-                    {s.ms !== undefined && <span className="text-muted text-xs tabular">{fmtMs(s.ms)}</span>}
-                  </div>
-                  {s.summary && <div className="text-xs text-muted mt-0.5 ml-5.5">{s.summary}</div>}
-                  {info.detail && <div className="mt-1 ml-5.5 font-mono text-[11.5px] text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre">{info.detail}</div>}
-                </motion.li>
-              );
-            })}
-          </motion.ol>
-        )}
-      </AnimatePresence>
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="overflow-hidden">
+          <div className="mt-2.5 mb-3 rounded-xl border border-line bg-surface p-3.5">
+            {!live && total > 0 && (
+              <div className="mb-3.5">
+                <div className="flex h-2 rounded-full overflow-hidden bg-surface2 gap-px" role="img" aria-label="Share of time: model calls and tool calls">
+                  {barItems.map((t, i) => <motion.div key={i} initial={{ flexGrow: 0 }} animate={{ flexGrow: t.ms }} transition={{ duration: 0.5, delay: i * 0.04 }} className={cx("min-w-[3px]", t.kind === "model" ? "bg-accent" : "bg-ok")} title={`${t.kind === "model" ? `Model call ${t.n}` : t.name}: ${fmtMs(t.ms)}`} />)}
+                </div>
+                <div className="flex gap-4 mt-1.5 text-[11px] text-muted"><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-accent" />Model {fmtMs(m.usage?.model_ms)}</span><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-sm bg-ok" />Tools {fmtMs(m.usage?.tool_ms)}</span></div>
+              </div>
+            )}
+            <ol className="space-y-2.5">
+              {items.map((t, i) => {
+                if (t.kind === "model") {
+                  return (
+                    <motion.li key={`m${t.n}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={ease} className="text-[13px]">
+                      <div className="flex items-start gap-2.5">
+                        <span className="size-5 rounded-md bg-accentsoft text-accent grid place-items-center shrink-0 mt-px"><Sparkles className="size-3" /></span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
+                          <div className="text-[11.5px] text-muted tabular mt-0.5">
+                            read {tok(promptTokens(t))} tokens{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} from cache)` : ""} · wrote {tok(t.output_tokens)}
+                          </div>
+                        </div>
+                      </div>
+                    </motion.li>
+                  );
+                }
+                const info = tools.get(t.id);
+                const meta = info ? stepInfo(info) : { icon: <Wrench className="size-3.5" />, label: t.name, detail: undefined };
+                return (
+                  <motion.li key={`t${t.id}${i}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={ease} className="text-[13px] ml-[30px] pl-3 border-l border-line">
+                    <div className="flex items-center gap-2"><span className="text-muted">{meta.icon}</span><span className="min-w-0 truncate">{meta.label}</span>
+                      {t.ok === undefined ? <Spinner className="size-3.5 text-muted" /> : t.ok ? <Check className="size-3.5 text-ok shrink-0" /> : <AlertTriangle className="size-3.5 text-warn shrink-0" />}
+                      {t.ms !== undefined && <span className="tabular text-muted text-xs ml-auto shrink-0">{fmtMs(t.ms)}</span>}</div>
+                    {info?.summary && <div className="text-xs text-muted mt-0.5 ml-5.5">{info.summary}</div>}
+                    {meta.detail && <div className="mt-1 ml-5.5 font-mono text-[11.5px] text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre">{meta.detail}</div>}
+                  </motion.li>
+                );
+              })}
+            </ol>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function Stat({ label, value, sub, i }: { label: string; value: string; sub?: string; i: number }) {
+  return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: i * 0.05 }} className="rounded-xl border border-line bg-surface px-3 py-2 min-w-[104px] flex-1 first:flex-[1.5] first:min-w-[170px]">
+      <div className="text-[11px] text-muted">{label}</div>
+      <div className="text-[15px] font-semibold tabular leading-tight mt-0.5">{value}</div>
+      {sub && <div className="text-[11px] text-muted tabular mt-0.5 leading-snug">{sub}</div>}
+    </motion.div>
+  );
+}
+
+/** One glance at what the turn cost: time, tokens read and written, money. Works for single answers and long agent runs alike. */
+function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: () => void }) {
+  const u = m.usage;
+  if (!u || m.streaming) return null;
+  const total = u.total_ms ?? Math.round(u.seconds * 1000);
+  const read = promptTokens(u);
+  const cached = u.cache_read_tokens ?? 0;
+  const calls = u.model_calls ?? 0;
+  const cost = fmtCost(u.cost_usd);
+  const steps = u.timeline?.length ?? 0;
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-2">
+        <Stat i={0} label="Time" value={fmtMs(total)} sub={u.model_ms !== undefined ? `model ${fmtMs(u.model_ms)} · tools ${fmtMs(u.tool_ms)}` : undefined} />
+        {calls > 0 ? (
+          <>
+            <Stat i={1} label="Input tokens" value={tok(read)} sub={cached ? `${tok(cached)} from cache` : "read by the model"} />
+            <Stat i={2} label="Output tokens" value={tok(u.output_tokens)} sub="written by the model" />
+          </>
+        ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}
+        {cost && <Stat i={3} label="Cost" value={cost} sub={calls > 1 ? `over ${calls} model calls` : undefined} />}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+        {steps > 0 && <button onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-fg cursor-pointer transition-colors"><ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} every step ({calls ? `${calls} model call${calls > 1 ? "s" : ""}, ` : ""}{u.tool_calls} tool call{u.tool_calls === 1 ? "" : "s"})</button>}
+        {u.model && <span>{u.model}</span>}{u.prompt && <span>prompt {u.prompt}</span>}
+      </div>
     </div>
   );
 }
 
-function UsageLine({ m }: { m: ChatMsg }) {
-  const u = m.usage;
-  if (!u || m.streaming) return null;
-  const cost = fmtCost(u.cost_usd);
-  const parts = [
-    u.tool_calls ? `${u.tool_calls} tool call${u.tool_calls > 1 ? "s" : ""}` : null,
-    u.input_tokens || u.output_tokens ? `${fmtNum(u.input_tokens)} in · ${fmtNum(u.output_tokens)} out tokens${u.cache_read_tokens ? ` (${fmtNum(u.cache_read_tokens)} cached)` : ""}` : null,
-    `${u.seconds}s`, cost, u.model,
-  ].filter(Boolean);
-  return <div className="mt-3 text-[11.5px] text-muted flex flex-wrap gap-x-2 gap-y-1">{parts.map((p, i) => <span key={i}>{i > 0 && "· "}{p}</span>)}</div>;
-}
-
 export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void }) {
   const text = useMemo(() => withCitations(m.text), [m.text]);
+  const [openSteps, setOpenSteps] = useState(false);
+  const live = !!m.streaming;
+  const modelCalls = (m.timeline ?? []).filter((t) => t.kind === "model").length;
   if (m.role === "user") {
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="flex justify-end">
@@ -95,7 +152,10 @@ export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="flex gap-3.5">
       <div className="size-7 rounded-lg bg-accent text-accentfg grid place-items-center shrink-0 mt-0.5"><Sparkles className="size-3.5" /></div>
       <div className="min-w-0 flex-1">
-        <Activity steps={m.tools ?? []} live={!!m.streaming && !m.text} />
+        {live && (m.timeline?.length ?? 0) > 0 && (
+          <div className="mb-1 inline-flex items-center gap-1.5 text-xs text-muted"><Spinner className="size-3.5" />Working…{modelCalls > 0 && <span className="tabular">{modelCalls} model call{modelCalls > 1 ? "s" : ""} so far</span>}</div>
+        )}
+        <Timeline m={m} open={live ? (m.timeline?.length ?? 0) > 0 : openSteps} live={live} />
         {m.mode === "search_only" && <div className="mb-2"><Badge tone="warn">Search only · no language model configured</Badge></div>}
         {m.error && <div role="alert" className="flex gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />{m.error}</div>}
         {m.text ? (
@@ -131,7 +191,7 @@ export const Message = memo(function Message({ m, onCite }: { m: ChatMsg; onCite
             ))}
           </div>
         )}
-        <UsageLine m={m} />
+        <TurnSummary m={m} open={openSteps} toggle={() => setOpenSteps((o) => !o)} />
       </div>
     </motion.div>
   );

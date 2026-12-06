@@ -152,7 +152,7 @@ def summarize_result(tool: str, result: dict[str, Any]) -> str:
         return "no relevant passages (abstained)" if result.get("abstained") or not n else f"{n} passages"
     if tool == "grep_code":
         found = len(result.get("matches") or result.get("files") or [])
-        return f"{found} matches in {result.get('files_searched', '?')} files"
+        return f"{found} match{'' if found == 1 else 'es'} in {result.get('files_searched', '?')} files"
     if tool == "glob_files":
         return f"{len(result.get('files', []))} files"
     if tool in ("query_table", "query_tables"):
@@ -292,13 +292,23 @@ class Agent:
         specs = tool_specs(self._names())
         calls_made = 0
         text = ""
+        timeline: list[dict[str, Any]] = []  # every model call and tool call of this turn, in order, with its time
         try:
             while True:
                 buffer: list[str] = []
                 allow = calls_made < self.cfg.max_tool_calls
+                t_model = time.monotonic()
                 turn = self.llm.turn(system, messages, specs, buffer.append, allow)
+                model_ms = int((time.monotonic() - t_model) * 1000)
                 for k in totals:
                     totals[k] += turn.usage.get(k, 0)
+                wants_tools = bool(turn.tool_calls) and allow
+                step = {"kind": "model", "n": sum(1 for e in timeline if e["kind"] == "model") + 1, "ms": model_ms,
+                        **{k: turn.usage.get(k, 0) for k in totals},
+                        "action": "tools" if wants_tools else "answer",
+                        "tools": [c.name for c in turn.tool_calls] if wants_tools else []}
+                timeline.append(step)
+                yield {"type": "model_call", **step}
                 for piece in buffer:
                     yield {"type": "delta", "text": piece}
                 if not turn.tool_calls or not allow:
@@ -313,6 +323,7 @@ class Agent:
                     result, payload = self._run_tool(tools, call, refs)
                     ms = int((time.monotonic() - t0) * 1000)
                     ok = "error" not in result
+                    timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
                     yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
                            "summary": summarize_result(call.name, result)}
                     results.append({"type": "tool_result", "tool_use_id": call.id, "is_error": not ok,
@@ -322,7 +333,12 @@ class Agent:
             yield {"type": "error", "message": str(exc)}
             return
         used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))
-        usage: dict[str, Any] = {**totals, "tool_calls": calls_made, "seconds": round(time.monotonic() - started, 2),
+        total_ms = int((time.monotonic() - started) * 1000)
+        model_total = sum(e["ms"] for e in timeline if e["kind"] == "model")
+        tool_total = sum(e["ms"] for e in timeline if e["kind"] == "tool")
+        usage: dict[str, Any] = {**totals, "tool_calls": calls_made, "seconds": round(total_ms / 1000, 2),
+                                 "total_ms": total_ms, "model_ms": model_total, "tool_ms": tool_total,
+                                 "model_calls": sum(1 for e in timeline if e["kind"] == "model"), "timeline": timeline,
                                  "model": getattr(self.llm, "model", "?"), "prompt": prompt_version}
         usage["cost_usd"] = cost_usd(totals, self.cfg.price_in, self.cfg.price_out)
         yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "usage": usage,
@@ -333,8 +349,9 @@ class Agent:
         yield {"type": "tool", "id": call.id, "name": call.name, "input": call.input}
         t0 = time.monotonic()
         result, _ = self._run_tool(tools, call, refs)
+        t_end = time.monotonic()
         yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": "error" not in result,
-               "ms": int((time.monotonic() - t0) * 1000), "summary": summarize_result(call.name, result)}
+               "ms": int((t_end - t0) * 1000), "summary": summarize_result(call.name, result)}
         hits = result.get("results", [])
         if "error" in result:
             yield {"type": "error", "message": str(result["error"])}
@@ -351,7 +368,11 @@ class Agent:
             text = "\n".join(lines)
         used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text)} & set(refs.sources))
         yield {"type": "delta", "text": text}
+        total_ms = int((time.monotonic() - started) * 1000)
+        tool_ms = int((t_end - t0) * 1000)
         yield {"type": "final", "text": text, "sources": [refs.sources[n] for n in used], "mode": "search_only",
-               "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "tool_calls": 1,
-                         "seconds": round(time.monotonic() - started, 2), "model": None, "prompt": None,
-                         "cost_usd": None}}
+               "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
+                         "tool_calls": 1, "seconds": round(total_ms / 1000, 2), "total_ms": total_ms, "model_ms": 0,
+                         "tool_ms": tool_ms, "model_calls": 0,
+                         "timeline": [{"kind": "tool", "id": call.id, "name": call.name, "ms": tool_ms, "ok": True}],
+                         "model": None, "prompt": None, "cost_usd": None}}

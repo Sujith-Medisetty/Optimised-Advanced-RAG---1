@@ -63,8 +63,11 @@ export function Chat({ me, health, overview, convId, onConv, onConvsChanged, go 
     const onEvent = (e: ChatEvent) => {
       switch (e.type) {
         case "conversation": if (!convId) { skipLoad.current = e.id; onConv(e.id); onConvsChanged(); } break;
-        case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }] })); break;
-        case "tool_result": patch(aid, (m) => ({ ...m, tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary } : s)) })); break;
+        case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
+        case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
+        case "tool_result": patch(aid, (m) => ({ ...m,
+          tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary } : s)),
+          timeline: (m.timeline ?? []).map((t) => (t.kind === "tool" && t.id === e.id ? { ...t, ok: e.ok, ms: e.ms } : t)) })); break;
         case "delta": patch(aid, (m) => ({ ...m, text: m.text + e.text })); break;
         case "final": patch(aid, (m) => ({ ...m, text: e.text, sources: e.sources, usage: e.usage, mode: e.mode, streaming: false })); break;
         case "error": patch(aid, (m) => ({ ...m, error: e.message, streaming: false })); break;

@@ -26,12 +26,20 @@ export type Source = {
   page_start?: number | null; page_end?: number | null; start_line?: number | null; end_line?: number | null; snippet: string;
 };
 export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string };
+/** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
+export type ModelCall = {
+  kind: "model"; n: number; ms: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  action: "tools" | "answer"; tools: string[];
+};
+export type ToolCallRow = { kind: "tool"; id: string; name: string; ms?: number; ok?: boolean };
+export type TimelineItem = ModelCall | ToolCallRow;
 export type Usage = {
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; seconds: number;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; tool_calls: number; seconds: number;
+  total_ms?: number; model_ms?: number; tool_ms?: number; model_calls?: number; timeline?: TimelineItem[];
   model: string | null; prompt: string | null; cost_usd: number | null;
 };
 export type ChatMsg = {
-  id: string; role: "user" | "assistant"; text: string; sources?: Source[]; tools?: Step[]; usage?: Usage;
+  id: string; role: "user" | "assistant"; text: string; sources?: Source[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
   mode?: "answer" | "search_only"; error?: string; streaming?: boolean;
 };
 export type Conversation = { id: string; title: string; updated: number };

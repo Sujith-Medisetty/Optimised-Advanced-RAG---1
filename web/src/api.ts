@@ -1,4 +1,4 @@
-import type { ChatMsg } from "./types";
+import type { ChatMsg, ModelCall } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -31,6 +31,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 
 export type ChatEvent =
   | { type: "conversation"; id: string }
+  | ({ type: "model_call" } & Omit<ModelCall, "kind">)
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; ms: number; summary: string }
   | { type: "delta"; text: string }

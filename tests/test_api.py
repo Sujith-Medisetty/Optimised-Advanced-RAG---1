@@ -273,6 +273,17 @@ def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     assert "45 days" in final["sources"][0]["snippet"] and final["mode"] == "answer"
     assert final["usage"]["tool_calls"] == 1 and final["usage"]["input_tokens"] == 250
     assert final["usage"]["cache_read_tokens"] == 90 and final["usage"]["model"] == "fake-model"
+    # the turn is laid out step by step: model call 1 (asks for the tool), the tool, model call 2 (answers)
+    u = final["usage"]
+    assert [(t["kind"], t.get("n") or t.get("name")) for t in u["timeline"]] == [("model", 1), ("tool", "search_docs"), ("model", 2)]
+    first, tool, last = u["timeline"]
+    assert first["action"] == "tools" and first["tools"] == ["search_docs"] and last["action"] == "answer"
+    assert (first["input_tokens"], first["output_tokens"]) == (100, 20) and last["cache_read_tokens"] == 90
+    assert tool["ok"] is True and tool["ms"] == next(e for e in evs if e["type"] == "tool_result")["ms"]
+    assert u["model_calls"] == 2 and u["model_ms"] == first["ms"] + last["ms"] and u["tool_ms"] == tool["ms"]
+    assert u["total_ms"] >= u["model_ms"] + u["tool_ms"]  # the rest is our own overhead, never negative
+    mc = [e for e in evs if e["type"] == "model_call"]  # also streamed live, before the answer is done
+    assert [e["n"] for e in mc] == [1, 2] and kinds.index("model_call") < kinds.index("tool")
     # the model saw the refs and NO absolute server paths
     payload = json.loads(fake.seen[1][-1]["content"][0]["content"])
     assert payload["results"][0]["ref"] == 1 and str(ctx.uploads.root) not in json.dumps(payload)
@@ -281,6 +292,7 @@ def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     saved = alice.get(f"/api/conversations/{cid}").json()
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
     assert saved["messages"][1]["sources"][0]["path"] == "company/refunds.md" and saved["messages"][1]["tools"][0]["ok"]
+    assert saved["messages"][1]["usage"]["timeline"] == u["timeline"]  # reopening a chat shows the same breakdown
     assert as_user(stack, "bob").get(f"/api/conversations/{cid}").status_code == 404  # not someone else's chat
 
 
@@ -362,6 +374,9 @@ def test_without_a_language_model_chat_shows_cited_passages_and_says_so(stack: A
     evs = events(alice.post("/api/chat", json={"message": "refund physical goods 45 days"}))
     final = next(e for e in evs if e["type"] == "final")
     assert final["mode"] == "search_only" and "not an answer" in final["text"] and final["sources"]
+    u = final["usage"]
+    assert u["model_calls"] == 0 and u["input_tokens"] == 0 and u["model_ms"] == 0
+    assert [t["kind"] for t in u["timeline"]] == ["tool"] and u["total_ms"] >= u["tool_ms"] == u["timeline"][0]["ms"]
     assert alice.get("/api/me").json()["llm"] is False
 
 
