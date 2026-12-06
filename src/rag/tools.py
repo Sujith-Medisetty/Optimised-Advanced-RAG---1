@@ -249,19 +249,36 @@ class Tools:
                            "text": "\n".join(f"{start + i:>5}  {ln}" for i, ln in enumerate(window))})
 
     def query_table(self, path: str, sql: str, sheet: str | None = None) -> dict[str, Any]:
-        """Run a read-only SQL SELECT over an indexed CSV/TSV/XLSX file. The table is named `t`. For a workbook,
-        `sheet` picks the worksheet (default: the first)."""
+        """Run ONE read-only SQL SELECT (DuckDB dialect) over an indexed CSV/TSV/XLSX file. The table is named `t`;
+        numeric columns are typed, everything else is text (cast it, e.g. CAST(date AS DATE)). At most 200 rows
+        come back, so aggregate (GROUP BY, SUM, COUNT) instead of listing. For a workbook, `sheet` picks the
+        worksheet (default: the first). Use describe_table first to see the columns."""
         found = self._doc_by_path(path)
         if not found or found[0].source_kind != "data":
             return {"error": f"{path!r} is not an indexed data file you can access"}
         try:
             scrub = self.app.settings.secrets_action != "off"
-            result = tables.query(Path(found[0].source_path), sql, scrub=scrub, sheet=sheet)
+            result = tables.query(Path(found[0].source_path), sql, scrub=scrub, sheet=sheet,
+                                  cache_dir=self.app.settings.data_dir / "tables")
             return _untrusted({"path": found[0].source_path, **result})
-        except Exception as exc:  # sqlite3 errors: bad SQL, or a denied (non-SELECT) statement
+        except Exception as exc:  # bad SQL, a denied (non-SELECT) statement, a timeout, or an unreadable file
+            return {"error": f"{type(exc).__name__}: {exc}"}
+
+    def describe_table(self, path: str, sheet: str | None = None) -> dict[str, Any]:
+        """Columns (name and type), row count and the first rows of an indexed CSV/TSV/XLSX file. Call this before
+        writing a query_table query. For a workbook, `sheet` picks the worksheet (default: the first)."""
+        found = self._doc_by_path(path)
+        if not found or found[0].source_kind != "data":
+            return {"error": f"{path!r} is not an indexed data file you can access"}
+        try:
+            scrub = self.app.settings.secrets_action != "off"
+            result = tables.describe(Path(found[0].source_path), scrub=scrub, sheet=sheet,
+                                     cache_dir=self.app.settings.data_dir / "tables")
+            return _untrusted({"path": found[0].source_path, **result})
+        except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 for _name in ("search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
-              "list_documents", "get_chunk_context", "read_file_range", "query_table"):
+              "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table"):
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))

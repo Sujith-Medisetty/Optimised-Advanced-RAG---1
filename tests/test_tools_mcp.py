@@ -179,7 +179,7 @@ def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # typ
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
     assert names == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
-                     "list_documents", "get_chunk_context", "read_file_range", "query_table"}
+                     "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table"}
     assert all(t.description for t in tools)
 
 
@@ -223,7 +223,7 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
             return names, search, sym, bad
 
     names, search, sym, bad = asyncio.run(run())
-    assert "search_docs" in names and len(names) == 10
+    assert "search_docs" in names and len(names) == 11
     assert search["results"][0]["citation"]["source_path"].endswith("a.md")
     assert sym["matches"][0]["path"].endswith("p.py") and sym["matches"][0]["line"] == 1
     assert "error" in bad
@@ -243,5 +243,5 @@ def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: p
 def test_the_tools_object_has_no_hidden_surface() -> None:
     public = {n for n in dir(Tools) if not n.startswith("_")}
     assert public == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
-                     "list_documents", "get_chunk_context", "read_file_range", "query_table"}
+                     "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table"}
     assert isinstance(App, type)

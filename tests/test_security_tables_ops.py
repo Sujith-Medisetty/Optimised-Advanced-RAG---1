@@ -138,8 +138,9 @@ def test_summary_describes_columns_statistics_and_samples(csv_file: Path) -> Non
 
 
 def test_query_runs_real_sql_over_the_whole_file(csv_file: Path) -> None:
-    r = tables.query(csv_file, "SELECT status, COUNT(*), SUM(amount_gbp) FROM t GROUP BY status ORDER BY status")
-    assert r["columns"] == ["status", "COUNT(*)", "SUM(amount_gbp)"]
+    r = tables.query(csv_file, "SELECT status, COUNT(*) AS n, SUM(amount_gbp) AS total FROM t GROUP BY status "
+                               "ORDER BY status")
+    assert r["columns"] == ["status", "n", "total"]
     assert r["rows"] == [["paid", 67, sum(10 + i for i in range(1, 101) if i % 3)],
                          ["refunded", 33, sum(10 + i for i in range(1, 101) if not i % 3)]]
     assert tables.query(csv_file, "SELECT * FROM t", limit=10)["truncated"] is True
@@ -147,9 +148,10 @@ def test_query_runs_real_sql_over_the_whole_file(csv_file: Path) -> None:
 
 @pytest.mark.parametrize("sql", ["DROP TABLE t", "DELETE FROM t", "INSERT INTO t VALUES (1,2,3,4)",
                                  "UPDATE t SET status='x'", "ATTACH DATABASE '/tmp/x.db' AS x",
-                                 "PRAGMA table_info(t)", "CREATE TABLE u (a)"])
+                                 "PRAGMA table_info(t)", "CREATE TABLE u (a INT)", "SELECT 1; SELECT 2",
+                                 "COPY t TO '/tmp/stolen.csv'", "SET enable_external_access=true", "INSTALL httpfs"])
 def test_only_select_is_allowed(csv_file: Path, sql: str) -> None:
-    with pytest.raises(Exception, match="not authorized|authoriz|denied|prohibited"):
+    with pytest.raises(tables.QueryError, match="only a single SELECT"):
         tables.query(csv_file, sql)
     assert tables.query(csv_file, "SELECT COUNT(*) FROM t")["rows"] == [[100]]  # still intact
 

@@ -186,7 +186,7 @@ def test_leading_zeros_survive_and_runaway_queries_stop(tmp_path: Path, monkeypa
     f.write_text("zip,n\n" + "00501,1\n" * 300)
     assert tables.query(f, "select zip from t limit 1")["rows"] == [["00501"]]
     monkeypatch.setattr(tables, "QUERY_TIMEOUT_SECONDS", 0.05)
-    with pytest.raises(Exception, match="interrupted"):
+    with pytest.raises(tables.QueryError, match="stopped"):
         tables.query(f, "select count(*) from t a, t b, t c, t d")
 
 

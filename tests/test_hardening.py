@@ -100,10 +100,13 @@ def test_list_documents_is_truncated_only_when_more_exist(world) -> None:  # typ
     assert t.list_documents(limit=2)["truncated"] is True
 
 
-def test_a_query_cannot_allocate_huge_values(world) -> None:  # type: ignore[no-untyped-def]
+def test_a_query_cannot_allocate_huge_values(world, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from rag import tables
+
+    monkeypatch.setattr(tables, "MAX_QUERY_RSS_MB", 700)
     app, _ = world
-    res = Tools(app, trusted=True).query_table("t.csv", "SELECT length(zeroblob(2000000000)) FROM t")
-    assert "error" in res
+    res = Tools(app, trusted=True).query_table("t.csv", "SELECT len(range(1000000000)) FROM t")
+    assert "stopped" in res["error"]  # the query process is killed at the memory cap; this process is untouched
 
 
 def test_reading_an_indexed_file_that_changed_since_indexing_is_refused(world) -> None:  # type: ignore[no-untyped-def]

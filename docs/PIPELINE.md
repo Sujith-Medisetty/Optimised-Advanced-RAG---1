@@ -336,9 +336,9 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 | Hybrid search: dense + BM25, RRF fusion, rerank (with section context), duplicate grouping, neighbour context, abstention | Built and tested on both backends. |
 | Evaluation: 60 golden questions, hit@k / MRR / recall, abstain-threshold sweep, regression floor | Built. Offline stand-ins score hit@5 = 0.91. Measure again with real embeddings and a real reranker. |
 | Live code navigation: `glob_files`, `grep_code` (sandboxed process, deadline), `read_code` | Built; no code is chunked or embedded; language-agnostic. No symbol tools: grep patterns such as `def name` cover them. |
-| CSV/TSV/XLSX as searchable summaries plus read-only SQL (`query_table`) | Built. |
+| CSV/TSV/XLSX: a searchable summary in the index; exact answers from DuckDB (`describe_table`, `query_table`) over a disposable, secret-redacted cache of the file, run in a separate process that is killed on a time or memory breach | Built. Files over 500 MB are refused. Cross-file joins not built. |
 | Secrets scanning (redact / skip / off): before chunking, on file and table reads, and as a local pre-check that keeps files with findings off paid parsers | Built; pattern-based safety net, not a guarantee. Images and scanned pages cannot be checked. |
-| Agent toolbox (11 tools) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
+| Agent toolbox (11 tools: search_docs, 3 doc readers, list_documents, describe_table, query_table, glob_files, grep_code, read_code) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
 | Indexing: change check without hashing, parallel preparation, watch mode, resumable runs, per-file failure isolation, request rate limit, search tracing | Built. |
 | Local backup/restore; Postgres manifest | Backup built and tested. Postgres written to the same contract; needs a live database to run its test. |
 
