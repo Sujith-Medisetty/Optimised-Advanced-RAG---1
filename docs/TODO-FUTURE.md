@@ -126,6 +126,9 @@ Nothing here is built yet. Do it in this order.
 - [ ] `get_chunk_context` sources lack page numbers.
 - [ ] Parser heading-level inconsistency (LlamaParse sometimes flips heading levels, changing section paths and causing extra re-embeds).
 - [ ] Shorter-answer prompt (v5).
+- [ ] Slow model call looks like a hang (found 2026-12-06, EBA test): one model call took 200 s (timeout 90 s x 2 retries) and the chat showed nothing, so it looked stuck. Fix: a shorter time-to-first-token limit, tell the person "the model is slow, retrying", and let them stop or switch model.
+- [ ] Over-searching on a simple question: the first search already held the answer (rank 1, score 0.83) but the agent made 13 tool calls and 8 model calls, then added a doubtful "could not confirm" note. Fix in the answer prompt (v5): stop when the top passages answer the question; no hedging about things the question did not ask.
+- [ ] Section paths nest wrongly when a heading starts with a stray quote mark (Article 7, 8, 18a... appeared under "'Article 5"): normalise a leading quote or bullet in headings before building section paths.
 - [ ] Golden eval needs the owner's Voyage key (section 1).
 - [ ] Backend `stale` / `reread-stale` kept but unused by the UI.
 - [ ] `data/demo` folder left over; `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections in Qdrant: ask before removing.
