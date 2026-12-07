@@ -553,7 +553,7 @@
   {
    "id": "eba-D2",
    "group": "calculation",
-   "question": "Same CSD, but the estimated wind-down is 9 months. What does Article 7 give?",
+   "question": "A CSD has annual gross operational expenses of EUR 120 million and estimates a 9-month wind-down. What wind-down capital requirement does Article 7 give?",
    "kind": "facts",
    "expected": "10 million x 9 = EUR 90 million",
    "must_include": [
@@ -864,7 +864,12 @@
    "expected": "Article 37(6b)",
    "must_include": [
     [
-     "37(6b)"
+     "37(6b)",
+     "37(6)(b)",
+     "37, paragraph 6, point (b)",
+     "37 paragraph 6 point (b)",
+     "37(6), point (b)",
+     "37, paragraph 6(b)"
     ]
    ],
    "pages": [
