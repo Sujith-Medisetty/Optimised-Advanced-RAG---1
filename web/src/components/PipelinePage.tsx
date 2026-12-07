@@ -45,6 +45,24 @@ const NODE_STYLE: Record<Stage["status"], string> = {
   skipped: "bg-surface text-muted border-dashed border-linestrong", pending: "bg-surface text-muted/60 border-line",
 };
 
+// a ring that fills as the step really progresses (passages embedded so far); only drawn when the step reports done and total
+function ProgressRing({ pct }: { pct: number }) {
+  const r = 16.5, c = 2 * Math.PI * r;
+  return (
+    <svg viewBox="0 0 36 36" className="absolute inset-0 size-full -rotate-90 pointer-events-none" aria-hidden>
+      <circle cx="18" cy="18" r={r} fill="none" stroke="currentColor" strokeOpacity={0.15} strokeWidth="3" />
+      <circle cx="18" cy="18" r={r} fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} style={{ transition: "stroke-dashoffset 0.5s ease" }} />
+    </svg>
+  );
+}
+
+function liveProgress(s: Stage): { done: number; total: number; pct: number } | null {
+  const total = typeof s.detail?.total === "number" ? s.detail.total : 0;
+  if (s.status !== "running" || total <= 0) return null;
+  const done = Math.min(total, Math.max(0, Number(s.detail?.done ?? 0)));
+  return { done, total, pct: done / total };
+}
+
 function prettyKey(k: string) { return k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()); }
 function prettyVal(v: unknown): string {
   if (v === null || v === undefined) return "–";
@@ -62,6 +80,7 @@ function StageGraph({ run, selected, onSelect }: { run: Run; selected: string; o
           const prev = run.stages[i - 1];
           const filled = prev && (prev.status === "ok" || prev.status === "skipped") && s.status !== "pending";
           const flowing = prev && prev.status === "ok" && s.status === "running";
+          const prog = liveProgress(s);
           return (
             <li key={s.key} className={cx("flex items-start", i > 0 ? "flex-1" : "")}>
               {i > 0 && (
@@ -70,9 +89,9 @@ function StageGraph({ run, selected, onSelect }: { run: Run; selected: string; o
                 </div>
               )}
               <button onClick={() => onSelect(s.key)} aria-pressed={selected === s.key} className="group flex flex-col items-center w-[72px] shrink-0 cursor-pointer outline-none focus-visible:[&>span]:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]" title={s.label}>
-                <motion.span layout whileHover={{ scale: 1.08 }} transition={spring} className={cx("size-9 rounded-full border-2 grid place-items-center transition-shadow", NODE_STYLE[s.status], selected === s.key && "shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_28%,transparent)]")}><NodeIcon status={s.status} /></motion.span>
+                <motion.span layout whileHover={{ scale: 1.08 }} transition={spring} className={cx("relative size-9 rounded-full border-2 grid place-items-center transition-shadow", prog ? "bg-accentsoft text-accent border-accent/20" : NODE_STYLE[s.status], selected === s.key && "shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_28%,transparent)]")}>{prog ? (<><ProgressRing pct={prog.pct} /><span className="relative text-[10px] font-semibold tabular leading-none">{Math.round(prog.pct * 100)}%</span></>) : <NodeIcon status={s.status} />}</motion.span>
                 <span className={cx("mt-2 text-[11.5px] leading-tight text-center font-medium", s.status === "pending" || s.status === "skipped" ? "text-muted" : "text-fg")}>{s.label}</span>
-                <span className="text-[11px] text-muted tabular mt-0.5">{s.status === "skipped" ? "skipped" : s.status === "pending" ? "" : s.status === "running" ? "running…" : fmtMs(s.ms)}</span>
+                <span className="text-[11px] text-muted tabular mt-0.5">{s.status === "skipped" ? "skipped" : s.status === "pending" ? "" : s.status === "running" ? (prog ? `${fmtNum(prog.done)} / ${fmtNum(prog.total)}` : "running…") : fmtMs(s.ms)}</span>
               </button>
             </li>
           );
