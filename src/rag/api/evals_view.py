@@ -1,67 +1,124 @@
-"""Read-only views of stored evaluation runs, for the Evals page (administrators only).
+"""What the Evals page reads and the small actions it offers (administrators only).
 
-Nothing here runs a model or Voyage, and nothing here writes: it reads `data/eval/results.sqlite`, the same store the
-`rag eval-*` commands fill, and shapes it for the page. Explanation answers are scored by the most recent judge that
-scored the run, and the judge's own check against a person's grades is shown next to every number it produced."""
+Starting runs (which spends the owner's saved keys) is `rag.eval.jobs`; this module only reads the stored results of
+`data/eval/results.sqlite` and the page's own settings kept beside them, and shapes them for the page. Explanation
+answers are scored by the most recent judge that scored the run, and the judge's check against a person's grades is
+shown next to every number it produced."""
 
 from __future__ import annotations
 
+import csv
+import io
+import json
+import sqlite3
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from rag.eval import permission, qsets, suggest
+from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, ledger, limits, spend_of
 from rag.eval.judge import agreement
-from rag.eval.questions import EvalQuestion, find_set, load_questions
-from rag.eval.results import AnswerRecord, ResultStore, apply_judgments, compare, pass_rates, summarize, verdict
+from rag.eval.labels import pick_for_labelling
+from rag.eval.questions import EvalQuestion, question_dict
+from rag.eval.results import AdminStore, AnswerRecord, apply_judgments, compare, pass_rates, summarize, verdict
 
-REPO_SETS = Path(__file__).resolve().parents[3] / "eval" / "sets"
+VALIDATED_AFTER = 25  # graded answers needed before a judge can be called validated
+VALIDATED_RATE = 0.9
 
 
 def store_path(data_dir: Path) -> Path:
     return Path(data_dir) / "eval" / "results.sqlite"
 
 
-def open_store(data_dir: Path) -> ResultStore | None:
-    path = store_path(data_dir)
-    return ResultStore(path) if path.exists() else None
+def open_store(data_dir: Path) -> AdminStore:
+    """The results store (made empty if nothing has run yet): the Evals page keeps its own settings in it too."""
+    return AdminStore(store_path(data_dir))
 
 
-def judge_status(store: ResultStore, judge_id: str | None) -> dict[str, Any] | None:
+def ready_files(data_dir: Path) -> set[str]:
+    """Lower-case names of the uploaded files that are ready to be searched (read-only: never touches the keys)."""
+    db = Path(data_dir) / "app.db"
+    if not db.exists():
+        return set()
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return {str(r[0]).lower() for r in con.execute("SELECT filename FROM uploads WHERE status = 'ready'")}
+    except sqlite3.Error:
+        return set()
+    finally:
+        con.close()
+
+
+# ------------------------------------------------------------------------------------------------ judges
+def judge_status(store: AdminStore, judge_id: str | None) -> dict[str, Any] | None:
     """Who judged, and whether that judge has been checked against a person's grades (same rule as the report)."""
     if not judge_id:
         return None
     labels = store.labels()
-    verdicts = {(run["id"], q, rep): j.get("verdict", "error")
-                for run in store.runs() for (q, rep), j in store.judgments(run["id"], judge_id).items()}
+    verdicts: dict[tuple[str, str, int], str] = {}
+    models: set[str] = set()
+    for run in store.runs():
+        for (q, rep), j in store.judgments(run["id"], judge_id).items():
+            verdicts[(run["id"], q, rep)] = j.get("verdict", "error")
+            models.add(str(run["fingerprint"].get("model", "")))
     ag = agreement(labels, verdicts)
-    validated = bool(ag["compared"] >= 25 and (ag["rate"] or 0) >= 0.9 and ag["false_pass"] <= 1)
-    return {"id": judge_id, "compared": ag["compared"], "agree": ag["agree"], "false_pass": ag["false_pass"],
-            "false_fail": ag["false_fail"], "validated": validated}
+    enough = ag["compared"] >= VALIDATED_AFTER and (ag["rate"] or 0) >= VALIDATED_RATE
+    validated = bool(enough and ag["false_pass"] <= 1)
+    name = judge_id.split("|")[0]
+    return {"id": judge_id, "model": name, "compared": ag["compared"], "agree": ag["agree"],
+            "rate": ag["rate"], "false_pass": ag["false_pass"], "false_fail": ag["false_fail"],
+            "validated": validated, "same_as_answerer": name in models, "answers_judged": len(verdicts),
+            "disagreements": [{"run": r, "qid": q, "repeat": n} for r, q, n in ag["disagreements"][:20]]}
 
 
-def scored(store: ResultStore, run_id: str, judge: str | None = None) -> tuple[list[AnswerRecord], str | None]:
+def judges(store: AdminStore) -> list[dict[str, Any]]:
+    ids: dict[str, float] = {}
+    for run in store.runs():
+        for jid in store.judge_ids(run["id"]):
+            ids.setdefault(jid, run["created"])
+    out = [judge_status(store, jid) for jid in ids]
+    return [j for j in out if j is not None]
+
+
+def scored(store: AdminStore, run_id: str, judge: str | None = None) -> tuple[list[AnswerRecord], str | None]:
     records = store.answers(run_id)
     jid = judge or next(iter(store.judge_ids(run_id)), None)
     return (apply_judgments(records, store.judgments(run_id, jid), jid), jid) if jid else (records, None)
 
 
-def questions_of(set_name: str) -> dict[str, EvalQuestion]:
-    path = find_set(set_name, REPO_SETS)
-    return {q.id: q for q in load_questions(path)[1]} if path else {}
+def questions_of(store: AdminStore, set_name: str) -> dict[str, EvalQuestion]:
+    return qsets.questions_by_id(store, set_name)
 
 
-def list_runs(store: ResultStore) -> list[dict[str, Any]]:
+# ------------------------------------------------------------------------------------------------ runs
+SUMMARY_KEYS = ("answers", "questions", "scored_questions", "accuracy", "unscored", "errors", "seconds_median",
+                "seconds_p95", "model_seconds_mean", "tool_seconds_mean", "input_tokens_mean", "output_tokens_mean",
+                "cache_read_tokens_mean", "searches_mean", "model_calls_mean", "cost_usd_mean",
+                "voyage_cost_usd_mean", "rerank_tokens_mean", "rerank_passages_mean", "flaky_questions")
+
+
+def _params(run: dict[str, Any]) -> dict[str, Any]:
+    fp = run["fingerprint"]
+    rp = fp.get("run_params") or {}
+    return {"model": fp.get("model"), "prompt": fp.get("prompt"), "reranker": fp.get("reranker"),
+            "rerank_candidates": fp.get("rerank_candidates"), "skip_seen": fp.get("skip_seen"),
+            "workers": fp.get("workers"), "commit": fp.get("commit"), "set_version": fp.get("set_version"),
+            "split": rp.get("split"), "setup": rp.get("setup", ""), "overrides": rp.get("overrides", {}),
+            "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"]}
+
+
+def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[str, Any]]:
     out = []
     for run in store.runs():
+        meta = store.meta(run["id"])
+        if meta["archived"] and not include_archived:
+            continue
         records, jid = scored(store, run["id"])
         s = summarize(records)
         out.append({"id": run["id"], "created": run["created"], "label": run["label"], "set": run["set"],
                     "repeats": run["repeats"], "status": run["status"], "note": run["note"], "judge": jid,
-                    "summary": {k: s[k] for k in ("answers", "questions", "scored_questions", "accuracy", "unscored",
-                                                  "errors", "seconds_median", "input_tokens_mean",
-                                                  "output_tokens_mean", "cache_read_tokens_mean", "searches_mean",
-                                                  "model_calls_mean", "cost_usd_mean", "voyage_cost_usd_mean",
-                                                  "rerank_tokens_mean", "rerank_passages_mean")}})
+                    "tags": meta["tags"], "archived": meta["archived"], "params": _params(run),
+                    "spend": spend_of(records), "summary": {k: s[k] for k in SUMMARY_KEYS}})
     return out
 
 
@@ -72,8 +129,9 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "missing": r.missing, "forbidden": r.forbidden, "page_ok": r.page_ok, "seconds": round(r.seconds, 1),
             "model_calls": r.model_calls, "searches": r.searches, "input_tokens": r.input_tokens,
             "output_tokens": r.output_tokens, "cache_read_tokens": r.cache_read_tokens, "cost_usd": r.cost_usd,
-            "error": r.error, "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path")}
-                                          for s in r.sources[:12]],
+            "rerank_tokens": r.rerank_tokens, "error": r.error,
+            "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
+                         "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
             "expected": q.expected if q else "", "rubric": list(q.rubric) if q else [],
             "judgment": ({"verdict": j.get("verdict"), "covered": j.get("covered", []),
                           "mistakes": j.get("mistakes", []), "unsupported": j.get("unsupported", []),
@@ -82,21 +140,42 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "human": label}
 
 
-def run_detail(store: ResultStore, run_id: str, judge: str | None = None) -> dict[str, Any] | None:
+def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict[str, Any] | None:
     run = store.run(run_id)
     if run is None:
         return None
     records, jid = scored(store, run_id, judge)
     judged = store.judgments(run_id, jid) if jid else {}
     labels = store.labels()
-    qs = questions_of(run["set"])
-    s = summarize(records)
-    return {"run": run, "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": s,
+    qs = questions_of(store, run["set"])
+    meta = store.meta(run_id)
+    return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
+            "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
+            "spend": spend_of(records),
             "answers": [_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
                                      labels.get((run_id, r.qid, r.repeat))) for r in records]}
 
 
-def compare_runs(store: ResultStore, before: str, after: str) -> dict[str, Any] | None:
+def export_run(store: AdminStore, run_id: str, fmt: str) -> tuple[str, str, str] | None:
+    """(content, media type, file name) of a run's answers, as CSV or JSON."""
+    detail = run_detail(store, run_id)
+    if detail is None:
+        return None
+    stem = f"eval-{run_id}"
+    if fmt == "json":
+        return json.dumps(detail, indent=1, default=str), "application/json", f"{stem}.json"
+    cols = ["qid", "group", "kind", "repeat", "split", "verdict", "judged_by", "seconds", "model_calls", "searches",
+            "input_tokens", "output_tokens", "cache_read_tokens", "cost_usd", "rerank_tokens", "error", "question",
+            "answer"]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    writer.writeheader()
+    for a in detail["answers"]:
+        writer.writerow({k: (str(v).replace("\r", " ") if isinstance(v, str) else v) for k, v in a.items()})
+    return buf.getvalue(), "text/csv", f"{stem}.csv"
+
+
+def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] | None:
     a, b = store.run(before), store.run(after)
     if a is None or b is None:
         return None
@@ -114,7 +193,143 @@ def compare_runs(store: ResultStore, before: str, after: str) -> dict[str, Any] 
         by_group[group_of[q]].append((pa[q], pb[q]))
     groups = [{"group": g, "questions": len(v), "before": sum(x for x, _ in v) / len(v),
                "after": sum(y for _, y in v) / len(v)} for g, v in sorted(by_group.items())]
-    return {"before": {"run": a, "summary": summarize(ra), "judge": judge_status(store, ja)},
-            "after": {"run": b, "summary": summarize(rb), "judge": judge_status(store, jb)},
+    pb_, pa_ = _params(b), _params(a)
+    warnings = []
+    if ja != jb:
+        warnings.append("The two runs were scored by different judges, so explanation questions are not directly "
+                        "comparable. Judge both with the same judge first.")
+    if pa_["workers"] != pb_["workers"]:
+        warnings.append(f"The runs used different numbers of answers at once ({pa_['workers']} and "
+                        f"{pb_['workers']}), so seconds are not comparable. Accuracy and tokens still are.")
+    if a["set"] != b["set"]:
+        warnings.append("The runs used different question sets: only questions both answered are compared.")
+    elif pa_["set_version"] != pb_["set_version"]:
+        warnings.append("The question set changed between the two runs.")
+    if cmp["questions_compared"] < qsets.SMALL_SET:
+        warnings.append(f"Only {cmp['questions_compared']} questions are compared: with fewer than about "
+                        f"{qsets.SMALL_SET} the score can swing a lot.")
+    diff = {k: [pa_[k], pb_[k]] for k in ("model", "prompt", "reranker", "rerank_candidates", "skip_seen", "files",
+                                          "split") if pa_[k] != pb_[k]}
+    return {"before": {"run": a, "summary": summarize(ra), "judge": judge_status(store, ja), "params": pa_,
+                       "spend": spend_of(ra)},
+            "after": {"run": b, "summary": summarize(rb), "judge": judge_status(store, jb), "params": pb_,
+                      "spend": spend_of(rb)},
             "comparison": cmp, "verdict": {"kind": kind, "why": why}, "changed": changed, "groups": groups,
-            "same_judge": ja == jb}
+            "same_judge": ja == jb, "warnings": warnings, "setup_differences": diff}
+
+
+# ------------------------------------------------------------------------------------------------ sets
+def sets_overview(store: AdminStore, data_dir: Path) -> list[dict[str, Any]]:
+    ready = ready_files(data_dir)
+    test_runs: dict[str, int] = defaultdict(int)
+    for run in store.runs():
+        if (run["fingerprint"].get("run_params") or {}).get("split") == "test":
+            test_runs[run["set"]] += 1
+    return [qsets.describe(store, name, ready, test_runs[name]) for name in sorted(qsets.all_sets(store))]
+
+
+def set_detail(store: AdminStore, name: str, data_dir: Path) -> dict[str, Any] | None:
+    found = qsets.all_sets(store).get(name)
+    if found is None:
+        return None
+    ready = ready_files(data_dir)
+    return {**qsets.describe(store, name, ready), "editable": found["source"] == "custom",
+            "items": [{**q, "status": q.get("status", "approved")} if isinstance(q, dict) else q
+                      for q in found["questions"]]}
+
+
+def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bool = True) -> dict[str, Any]:
+    """Add or replace one question in a custom set (validated like a shipped one). Returns the stored question."""
+    from rag.eval.questions import parse_question, parse_set
+
+    cur = store.qset(name)
+    if cur is None:
+        raise ValueError("no such custom set")
+    status = "approved" if approve else "pending"
+    q = parse_question({**raw, "status": status})
+    item = {**question_dict(q), "status": status}
+    items = [x for x in cur["questions"] if x.get("id") != q.id] + [item]
+    parse_set({"questions": items}, name)  # the whole set must stay valid (unique ids)
+    store.put_qset(name, cur["requires"], items)
+    return item
+
+
+# ------------------------------------------------------------------------------------------------ grading
+def grading_batch(store: AdminStore, run_ids: list[str] | None, n: int) -> dict[str, Any]:
+    """A blind batch of answers for a person to grade: no verdict, no judge reason, only what a grader needs."""
+    labels = store.labels()
+    cands: list[tuple[str, AnswerRecord]] = []
+    total = 0
+    qcache: dict[str, dict[str, EvalQuestion]] = {}
+    for run in store.runs():
+        if run_ids and run["id"] not in run_ids:
+            continue
+        qs = qcache.setdefault(run["set"], questions_of(store, run["set"]))
+        for r in store.answers(run["id"]):
+            if qs.get(r.qid) is not None and qs[r.qid].kind == "judge" and r.answer.strip():
+                total += 1
+                if (run["id"], r.qid, r.repeat) not in labels:
+                    cands.append((run["id"], r))
+    picked = pick_for_labelling(cands, max(1, min(n, 100)))
+    items = []
+    for run_id, r in picked:
+        q = qcache[next(x["set"] for x in store.runs() if x["id"] == run_id)][r.qid]
+        items.append({"run": run_id, "qid": r.qid, "repeat": r.repeat, "question": q.question,
+                      "rubric": list(q.rubric), "mistakes": list(q.mistakes), "needed": q.needed or len(q.rubric),
+                      "answer": r.answer, "sources": [f"[{s.get('n', '?')}] {s.get('snippet', '')}"
+                                                      for s in r.sources[:8]]})
+    graded = sum(1 for k in labels if k[0] in {x["id"] for x in store.runs()})
+    return {"items": items, "graded": graded, "available": total, "left": len(cands)}
+
+
+def save_label(store: AdminStore, run_id: str, qid: str, repeat: int, label: str, note: str = "") -> None:
+    if label not in ("pass", "fail", "unsure"):
+        raise ValueError("a grade is pass, fail or unsure")
+    if not any(r.qid == qid and r.repeat == repeat for r in store.answers(run_id)):
+        raise ValueError("no such answer")
+    store.set_label(run_id, qid, repeat, label, note)
+
+
+# ------------------------------------------------------------------------------------------------ overview
+def permission_view(data_dir: Path) -> dict[str, Any]:
+    perm = permission.read(data_dir)
+    return {"valid": bool(perm and perm.valid()), "remaining_seconds": max(0, int(perm.remaining())) if perm else 0,
+            "scope": list(perm.scope) if perm else [], "text": permission.describe(perm),
+            "max_hours": permission.MAX_HOURS, "default_hours": permission.DEFAULT_HOURS}
+
+
+def limits_view(store: AdminStore) -> dict[str, Any]:
+    cur = limits(store)
+    return {"values": cur, "defaults": DEFAULT_LIMITS, "labels": LIMIT_LABELS}
+
+
+def trend(store: AdminStore) -> list[dict[str, Any]]:
+    out = []
+    for run in reversed(store.runs()):
+        if run["status"] not in ("done", "stopped"):
+            continue
+        s = summarize(scored(store, run["id"])[0])
+        out.append({"id": run["id"], "label": run["label"], "set": run["set"], "created": run["created"],
+                    "accuracy": s["accuracy"], "seconds": s["seconds_median"],
+                    "tokens": s["input_tokens_mean"] + s["output_tokens_mean"], "cost": s["cost_usd_mean"]})
+    return out
+
+
+def overview(store: AdminStore, data_dir: Path, info: dict[str, Any], job: dict[str, Any] | None) -> dict[str, Any]:
+    runs = list_runs(store)
+    done = [r for r in runs if r["status"] in ("done", "stopped")]
+    all_judges = judges(store)
+    newest = all_judges[0] if all_judges else None
+    best = max((r for r in done if r["summary"]["accuracy"] is not None), key=lambda r: r["summary"]["accuracy"],
+               default=None)
+    default_id = store.cfg("default_setup")
+    default = store.setup(default_id) if default_id else None
+    sug = suggest.suggestions(store, {**info, "judge": newest, "ready_files": ready_files(data_dir)})
+    return {"permission": permission_view(data_dir), "ledger": ledger(store), "limits": limits_view(store),
+            "job": job, "latest": done[:5], "best": best, "judge": newest, "trend": trend(store),
+            "default": default, "runs": len(runs), "suggestions": sug,
+            "reference": next((r for r in runs if "baseline" in r["tags"]), None)}
+
+
+def audit_view(store: AdminStore) -> list[dict[str, Any]]:
+    return store.audits(100)

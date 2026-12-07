@@ -446,24 +446,26 @@ def judge_line(store: Any, judge_id: str | None) -> str:
 
 def cmd_eval_judge(args: argparse.Namespace) -> int:
     """Score the explanation answers of a stored run with a judge model (needs the model-key permission)."""
-    from rag.eval import permission
+    from rag.eval import permission, qsets
     from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
     from rag.eval.live_judge import open_judge
-    from rag.eval.questions import find_set, load_questions
-    from rag.eval.results import ResultStore
+    from rag.eval.questions import load_questions
+    from rag.eval.results import AdminStore
 
     s = load_settings()
-    store = ResultStore(eval_store_path(s))
+    store = AdminStore(eval_store_path(s))
     try:
         run = store.run(args.run)
         if run is None:
             print("unknown run id", file=sys.stderr)
             return 2
-        path = Path(args.questions) if args.questions else find_set(run["set"])
-        if path is None:
-            print(f"no question file for set {run['set']!r}: pass --questions", file=sys.stderr)
+        if args.questions:
+            questions = {q.id: q for q in load_questions(Path(args.questions))[1]}
+        else:
+            questions = qsets.questions_by_id(store, run["set"])  # built-in files or a set made in the Evals page
+        if not questions:
+            print(f"no questions for set {run['set']!r}: pass --questions", file=sys.stderr)
             return 2
-        questions = {q.id: q for q in load_questions(path)[1]}
         records = store.answers(run["id"])
         todo = [r for r in records if questions.get(r.qid) is not None and questions[r.qid].kind == "judge"]
         if not todo:
@@ -504,13 +506,13 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
 
 def cmd_eval_labels(args: argparse.Namespace) -> int:
     """Grading by a person: export a page of answers to grade, import the grades, check the judge against them."""
+    from rag.eval import qsets
     from rag.eval.judge import agreement
     from rag.eval.labels import export_html, parse_labels, pick_for_labelling
-    from rag.eval.questions import find_set, load_questions
-    from rag.eval.results import ResultStore
+    from rag.eval.results import AdminStore
 
     s = load_settings()
-    store = ResultStore(eval_store_path(s))
+    store = AdminStore(eval_store_path(s))
     try:
         if args.action == "export":
             items, questions = [], {}
@@ -519,11 +521,10 @@ def cmd_eval_labels(args: argparse.Namespace) -> int:
                 if run is None:
                     print(f"unknown run id {rid}", file=sys.stderr)
                     return 2
-                path = find_set(run["set"])
-                if path is None:
-                    print(f"no question file for set {run['set']!r}", file=sys.stderr)
+                qs = qsets.questions_by_id(store, run["set"])
+                if not qs:
+                    print(f"no questions for set {run['set']!r}", file=sys.stderr)
                     return 2
-                qs = {q.id: q for q in load_questions(path)[1]}
                 questions.update(qs)
                 items += [(rid, r) for r in store.answers(rid) if qs.get(r.qid) and qs[r.qid].kind == "judge"
                           and r.answer.strip()]

@@ -347,11 +347,10 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 | Indexing: change check without hashing, parallel preparation, watch mode, resumable runs, per-file failure isolation, request rate limit, search tracing | Built. |
 | Local backup/restore; Postgres manifest | Backup built and tested. Postgres written to the same contract; needs a live database to run its test. |
 | Web app: accounts, chat agent with cited answers, shared and personal files, sealed keys, live progress | Built (see GUIDE.md). Answers whose files later changed are flagged and the model is told once (per-file `content_at`, answer tags, an appended notice). Per-person memory notes. |
-| Answer evaluation: question sets (EBA 49, budget 18, CSV 21, unseen 15), runner with the owner's key permission, exact checks, model judge with rubric, a person's grades to validate it, results store, before/after verdict, read-only Evals page | Built (Part C, point 3). The judge is unvalidated until a person has graded about 30 answers. |
+| Answer evaluation: question sets (EBA 49, budget 18, CSV 21, unseen 15), runner with the owner's key permission, exact checks, model judge with rubric, a person's grades to validate it, results store, before/after verdict, full Evals page (start runs with estimate, limits and stop; custom questions; setups and make-default; blind grading) | Built (Part C, point 3). The judge is unvalidated until a person has graded at least 25 answers. |
 
 Not built: distributed ingestion workers / queue (Temporal), OCR and vision, a type-resolved code index (SCIP or
-tree-sitter), trigram exact search, an evaluation dashboard that can start runs and take custom questions (the
-read-only Evals page exists), authentication for the MCP server beyond the
+tree-sitter), trigram exact search, RAGAS/DeepEval/Phoenix on top of the evaluation runner (the Evals page itself is built), authentication for the MCP server beyond the
 configured group list, `git diff` change detection and commit SHAs in citations (file hashes are used instead),
 metadata records for ignored files, rollback to an earlier version and a version history of uploads,
 "latest version preferred" ranking, automatic escalation between docs and code search,

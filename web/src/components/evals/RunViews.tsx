@@ -1,0 +1,181 @@
+import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../../api";
+import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtNum, useToast } from "../../ui";
+import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
+
+type Ans = {
+  qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
+  input_tokens: number; output_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
+  judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
+};
+type Detail = { run: RunRow & { note: string }; judge: Judge; judges: string[]; summary: Summary; spend: Spend; answers: Ans[] };
+type Compare = {
+  before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; same_judge: boolean;
+  comparison: Record<string, number | [number, number] | null>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
+  changed: { qid: string; question: string; before: number; after: number }[]; groups: { group: string; questions: number; before: number; after: number }[];
+};
+
+function Answers({ answers }: { answers: Ans[] }) {
+  const [show, setShow] = useState<"all" | "fail" | "unscored" | "differs">("fail");
+  const [open, setOpen] = useState<string | null>(null);
+  const [group, setGroup] = useState("all");
+  const groups = useMemo(() => ["all", ...Array.from(new Set(answers.map((a) => a.group))).sort()], [answers]);
+  const rows = answers.filter((a) => (group === "all" || a.group === group) && (show === "all" || (show === "fail" ? a.verdict === "fail" || a.verdict === "error" : show === "unscored" ? a.verdict === "unscored" : a.human != null && a.human !== a.verdict)));
+  return (
+    <div className="mt-6">
+      <div className="flex flex-wrap items-center gap-3 mb-3">
+        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Unscored", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, { id: "all", label: "All", count: answers.length }]} />
+        <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Question group" className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px]">{groups.map((g) => <option key={g} value={g}>{g === "all" ? "All groups" : g}</option>)}</select>
+      </div>
+      {rows.length === 0 ? <div className="text-sm text-muted py-6 text-center">Nothing to show here.</div> : (
+        <div className="space-y-2">
+          {rows.map((a) => {
+            const key = `${a.qid}#${a.repeat}`;
+            const isOpen = open === key;
+            return (
+              <Card key={key} className="overflow-hidden">
+                <button className="w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-surface2/60" onClick={() => setOpen(isOpen ? null : key)}>
+                  {isOpen ? <ChevronDown className="size-4 mt-1 shrink-0" /> : <ChevronRight className="size-4 mt-1 shrink-0" />}
+                  <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span></div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div></div>
+                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {fmtNum(a.input_tokens)} in</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
+                </button>
+                {isOpen && (
+                  <div className="border-t border-line p-4 text-sm space-y-3">
+                    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div><div className="whitespace-pre-wrap">{a.answer || a.error || "(empty)"}</div></div>
+                    {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
+                    {a.missing.length > 0 && <div className="text-bad">Missing: {a.missing.join(", ")}</div>}
+                    {a.forbidden.length > 0 && <div className="text-bad">Must not say, but did: {a.forbidden.join(", ")}</div>}
+                    {a.judgment && (
+                      <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Judge{a.judgment.error ? " (could not score)" : ""}</div>
+                        {a.rubric.map((p, i) => <div key={i} className={a.judgment!.covered[i] ? "text-ok" : "text-bad"}>{a.judgment!.covered[i] ? "✓" : "✗"} {p}</div>)}
+                        {a.judgment.unsupported.length > 0 && <div className="text-warn mt-1">Not backed by the sources: {a.judgment.unsupported.join("; ")}</div>}
+                        <div className="text-muted mt-1">{a.judgment.reason || a.judgment.error}</div></div>
+                    )}
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ParamLine({ p }: { p: Params }) {
+  const bits = [p.model, p.prompt && `instructions ${p.prompt}`, p.reranker && `reranker ${p.reranker}`, p.rerank_candidates != null && `${p.rerank_candidates} reranked`, p.split && `${p.split} split`, p.workers && `${p.workers} at once`, p.setup && `setup “${p.setup}”`, p.files ? `${p.files} chosen file(s)` : null].filter(Boolean);
+  const over = Object.entries(p.overrides ?? {});
+  return <div className="text-xs text-muted">{bits.join(" · ")}{over.length ? ` · changed: ${over.map(([k, v]) => `${k}=${String(v)}`).join(", ")}` : ""}</div>;
+}
+
+export function RunView({ id, back, onChanged }: { id: string; back: () => void; onChanged: () => void }) {
+  const toast = useToast();
+  const [d, setD] = useState<Detail | null>(null);
+  const [edit, setEdit] = useState(false);
+  const [name, setName] = useState(""), [note, setNote] = useState(""), [tags, setTags] = useState("");
+  const [del, setDel] = useState(false), [judging, setJudging] = useState(false);
+  const [choice, setChoice] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
+  const [info, setInfo] = useState<JudgeInfo>({ answering_model: "", saved_model: "", saved_provider: "" });
+  const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); }).catch((e) => toast("bad", e.message));
+  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openJudge = async () => {
+    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
+    if (o) { setInfo(o.judge); setChoice((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering" })); }
+    setJudging(true);
+  };
+  const save = async (extra: Record<string, unknown> = {}) => {
+    try { await api(`/api/evals/${id}`, { method: "PATCH", json: { label: name, note, tags: tags.split(",").map((t) => t.trim()).filter(Boolean), ...extra } }); setEdit(false); await load(); onChanged(); toast("ok", "Saved"); } catch (e) { toast("bad", (e as Error).message); }
+  };
+  const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", (e as Error).message); setDel(false); } };
+  const rejudge = async () => {
+    try { await api(`/api/evals/${id}/judge`, { method: "POST", json: { judge: choice } }); setJudging(false); toast("ok", "Judging started. Follow it at the top of the page."); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+  };
+  if (!d) return <Skeleton className="h-40" />;
+  const s = d.summary;
+  const groups = (s.by_group ?? {}) as Record<string, { questions: number; accuracy: number }>;
+  return (
+    <div>
+      <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
+      <PageHeader title={d.run.label} subtitle={`${d.run.set} · ${d.run.repeats} repeat(s) · ${fmtAgo(d.run.created)} · ${d.run.status}`}
+        actions={<>
+          <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
+          <Button size="icon" aria-label="Judge this run again" onClick={openJudge}><Gavel className="size-4" /></Button>
+          <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => setEdit(true)}><Pencil className="size-4" /></Button>
+          <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
+        </>} />
+      <div className="mb-1"><ParamLine p={d.run.params} /></div>
+      {d.run.note && <div className="text-sm mt-1">{d.run.note}</div>}
+      {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
+      <div className="text-[13px] my-4"><JudgeNote j={d.judge} /></div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors`} />
+        <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
+        <Stat label="Tokens per answer" value={fmtNum(Math.round(num(s.input_tokens_mean) ?? 0))} note={`read · ${fmtNum(Math.round(num(s.output_tokens_mean) ?? 0))} written · ${fmtNum(Math.round(num(s.cache_read_tokens_mean) ?? 0))} cached`} />
+        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`${fmtNum(d.spend.tokens)} model tokens, ${fmtNum(d.spend.rerank_tokens)} rerank tokens${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
+      </div>
+      <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
+        <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
+      <Answers answers={d.answers} />
+      <Dialog open={edit} onClose={() => setEdit(false)} title="Edit this run" wide>
+        <div className="space-y-3">
+          <label className="block text-sm">Name<input className={cx(inputCls, "mt-1")} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
+          <label className="block text-sm">Note<textarea className="mt-1 w-full rounded-lg border border-line bg-surface p-2.5 text-sm" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was this run for?" /></label>
+          <label className="block text-sm">Tags <span className="text-xs text-muted">(separate with commas; “baseline” marks your reference run)</span><input className={cx(inputCls, "mt-1")} value={tags} onChange={(e) => setTags(e.target.value)} /></label>
+          <div className="flex justify-between pt-1"><Button onClick={() => save({ archived: !d.run.archived })}>{d.run.archived ? "Bring back from archive" : "Archive (hide from the list)"}</Button><Button variant="primary" onClick={() => save()}>Save</Button></div>
+        </div>
+      </Dialog>
+      <Dialog open={del} onClose={() => setDel(false)} title="Delete this run?">
+        <p className="text-sm text-muted">The answers and judgments of “{d.run.label}” are removed for good. Your grades of its answers stay but no longer count.</p>
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(false)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div>
+      </Dialog>
+      <Dialog open={judging} onClose={() => setJudging(false)} title="Judge this run" wide>
+        <p className="text-sm text-muted mb-3">Only explanation answers are judged. This uses your saved key and costs a little: about 2,500 tokens per answer per repeat. It needs your permission to be active (Overview).</p>
+        <JudgePicker value={choice} onChange={setChoice} info={info} allowNone={false} />
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setJudging(false)}>Cancel</Button><Button variant="primary" onClick={rejudge}>Start judging</Button></div>
+      </Dialog>
+    </div>
+  );
+}
+
+function Change({ label, pctChange, lowerIsBetter = true }: { label: string; pctChange: unknown; lowerIsBetter?: boolean }) {
+  const v = num(pctChange);
+  if (v == null) return <div className="flex justify-between text-sm"><span>{label}</span><span className="text-muted">–</span></div>;
+  const good = lowerIsBetter ? v < -1 : v > 1, bad = lowerIsBetter ? v > 1 : v < -1;
+  return <div className="flex justify-between text-sm"><span>{label}</span><span className={cx("tabular", good && "text-ok", bad && "text-bad")}>{v > 0 ? "+" : ""}{v.toFixed(0)}%</span></div>;
+}
+
+export function CompareView({ a, b, back }: { a: string; b: string; back: () => void }) {
+  const toast = useToast();
+  const [d, setD] = useState<Compare | null>(null);
+  useEffect(() => { api<Compare>(`/api/evals/compare?a=${a}&b=${b}`).then(setD).catch((e) => toast("bad", e.message)); }, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Skeleton className="h-40" />;
+  const c = d.comparison, ci = c.accuracy_ci as [number, number] | null;
+  const diffs = Object.entries(d.setup_differences);
+  return (
+    <div>
+      <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
+      <PageHeader title={`${d.before.run.label} → ${d.after.run.label}`} subtitle="What changed in accuracy, time, tokens and cost, and whether the change is worth keeping." />
+      <Card className={cx("p-4 mb-3 border-l-4", d.verdict.kind === "keep" ? "border-l-ok" : d.verdict.kind === "reject" ? "border-l-bad" : "border-l-warn")}>
+        <div className="font-medium capitalize">{d.verdict.kind}</div><div className="text-sm text-muted mt-0.5">{d.verdict.why}</div>
+      </Card>
+      {d.warnings.map((w) => <div key={w} className="text-[13px] text-warn mb-2">⚠ {w}</div>)}
+      {diffs.length > 0 && <Card className="p-3 mb-3 text-sm"><div className="text-[13px] text-muted mb-1">What differed between the runs</div>{diffs.map(([k, [x, y]]) => <div key={k}><span className="font-medium">{k}</span>: {String(x ?? "–")} → {String(y ?? "–")}</div>)}</Card>}
+      <div className="text-[13px] mb-3 space-y-0.5"><div><JudgeNote j={d.before.judge} /></div><div><JudgeNote j={d.after.judge} /></div></div>
+      <div className="grid md:grid-cols-2 gap-3">
+        <Card className="p-4"><div className="text-[13px] text-muted mb-2">Accuracy</div>
+          <div className="text-2xl font-semibold tabular">{pct(c.accuracy_before)} → {pct(c.accuracy_after)}</div>
+          <div className="text-xs text-muted mt-1">{ci ? `Likely change between ${(ci[0] * 100).toFixed(1)}% and ${(ci[1] * 100).toFixed(1)}%` : "No questions in common"} · {String(c.questions_compared)} questions compared</div>
+          <div className="text-xs text-muted mt-2">Cost of the run: {d.before.spend.usd == null ? "–" : usd(d.before.spend.usd)} → {d.after.spend.usd == null ? "–" : usd(d.after.spend.usd)}</div></Card>
+        <Card className="p-4 space-y-1.5"><div className="text-[13px] text-muted mb-1">Change (lower is better)</div>
+          <Change label="Median time" pctChange={c.seconds_median_change_pct} /><Change label="Slowest 5% time" pctChange={c.seconds_p95_change_pct} /><Change label="Input tokens" pctChange={c.input_tokens_mean_change_pct} /><Change label="Output tokens" pctChange={c.output_tokens_mean_change_pct} /><Change label="Searches" pctChange={c.searches_mean_change_pct} /><Change label="Model calls" pctChange={c.model_calls_mean_change_pct} /><Change label="Cost" pctChange={c.cost_usd_mean_change_pct} /></Card>
+      </div>
+      <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">By kind of question</div>
+        <div className="space-y-1.5">{d.groups.map((g) => <div key={g.group} className="flex justify-between text-sm"><span>{g.group} <span className="text-muted">({g.questions})</span></span><span className={cx("tabular", g.after < g.before && "text-bad", g.after > g.before && "text-ok")}>{pct(g.before)} → {pct(g.after)}</span></div>)}</div></Card>
+      <div className="mt-5 mb-2 text-[13px] text-muted">Questions whose result changed ({d.changed.length})</div>
+      {d.changed.length === 0 ? <div className="text-sm text-muted">None: every question scored the same in both runs.</div> : (
+        <div className="space-y-1.5">{d.changed.map((q) => <Card key={q.qid} className="p-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{q.qid}</span> <span className="text-muted">{q.question}</span></div><span className={cx("tabular shrink-0", q.after < q.before ? "text-bad" : "text-ok")}>{pct(q.before)} → {pct(q.after)}</span></Card>)}</div>
+      )}
+    </div>
+  );
+}

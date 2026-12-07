@@ -37,7 +37,7 @@ Two promises the app keeps:
 | **Pipeline** | everyone | A picture of how a file gets in and how a question gets answered, with live runs and timings per step. |
 | **Usage** | everyone (admins see all) | Questions asked, tokens used and, if prices are set, the estimated cost (your model plus Voyage search). |
 | **Memory** | everyone | Short notes the assistant keeps about you, such as how you like answers. Only you can see them. |
-| **Evals** | admins | The history of test runs of the assistant: accuracy, speed, tokens and cost, with the judge's reasons. Read-only. |
+| **Evals** | admins | Start, watch and compare test runs of the assistant (accuracy, speed, tokens, cost), manage question sets and setups, check the judge, and set a tested setup as the default. Uses your keys only with your permission. |
 | **People** | admins | Add and remove people, approve sign-up requests, reset passwords, change roles. |
 | **Settings** | everyone (admins see more) | Your model and keys. Admins also tune search, embeddings, parsing, safety and sign-up. |
 | **Profile** | everyone | Your name, email, password, and "sign out everywhere". Click your name at the bottom left. |
@@ -166,7 +166,7 @@ Your keys are used **only for your own work**: your questions use your keys, and
   - **Code folders:** which server folders the assistant may explore, and whether admins only or everyone may.
   - Every setting is listed with its default in Appendix A.
 - **Pipeline page:** shows the lanes (documents, tables, code) and the live and recent runs, with the time each step took. This is the first place to look when a file seems slow or stuck.
-- **Evals page:** the history of evaluation runs (see 2.14). Tick two runs and press **Compare selected** to see accuracy with its likely range, time, tokens and cost side by side, the questions whose result changed, and a verdict: *keep*, *reject* or *inconclusive*. Open a run to see every answer, the checklist the judge used and its reason, and whether a person's grade disagrees. The page only reads stored results: runs are started from the command line, and the owner's time-limited permission is needed before any run uses saved keys.
+- **Evals page:** the history of evaluation runs (see 2.14). Tick two runs and press **Compare selected** to see accuracy with its likely range, time, tokens and cost side by side, the questions whose result changed, and a verdict: *keep*, *reject* or *inconclusive*. Open a run to see every answer, the checklist the judge used and its reason, and whether a person's grade disagrees. Runs can also be started from this page (see 2.14); the owner's time-limited permission is needed before any run uses saved keys.
 - **Voyage prices and judge model:** under Reranking an admin can enter Voyage's price per million tokens (rerank and embedding) so the cost of each answer includes search. Under *Judge model* an admin can save a separate model for grading evaluations.
 
 ## 1.9 What deleting does
@@ -563,7 +563,15 @@ Deleting a person does the same for every personal file, forgets all their vecto
   - **Question sets** (`eval/sets/*.json`): `eba` (49 questions), `budget` (18), `csv-stress` (21) and `unseen` (15). Each question is checked one of three ways: `facts` (every group of accepted phrases must appear, none of the forbidden ones), `abstain` (the right answer is "the document does not say") or `judge` (an explanation, graded against a rubric by a judge model or a person). A set lists the files it needs (`requires`) and the runner refuses to start without them. Questions are split into **dev** (used while tuning) and **test** (held back) from a hash of the question id, so the split never changes.
   - **Spending your keys** needs the owner's fresh, time-limited permission (`eval-allow`); the command shows an estimate first, stops after five errors in a row and can cap tokens (`--max-tokens`). `--workers N` asks N questions at once; seconds are only comparable between runs with the same number.
   - **What each answer records:** correct or not, whether a cited page is right, seconds split into **model time and tool time**, model calls, searches, passages reranked, tokens read, written and cached, model cost, and Voyage rerank and embedding tokens (with dollars when prices are given with `--price-in`, `--price-out`, `--voyage-rerank-price`, `--voyage-embed-price`).
-  - **The judge** is only asked which rubric points an answer covers and whether it makes a listed mistake; pass or fail is decided in code (enough points, no mistake), by majority over repeats, a tie counting as fail. Verdicts are stored beside the answers, so an old run can be judged again later. A judge is **not trusted** until a person has graded about 30 answers (`eval-labels export` makes a blind grading page) and it agrees on at least 90% with at most one wrong pass; reports say "not validated" until then. A different model from the answering model is better (Settings, Judge model).
+  - **The judge** is only asked which rubric points an answer covers and whether it makes a listed mistake; pass or fail is decided in code (enough points, no mistake), by majority over repeats, a tie counting as fail. Verdicts are stored beside the answers, so an old run can be judged again later. A judge is **not trusted** until a person has graded at least 25 answers (`eval-labels export` or the Evals page's *Judge & grades* tab gives a blind grading page) and it agrees on at least 90% with at most one wrong pass; reports say "not validated" until then. A different model from the answering model is better (Settings, Judge model).
+  - **The Evals page (admins)** does all of this without the command line, in seven tabs:
+    - **Overview:** the key permission (allow for 1–24 hours, withdraw), spend today and over 7 days (counted from stored answers), the accuracy trend, the judge's check, the default setup and rule-based suggestions ("what to do next", each with its evidence).
+    - **New run:** a wizard. Presets (Quick check ≈20 questions ×1; Standard = dev split ×2; Release check = everything ×3; Held-back test = test split ×3), the question set (built in or your own; warns under 30 questions or when files are missing), which uploaded files may be searched (so one document can be tested alone), setting changes **for this run only** or a saved setup, the judge (none / saved judge / answering model / another model name, repeats), prices (model and Voyage, filled from Settings), answers at once, and per-run caps. A **cost warning** shows the estimate (tokens, Voyage rerank tokens, minutes, dollars only when every price needed is known, with a low–high range learned from earlier runs of the same set) and the run starts only after you tick "I understand this uses my keys and costs money" (and confirm again above a threshold).
+    - **Safety:** limits (default $5 per run, $20 per day, 5M tokens per run, 15M per day, second confirmation above $1) are checked before a run starts; a running job stops itself at its cap, when the permission lapses, after five errors in a row, or when you press Stop (answers already started finish and are kept). One run at a time. Every start, stop, change and deletion is in the activity log.
+    - **Runs:** the list with filters, tags ("baseline" marks a reference), archive, CSV/JSON export and an accuracy-versus-tokens chart; open a run for every answer, or tick two runs to compare. A comparison names what differed and warns when the runs used different judges, a different number of answers at once, a changed question set, or fewer than 30 questions.
+    - **Question sets:** the built-in sets are read only; make your own (questions with exact facts, "not in the document" checks, or explanations with a rubric), import JSON, or ask the model to **draft** questions from chosen files (needs the permission; drafts are pending and count for nothing until you approve each one). Each change raises the set's version, and a run records the version it used.
+    - **Judge & grades:** each judge's agreement with your grades, and a blind in-app grading screen (no verdict or judge reason shown). Re-judge any run with another judge from the run's page.
+    - **Setups:** a setup is a named set of changes. Making one the **default** changes only the workspace-level options (search and reranking) for everyone, through the same path as saving them in Settings; per-person options (model, answer style, prompt version) stay a recommendation. It needs a comparison that says *keep*, or a written reason, and can be rolled back one step at a time.
   - **Comparing** (`eval-report --compare`): a paired bootstrap over questions gives accuracy's likely range. Verdict: *reject* if accuracy is clearly lower; *keep* only if its worst case is within 2 points AND time, tokens or cost fell at least 5%; otherwise *inconclusive*. Accuracy is the gate; speed and cost are optimised inside it.
 
 ## 2.15 Extending
@@ -583,7 +591,7 @@ Deleting a person does the same for every personal file, forgets all their vecto
 - **Parsers:** heading levels from PDF parsing can be inconsistent; the Voyage, LlamaParse and Azure adapters are tested with mocked HTTP only, never against the live services in the automated suite.
 - **Chat history is not rewritten** when a file it quoted is deleted. When a file is *replaced*, the person and the model are told (see 2.8), but the check is per file, not per passage, so an edit elsewhere in the same file also warns.
 - **Memory** is capped by size (25 notes, 3,000 characters), has no admin view, and is not shared between people. Whoever can read both the database and the key file can read notes, as with saved keys.
-- **Evaluations** are started from the command line; the Evals page is read-only for now. An unvalidated judge's numbers are labelled as such. Version history of uploads (listing and restoring earlier versions) is not built.
+- **Evaluations** can be started from the Evals page or the command line. An unvalidated judge's numbers are labelled as such. Version history of uploads (listing and restoring earlier versions) is not built.
 - **Kept for compatibility:** an API route that re-reads files read by an older pipeline; the interface no longer uses it.
 
 ---
@@ -640,6 +648,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Neighbouring passages to include | `search_expand` | admin | 1 |  |
 | Merge duplicate passages | `search_group_duplicates` | admin | True |  |
 | Say “not found” below this score | `search_min_rerank_score` | admin | none | Empty = never refuse. Scores depend on the reranker; tune with the evaluation sweep. |
+| Do not resend passages already read | `agent_skip_seen_passages` | admin | False | Later searches in one answer replace passages the assistant already read with a short note. Saves input tokens; turn it on only after an evaluation shows accuracy holds. |
 | **Indexing and safety** (admins) | | | | |
 | When a file contains a password or key | `secrets_action` | admin | redact | The assistant must never see credentials that were left in a document. |
 | Passage size (tokens) | `chunk_target_tokens` | admin | 500 | Applies to files indexed from now on. Use “Re-index everything” to apply it to existing files. |
@@ -701,8 +710,42 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `PATCH /api/memory/{note_id}` | signed in | Change the text of one of your notes. |
 | `DELETE /api/memory/{note_id}` | signed in | Delete one of your notes. |
 | `DELETE /api/memory` | signed in | Delete all of your notes. |
-| `GET /api/evals` | admin | Every stored evaluation run with its accuracy, time, tokens and cost, and whether the owner's permission to use keys for tests is active. Read-only. |
-| `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, and a keep / reject / inconclusive verdict. |
+| `GET /api/evals` | admin | Every stored evaluation run with its accuracy, time, tokens, cost, tags and settings used (archived ones only on request). |
+| `GET /api/evals/overview` | admin | The Evals home: key permission, spend today and this week, limits, the running job, latest runs, trend, the judge's check, the default setup and suggestions. |
+| `GET /api/evals/options` | admin | Everything the New run wizard offers: question sets with their files, presets, tunable options, saved setups, uploaded files, prices, limits and the judge choices. |
+| `POST /api/evals/estimate` | admin | What a run would roughly use (tokens, minutes, dollars when prices are known) and whether it would break a limit or lacks files. Spends nothing. |
+| `POST /api/evals/start` | admin | Start a run in the background (one at a time). Needs the owner's permission, a ticked cost acknowledgement, the files uploaded, and to be within the limits. |
+| `GET /api/evals/job` | admin | The running (or last) job: progress, tokens and cost so far. |
+| `POST /api/evals/job/stop` | admin | Stop the running job; answers already started finish and are kept. |
+| `GET /api/evals/permission` | admin | Whether the owner's time-limited permission to use saved keys for tests is active. |
+| `POST /api/evals/permission` | admin | Allow saved keys to be used for tests for some hours (default 6, at most 24). |
+| `DELETE /api/evals/permission` | admin | Withdraw that permission now. |
+| `GET /api/evals/limits` | admin | The spend limits (per run and per day, in dollars and tokens). |
+| `PUT /api/evals/limits` | admin | Change the spend limits. |
+| `GET /api/evals/sets` | admin | Question sets (built-in and custom) with counts, split sizes, files needed and warnings. |
+| `POST /api/evals/sets` | admin | Create an empty custom question set. |
+| `GET /api/evals/sets/{name}` | admin | One set with every question, including drafts waiting for approval. |
+| `DELETE /api/evals/sets/{name}` | admin | Delete a custom set (built-in sets cannot be deleted). |
+| `PUT /api/evals/sets/{name}/questions` | admin | Add or replace one question of a custom set (validated). |
+| `DELETE /api/evals/sets/{name}/questions/{qid}` | admin | Remove a question from a custom set. |
+| `POST /api/evals/sets/{name}/questions/{qid}/approve` | admin | Approve a drafted question so it counts. |
+| `POST /api/evals/sets/{name}/import` | admin | Add many questions to a custom set at once. |
+| `POST /api/evals/sets/{name}/draft` | admin | Ask the model to draft questions from chosen files (needs permission); drafts stay pending until approved. |
+| `GET /api/evals/setups` | admin | Saved setups (named sets of overrides) and the history of defaults. |
+| `POST /api/evals/setups` | admin | Save a setup. |
+| `DELETE /api/evals/setups/{sid}` | admin | Delete a setup (not the current default). |
+| `POST /api/evals/setups/{sid}/default` | admin | Preview or apply a setup's workspace-level settings as the new default; needs a winning comparison or a written reason; audited. |
+| `POST /api/evals/default/rollback` | admin | Put back the settings that were in force before the last default change. |
+| `GET /api/evals/audit` | admin | Who started, stopped, changed or deleted what on the Evals page. |
+| `GET /api/evals/judges` | admin | Every judge used, with its agreement with human grades and whether it is validated. |
+| `GET /api/evals/grading` | admin | A blind batch of answers (no verdict shown) for a person to grade. |
+| `POST /api/evals/grading` | admin | Save one pass / fail / unsure grade. |
+| `GET /api/evals/suggestions` | admin | Plain-rule suggestions for what to check next, with the evidence. |
+| `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, a keep / reject / inconclusive verdict and warnings. |
+| `POST /api/evals/{run_id}/judge` | admin | Judge (or re-judge) a stored run with the saved, answering or a named model. |
+| `GET /api/evals/{run_id}/export` | admin | Download a run's answers as CSV or JSON. |
+| `PATCH /api/evals/{run_id}` | admin | Rename a run, add a note or tags, archive or restore it. |
+| `DELETE /api/evals/{run_id}` | admin | Delete a stored run. |
 | `GET /api/evals/{run_id}` | admin | One run: its numbers, accuracy by kind of question, and every answer with the judge's checklist and reason. |
 | `GET /api/stats` | signed in | Counts and usage (admins also get totals for everyone). |
 | `GET /api/users` | admin | All people, with usage and what they hold. |

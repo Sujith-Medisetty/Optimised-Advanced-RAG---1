@@ -215,7 +215,9 @@ Style: direct and concise. Short paragraphs or a short list. Match the user's la
 CURRENT = {"answer": "v4"}
 
 
-def system_prompt(name: str = "answer") -> tuple[str, str]:
-    """(text, version) of the current prompt."""
-    version = CURRENT[name]
+def system_prompt(name: str = "answer", version: str = "") -> tuple[str, str]:
+    """(text, version label) of the current prompt, or of a named version (an evaluation can try another one)."""
+    version = version or CURRENT[name]
+    if version not in PROMPTS[name]:
+        raise ValueError(f"no prompt version {version!r}")
     return PROMPTS[name][version], f"{name}.{version}"

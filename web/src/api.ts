@@ -1,7 +1,7 @@
 import type { ChatMsg, Doc, ModelCall } from "./types";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code = "") { super(message); }
 }
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
@@ -9,13 +9,14 @@ export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn;
 const HEADERS = { "X-Requested-With": "rag-ui" };
 
 async function fail(r: Response): Promise<never> {
-  let detail = r.statusText;
+  let detail = r.statusText, code = "";
   try {
     const j = await r.json();
-    detail = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map((d: { msg: string }) => d.msg).join("; ") : detail;
+    if (j.detail && typeof j.detail === "object" && !Array.isArray(j.detail) && typeof j.detail.message === "string") { detail = j.detail.message; code = String(j.detail.code ?? ""); }
+    else detail = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map((d: { msg: string }) => d.msg).join("; ") : detail;
   } catch { /* not JSON */ }
   if (r.status === 401 && !r.url.endsWith("/api/auth/login") && !r.url.endsWith("/api/me")) onUnauthorized();
-  throw new ApiError(r.status, detail || `Request failed (${r.status})`);
+  throw new ApiError(r.status, detail || `Request failed (${r.status})`, code);
 }
 
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {

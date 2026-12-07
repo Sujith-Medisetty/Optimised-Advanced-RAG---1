@@ -164,6 +164,10 @@ SPECS: list[Spec] = [
     Spec("search_min_rerank_score", "workspace", "number", "Say “not found” below this score",
          "Empty = never refuse. Scores depend on the reranker; tune with the evaluation sweep.", "Search tuning",
          lo=-100, hi=100, config=True),
+    Spec("agent_skip_seen_passages", "workspace", "bool", "Do not resend passages already read",
+         "Later searches in one answer replace passages the assistant already read with a short note. Saves input "
+         "tokens; turn it on only after an evaluation shows accuracy holds.", "Search tuning", default=False,
+         config=True),
     # ---- workspace: indexing and safety
     Spec("secrets_action", "workspace", "choice", "When a file contains a password or key",
          "The assistant must never see credentials that were left in a document.", "Indexing and safety",

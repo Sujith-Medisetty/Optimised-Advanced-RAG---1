@@ -298,6 +298,7 @@ class AgentConfig:
     context_budget: int = 24000
     auto_title: bool = True  # name a new chat from its first exchange
     skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
+    prompt_version: str = ""  # empty = the current prompt; an evaluation can try another version
 
 
 def tidy_title(raw: str) -> str:
@@ -438,7 +439,7 @@ class Agent:
         if model is None or opts is None:
             yield from self._no_model(started)
             return
-        system_text, prompt_version = system_prompt()
+        system_text, prompt_version = system_prompt(version=self.cfg.prompt_version)
         system_text += STYLE_NOTES.get(opts.answer_style, "")
         specs = [{"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}
                  for t in tool_specs(self._names(files))]

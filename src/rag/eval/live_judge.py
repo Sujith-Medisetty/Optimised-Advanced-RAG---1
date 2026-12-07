@@ -20,7 +20,9 @@ class LiveJudge:
     same_as_answerer: bool = False  # the judge is the model that wrote the answers: less independent
 
 
-def open_judge(settings: Settings, email: str | None = None, model: str | None = None) -> LiveJudge:
+def open_judge(settings: Settings, email: str | None = None, model: str | None = None,
+               use_separate: bool = True) -> LiveJudge:
+    """`use_separate=False` grades with the answering model's own key even when a separate judge is saved."""
     permission.require(settings.data_dir, ("model",))
     from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -39,7 +41,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
         user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
     active = user is not None and not user.disabled
     own = prefs.user_model(user) if active and user is not None else None
-    separate = prefs.judge_model(user) if active and user is not None and model is None else None
+    separate = prefs.judge_model(user) if active and user is not None and model is None and use_separate else None
     setup = separate or own
     if setup is None:
         db.close()

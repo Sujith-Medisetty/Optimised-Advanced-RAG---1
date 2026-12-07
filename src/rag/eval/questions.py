@@ -72,15 +72,32 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
         needed=int(raw.get("needed", 0)))  # type: ignore[call-overload]
 
 
-def load_questions(path: str | Path) -> tuple[str, list[EvalQuestion]]:
-    """(set name, questions) from a JSON file {"set": ..., "questions": [...]}. Ids must be unique."""
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    questions = [parse_question(q) for q in raw["questions"]]
+def parse_set(raw: dict[str, object], default_name: str = "") -> tuple[str, list[EvalQuestion]]:
+    """(set name, questions) from {"set": ..., "questions": [...]}. Ids must be unique. A question whose `status` is
+    "pending" (drafted by a model, not yet approved by a person) is not part of the set yet."""
+    items = [q for q in raw["questions"] if q.get("status", "approved") != "pending"]  # type: ignore[attr-defined]
+    questions = [parse_question(q) for q in items]
     ids = [q.id for q in questions]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
         raise ValueError(f"duplicate question ids: {dupes}")
-    return str(raw.get("set", Path(path).stem)), questions
+    return str(raw.get("set", default_name)), questions
+
+
+def load_questions(path: str | Path) -> tuple[str, list[EvalQuestion]]:
+    """(set name, questions) from a JSON file {"set": ..., "questions": [...]}. Ids must be unique."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse_set(raw, Path(path).stem)
+
+
+def question_dict(q: EvalQuestion) -> dict[str, object]:
+    """A question as plain data (what a custom set stores and the question editor shows)."""
+    out: dict[str, object] = {"id": q.id, "group": q.group, "question": q.question, "kind": q.kind,
+                              "expected": q.expected, "must_include": [list(g) for g in q.must_include],
+                              "must_not_include": list(q.must_not_include), "pages": list(q.pages),
+                              "source": q.source, "split": q.split, "notes": q.notes, "rubric": list(q.rubric),
+                              "mistakes": list(q.mistakes), "needed": q.needed}
+    return out
 
 
 def find_set(set_name: str, root: str | Path = "eval/sets") -> Path | None:

@@ -34,6 +34,18 @@ CREATE TABLE IF NOT EXISTS answers (
 CREATE TABLE IF NOT EXISTS judgments (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, judge_id TEXT NOT NULL, created REAL NOT NULL,
   data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, judge_id));
+CREATE TABLE IF NOT EXISTS eval_cfg (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS setups (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, overrides TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS qsets (
+  name TEXT PRIMARY KEY, version INTEGER NOT NULL, requires TEXT NOT NULL, questions TEXT NOT NULL,
+  updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS run_meta (
+  run_id TEXT PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS labels (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, PRIMARY KEY (run_id, qid, repeat));
@@ -140,6 +152,100 @@ class ResultStore:
     def labels(self) -> dict[tuple[str, str, int], str]:
         """A person's pass / fail / unsure per answer, across every run."""
         return {(r[0], r[1], r[2]): r[3] for r in self._db.execute("SELECT run_id, qid, repeat, label FROM labels")}
+
+
+class AdminStore(ResultStore):
+    """The results store plus what the Evals page keeps beside the runs: limits, named setups, custom question sets,
+    run notes and tags, and an audit trail. Everything here is plain settings and text: never a key."""
+
+    # ---- limits and the default setup
+    def cfg(self, key: str, default: Any = None) -> Any:
+        row = self._db.execute("SELECT value FROM eval_cfg WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set_cfg(self, key: str, value: Any) -> None:
+        self._db.execute("INSERT OR REPLACE INTO eval_cfg VALUES (?,?)", (key, json.dumps(value)))
+        self._db.commit()
+
+    # ---- named setups (a name for a set of overrides)
+    def setups(self) -> list[dict[str, Any]]:
+        rows = self._db.execute("SELECT id, name, overrides, note, created, created_by FROM setups ORDER BY created")
+        return [{"id": r[0], "name": r[1], "overrides": json.loads(r[2]), "note": r[3], "created": r[4],
+                 "created_by": r[5]} for r in rows]
+
+    def setup(self, setup_id: str) -> dict[str, Any] | None:
+        return next((s for s in self.setups() if s["id"] == setup_id), None)
+
+    def add_setup(self, name: str, overrides: dict[str, Any], note: str = "", by: str = "") -> str:
+        setup_id = "s_" + uuid.uuid4().hex[:8]
+        self._db.execute("INSERT INTO setups VALUES (?,?,?,?,?,?)",
+                         (setup_id, name, json.dumps(overrides), note[:300], time.time(), by))
+        self._db.commit()
+        return setup_id
+
+    def delete_setup(self, setup_id: str) -> bool:
+        cur = self._db.execute("DELETE FROM setups WHERE id=?", (setup_id,))
+        self._db.commit()
+        return cur.rowcount > 0
+
+    # ---- custom question sets
+    def qsets(self) -> list[dict[str, Any]]:
+        rows = self._db.execute("SELECT name, version, requires, questions, updated FROM qsets ORDER BY name")
+        return [{"name": r[0], "version": r[1], "requires": json.loads(r[2]), "questions": json.loads(r[3]),
+                 "updated": r[4]} for r in rows]
+
+    def qset(self, name: str) -> dict[str, Any] | None:
+        return next((s for s in self.qsets() if s["name"] == name), None)
+
+    def put_qset(self, name: str, requires: list[str], questions: list[dict[str, Any]]) -> int:
+        """Create or replace a custom set; every change raises its version (a run records the version it used)."""
+        old = self.qset(name)
+        version = (old["version"] if old else 0) + 1
+        self._db.execute("INSERT OR REPLACE INTO qsets VALUES (?,?,?,?,?)",
+                         (name, version, json.dumps(requires), json.dumps(questions), time.time()))
+        self._db.commit()
+        return version
+
+    def delete_qset(self, name: str) -> bool:
+        cur = self._db.execute("DELETE FROM qsets WHERE name=?", (name,))
+        self._db.commit()
+        return cur.rowcount > 0
+
+    # ---- notes, tags, archive
+    def meta(self, run_id: str) -> dict[str, Any]:
+        row = self._db.execute("SELECT tags, archived FROM run_meta WHERE run_id=?", (run_id,)).fetchone()
+        return {"tags": json.loads(row[0]), "archived": bool(row[1])} if row else {"tags": [], "archived": False}
+
+    def set_meta(self, run_id: str, tags: list[str] | None = None, archived: bool | None = None) -> None:
+        cur = self.meta(run_id)
+        tags = cur["tags"] if tags is None else [t.strip()[:30] for t in tags if t.strip()][:8]
+        arch = cur["archived"] if archived is None else archived
+        self._db.execute("INSERT OR REPLACE INTO run_meta VALUES (?,?,?)", (run_id, json.dumps(tags), int(arch)))
+        self._db.commit()
+
+    def rename_run(self, run_id: str, label: str | None = None, note: str | None = None) -> None:
+        if label is not None:
+            self._db.execute("UPDATE runs SET label=? WHERE id=?", (label.strip()[:80] or "run", run_id))
+        if note is not None:
+            self._db.execute("UPDATE runs SET note=? WHERE id=?", (note.strip()[:500], run_id))
+        self._db.commit()
+
+    def delete_run(self, run_id: str) -> None:
+        for table in ("answers", "judgments", "labels", "run_meta"):
+            col = "run_id"
+            self._db.execute(f"DELETE FROM {table} WHERE {col}=?", (run_id,))
+        self._db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        self._db.commit()
+
+    # ---- audit trail
+    def add_audit(self, who: str, action: str, detail: dict[str, Any] | None = None) -> None:
+        self._db.execute("INSERT INTO audit (at, who, action, detail) VALUES (?,?,?,?)",
+                         (time.time(), who, action, json.dumps(detail or {})))
+        self._db.commit()
+
+    def audits(self, limit: int = 100) -> list[dict[str, Any]]:
+        rows = self._db.execute("SELECT at, who, action, detail FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+        return [{"at": r[0], "who": r[1], "action": r[2], "detail": json.loads(r[3])} for r in rows]
 
 
 def apply_judgments(records: Sequence[AnswerRecord], judged: dict[tuple[str, int], dict[str, Any]],

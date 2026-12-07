@@ -79,7 +79,8 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
              fingerprint: dict[str, Any], repeats: int = 1, max_tokens: int | None = None,
              guard: Callable[[], object] | None = None,
              progress: Callable[[int, int, AnswerRecord], None] | None = None,
-             rerank_candidates: int = 0, workers: int = 1) -> str:
+             rerank_candidates: int = 0, workers: int = 1,
+             on_start: Callable[[str], None] | None = None) -> str:
     """Ask every question `repeats` times, `workers` at a time. Returns the run id. Stops early (and says why in the
     run's status) when the permission runs out (`guard` raises), the token budget is used up, or answers keep failing.
 
@@ -88,6 +89,8 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
     compare seconds only between runs made with the same number of workers, and time a final choice with one worker.
     Only this thread stores results and checks the permission, so the stop rules work the same with any number."""
     run_id = store.create_run(label, set_name, repeats, {**fingerprint, "workers": workers})
+    if on_start is not None:
+        on_start(run_id)
     jobs = [(repeat, q) for repeat in range(1, repeats + 1) for q in questions]
     total, done, spent, failures = len(jobs), 0, 0, 0
     status, note = "done", ""
@@ -142,7 +145,7 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
     return run_id
 
 
-def missing_files(data_dir: Path, names: Sequence[str]) -> list[str]:
+def missing_files(data_dir: Path, names: Sequence[str], only_ids: Sequence[str] | None = None) -> list[str]:
     """Which of the files a question set needs are not uploaded and ready in the app. Reads the app's database
     read-only and never touches the sealed keys in it. A run on missing files would only pay for wrong answers."""
     ready: set[str] = set()
@@ -150,7 +153,12 @@ def missing_files(data_dir: Path, names: Sequence[str]) -> list[str]:
     if db.exists():
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         try:
-            ready = {str(r[0]).lower() for r in con.execute("SELECT filename FROM uploads WHERE status = 'ready'")}
+            if only_ids is None:
+                rows = con.execute("SELECT filename FROM uploads WHERE status = 'ready'")
+                ready = {str(r[0]).lower() for r in rows}
+            else:
+                rows = con.execute("SELECT filename, id FROM uploads WHERE status = 'ready'")
+                ready = {str(r[0]).lower() for r in rows if r[1] in only_ids}
         except sqlite3.Error:
             ready = set()
         finally:
@@ -200,9 +208,13 @@ class LiveAgent:
 
 
 def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
-              price_out: float | None = None) -> LiveAgent:
+              price_out: float | None = None, overrides: dict[str, Any] | None = None,
+              scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
+              voyage_embed_price: float | None = None) -> LiveAgent:
     """Build the answering function from the app's saved settings. Needs the owner's valid permission.
-    `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars."""
+    `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars.
+    `overrides` (validated, see setups.py) change the assistant for this run only; `scope_files` (upload ids) limit
+    which files may be searched and read."""
     permission.require(settings.data_dir)
     from dataclasses import replace
 
@@ -217,7 +229,12 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
 
     db = AppDB(settings.data_dir / "app.db")
     prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    effective = settings.model_copy(update=prefs.workspace_overrides())
+    from rag.eval import setups
+
+    over_settings, over_setup, prompt_version = setups.split(setups.validate(overrides or {}))
+    prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
+                                ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
+    effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
     prefs.set_policy(effective)
     user = None
     if email:
@@ -235,16 +252,32 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     if price_in is not None or price_out is not None:
         setup = replace(setup, price_in=price_in if price_in is not None else setup.price_in,
                         price_out=price_out if price_out is not None else setup.price_out)
+    if over_setup:
+        setup = replace(setup, **over_setup)
     rag = build_app(effective, deferred=True)
+    only_docs: frozenset[str] | None = None
+    if scope_files:
+        wanted = [f"/{fid}/" for fid in scope_files]
+        scoped: set[str] = set()
+        for doc_id in rag.manifest.doc_ids():
+            state = rag.manifest.get_doc(doc_id)
+            if state and any(w in state[0].source_path for w in wanted):
+                scoped.add(doc_id)
+        if not scoped:
+            rag.close()
+            db.close()
+            raise ValueError("none of the chosen files is searchable yet")
+        only_docs = frozenset(scoped)
     creds = prefs.service_credentials(user.id)
     uploads_root = str((settings.data_dir / "uploads").resolve()) + "/"
     agent = Agent(None, AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok,
                                     settings.llm_price_out_per_mtok, uploads_root, rag.code is not None,
-                                    skip_seen_passages=effective.agent_skip_seen_passages))
+                                    skip_seen_passages=effective.agent_skip_seen_passages,
+                                    prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 
     def answer(question: str) -> Answer:
-        tools = Tools(rag, groups, viewer=user.id)  # one per answer: answers may run side by side
+        tools = Tools(rag, groups, viewer=user.id, only_docs=only_docs)  # one per answer: answers may run side by side
         final: dict[str, Any] | None = None
         error = ""
         with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
@@ -264,5 +297,6 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         db.close()
 
     root = Path(__file__).resolve().parents[3]
-    return LiveAgent(answer, make_fingerprint(setup, effective, system_prompt()[1], git_commit(root)),
+    return LiveAgent(answer, make_fingerprint(setup, effective, system_prompt(version=prompt_version)[1],
+                                              git_commit(root)),
                      effective.search_rerank_candidates, close)

@@ -66,14 +66,17 @@ def _guarded(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]
 
 class Tools:
     def __init__(self, app: App, groups: tuple[str, ...] | None = None, *, viewer: str | None = None,
-                 trusted: bool = False) -> None:
+                 trusted: bool = False, only_docs: frozenset[str] | None = None) -> None:
         self.app = app
         self.viewer = viewer or None
+        self.only_docs = only_docs  # an evaluation can be limited to some files: nothing else is searched or read
         self.groups: tuple[str, ...] | None = None if trusted else tuple(groups or ())
         self.last_search: Any = None
 
     # ------------------------------------------------------------------------------- helpers
     def _visible(self, meta: DocMeta) -> bool:
+        if self.only_docs is not None and meta.doc_id not in self.only_docs:
+            return False
         return visible(meta.owner_id, meta.acl_groups, self.groups, self.viewer)
 
     def _doc_by_path(self, path: str) -> tuple[Any, int] | None:
@@ -96,6 +99,7 @@ class Tools:
             products=tup(kw.get("product")), doc_versions=tup(kw.get("doc_version")),
             source_kinds=tup(kw.get("source_kinds")), languages=tup(kw.get("language")),
             path_prefix=kw.get("path_prefix"), acl_groups=self.groups, viewer=self.viewer,
+            doc_ids=None if self.only_docs is None else tuple(sorted(self.only_docs)),
         )
 
     @staticmethod

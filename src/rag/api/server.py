@@ -21,7 +21,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 
 from rag import credentials, usage
-from rag.api import auth, evals_view
+from rag.api import auth, evals_view, prompts
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
@@ -35,6 +35,12 @@ from rag.api.uploads import UploadError, UploadManager
 from rag.api.vault import load_box
 from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
+from rag.eval import qsets, setups
+from rag.eval import suggest as suggest_mod
+from rag.eval.agent_eval import missing_files
+from rag.eval.jobs import EvalJobs, JobError, RunRequest, ledger, set_limits
+from rag.eval.jobs import estimate as estimate_run
+from rag.eval.questions import parse_question, question_dict
 from rag.interfaces import EmbeddingError
 from rag.tools import Tools
 from rag.usage import voyage_fields
@@ -64,7 +70,90 @@ class Ctx:
     signup_limiter: auth.LoginLimiter | None = None
     code_overview: CodeOverview | None = None
     memory: MemoryService | None = None
+    evals: EvalJobs | None = None
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
+
+
+class RunBody(BaseModel):
+    set_name: str = Field(max_length=80)
+    label: str = Field("", max_length=80)
+    split: str | None = Field(None, pattern="^(dev|test)$")
+    groups: list[str] = Field(default_factory=list, max_length=50)
+    limit: int | None = Field(None, ge=1, le=2000)
+    spread: int | None = Field(None, ge=1, le=2000)
+    repeats: int = Field(1, ge=1, le=10)
+    workers: int = Field(2, ge=1, le=8)
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    setup_name: str = Field("", max_length=60)
+    scope_files: list[str] = Field(default_factory=list, max_length=200)
+    judge: dict[str, Any] = Field(default_factory=lambda: {"mode": "none"})
+    price_in: float | None = Field(None, ge=0, le=100000)
+    price_out: float | None = Field(None, ge=0, le=100000)
+    voyage_rerank_price: float | None = Field(None, ge=0, le=100000)
+    voyage_embed_price: float | None = Field(None, ge=0, le=100000)
+    max_tokens: int | None = Field(None, ge=1000)
+    max_usd: float | None = Field(None, ge=0)
+    acknowledged: bool = False
+    confirmed_high: bool = False
+
+
+class PermissionBody(BaseModel):
+    hours: float = Field(6.0, gt=0, le=24)
+
+
+class LimitsBody(BaseModel):
+    values: dict[str, Any]
+
+
+class NewSetBody(BaseModel):
+    name: str = Field(max_length=80)
+    requires: list[str] = Field(default_factory=list, max_length=20)
+
+
+class QuestionBody(BaseModel):
+    question: dict[str, Any]
+    approve: bool = True
+
+
+class ImportBody(BaseModel):
+    questions: list[dict[str, Any]] = Field(max_length=500)
+
+
+class DraftBody(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=20)
+    n: int = Field(5, ge=1, le=10)
+
+
+class SetupBody(BaseModel):
+    name: str = Field(max_length=80)
+    overrides: dict[str, Any]
+    note: str = Field("", max_length=300)
+
+
+class PromoteBody(BaseModel):
+    run_id: str = ""
+    against: str = ""
+    reason: str = Field("", max_length=300)
+    preview: bool = False
+
+
+class LabelBody(BaseModel):
+    run: str
+    qid: str
+    repeat: int = Field(ge=0, le=100)
+    label: str
+    note: str = Field("", max_length=300)
+
+
+class JudgeBody(BaseModel):
+    judge: dict[str, Any]
+
+
+class RunMetaBody(BaseModel):
+    label: str | None = Field(None, max_length=80)
+    note: str | None = Field(None, max_length=500)
+    tags: list[str] | None = Field(None, max_length=10)
+    archived: bool | None = None
 
 
 class LoginBody(BaseModel):
@@ -165,6 +254,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), CodeOverview())
         app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
+        app.state.ctx.evals = EvalJobs(settings, evals_view.store_path(settings.data_dir))
         mgr.start()
         try:
             yield
@@ -893,6 +983,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c.settings = effective
         c.prefs.set_policy(effective)
         c.agent.cfg.code_enabled = c.rag.code is not None
+        c.agent.cfg.skip_seen_passages = effective.agent_skip_seen_passages
         c.code_overview = CodeOverview()
         return switched
 
@@ -1035,42 +1126,614 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def memory_clear(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         return {"deleted": memory_of(request).clear(user.id)}
 
-    # ---------------------------------------------------------------------------------- evaluation history (admin)
+    # ---------------------------------------------------------------------------------- evaluations (admin)
+    def with_store(request: Request) -> Any:
+        return evals_view.open_store(ctx_of(request).settings.data_dir)
+
+    def jobs_of(request: Request) -> EvalJobs:
+        jobs = ctx_of(request).evals
+        if jobs is None:
+            raise HTTPException(503, "Evaluations are not available.")
+        return jobs
+
+    def bad(exc: Exception, status: int = 400) -> HTTPException:
+        return HTTPException(status, str(exc))
+
+    def run_request(body: RunBody) -> RunRequest:
+        return RunRequest(
+            set_name=body.set_name, label=body.label, split=body.split, groups=body.groups, limit=body.limit,
+            spread=body.spread, repeats=body.repeats, workers=body.workers, overrides=body.overrides,
+            setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
+            price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
+            voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
+            acknowledged=body.acknowledged, confirmed_high=body.confirmed_high)
+
+    def eval_info(c: Ctx, user: User) -> dict[str, Any]:
+        model = c.prefs.user_model(user)
+        return {"skip_seen": c.settings.agent_skip_seen_passages, "judge_saved": c.prefs.judge_model(user) is not None,
+                "prices_set": bool(model and model.price_in is not None and model.price_out is not None
+                                   and c.settings.voyage_rerank_price_per_mtok is not None)}
+
     @api.get("/api/evals")
-    def evals_list(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+    def evals_list(request: Request, archived: bool = False, _: User = Depends(admin_only)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            return {"runs": evals_view.list_runs(store, archived),
+                    "permission": evals_view.permission_view(c.settings.data_dir)["text"]}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/overview")
+    def evals_overview(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            return evals_view.overview(store, c.settings.data_dir, eval_info(c, user), jobs_of(request).status())
+        finally:
+            store.close()
+
+    @api.get("/api/evals/options")
+    def evals_options(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            model = c.prefs.user_model(user)
+            judge = c.prefs.judge_model(user)
+            current: dict[str, Any] = {o.key: getattr(c.settings, o.key, None) for o in setups.OPTIONS if o.workspace}
+            current.update(model_name=model.model if model else "",
+                           max_tool_calls=model.max_tool_calls if model else 12,
+                           answer_style=model.answer_style if model else "balanced",
+                           max_output_tokens=model.max_output_tokens if model else 4096,
+                           context_budget=model.context_budget if model else 24000,
+                           prompt_version=prompts.CURRENT["answer"])
+            default_id = store.cfg("default_setup")
+            files = [{"id": u["id"], "filename": u["filename"], "space": u["space"], "size": u["size"]}
+                     for u in c.db.uploads() if u["status"] == "ready"]
+            return {
+                "sets": evals_view.sets_overview(store, c.settings.data_dir), "fields": setups.fields(),
+                "current": current, "setups": [{**s_, "default": s_["id"] == default_id} for s_ in store.setups()],
+                "default_setup": default_id, "files": files,
+                "judge": {"answering_model": model.model if model else "", "saved_model": judge.model if judge else "",
+                          "saved_provider": judge.provider if judge else ""},
+                "prices": {"price_in": model.price_in if model else None,
+                           "price_out": model.price_out if model else None,
+                           "voyage_rerank": c.settings.voyage_rerank_price_per_mtok,
+                           "voyage_embed": c.settings.voyage_embed_price_per_mtok},
+                "limits": evals_view.limits_view(store), "permission": evals_view.permission_view(c.settings.data_dir),
+                "ledger": ledger(store), "job": jobs_of(request).status(),
+                "presets": [
+                    {"id": "quick", "label": "Quick check", "text": "About 20 questions, one try each. Cheap: use "
+                     "it to test a change or see that everything works.", "spread": 20, "repeats": 1,
+                     "split": None},
+                    {"id": "standard", "label": "Standard", "text": "All the tuning (dev) questions, twice. The normal "
+                     "check while you are improving something.", "spread": None, "repeats": 2, "split": "dev"},
+                    {"id": "release", "label": "Release check", "text": "Every question, three tries each. The most "
+                     "trustworthy and the most expensive: use it before you rely on a result.", "spread": None,
+                     "repeats": 3, "split": None},
+                    {"id": "holdout", "label": "Held-back test", "text": "Only the held-back (test) questions, three "
+                     "tries. Use once, at the end, to confirm; looking at it often spoils it.", "spread": None,
+                     "repeats": 3, "split": "test"}]}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/estimate")
+    def evals_estimate(body: RunBody, request: Request, _: User = Depends(admin_only),
+                       __: None = Depends(csrf)) -> dict[str, Any]:
+        jobs = jobs_of(request)
+        store = with_store(request)
+        try:
+            chosen, requires, version, overrides = jobs.prepare(run_request(body), store)
+            est = estimate_run(store, chosen, body.repeats, set_name=body.set_name, workers=body.workers,
+                               judge_repeats=int(body.judge.get("repeats", 1)) if body.judge.get("mode") != "none"
+                               else 0, price_in=body.price_in, price_out=body.price_out,
+                               voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price)
+            lim = evals_view.limits_view(store)["values"]
+            day = ledger(store)["today"]
+            blocked = []
+            if est["tokens"]["mid"] > lim["per_run_tokens"]:
+                blocked.append("over the per-run token limit")
+            if day["tokens"] + est["tokens"]["mid"] > lim["per_day_tokens"]:
+                blocked.append("over today's token limit")
+            if est["usd"] and est["usd"]["mid"] > lim["per_run_usd"]:
+                blocked.append("over the per-run cost limit")
+            if est["usd"] and day["usd"] + est["usd"]["mid"] > lim["per_day_usd"]:
+                blocked.append("over today's cost limit")
+            files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
+            return {**est, "questions": len(chosen), "set_version": version, "overrides": overrides,
+                    "blocked": blocked, "missing_files": files,
+                    "needs_confirm": bool(est["usd"] and est["usd"]["mid"] > lim["confirm_over_usd"]),
+                    "permission": evals_view.permission_view(ctx_of(request).settings.data_dir)}
+        except JobError as exc:
+            raise bad(exc) from exc
+        finally:
+            store.close()
+
+    @api.post("/api/evals/start")
+    def evals_start(body: RunBody, request: Request, user: User = Depends(admin_only),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        try:
+            return jobs_of(request).start(run_request(body), user.email, user.name)
+        except JobError as exc:
+            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
+                                {"message": str(exc), "code": exc.code}) from exc
+
+    @api.get("/api/evals/job")
+    def evals_job(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        return {"job": jobs_of(request).status()}
+
+    @api.post("/api/evals/job/stop")
+    def evals_stop(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
+        stopped = jobs_of(request).stop()
+        if stopped:
+            store = with_store(request)
+            try:
+                store.add_audit(user.name, "run stop requested", {})
+            finally:
+                store.close()
+        return {"stopped": stopped}
+
+    @api.get("/api/evals/permission")
+    def evals_permission(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        return evals_view.permission_view(ctx_of(request).settings.data_dir)
+
+    @api.post("/api/evals/permission")
+    def evals_allow(body: PermissionBody, request: Request, user: User = Depends(admin_only),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
         from rag.eval import permission
 
-        c = ctx_of(request)
-        perm = permission.read(c.settings.data_dir)
-        store = evals_view.open_store(c.settings.data_dir)
+        data_dir = ctx_of(request).settings.data_dir
         try:
-            return {"runs": evals_view.list_runs(store) if store else [],
-                    "permission": permission.describe(perm) if perm else "no permission to use keys is active"}
+            permission.grant(data_dir, body.hours, granted_by=user.name)
+        except ValueError as exc:
+            raise bad(exc) from exc
+        store = with_store(request)
+        try:
+            store.add_audit(user.name, "keys allowed for tests", {"hours": body.hours})
         finally:
-            if store:
-                store.close()
+            store.close()
+        return evals_view.permission_view(data_dir)
+
+    @api.delete("/api/evals/permission")
+    def evals_revoke(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
+        from rag.eval import permission
+
+        data_dir = ctx_of(request).settings.data_dir
+        had = permission.revoke(data_dir)
+        store = with_store(request)
+        try:
+            store.add_audit(user.name, "keys no longer allowed for tests", {})
+        finally:
+            store.close()
+        return {"revoked": had, **evals_view.permission_view(data_dir)}
+
+    @api.get("/api/evals/limits")
+    def evals_limits(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            return evals_view.limits_view(store)
+        finally:
+            store.close()
+
+    @api.put("/api/evals/limits")
+    def evals_set_limits(body: LimitsBody, request: Request, user: User = Depends(admin_only),
+                         _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            try:
+                set_limits(store, body.values)
+            except JobError as exc:
+                raise bad(exc) from exc
+            store.add_audit(user.name, "limits changed", body.values)
+            return evals_view.limits_view(store)
+        finally:
+            store.close()
+
+    @api.get("/api/evals/sets")
+    def evals_sets(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            return {"sets": evals_view.sets_overview(store, ctx_of(request).settings.data_dir)}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/sets")
+    def evals_new_set(body: NewSetBody, request: Request, user: User = Depends(admin_only),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        name = body.name.strip()
+        store = with_store(request)
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,59}", name):
+                raise HTTPException(400, "Give the set a name of 2 to 60 letters, numbers, spaces, dots or dashes.")
+            if name in qsets.all_sets(store):
+                raise HTTPException(400, "A set with that name already exists.")
+            store.put_qset(name, [r.strip() for r in body.requires if r.strip()], [])
+            store.add_audit(user.name, "question set created", {"set": name})
+            return {"name": name}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/sets/{name}")
+    def evals_set(name: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            out = evals_view.set_detail(store, name, ctx_of(request).settings.data_dir)
+        finally:
+            store.close()
+        if out is None:
+            raise HTTPException(404, "No such set.")
+        return out
+
+    @api.delete("/api/evals/sets/{name}")
+    def evals_delete_set(name: str, request: Request, user: User = Depends(admin_only),
+                         _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            if not store.delete_qset(name):
+                raise HTTPException(404, "No such custom set (the built-in sets cannot be deleted).")
+            store.add_audit(user.name, "question set deleted", {"set": name})
+            return {"ok": True}
+        finally:
+            store.close()
+
+    @api.put("/api/evals/sets/{name}/questions")
+    def evals_save_question(name: str, body: QuestionBody, request: Request, user: User = Depends(admin_only),
+                            _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            try:
+                item = evals_view.save_question(store, name, body.question, body.approve)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise bad(ValueError(f"That question is not valid: {exc}")) from exc
+            store.add_audit(user.name, "question saved", {"set": name, "id": item["id"]})
+            return {"question": item}
+        finally:
+            store.close()
+
+    @api.delete("/api/evals/sets/{name}/questions/{qid}")
+    def evals_delete_question(name: str, qid: str, request: Request, user: User = Depends(admin_only),
+                              _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            if cur is None:
+                raise HTTPException(404, "No such custom set.")
+            items = [q for q in cur["questions"] if q.get("id") != qid]
+            if len(items) == len(cur["questions"]):
+                raise HTTPException(404, "No such question.")
+            store.put_qset(name, cur["requires"], items)
+            store.add_audit(user.name, "question deleted", {"set": name, "id": qid})
+            return {"ok": True}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/sets/{name}/questions/{qid}/approve")
+    def evals_approve_question(name: str, qid: str, request: Request, user: User = Depends(admin_only),
+                               _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            found = next((q for q in cur["questions"] if q.get("id") == qid), None) if cur else None
+            if cur is None or found is None:
+                raise HTTPException(404, "No such question.")
+            try:
+                evals_view.save_question(store, name, {**found, "status": "approved"}, True)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise bad(exc) from exc
+            store.add_audit(user.name, "question approved", {"set": name, "id": qid})
+            return {"ok": True}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/sets/{name}/import")
+    def evals_import(name: str, body: ImportBody, request: Request, user: User = Depends(admin_only),
+                     _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            if cur is None:
+                raise HTTPException(404, "No such custom set.")
+            items = {q["id"]: q for q in cur["questions"]}
+            added = 0
+            for raw in body.questions[:500]:
+                try:
+                    q = parse_question({**raw, "status": "approved"})
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise bad(ValueError(f"Question {raw.get('id', '?')}: {exc}")) from exc
+                added += q.id not in items
+                items[q.id] = {**question_dict(q), "status": "approved"}
+            store.put_qset(name, cur["requires"], list(items.values()))
+            store.add_audit(user.name, "questions imported", {"set": name, "count": len(body.questions)})
+            return {"added": added, "total": len(items)}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/sets/{name}/draft")
+    def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        from rag.eval import permission
+        from rag.eval.draft import draft_questions
+        from rag.eval.live_judge import open_judge
+
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            if cur is None:
+                raise HTTPException(404, "No such custom set.")
+            try:
+                permission.require(c.settings.data_dir, ("model",))
+            except permission.EvalPermissionError as exc:
+                raise HTTPException(409, {"message": str(exc), "code": "permission"}) from exc
+            passages: list[str] = []
+            wanted = [f"/{fid}/" for fid in body.file_ids]
+            for doc_id in c.rag.manifest.doc_ids():
+                state = c.rag.manifest.get_doc(doc_id)
+                if state and any(w in state[0].source_path for w in wanted):
+                    chunks = c.rag.manifest.chunks(doc_id)
+                    step = max(1, len(chunks) // 8)
+                    passages += [ch.text for ch in chunks[::step][:8]]
+            if not passages:
+                raise HTTPException(400, "None of the chosen files is searchable yet.")
+            judge = open_judge(c.base_settings, user.email, None, use_separate=False)
+            try:
+                taken = {q["id"] for q in cur["questions"]}
+                drafted = draft_questions(judge.ask, passages, max(1, min(body.n, 10)), taken)
+            except ValueError as exc:
+                raise bad(exc) from exc
+            finally:
+                judge.close()
+            store.put_qset(name, cur["requires"], [*cur["questions"], *drafted])
+            store.add_audit(user.name, "questions drafted", {"set": name, "count": len(drafted)})
+            return {"drafted": drafted}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/setups")
+    def evals_setups(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            default_id = store.cfg("default_setup")
+            return {"setups": [{**s_, "default": s_["id"] == default_id,
+                                "promotable": setups.promotable(s_["overrides"])} for s_ in store.setups()],
+                    "history": store.cfg("default_history", [])}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/setups")
+    def evals_save_setup(body: SetupBody, request: Request, user: User = Depends(admin_only),
+                         _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            name = body.name.strip()
+            if not 2 <= len(name) <= 60:
+                raise HTTPException(400, "Give the setup a name of 2 to 60 characters.")
+            if any(s_["name"] == name for s_ in store.setups()):
+                raise HTTPException(400, "A setup with that name already exists.")
+            try:
+                clean = setups.validate(body.overrides)
+            except setups.OverrideError as exc:
+                raise bad(exc) from exc
+            sid = store.add_setup(name, clean, body.note, user.name)
+            store.add_audit(user.name, "setup saved", {"name": name, "overrides": clean})
+            return {"id": sid}
+        finally:
+            store.close()
+
+    @api.delete("/api/evals/setups/{sid}")
+    def evals_delete_setup(sid: str, request: Request, user: User = Depends(admin_only),
+                           _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            if store.cfg("default_setup") == sid:
+                raise HTTPException(400, "This setup is the current default. Make another one the default first.")
+            if not store.delete_setup(sid):
+                raise HTTPException(404, "No such setup.")
+            store.add_audit(user.name, "setup deleted", {"id": sid})
+            return {"ok": True}
+        finally:
+            store.close()
+
+    def save_workspace_values(c: Ctx, user: User, values: dict[str, Any]) -> None:
+        before = {k: c.db.get_setting("workspace", k) for k in values}
+        try:
+            c.prefs.update(user, "workspace", values)
+            effective = effective_settings(c)
+            if embedding_identity(effective) != c.rag.identity:
+                raise SettingsError("That would change how files are embedded; it is not done from here.")
+            with credentials.using(c.prefs.service_credentials(user.id)):
+                apply_workspace(c, effective)
+        except (SettingsError, ValueError, EmbeddingError) as exc:
+            for key, row in before.items():
+                c.db.restore_setting("workspace", key, row)
+            raise HTTPException(400, f"Not applied: {str(exc)[:240]}") from exc
+
+    @api.post("/api/evals/setups/{sid}/default")
+    def evals_make_default(sid: str, body: PromoteBody, request: Request, user: User = Depends(admin_only),
+                           _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            setup = store.setup(sid)
+            if setup is None:
+                raise HTTPException(404, "No such setup.")
+            values = setups.promotable(setup["overrides"])
+            values = {k: v for k, v in values.items() if v is not None}
+            recommended = {k: v for k, v in setup["overrides"].items() if k not in values}
+            changes = [{"key": k, "label": setups.BY_KEY[k].label, "from": getattr(c.settings, k, None), "to": v}
+                       for k, v in values.items() if getattr(c.settings, k, None) != v]
+            evidence = None
+            if body.run_id and body.against:
+                cmp = evals_view.compare_runs(store, body.against, body.run_id)
+                evidence = cmp["verdict"] if cmp else None
+            kept = bool(evidence and evidence["kind"] == "keep")
+            out = {"changes": changes, "recommended_only": recommended, "evidence": evidence,
+                   "needs_reason": not kept, "applied": False}
+            if body.preview:
+                return out
+            if not kept and len(body.reason.strip()) < 10:
+                raise HTTPException(400, "No comparison says this setup is better. Write a reason (at least 10 "
+                                         "characters) to make it the default anyway.")
+            if not changes:
+                raise HTTPException(400, "The workspace already uses these values.")
+            history = store.cfg("default_history", [])
+            history.append({"at": time.time(), "who": user.name, "setup": setup["name"], "setup_id": sid,
+                            "before": {ch["key"]: ch["from"] for ch in changes}, "reason": body.reason.strip(),
+                            "evidence": evidence})
+            save_workspace_values(c, user, {ch["key"]: ch["to"] for ch in changes})
+            store.set_cfg("default_history", history[-20:])
+            store.set_cfg("default_setup", sid)
+            store.add_audit(user.name, "default changed", {"setup": setup["name"], "changes": changes,
+                                                           "reason": body.reason.strip()})
+            return {**out, "applied": True}
+        finally:
+            store.close()
+
+    @api.post("/api/evals/default/rollback")
+    def evals_rollback(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            history = store.cfg("default_history", [])
+            if not history:
+                raise HTTPException(400, "There is no earlier default to go back to.")
+            last = history.pop()
+            before = {k: v for k, v in last["before"].items() if v is not None}
+            save_workspace_values(c, user, before)
+            store.set_cfg("default_history", history)
+            store.set_cfg("default_setup", history[-1]["setup_id"] if history else None)
+            store.add_audit(user.name, "default rolled back", {"restored": before})
+            return {"restored": before}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/audit")
+    def evals_audit(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            return {"audit": evals_view.audit_view(store)}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/judges")
+    def evals_judges(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            model = c.prefs.user_model(user)
+            judge = c.prefs.judge_model(user)
+            return {"judges": evals_view.judges(store), "answering_model": model.model if model else "",
+                    "saved_judge": judge.model if judge else "", "labels": len(store.labels()),
+                    "needed": evals_view.VALIDATED_AFTER}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/grading")
+    def evals_grading(request: Request, n: int = 20, runs: str = "", _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            return evals_view.grading_batch(store, [r for r in runs.split(",") if r] or None, n)
+        finally:
+            store.close()
+
+    @api.post("/api/evals/grading")
+    def evals_grade(body: LabelBody, request: Request, _: User = Depends(admin_only),
+                    __: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            try:
+                evals_view.save_label(store, body.run, body.qid, body.repeat, body.label, body.note)
+            except ValueError as exc:
+                raise bad(exc) from exc
+            return {"ok": True, "graded": len(store.labels())}
+        finally:
+            store.close()
+
+    @api.get("/api/evals/suggestions")
+    def evals_suggestions(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            judges_ = evals_view.judges(store)
+            info = {**eval_info(c, user), "judge": judges_[0] if judges_ else None,
+                    "ready_files": evals_view.ready_files(c.settings.data_dir)}
+            return {"suggestions": suggest_mod.suggestions(store, info)}
+        finally:
+            store.close()
 
     @api.get("/api/evals/compare")
     def evals_compare(a: str, b: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = evals_view.open_store(ctx_of(request).settings.data_dir)
+        store = with_store(request)
         try:
-            out = evals_view.compare_runs(store, a, b) if store else None
+            out = evals_view.compare_runs(store, a, b)
         finally:
-            if store:
-                store.close()
+            store.close()
         if out is None:
             raise HTTPException(404, "Unknown run.")
         return out
 
+    @api.post("/api/evals/{run_id}/judge")
+    def evals_rejudge(run_id: str, body: JudgeBody, request: Request, user: User = Depends(admin_only),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        try:
+            return jobs_of(request).start_judging(run_id, body.judge, user.email, user.name)
+        except JobError as exc:
+            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
+                                {"message": str(exc), "code": exc.code}) from exc
+
+    @api.get("/api/evals/{run_id}/export")
+    def evals_export(run_id: str, request: Request, format: str = "csv", _: User = Depends(admin_only)) -> Response:
+        store = with_store(request)
+        try:
+            out = evals_view.export_run(store, run_id, "json" if format == "json" else "csv")
+        finally:
+            store.close()
+        if out is None:
+            raise HTTPException(404, "Unknown run.")
+        content, media, filename = out
+        disposition = f'attachment; filename="{filename}"'
+        return Response(content, media_type=media, headers={"Content-Disposition": disposition})
+
+    @api.patch("/api/evals/{run_id}")
+    def evals_edit(run_id: str, body: RunMetaBody, request: Request, user: User = Depends(admin_only),
+                   _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            if store.run(run_id) is None:
+                raise HTTPException(404, "Unknown run.")
+            store.rename_run(run_id, body.label, body.note)
+            if body.tags is not None or body.archived is not None:
+                store.set_meta(run_id, body.tags, body.archived)
+            return {"ok": True, **store.meta(run_id)}
+        finally:
+            store.close()
+
+    @api.delete("/api/evals/{run_id}")
+    def evals_delete(run_id: str, request: Request, user: User = Depends(admin_only),
+                     _: None = Depends(csrf)) -> dict[str, Any]:
+        jobs = jobs_of(request)
+        status = jobs.status()
+        if status and status["active"] and status["run_id"] == run_id:
+            raise HTTPException(409, "This run is still going. Stop it first.")
+        store = with_store(request)
+        try:
+            run = store.run(run_id)
+            if run is None:
+                raise HTTPException(404, "Unknown run.")
+            store.delete_run(run_id)
+            store.add_audit(user.name, "run deleted", {"run": run_id, "label": run["label"]})
+            return {"ok": True}
+        finally:
+            store.close()
+
     @api.get("/api/evals/{run_id}")
     def evals_run(run_id: str, request: Request, judge: str | None = None,
                   _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = evals_view.open_store(ctx_of(request).settings.data_dir)
+        store = with_store(request)
         try:
-            out = evals_view.run_detail(store, run_id, judge) if store else None
+            out = evals_view.run_detail(store, run_id, judge)
         finally:
-            if store:
-                store.close()
+            store.close()
         if out is None:
             raise HTTPException(404, "Unknown run.")
         return out
