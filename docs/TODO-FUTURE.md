@@ -80,6 +80,28 @@ Live search over configured code folders, not an index, so the document metrics 
 
 Needs from the owner: review of the golden questions (1), 30 hand labels (7), OK to use the Voyage key for embedding questions (2-5), the judge decision, a real machine for 19-21.
 
+## 1b. Eval runner: build plan (agreed 2026-12-07)
+Goal: score every change on accuracy, speed and cost together. **Accuracy is the gate; speed and cost are optimised inside it.**
+A change is kept only if accuracy does not drop beyond the run-to-run noise AND cost or time improves.
+
+**Permission for keys (owner's rule):** the runner uses the owner's saved model key and Voyage key only after a fresh yes, valid 6 hours.
+Enforced in code: the runner refuses to start without `data/eval-permission.json` (granted_at, expires_at, scope), written after the owner's
+yes or by their own command (`rag eval-allow --hours 6`, revoke with `--revoke`). Keys are opened inside the runner's own process from the app's
+vault; they are never printed, logged or saved in results (a test with a fake key checks the outputs). Claude cannot message on its own: it asks
+before any run that spends keys, and at the start of each session.
+
+Steps (marked K = needs keys):
+- [ ] 1. Question sets in one format: EBA (49), budget (18), CSV stress (answer key from DuckDB), orderflow (60, retrieval only). Each question has a check type: exact number/date/article, contains-all, must-abstain, or judge. Split dev / held-out test (about 70/30); tune on dev only.
+- [ ] 2. Runner and scoring code, tested with a fake model (no spend): permission guard, spend estimate shown before running, per-run limits, results store with a fingerprint (model, prompt version, rerank settings, commit).
+- [ ] 3. Per-question record: correct / cited page right / no invented details / right refusal; seconds (model vs tools; median and slowest 5 percent); model calls, searches, passages reranked, tokens (fresh, cached, output), dollars once prices are set.
+- [ ] 4. (K) Smoke run: 10 questions x 1. Confirms plumbing and gives a real spend figure; ask for the full-run budget.
+- [ ] 5. (K) Baseline: all questions x 3 repeats (noise). Saved as the reference.
+- [ ] 6. (K) One-at-a-time experiments, each judged by the rule above: parallel searches; stop-when-nothing-new rule; rerank off / lexical / Voyage; rerank 40 vs 25 vs 15; wider fan-out for hard questions; answer prompt v5; chunk sizes.
+- [ ] 7. Gate: a fast subset (about 30) on every change, the full set before a release; comparison report with confidence ranges.
+- [ ] 8. Then the Phase 2-6 tools (RAGAS, DeepEval, Phoenix, Promptfoo) on top of this runner; judge validated on about 30 human-graded answers (item 33).
+- [ ] 9. Grow the question sets to 150-200 (Aldermoor, Ramayana, Bundesbank, IMF); fewer questions make scores noisy (one wrong answer moves 50 questions by 2 points).
+Estimates to check with the smoke run: a full baseline is millions of model tokens and tens of millions of rerank tokens, since each search reranks 40 passages; the runner caches query embeddings during a run to save Voyage calls.
+
 ## 2. Sign-in and production standards (see `docs/TODO-before-deploy.md`)
 **Decided:** email + password is fine for local/trial use only.
 - [ ] Google sign-in (OpenID Connect, code flow + PKCE) next to passwords; match by verified email; keep sign-up modes, roles, approval.
