@@ -3,12 +3,15 @@ refuses unless the owner's time-limited permission is valid; the key stays insid
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from rag.config import Settings
 from rag.eval import permission
 from rag.eval.judge import Ask
+
+JUDGE_TIMEOUT = 300.0  # seconds for one judge call
+JUDGE_MAX_OUTPUT = 16000  # tokens the judge may write (including hidden reasoning)
 
 
 @dataclass
@@ -21,9 +24,10 @@ class LiveJudge:
 
 
 def open_judge(settings: Settings, email: str | None = None, model: str | None = None,
-               use_separate: bool = True) -> LiveJudge:
+               use_separate: bool = True, check_permission: bool = True) -> LiveJudge:
     """`use_separate=False` grades with the answering model's own key even when a separate judge is saved."""
-    permission.require(settings.data_dir, ("model",))
+    if check_permission:
+        permission.require(settings.data_dir, ("model",))
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from rag.api.db import AppDB
@@ -46,8 +50,10 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     if setup is None:
         db.close()
         raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
-    chat = build_chat_model(setup, model)
-    cold = chat.bind(temperature=0)  # the same answer for the same input, where the provider allows it
+    # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
+    chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
+    patient = chat.bind(timeout=JUDGE_TIMEOUT)  # a reasoning model may think for minutes before it answers
+    cold = patient.bind(temperature=0)  # the same answer for the same input, where the provider allows it
     state = {"fixed": True}
 
     def ask(system: str, user_text: str) -> str:
@@ -57,7 +63,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
                 return str(cold.invoke(messages).text)
             except Exception:  # noqa: BLE001 - some providers refuse a fixed temperature: judge without it
                 state["fixed"] = False
-        return str(chat.invoke(messages).text)
+        return str(patient.invoke(messages).text)
 
     return LiveJudge(ask, model or setup.model, db.close, separate is not None,
                      own is not None and (model or setup.model) == own.model and setup.provider == own.provider)

@@ -1,0 +1,32 @@
+import { Archive, GitCompare } from "lucide-react";
+import { useState } from "react";
+import { Badge, Button, Card, Empty, fmtNum } from "../../ui";
+import { type RunRow, pct, secs, usd } from "./shared";
+
+const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+export function Results({ runs, open, compare, showArchived, setShowArchived, goRun }: { runs: RunRow[]; open: (id: string) => void; compare: (a: string, b: string) => void; showArchived: boolean; setShowArchived: (v: boolean) => void; goRun: () => void }) {
+  const [pick, setPick] = useState<string[]>([]);
+  const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id].slice(-2)));
+  if (runs.length === 0) return <Empty icon={<Archive className="size-5" />} title={showArchived ? "No archived tests" : "No tests yet"} hint="Run your first test and its results appear here." action={<Button variant="primary" size="sm" onClick={goRun}>Run a test</Button>} />;
+  const [older, newer] = pick.length === 2 ? [...pick].sort((x, y) => runs.findIndex((r) => r.id === y) - runs.findIndex((r) => r.id === x)) : ["", ""];
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+        <span>Tick two tests to compare them.</span>
+        <Button size="sm" disabled={pick.length !== 2} onClick={() => compare(older, newer)}><GitCompare className="size-4" /> Compare</Button>
+        <label className="ml-auto flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived</label>
+      </div>
+      {runs.map((r) => (
+        <Card key={r.id} className="p-3.5 flex items-center gap-3">
+          <input type="checkbox" aria-label={`Compare ${r.label}`} checked={pick.includes(r.id)} onChange={() => toggle(r.id)} />
+          <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => open(r.id)}>
+            <div className="font-medium truncate">{r.label} {r.status !== "done" && <Badge tone="warn" className="ml-1">{r.status}</Badge>}</div>
+            <div className="text-xs text-muted mt-0.5">{when(r.created)} · {r.set} · {r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} answers · {usd(r.spend.usd)}</div>
+          </button>
+          <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.summary.accuracy)}</div><div className="text-xs text-muted">correct · {secs(r.summary.seconds_median)} typical</div></div>
+        </Card>
+      ))}
+    </div>
+  );
+}

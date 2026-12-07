@@ -185,6 +185,7 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,
         "search_candidates": settings.search_candidates, "skip_seen": settings.agent_skip_seen_passages,
+        "first_search": settings.agent_first_search,
         "price_in": getattr(setup, "price_in", None), "price_out": getattr(setup, "price_out", None),
         "voyage_rerank_price": settings.voyage_rerank_price_per_mtok,
         "voyage_embed_price": settings.voyage_embed_price_per_mtok, "commit": commit}
@@ -210,12 +211,13 @@ class LiveAgent:
 def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
               price_out: float | None = None, overrides: dict[str, Any] | None = None,
               scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
-              voyage_embed_price: float | None = None) -> LiveAgent:
+              voyage_embed_price: float | None = None, check_permission: bool = True) -> LiveAgent:
     """Build the answering function from the app's saved settings. Needs the owner's valid permission.
     `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars.
     `overrides` (validated, see setups.py) change the assistant for this run only; `scope_files` (upload ids) limit
     which files may be searched and read."""
-    permission.require(settings.data_dir)
+    if check_permission:  # the command line needs the owner's time-limited permission; the Evals page is the owner
+        permission.require(settings.data_dir)
     from dataclasses import replace
 
     from rag import usage as usage_count
@@ -273,6 +275,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     agent = Agent(None, AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok,
                                     settings.llm_price_out_per_mtok, uploads_root, rag.code is not None,
                                     skip_seen_passages=effective.agent_skip_seen_passages,
+                                    first_search=effective.agent_first_search,
                                     prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 

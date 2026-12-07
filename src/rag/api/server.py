@@ -36,7 +36,6 @@ from rag.api.vault import load_box
 from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.eval import qsets, setups
-from rag.eval import suggest as suggest_mod
 from rag.eval.agent_eval import missing_files
 from rag.eval.jobs import EvalJobs, JobError, RunRequest, ledger, set_limits
 from rag.eval.jobs import estimate as estimate_run
@@ -75,7 +74,8 @@ class Ctx:
 
 
 class RunBody(BaseModel):
-    set_name: str = Field(max_length=80)
+    set_name: str = Field("", max_length=80)
+    set_names: list[str] = Field(default_factory=list, max_length=20)
     label: str = Field("", max_length=80)
     split: str | None = Field(None, pattern="^(dev|test)$")
     groups: list[str] = Field(default_factory=list, max_length=50)
@@ -108,6 +108,10 @@ class LimitsBody(BaseModel):
 class NewSetBody(BaseModel):
     name: str = Field(max_length=80)
     requires: list[str] = Field(default_factory=list, max_length=20)
+
+
+class SetDocsBody(BaseModel):
+    requires: list[str] = Field(max_length=50)
 
 
 class QuestionBody(BaseModel):
@@ -248,7 +252,8 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/", built.code is not None,
-                          skip_seen_passages=settings.agent_skip_seen_passages)
+                          skip_seen_passages=settings.agent_skip_seen_passages,
+                          first_search=settings.agent_first_search)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
@@ -984,6 +989,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c.prefs.set_policy(effective)
         c.agent.cfg.code_enabled = c.rag.code is not None
         c.agent.cfg.skip_seen_passages = effective.agent_skip_seen_passages
+        c.agent.cfg.first_search = effective.agent_first_search
         c.code_overview = CodeOverview()
         return switched
 
@@ -1141,8 +1147,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
     def run_request(body: RunBody) -> RunRequest:
         return RunRequest(
-            set_name=body.set_name, label=body.label, split=body.split, groups=body.groups, limit=body.limit,
-            spread=body.spread, repeats=body.repeats, workers=body.workers, overrides=body.overrides,
+            set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
+            groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
+            overrides=body.overrides,
             setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
@@ -1156,20 +1163,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
     @api.get("/api/evals")
     def evals_list(request: Request, archived: bool = False, _: User = Depends(admin_only)) -> dict[str, Any]:
-        c = ctx_of(request)
         store = with_store(request)
         try:
-            return {"runs": evals_view.list_runs(store, archived),
-                    "permission": evals_view.permission_view(c.settings.data_dir)["text"]}
-        finally:
-            store.close()
-
-    @api.get("/api/evals/overview")
-    def evals_overview(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
-        c = ctx_of(request)
-        store = with_store(request)
-        try:
-            return evals_view.overview(store, c.settings.data_dir, eval_info(c, user), jobs_of(request).status())
+            return {"runs": evals_view.list_runs(store, archived)}
         finally:
             store.close()
 
@@ -1187,33 +1183,18 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                            max_output_tokens=model.max_output_tokens if model else 4096,
                            context_budget=model.context_budget if model else 24000,
                            prompt_version=prompts.CURRENT["answer"])
-            default_id = store.cfg("default_setup")
             files = [{"id": u["id"], "filename": u["filename"], "space": u["space"], "size": u["size"]}
                      for u in c.db.uploads() if u["status"] == "ready"]
             return {
                 "sets": evals_view.sets_overview(store, c.settings.data_dir), "fields": setups.fields(),
-                "current": current, "setups": [{**s_, "default": s_["id"] == default_id} for s_ in store.setups()],
-                "default_setup": default_id, "files": files,
+                "current": current, "files": files,
                 "judge": {"answering_model": model.model if model else "", "saved_model": judge.model if judge else "",
                           "saved_provider": judge.provider if judge else ""},
                 "prices": {"price_in": model.price_in if model else None,
                            "price_out": model.price_out if model else None,
                            "voyage_rerank": c.settings.voyage_rerank_price_per_mtok,
                            "voyage_embed": c.settings.voyage_embed_price_per_mtok},
-                "limits": evals_view.limits_view(store), "permission": evals_view.permission_view(c.settings.data_dir),
-                "ledger": ledger(store), "job": jobs_of(request).status(),
-                "presets": [
-                    {"id": "quick", "label": "Quick check", "text": "About 20 questions, one try each. Cheap: use "
-                     "it to test a change or see that everything works.", "spread": 20, "repeats": 1,
-                     "split": None},
-                    {"id": "standard", "label": "Standard", "text": "All the tuning (dev) questions, twice. The normal "
-                     "check while you are improving something.", "spread": None, "repeats": 2, "split": "dev"},
-                    {"id": "release", "label": "Release check", "text": "Every question, three tries each. The most "
-                     "trustworthy and the most expensive: use it before you rely on a result.", "spread": None,
-                     "repeats": 3, "split": None},
-                    {"id": "holdout", "label": "Held-back test", "text": "Only the held-back (test) questions, three "
-                     "tries. Use once, at the end, to confirm; looking at it often spoils it.", "spread": None,
-                     "repeats": 3, "split": "test"}]}
+                "limits": evals_view.limits_view(store), "job": jobs_of(request).status()}
         finally:
             store.close()
 
@@ -1223,8 +1204,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         jobs = jobs_of(request)
         store = with_store(request)
         try:
-            chosen, requires, version, overrides = jobs.prepare(run_request(body), store)
-            est = estimate_run(store, chosen, body.repeats, set_name=body.set_name, workers=body.workers,
+            plans, overrides = jobs.prepare(run_request(body), store)
+            chosen = [q for p in plans for q in p.questions]
+            requires = list(dict.fromkeys(n for p in plans for n in p.requires))
+            est = estimate_run(store, chosen, body.repeats, set_name=plans[0].name, workers=body.workers,
                                judge_repeats=int(body.judge.get("repeats", 1)) if body.judge.get("mode") != "none"
                                else 0, price_in=body.price_in, price_out=body.price_out,
                                voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price)
@@ -1240,10 +1223,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             if est["usd"] and day["usd"] + est["usd"]["mid"] > lim["per_day_usd"]:
                 blocked.append("over today's cost limit")
             files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
-            return {**est, "questions": len(chosen), "set_version": version, "overrides": overrides,
-                    "blocked": blocked, "missing_files": files,
-                    "needs_confirm": bool(est["usd"] and est["usd"]["mid"] > lim["confirm_over_usd"]),
-                    "permission": evals_view.permission_view(ctx_of(request).settings.data_dir)}
+            return {**est, "questions": len(chosen), "sets": {p.name: len(p.questions) for p in plans},
+                    "overrides": overrides, "blocked": blocked, "missing_files": files, "limits": lim,
+                    "needs_confirm": bool(est["usd"] and est["usd"]["mid"] > lim["confirm_over_usd"])}
         except JobError as exc:
             raise bad(exc) from exc
         finally:
@@ -1272,40 +1254,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             finally:
                 store.close()
         return {"stopped": stopped}
-
-    @api.get("/api/evals/permission")
-    def evals_permission(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        return evals_view.permission_view(ctx_of(request).settings.data_dir)
-
-    @api.post("/api/evals/permission")
-    def evals_allow(body: PermissionBody, request: Request, user: User = Depends(admin_only),
-                    _: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval import permission
-
-        data_dir = ctx_of(request).settings.data_dir
-        try:
-            permission.grant(data_dir, body.hours, granted_by=user.name)
-        except ValueError as exc:
-            raise bad(exc) from exc
-        store = with_store(request)
-        try:
-            store.add_audit(user.name, "keys allowed for tests", {"hours": body.hours})
-        finally:
-            store.close()
-        return evals_view.permission_view(data_dir)
-
-    @api.delete("/api/evals/permission")
-    def evals_revoke(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval import permission
-
-        data_dir = ctx_of(request).settings.data_dir
-        had = permission.revoke(data_dir)
-        store = with_store(request)
-        try:
-            store.add_audit(user.name, "keys no longer allowed for tests", {})
-        finally:
-            store.close()
-        return {"revoked": had, **evals_view.permission_view(data_dir)}
 
     @api.get("/api/evals/limits")
     def evals_limits(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
@@ -1373,6 +1321,21 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 raise HTTPException(404, "No such custom set (the built-in sets cannot be deleted).")
             store.add_audit(user.name, "question set deleted", {"set": name})
             return {"ok": True}
+        finally:
+            store.close()
+
+    @api.patch("/api/evals/sets/{name}")
+    def evals_set_documents(name: str, body: SetDocsBody, request: Request, user: User = Depends(admin_only),
+                            _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            if cur is None:
+                raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).")
+            requires = list(dict.fromkeys(r.strip() for r in body.requires if r.strip()))
+            store.put_qset(name, requires, cur["questions"])
+            store.add_audit(user.name, "question set documents changed", {"set": name, "documents": len(requires)})
+            return {"requires": requires}
         finally:
             store.close()
 
@@ -1451,7 +1414,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.post("/api/evals/sets/{name}/draft")
     def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
                     _: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval import permission
         from rag.eval.draft import draft_questions
         from rag.eval.live_judge import open_judge
 
@@ -1461,10 +1423,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
-            try:
-                permission.require(c.settings.data_dir, ("model",))
-            except permission.EvalPermissionError as exc:
-                raise HTTPException(409, {"message": str(exc), "code": "permission"}) from exc
             passages: list[str] = []
             wanted = [f"/{fid}/" for fid in body.file_ids]
             for doc_id in c.rag.manifest.doc_ids():
@@ -1475,7 +1433,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     passages += [ch.text for ch in chunks[::step][:8]]
             if not passages:
                 raise HTTPException(400, "None of the chosen files is searchable yet.")
-            judge = open_judge(c.base_settings, user.email, None, use_separate=False)
+            judge = open_judge(c.base_settings, user.email, None, use_separate=False, check_permission=False)
             try:
                 taken = {q["id"] for q in cur["questions"]}
                 drafted = draft_questions(judge.ask, passages, max(1, min(body.n, 10)), taken)
@@ -1646,18 +1604,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             except ValueError as exc:
                 raise bad(exc) from exc
             return {"ok": True, "graded": len(store.labels())}
-        finally:
-            store.close()
-
-    @api.get("/api/evals/suggestions")
-    def evals_suggestions(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
-        c = ctx_of(request)
-        store = with_store(request)
-        try:
-            judges_ = evals_view.judges(store)
-            info = {**eval_info(c, user), "judge": judges_[0] if judges_ else None,
-                    "ready_files": evals_view.ready_files(c.settings.data_dir)}
-            return {"suggestions": suggest_mod.suggestions(store, info)}
         finally:
             store.close()
 

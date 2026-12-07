@@ -95,6 +95,9 @@ def parse_reply(q: EvalQuestion, raw: str) -> Judgment:
     return Judgment(decide(q, covered, mistakes), covered, mistakes, unsupported, str(data.get("reason", ""))[:300])
 
 
+RETRIES = 2  # extra tries after a reply that could not be read (only failed replies are paid for again)
+
+
 def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1) -> Judgment:
     """Judge one answer. With `repeats` > 1 the verdict is the majority (a tie counts as fail: doubt is not a pass)."""
     if not rec.answer.strip():
@@ -102,12 +105,16 @@ def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1)
     prompt = build_prompt(q, rec.answer, rec.sources)
     tries: list[Judgment] = []
     for _ in range(max(1, repeats)):
-        try:
-            tries.append(parse_reply(q, ask(SYSTEM, prompt)))
-        except permission.EvalPermissionError:
-            raise
-        except Exception as exc:  # never keep the message: it could carry request details
-            tries.append(Judgment(error=f"the judge call failed ({type(exc).__name__})"))
+        for _retry in range(1 + RETRIES):  # a reply that is empty or not JSON is often a one-off: ask again
+            try:
+                one = parse_reply(q, ask(SYSTEM, prompt))
+            except permission.EvalPermissionError:
+                raise
+            except Exception as exc:  # never keep the message: it could carry request details
+                one = Judgment(error=f"the judge call failed ({type(exc).__name__})")
+            if one.verdict != "error":
+                break
+        tries.append(one)
     good = [t for t in tries if t.verdict != "error"]
     if not good:
         return tries[0]

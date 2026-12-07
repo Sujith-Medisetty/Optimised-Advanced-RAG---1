@@ -15,8 +15,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from rag.eval import permission, qsets, suggest
-from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, ledger, limits, spend_of
+from rag.eval import qsets
+from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import agreement
 from rag.eval.labels import pick_for_labelling
 from rag.eval.questions import EvalQuestion, question_dict
@@ -102,6 +102,7 @@ def _params(run: dict[str, Any]) -> dict[str, Any]:
     rp = fp.get("run_params") or {}
     return {"model": fp.get("model"), "prompt": fp.get("prompt"), "reranker": fp.get("reranker"),
             "rerank_candidates": fp.get("rerank_candidates"), "skip_seen": fp.get("skip_seen"),
+            "first_search": fp.get("first_search"),
             "workers": fp.get("workers"), "commit": fp.get("commit"), "set_version": fp.get("set_version"),
             "split": rp.get("split"), "setup": rp.get("setup", ""), "overrides": rp.get("overrides", {}),
             "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"]}
@@ -291,44 +292,9 @@ def save_label(store: AdminStore, run_id: str, qid: str, repeat: int, label: str
 
 
 # ------------------------------------------------------------------------------------------------ overview
-def permission_view(data_dir: Path) -> dict[str, Any]:
-    perm = permission.read(data_dir)
-    return {"valid": bool(perm and perm.valid()), "remaining_seconds": max(0, int(perm.remaining())) if perm else 0,
-            "scope": list(perm.scope) if perm else [], "text": permission.describe(perm),
-            "max_hours": permission.MAX_HOURS, "default_hours": permission.DEFAULT_HOURS}
-
-
 def limits_view(store: AdminStore) -> dict[str, Any]:
     cur = limits(store)
     return {"values": cur, "defaults": DEFAULT_LIMITS, "labels": LIMIT_LABELS}
-
-
-def trend(store: AdminStore) -> list[dict[str, Any]]:
-    out = []
-    for run in reversed(store.runs()):
-        if run["status"] not in ("done", "stopped"):
-            continue
-        s = summarize(scored(store, run["id"])[0])
-        out.append({"id": run["id"], "label": run["label"], "set": run["set"], "created": run["created"],
-                    "accuracy": s["accuracy"], "seconds": s["seconds_median"],
-                    "tokens": s["input_tokens_mean"] + s["output_tokens_mean"], "cost": s["cost_usd_mean"]})
-    return out
-
-
-def overview(store: AdminStore, data_dir: Path, info: dict[str, Any], job: dict[str, Any] | None) -> dict[str, Any]:
-    runs = list_runs(store)
-    done = [r for r in runs if r["status"] in ("done", "stopped")]
-    all_judges = judges(store)
-    newest = all_judges[0] if all_judges else None
-    best = max((r for r in done if r["summary"]["accuracy"] is not None), key=lambda r: r["summary"]["accuracy"],
-               default=None)
-    default_id = store.cfg("default_setup")
-    default = store.setup(default_id) if default_id else None
-    sug = suggest.suggestions(store, {**info, "judge": newest, "ready_files": ready_files(data_dir)})
-    return {"permission": permission_view(data_dir), "ledger": ledger(store), "limits": limits_view(store),
-            "job": job, "latest": done[:5], "best": best, "judge": newest, "trend": trend(store),
-            "default": default, "runs": len(runs), "suggestions": sug,
-            "reference": next((r for r in runs if "baseline" in r["tags"]), None)}
 
 
 def audit_view(store: AdminStore) -> list[dict[str, Any]]:

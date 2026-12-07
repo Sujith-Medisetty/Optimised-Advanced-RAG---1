@@ -1,9 +1,10 @@
 """Starting evaluations from the Evals page: limits, estimates, the spend ledger and the background job.
 
-Everything that spends the owner's saved keys goes through here and is guarded three ways:
-  1. the owner's time-limited permission (checked before the run starts and before every question),
-  2. limits the admin sets (per run and per day, in tokens and, when prices are known, in dollars),
-  3. an explicit "I understand this costs money" from the person who starts the run.
+Everything that spends the owner's saved keys goes through here and is guarded two ways:
+  1. limits the admin sets (per run and per day, in tokens and, when prices are known, in dollars),
+  2. an explicit "I understand this costs money" from the person who starts the run.
+The person pressing Start on the Evals page is the owner, so no separate time-limited permission is asked for there
+(the command line still needs it: `permission.py`).
 One job runs at a time. A run can be stopped; answers already started finish and are kept, since they were paid for."""
 
 from __future__ import annotations
@@ -145,7 +146,8 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
 # ------------------------------------------------------------------------------------------------ the job
 @dataclass
 class RunRequest:
-    set_name: str
+    set_name: str = ""  # one question set, or ...
+    set_names: list[str] = field(default_factory=list)  # ... several: each is run as its own stored run
     label: str = ""
     split: str | None = None  # dev | test | None = both
     groups: list[str] = field(default_factory=list)
@@ -165,6 +167,18 @@ class RunRequest:
     max_usd: float | None = None
     acknowledged: bool = False
     confirmed_high: bool = False
+    check_permission: bool = False  # the web page is the owner; tests and tools may ask for the time-limited permission
+
+    def names(self) -> list[str]:
+        return list(dict.fromkeys(self.set_names or ([self.set_name] if self.set_name else [])))
+
+
+@dataclass
+class Plan:
+    name: str
+    questions: list[EvalQuestion]
+    requires: list[str]
+    version: int
 
 
 @dataclass
@@ -175,6 +189,8 @@ class JobState:
     set_name: str
     status: str = "starting"  # starting | running | judging | done | stopped | aborted | failed
     run_id: str = ""
+    run_ids: list[str] = field(default_factory=list)
+    check_permission: bool = False
     total: int = 0
     done: int = 0
     errors: int = 0
@@ -192,7 +208,8 @@ class JobState:
         elapsed = (self.finished or time.time()) - self.started
         eta = (elapsed / self.done * (self.total - self.done)) if self.done and self.status == "running" else None
         return {"id": self.id, "kind": self.kind, "label": self.label, "set": self.set_name, "status": self.status,
-                "run_id": self.run_id, "total": self.total, "done": self.done, "errors": self.errors,
+                "run_id": self.run_id, "run_ids": self.run_ids, "total": self.total, "done": self.done,
+                "errors": self.errors,
                 "tokens": self.tokens, "usd": self.usd, "started": self.started, "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
@@ -237,24 +254,29 @@ class EvalJobs:
             self._thread.join(timeout)
 
     # ---------------------------------------------------------------------------------- validation
-    def prepare(self, req: RunRequest, store: AdminStore, ready_names: list[str] | None = None
-                ) -> tuple[list[EvalQuestion], list[str], int, dict[str, Any]]:
-        try:
-            all_q, requires, version = qsets.load(store, req.set_name)
-        except ValueError as exc:
-            raise JobError(str(exc)) from exc
+    def prepare(self, req: RunRequest, store: AdminStore) -> tuple[list[Plan], dict[str, Any]]:
+        names = req.names()
+        if not names:
+            raise JobError("Choose at least one question set.")
         if not 1 <= req.repeats <= 10:
-            raise JobError("Repeats: choose from 1 to 10.")
+            raise JobError("Tries per question: choose from 1 to 10.")
         if not 1 <= req.workers <= 8:
             raise JobError("Answers at once: choose from 1 to 8.")
         try:
             overrides = setups.validate(req.overrides)
         except setups.OverrideError as exc:
             raise JobError(str(exc)) from exc
-        chosen = select_questions(all_q, req)
-        if not chosen:
-            raise JobError("No questions match those choices.")
-        return chosen, requires, version, overrides
+        plans: list[Plan] = []
+        for name in names:
+            try:
+                all_q, requires, version = qsets.load(store, name)
+            except ValueError as exc:
+                raise JobError(str(exc)) from exc
+            chosen = select_questions(all_q, req)
+            if not chosen:
+                raise JobError(f"No questions of “{name}” match those choices.")
+            plans.append(Plan(name, chosen, requires, version))
+        return plans, overrides
 
     def start(self, req: RunRequest, email: str, who: str) -> dict[str, Any]:
         with self._lock:
@@ -262,26 +284,29 @@ class EvalJobs:
                 raise JobError("A run is already going. Wait for it or stop it first.", "busy")
             store = self.store()
             try:
-                chosen, requires, version, overrides = self.prepare(req, store)
+                plans, overrides = self.prepare(req, store)
                 if not req.acknowledged:
                     raise JobError("Tick the box that says you understand this uses your keys and costs money.")
-                try:
-                    permission.require(self.settings.data_dir)
-                except permission.EvalPermissionError as exc:
-                    raise JobError(str(exc), "permission") from exc
-                absent = missing_files(self.settings.data_dir, requires, req.scope_files or None)
+                if req.check_permission:
+                    try:
+                        permission.require(self.settings.data_dir)
+                    except permission.EvalPermissionError as exc:
+                        raise JobError(str(exc), "permission") from exc
+                needs = list(dict.fromkeys(n for p in plans for n in p.requires))
+                absent = missing_files(self.settings.data_dir, needs, req.scope_files or None)
                 if absent:
                     raise JobError("These files must be uploaded and ready first: " + ", ".join(absent) + ".",
                                    "files")
                 lim = limits(store)
-                est = estimate(store, chosen, req.repeats, set_name=req.set_name, workers=req.workers,
+                questions = [q for p in plans for q in p.questions]
+                est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
                                judge_repeats=(int(req.judge.get("repeats", 1))
                                               if req.judge.get("mode") != "none" else 0),
                                price_in=req.price_in, price_out=req.price_out,
                                voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price)
                 day = ledger(store)["today"]
                 if est["tokens"]["mid"] > lim["per_run_tokens"]:
-                    raise JobError(f"This run would use about {est['tokens']['mid']:,} model tokens, over your "
+                    raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
                                    f"limit of {int(lim['per_run_tokens']):,} per run. Choose fewer questions or "
                                    "raise the limit.", "limit")
                 if day["tokens"] + est["tokens"]["mid"] > lim["per_day_tokens"]:
@@ -290,27 +315,29 @@ class EvalJobs:
                 usd = est["usd"]["mid"] if est["usd"] else None
                 if usd is not None:
                     if usd > lim["per_run_usd"]:
-                        raise JobError(f"This run would cost about ${usd:.2f}, over your limit of "
+                        raise JobError(f"This would cost about ${usd:.2f}, over your limit of "
                                        f"${lim['per_run_usd']:.2f} per run.", "limit")
                     if day["usd"] + usd > lim["per_day_usd"]:
                         raise JobError(f"This would take today's spend over ${lim['per_day_usd']:.2f}.", "limit")
                     if usd > lim["confirm_over_usd"] and not req.confirmed_high:
-                        raise JobError(f"This run may cost about ${usd:.2f}. Confirm once more to start.", "confirm")
+                        raise JobError(f"This may cost about ${usd:.2f}. Confirm once more to start.", "confirm")
+                names = [p.name for p in plans]
                 state = JobState(id="j_" + str(int(time.time() * 1000)), kind="run",
-                                 label=req.label.strip() or f"{req.set_name} {time.strftime('%d %b %H:%M')}",
-                                 set_name=req.set_name, total=len(chosen) * req.repeats, workers=req.workers,
+                                 label=req.label.strip() or f"{', '.join(names)} {time.strftime('%d %b %H:%M')}",
+                                 set_name=", ".join(names), check_permission=req.check_permission,
+                                 total=len(questions) * req.repeats, workers=req.workers,
                                  cap_tokens=int(min(req.max_tokens or lim["per_run_tokens"], lim["per_run_tokens"])),
                                  cap_usd=min(req.max_usd or lim["per_run_usd"], lim["per_run_usd"])
                                  if (req.price_in is not None and req.price_out is not None) else None)
-                store.add_audit(who, "run started", {"set": req.set_name, "label": state.label,
+                store.add_audit(who, "run started", {"sets": ", ".join(names), "label": state.label,
                                                       "answers": state.total, "estimate": est["tokens"]["mid"],
                                                       "setup": req.setup_name, "overrides": overrides,
                                                       "judge": req.judge.get("mode")})
             finally:
                 store.close()
             self._job = state
-            self._thread = threading.Thread(target=self._work, args=(state, req, chosen, overrides, version, email,
-                                                                     who), daemon=True, name=f"eval-{state.id}")
+            self._thread = threading.Thread(target=self._work, args=(state, req, plans, overrides, email, who),
+                                            daemon=True, name=f"eval-{state.id}")
             self._thread.start()
             return state.public()
 
@@ -319,17 +346,18 @@ class EvalJobs:
         def guard() -> None:
             if state.cancel.is_set():
                 raise permission.EvalPermissionError("You stopped the run.")
-            permission.require(self.settings.data_dir)
+            if state.check_permission:
+                permission.require(self.settings.data_dir)
             if state.cap_usd is not None and state.usd is not None and state.usd >= state.cap_usd:
                 raise permission.EvalPermissionError(f"The cost limit (${state.cap_usd:.2f}) was reached.")
         return guard
 
-    def _work(self, state: JobState, req: RunRequest, chosen: list[EvalQuestion], overrides: dict[str, Any],
-              version: int, email: str, who: str) -> None:
+    def _work(self, state: JobState, req: RunRequest, plans: list[Plan], overrides: dict[str, Any], email: str,
+              who: str) -> None:
         store = self.store()
         try:
             live = open_live(self.settings, email, req.price_in, req.price_out, overrides, req.scope_files or None,
-                             req.voyage_rerank_price, req.voyage_embed_price)
+                             req.voyage_rerank_price, req.voyage_embed_price, check_permission=req.check_permission)
         except (ValueError, permission.EvalPermissionError) as exc:
             state.status, state.message, state.finished = "failed", str(exc)[:300], time.time()
             store.close()
@@ -341,32 +369,48 @@ class EvalJobs:
             return
         try:
             state.status = "running"
+            final = "done"
+            for plan in plans:
+                if state.cancel.is_set():
+                    final = "stopped"
+                    break
+                before = state.done
 
-            def progress(done: int, total: int, rec: AnswerRecord) -> None:
-                state.done = done
-                state.errors += rec.verdict == "error"
-                state.tokens += rec.input_tokens + rec.output_tokens
-                if state.usd is not None:
-                    state.usd = None if rec.cost_usd is None else state.usd + rec.cost_usd + (rec.voyage_cost_usd or 0)
+                def progress(done: int, total: int, rec: AnswerRecord, base: int = before) -> None:
+                    state.done = base + done
+                    state.errors += rec.verdict == "error"
+                    state.tokens += rec.input_tokens + rec.output_tokens
+                    if state.usd is not None:
+                        state.usd = (None if rec.cost_usd is None
+                                     else state.usd + rec.cost_usd + (rec.voyage_cost_usd or 0))
 
-            def started(run_id: str) -> None:
-                state.run_id = run_id
+                def started(run_id: str) -> None:
+                    state.run_id = run_id
+                    state.run_ids.append(run_id)
 
-            fingerprint = {**live.fingerprint, "set_version": version, "run_params": {
-                "split": req.split, "groups": req.groups, "limit": req.limit, "spread": req.spread,
-                "repeats": req.repeats, "setup": req.setup_name, "overrides": overrides,
-                "files": len(req.scope_files), "judge": req.judge.get("mode", "none")}}
-            run_id = run_eval(chosen, live.answer, store, label=state.label, set_name=req.set_name,
-                              fingerprint=fingerprint, repeats=req.repeats, max_tokens=state.cap_tokens,
-                              guard=self._guard(state), progress=progress, rerank_candidates=live.rerank_candidates,
-                              workers=req.workers, on_start=started)
-            state.run_id = run_id
-            run = store.run(run_id) or {}
-            final = str(run.get("status", "done"))
-            state.message = str(run.get("note", ""))
-            if final == "done" and req.judge.get("mode", "none") != "none" and not state.cancel.is_set():
-                self._judge(state, store, run_id, req.judge, email, req.set_name)
-            state.status = final if state.status != "failed" else "failed"
+                fingerprint = {**live.fingerprint, "set_version": plan.version, "run_params": {
+                    "split": req.split, "groups": req.groups, "limit": req.limit, "spread": req.spread,
+                    "repeats": req.repeats, "setup": req.setup_name, "overrides": overrides,
+                    "files": len(req.scope_files), "judge": req.judge.get("mode", "none")}}
+                label = state.label if len(plans) == 1 else f"{state.label} · {plan.name}"
+                run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,
+                                  fingerprint=fingerprint, repeats=req.repeats,
+                                  max_tokens=max(1, state.cap_tokens - state.tokens), guard=self._guard(state),
+                                  progress=progress, rerank_candidates=live.rerank_candidates, workers=req.workers,
+                                  on_start=started)
+                run = store.run(run_id) or {}
+                status = str(run.get("status", "done"))
+                state.message = str(run.get("note", ""))
+                if status == "done" and req.judge.get("mode", "none") != "none" and not state.cancel.is_set():
+                    judged_before = state.done
+                    self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission)
+                    state.done = judged_before
+                    state.status = "running"
+                if status != "done":
+                    final = status
+                    break
+            if state.status != "failed":
+                state.status = final
         except Exception as exc:  # noqa: BLE001
             state.status, state.message = "failed", f"the run stopped unexpectedly ({type(exc).__name__})"
         finally:
@@ -381,7 +425,7 @@ class EvalJobs:
                 store.close()
 
     def _judge(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
-               set_name: str) -> None:
+               set_name: str, check_permission: bool = False) -> None:
         from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
         from rag.eval.live_judge import open_judge
 
@@ -390,19 +434,24 @@ class EvalJobs:
         if not todo:
             return
         state.status = "judging"
+        saved = (state.total, state.done)
         state.total, state.done = len(todo), 0
         mode = str(judge.get("mode", "saved"))
         model = str(judge.get("model", "")).strip() or None if mode == "model" else None
         try:
-            lj = open_judge(self.settings, email, model, use_separate=mode == "saved")
+            lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
+                            check_permission=check_permission)
         except (ValueError, permission.EvalPermissionError) as exc:
             state.message = f"The judge could not start: {str(exc)[:200]}"
+            state.total, state.done = saved if state.kind == "run" else (state.total, state.done)
             return
         try:
             results = judge_run(todo, questions, lj.ask, repeats=int(judge.get("repeats", 1)), workers=4,
                                 guard=self._guard(state), progress=lambda n, total: setattr(state, "done", n))
         finally:
             lj.close()
+            if state.kind == "run":
+                state.total, state.done = saved
         jid = f"{lj.name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
         for (qid, repeat), j in results.items():
             store.add_judgment(run_id, qid, repeat, jid, judgment_json(j))
@@ -410,7 +459,8 @@ class EvalJobs:
         state.message = f"Judged {len(results)} answers with {lj.name}" + (f" ({errors} could not be scored)"
                                                                           if errors else "") + "."
 
-    def start_judging(self, run_id: str, judge: dict[str, Any], email: str, who: str) -> dict[str, Any]:
+    def start_judging(self, run_id: str, judge: dict[str, Any], email: str, who: str,
+                      check_permission: bool = False) -> dict[str, Any]:
         """Judge an already stored run (again, or with another judge)."""
         with self._lock:
             if self.active():
@@ -420,10 +470,11 @@ class EvalJobs:
                 run = store.run(run_id)
                 if run is None:
                     raise JobError("Unknown run.")
-                try:
-                    permission.require(self.settings.data_dir, ("model",))
-                except permission.EvalPermissionError as exc:
-                    raise JobError(str(exc), "permission") from exc
+                if check_permission:
+                    try:
+                        permission.require(self.settings.data_dir, ("model",))
+                    except permission.EvalPermissionError as exc:
+                        raise JobError(str(exc), "permission") from exc
                 questions = qsets.questions_by_id(store, run["set"])
                 todo = [r for r in store.answers(run_id) if questions.get(r.qid) and questions[r.qid].kind == "judge"]
                 if not todo:
@@ -433,7 +484,8 @@ class EvalJobs:
                 if tokens > lim["per_run_tokens"]:
                     raise JobError("That is over the per-run token limit.", "limit")
                 state = JobState(id="j_" + str(int(time.time() * 1000)), kind="judge", label=f"Judge {run['label']}",
-                                 set_name=run["set"], run_id=run_id, total=len(todo), cap_tokens=int(tokens))
+                                 set_name=run["set"], run_id=run_id, run_ids=[run_id], total=len(todo),
+                                 check_permission=check_permission, cap_tokens=int(tokens))
                 store.add_audit(who, "judge started", {"run": run_id, "answers": len(todo), "judge": judge})
             finally:
                 store.close()
@@ -443,7 +495,7 @@ class EvalJobs:
                 st = self.store()
                 try:
                     state.status = "judging"
-                    self._judge(state, st, run_id, judge, email, run["set"])
+                    self._judge(state, st, run_id, judge, email, run["set"], check_permission)
                     state.status = "done"
                 except Exception as exc:  # noqa: BLE001
                     state.status, state.message = "failed", f"the judge stopped unexpectedly ({type(exc).__name__})"

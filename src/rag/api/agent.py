@@ -299,6 +299,7 @@ class AgentConfig:
     auto_title: bool = True  # name a new chat from its first exchange
     skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
     prompt_version: str = ""  # empty = the current prompt; an evaluation can try another version
+    first_search: bool = False  # the system makes the first search itself: one model round trip less
 
 
 def tidy_title(raw: str) -> str:
@@ -360,6 +361,11 @@ def was_cut_off(message: AIMessageChunk) -> bool:
     meta = message.response_metadata or {}
     reason = str(meta.get("finish_reason") or meta.get("stop_reason") or "").lower()
     return reason in ("length", "max_tokens", "max_output_tokens")
+
+
+FIRST_MIN_WORDS = 4  # shorter messages are never searched for the person
+SMALL_TALK = re.compile(r"^\W*(hi|hello|hey|thanks?|thank you|good (morning|afternoon|evening))\b"
+                        r"|\b(what can you do|what are you|who are you|how do you work|what do you do)\b", re.I)
 
 
 class Agent:
@@ -518,6 +524,19 @@ class Agent:
             return {"messages": [AIMessage(content=acc.content, tool_calls=acc.tool_calls, id=acc.id)]
                     if wants else []}
 
+        def seed(state: GraphState) -> dict[str, Any]:
+            """The first search, made by the system instead of the model: it is almost always what the model would
+            ask for, so the model's first (tool-asking) round trip is saved. The model then sees the results as if it
+            had asked, and decides for itself whether it needs more."""
+            call = {"id": "call_first", "name": "search_docs", "args": {"query": question.strip()}, "type": "tool_call"}
+            return {"messages": [AIMessage(content="", tool_calls=[call])]}
+
+        def after_compact(state: GraphState) -> str:
+            fresh = state["history_len"] == 0 and not state["summary"]  # only the first message of a chat
+            ok = self.cfg.first_search and fresh and "search_docs" in self._names(files)
+            ask = len(question.split()) >= FIRST_MIN_WORDS and not SMALL_TALK.search(question)
+            return "seed" if ok and ask else "model"
+
         def run_tools(state: GraphState) -> dict[str, Any]:
             write = get_stream_writer()
             last = state["messages"][-1]
@@ -552,9 +571,11 @@ class Agent:
         graph = StateGraph(GraphState)
         graph.add_node("compact", compact)
         graph.add_node("model", call_model)
+        graph.add_node("seed", seed)
         graph.add_node("tools", run_tools)
         graph.add_edge(START, "compact")
-        graph.add_edge("compact", "model")
+        graph.add_conditional_edges("compact", after_compact, {"seed": "seed", "model": "model"})
+        graph.add_edge("seed", "tools")
         graph.add_conditional_edges("model", after_model, {"tools": "tools", END: END})
         graph.add_edge("tools", "model")
         app = graph.compile()

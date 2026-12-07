@@ -154,14 +154,13 @@ Changing a password or resetting it signs out every other device.
   Documents always win over a note.
 * **Cost of an answer** = the model's price (your own, in Settings) plus Voyage search (rerank and question embedding,
   prices set by an admin under Reranking). A part is shown only when its price is known.
-* **Evals** (admins): tests of the assistant, started from the page. A *New run* wizard picks a question set (built in or
-  your own, with AI-drafted questions a person approves), which files are searched, setting changes for the run only
-  (or a saved *setup*), the judge, prices and speed, then shows an estimate in tokens, minutes and dollars and a clear
-  cost warning before anything is spent. Runs use the saved keys only with the owner's time-limited permission, inside
-  per-run and per-day limits, one at a time, with a live progress panel and a stop button. Also: run history with tags,
-  archive and CSV/JSON export; a run's answers with the judge's checklist; before/after comparison (keep / reject /
-  inconclusive, with warnings when the runs are not alike); judge check with blind in-app grading; making a tested setup
-  the workspace default (with a reason, an activity log and one-step rollback); plain-rule suggestions.
+* **Evals** (admins): tests of the assistant, started from the page in three tabs. *Run a test*: tick the documents, pick
+  from the question sets made for them (built in or your own, with AI-drafted questions a person approves), choose the
+  model and judge, then see an estimate in tokens, minutes and dollars and a clear cost warning before anything is
+  spent; limits per run and per day apply, one test at a time, with a live progress panel and a stop button. *Results*:
+  every answer with the judge's checklist, export, and before/after comparison (keep / reject / inconclusive, with
+  warnings when the runs are not alike). *Question sets*: your own sets tied to documents. The command line still needs
+  the owner's time-limited permission (`rag eval-allow`).
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking

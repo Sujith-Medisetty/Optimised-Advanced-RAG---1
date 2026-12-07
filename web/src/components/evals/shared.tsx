@@ -7,14 +7,10 @@ export type Judge = { id: string; model: string; compared: number; agree: number
 export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number };
 export type Spend = { tokens: number; rerank_tokens: number; usd: number | null; answers: number };
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary };
-export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; total: number; done: number; errors: number; tokens: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
-export type Permission = { valid: boolean; remaining_seconds: number; scope: string[]; text: string; max_hours: number; default_hours: number };
+export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; tokens: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
 export type Limits = { values: Record<string, number>; defaults: Record<string, number>; labels: Record<string, string> };
-export type Ledger = Record<"today" | "week", { tokens: number; usd: number; runs: number; unpriced: number }>;
 export type SetInfo = { name: string; source: string; version: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean }[]; small: boolean; test_runs: number };
-export type Suggestion = { id: string; title: string; why: string; tab: string; action: string; level: string };
 export type Field = { key: string; label: string; kind: "int" | "float" | "bool" | "choice" | "text"; help: string; lo: number | null; hi: number | null; choices: string[]; workspace: boolean; nullable: boolean };
-export type Setup = { id: string; name: string; overrides: Record<string, unknown>; note: string; created: number; created_by: string; default?: boolean; promotable?: Record<string, unknown> };
 
 export const num = (v: unknown) => (typeof v === "number" ? v : null);
 export const pct = (v: unknown) => (num(v) == null ? "–" : `${(num(v)! * 100).toFixed(1)}%`);

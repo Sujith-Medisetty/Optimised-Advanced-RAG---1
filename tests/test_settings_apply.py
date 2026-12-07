@@ -41,6 +41,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "voyage_rerank_model": ("rerank-2.5-lite", lambda c: c.rag.settings.voyage_rerank_model == "rerank-2.5-lite"),
     "embed_max_rpm": (90, lambda c: type(c.rag.embedder).__name__ == "RateLimitedEmbedder"),
     "agent_skip_seen_passages": (True, lambda c: c.agent.cfg.skip_seen_passages is True),
+    "agent_first_search": (True, lambda c: c.agent.cfg.first_search is True),
     "voyage_rerank_price_per_mtok": (0.05, lambda c: c.rag.settings.voyage_rerank_price_per_mtok == 0.05),
     "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06),
     "voyage_batch_size": (32, lambda c: c.rag.settings.voyage_batch_size == 32),  # used when the embedder is Voyage

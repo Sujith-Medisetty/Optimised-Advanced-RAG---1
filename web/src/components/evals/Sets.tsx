@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, Check, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ApiError, api } from "../../api";
+import { api } from "../../api";
 import { Badge, Button, Card, Dialog, Skeleton, cx, useToast } from "../../ui";
 import { Field2, type SetInfo, inputCls } from "./shared";
 
@@ -42,6 +42,15 @@ function QuestionForm({ set, initial, close, saved }: { set: string; initial: Q 
   );
 }
 
+type DocFile = { id: string; filename: string };
+/** Tick documents by file name (the set stores names, so it still matches after a re-upload). */
+export function DocPicker({ files, chosen, onChange }: { files: DocFile[]; chosen: string[]; onChange: (names: string[]) => void }) {
+  const names = [...new Set(files.map((f) => f.filename))];
+  const missing = chosen.filter((c) => !names.includes(c));
+  if (names.length === 0 && missing.length === 0) return <div className="text-sm text-muted">No documents are uploaded yet. Add some on the Sources page.</div>;
+  return <div className="max-h-52 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{[...names, ...missing].map((n) => <label key={n} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={chosen.includes(n)} onChange={() => onChange(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> <span className="truncate">{n}</span>{missing.includes(n) && <span className="text-xs text-bad">not uploaded</span>}</label>)}</div>;
+}
+
 function SetDetail({ name, back, changed }: { name: string; back: () => void; changed: () => void }) {
   const toast = useToast();
   const [d, setD] = useState<Detail | null>(null);
@@ -55,19 +64,22 @@ function SetDetail({ name, back, changed }: { name: string; back: () => void; ch
   const url = `/api/evals/sets/${encodeURIComponent(name)}`;
   const importJson = () => act(async () => { const arr = JSON.parse(imp ?? "[]"); const questions = Array.isArray(arr) ? arr : arr.questions; await api(`${url}/import`, { method: "POST", json: { questions } }); setImp(null); }, "Imported");
   const openDraft = async () => { const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options"); setDraft({ files: o.files, chosen: [], n: 5 }); };
+  const [docs, setDocs] = useState<{ files: { id: string; filename: string }[]; chosen: string[] } | null>(null);
+  const openDocs = async () => { const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options"); setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
+  const saveDocs = () => act(async () => { await api(url, { method: "PATCH", json: { requires: docs?.chosen ?? [] } }); setDocs(null); }, "Documents saved");
   const runDraft = async () => {
     if (!draft) return; setBusy(true);
     try { const r = await api<{ drafted: unknown[] }>(`${url}/draft`, { method: "POST", json: { file_ids: draft.chosen, n: draft.n } }); toast("ok", `${r.drafted.length} questions drafted. Read each one before approving.`); setDraft(null); await load(); changed(); }
-    catch (e) { const err = e as ApiError; toast("bad", err.code === "permission" ? `${err.message} Allow keys on the Overview tab first.` : err.message); } finally { setBusy(false); }
+    catch (e) { toast("bad", (e as Error).message); } finally { setBusy(false); }
   };
   if (!d) return <Skeleton className="h-40" />;
   return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All sets</Button>
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-3"><div><h2 className="text-xl font-semibold">{d.name}</h2><div className="text-sm text-muted">{d.source === "custom" ? "Your set" : "Built in (read only)"} · version {d.version} · {d.questions} questions ({d.dev} dev, {d.test} test){d.pending ? ` · ${d.pending} waiting for approval` : ""}</div></div>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3"><div><h2 className="text-xl font-semibold">{d.name}</h2><div className="text-sm text-muted">{d.source === "custom" ? "Your set" : "Built in (read only)"} · {d.questions} questions{d.pending ? ` · ${d.pending} waiting for approval` : ""}</div></div>
         {d.editable && <div className="flex gap-2"><Button size="sm" onClick={() => setForm({ q: null })}><Plus className="size-4" /> Add a question</Button><Button size="sm" onClick={() => setImp("")}><Upload className="size-4" /> Import</Button><Button size="sm" onClick={openDraft}><Sparkles className="size-4" /> Draft with AI</Button></div>}</div>
-      {d.small && <div className="text-sm text-warn flex gap-1.5 mb-3"><AlertTriangle className="size-4 shrink-0 mt-0.5" /> Fewer than 30 questions: scores will swing. Add more before trusting small differences.</div>}
-      {d.requires.length > 0 && <div className="text-sm mb-3">Needs: {d.requires.map((r) => <Badge key={r.name} tone={r.ready ? "ok" : "bad"} className="mr-1">{r.name} {r.ready ? "ready" : "not uploaded"}</Badge>)}</div>}
+      {d.small && <div className="text-sm text-warn flex gap-1.5 mb-3"><AlertTriangle className="size-4 shrink-0 mt-0.5" /> Fewer than 30 questions: scores can swing a lot. Add more before trusting small differences.</div>}
+      <div className="text-sm mb-3 flex flex-wrap items-center gap-1.5"><span className="text-muted">Documents:</span>{d.requires.length === 0 ? <span className="text-muted">none chosen (works on any documents)</span> : d.requires.map((r) => <Badge key={r.name} tone={r.ready ? "ok" : "bad"}>{r.name}{r.ready ? "" : " · not uploaded"}</Badge>)}{d.editable && <Button size="sm" variant="ghost" onClick={openDocs}><Pencil className="size-3.5" /> Change</Button>}</div>
       <div className="space-y-1.5">{d.items.map((q) => (
         <Card key={q.id} className={cx("p-3 flex items-start gap-3", q.status === "pending" && "border-warn/50")}>
           <div className="min-w-0 flex-1 text-sm"><div><span className="font-medium">{q.id}</span> <span className="text-muted">· {q.group || "general"} · {q.kind ?? "facts"}</span> {q.status === "pending" && <Badge tone="warn" className="ml-1">draft: not used until approved</Badge>}</div><div className="text-muted">{q.question}</div>{q.expected && <div className="text-xs text-muted mt-0.5">Right answer: {q.expected}</div>}</div>
@@ -79,9 +91,14 @@ function SetDetail({ name, back, changed }: { name: string; back: () => void; ch
         <textarea className="w-full rounded-lg border border-line bg-surface p-2.5 text-sm font-mono" rows={10} value={imp ?? ""} onChange={(e) => setImp(e.target.value)} aria-label="Questions as JSON" />
         <div className="flex justify-end gap-2 mt-3"><Button onClick={() => setImp(null)}>Cancel</Button><Button variant="primary" disabled={!imp?.trim()} onClick={importJson}>Import</Button></div>
       </Dialog>
+      <Dialog open={!!docs} onClose={() => setDocs(null)} title="Documents for this set">
+        {docs && <div className="space-y-3 text-sm"><p className="text-muted">This set is offered on the Run page when these documents are chosen.</p>
+          <DocPicker files={docs.files} chosen={docs.chosen} onChange={(chosen) => setDocs({ ...docs, chosen })} />
+          <div className="flex justify-end gap-2"><Button onClick={() => setDocs(null)}>Cancel</Button><Button variant="primary" onClick={saveDocs}>Save</Button></div></div>}
+      </Dialog>
       <Dialog open={!!draft} onClose={() => setDraft(null)} title="Draft questions with AI" wide>
         {draft && <div className="space-y-3 text-sm">
-          <p className="text-muted">The model reads passages of the files you tick and proposes questions with their answers. <b>This uses your saved model key and costs a little</b> (needs your permission). Drafts are marked pending: a model can write a wrong answer key, so read each one before you approve it.</p>
+          <p className="text-muted">The model reads passages of the files you tick and proposes questions with their answers. <b>This uses your saved model key and costs a little.</b> Drafts are marked pending: a model can write a wrong answer key, so read each one before you approve it.</p>
           <div className="max-h-44 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{draft.files.map((f) => <label key={f.id} className="flex items-center gap-2"><input type="checkbox" checked={draft.chosen.includes(f.id)} onChange={() => setDraft({ ...draft, chosen: draft.chosen.includes(f.id) ? draft.chosen.filter((x) => x !== f.id) : [...draft.chosen, f.id] })} /> {f.filename}</label>)}</div>
           <label className="flex items-center gap-2">How many <input type="number" min={1} max={10} className="h-8 w-16 rounded-lg border border-line bg-surface px-2" value={draft.n} onChange={(e) => setDraft({ ...draft, n: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} /> (up to 10)</label>
           <div className="flex justify-end gap-2"><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" disabled={busy || draft.chosen.length === 0} onClick={runDraft}>{busy ? "Drafting…" : "Draft questions"}</Button></div>
@@ -91,33 +108,34 @@ function SetDetail({ name, back, changed }: { name: string; back: () => void; ch
   );
 }
 
-export function Sets({ sets, reload, goto }: { sets: SetInfo[]; reload: () => void; goto: (tab: string) => void }) {
+export function Sets({ sets, reload, goRun, startNew, clearStartNew }: { sets: SetInfo[]; reload: () => void; goRun: () => void; startNew: string[] | null; clearStartNew: () => void }) {
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
-  const [make, setMake] = useState<{ name: string; requires: string } | null>(null);
+  const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
-  const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: lines(make.requires) } }); setMake(null); reload(); setOpen(make.name.trim()); } catch (e) { toast("bad", (e as Error).message); } };
+  const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch(() => ({ files: [] as DocFile[] })); setMake({ name: "", docs, files: o.files }); };
+  useEffect(() => { if (startNew) { begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
   if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} />;
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for. The built-in sets are read only; make your own for your documents.</p><Button variant="primary" size="sm" onClick={() => setMake({ name: "", requires: "" })}><Plus className="size-4" /> New set</Button></div>
+      <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for, made for certain documents. Make one for your documents, add questions (or let the AI draft them), then run it.</p><Button variant="primary" size="sm" onClick={() => begin([])}><Plus className="size-4" /> New set</Button></div>
       {sets.map((s) => (
         <Card key={s.name} className="p-4">
           <div className="flex flex-wrap items-start gap-3">
             <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => setOpen(s.name)}>
               <div className="font-medium">{s.name} <Badge tone={s.source === "custom" ? "accent" : "neutral"} className="ml-1">{s.source === "custom" ? "yours" : "built in"}</Badge> {s.small && <Badge tone="warn" className="ml-1">under 30 questions</Badge>}</div>
-              <div className="text-sm text-muted mt-0.5">{s.questions} questions · {s.dev} dev / {s.test} test · {Object.entries(s.kinds).map(([k, n]) => `${n} ${k}`).join(", ")}{s.pending ? ` · ${s.pending} drafts waiting` : ""}</div>
-              <div className="text-xs text-muted mt-1">{s.requires.length ? <>Needs: {s.requires.map((r) => <span key={r.name} className={cx("mr-2", r.ready ? "text-ok" : "text-bad")}>{r.name} ({r.ready ? "ready" : "not uploaded"})</span>)}</> : "Works on whatever is uploaded"}</div>
-              <div className="text-xs text-muted mt-0.5">{s.test_runs ? `Held-back test run ${s.test_runs} time(s).` : "The held-back (test) questions have not been run yet."}</div></button>
-            <div className="flex gap-1.5"><Button size="sm" onClick={() => goto("new")}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>
+              <div className="text-sm text-muted mt-0.5">{s.questions} questions{s.pending ? ` · ${s.pending} drafts waiting for your approval` : ""}</div>
+              <div className="text-xs text-muted mt-1">{s.requires.length ? <>Documents: {s.requires.map((r) => <span key={r.name} className={cx("mr-2", r.ready ? "text-ok" : "text-bad")}>{r.name}{r.ready ? "" : " (not uploaded)"}</span>)}</> : "Works on any documents"}</div></button>
+            <div className="flex gap-1.5"><Button size="sm" onClick={goRun}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>
           </div>
         </Card>))}
       <Dialog open={!!make} onClose={() => setMake(null)} title="New question set">{make && <div className="space-y-3">
-        <Field2 label="Name"><input className={inputCls} value={make.name} maxLength={60} onChange={(e) => setMake({ ...make, name: e.target.value })} /></Field2>
-        <Field2 label="Files it needs" hint="One file name per line, exactly as uploaded. Optional: a run then refuses to start until they are ready."><textarea className="w-full rounded-lg border border-line bg-surface p-2.5 text-sm" rows={3} value={make.requires} onChange={(e) => setMake({ ...make, requires: e.target.value })} /></Field2>
-        <div className="flex justify-end gap-2"><Button onClick={() => setMake(null)}>Cancel</Button><Button variant="primary" disabled={make.name.trim().length < 2} onClick={create}>Create</Button></div></div>}</Dialog>
-      <Dialog open={!!del} onClose={() => setDel(null)} title="Delete this set?"><p className="text-sm text-muted">“{del}” and all its questions are removed. Stored runs keep their answers, but their questions can no longer be shown beside them.</p><div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(null)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div></Dialog>
+        <Field2 label="Name"><input className={inputCls} value={make.name} maxLength={60} onChange={(e) => setMake({ ...make, name: e.target.value })} aria-label="Set name" /></Field2>
+        <Field2 label="Documents it is for" hint="The Run page offers this set when these documents are chosen."><DocPicker files={make.files} chosen={make.docs} onChange={(docs) => setMake({ ...make, docs })} /></Field2>
+        <div className="flex justify-end gap-2"><Button onClick={() => setMake(null)}>Cancel</Button><Button variant="primary" disabled={make.name.trim().length < 2} onClick={create}>Create and add questions</Button></div></div>}</Dialog>
+      <Dialog open={!!del} onClose={() => setDel(null)} title="Delete this set?"><p className="text-sm text-muted">“{del}” and all its questions are removed. Earlier results keep their answers, but their questions can no longer be shown beside them.</p><div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(null)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div></Dialog>
     </div>
   );
 }

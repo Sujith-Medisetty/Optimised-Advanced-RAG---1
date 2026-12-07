@@ -168,6 +168,10 @@ SPECS: list[Spec] = [
          "Later searches in one answer replace passages the assistant already read with a short note. Saves input "
          "tokens; turn it on only after an evaluation shows accuracy holds.", "Search tuning", default=False,
          config=True),
+    Spec("agent_first_search", "workspace", "bool", "Search for the first question automatically",
+         "The system makes the first search itself, so the assistant answers one step sooner. Only the first message "
+         "of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows "
+         "accuracy holds.", "Search tuning", default=False, config=True),
     # ---- workspace: indexing and safety
     Spec("secrets_action", "workspace", "choice", "When a file contains a password or key",
          "The assistant must never see credentials that were left in a document.", "Indexing and safety",

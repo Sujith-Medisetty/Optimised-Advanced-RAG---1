@@ -212,6 +212,36 @@ changed passages are re-processed.
 Style: direct and concise. Short paragraphs or a short list. Match the user's language.""",
     },
 }
+def _v5(v4: str) -> str:
+    """v5 = v4 with five targeted changes (each asserted, so v4 can never drift unnoticed): a wide first search, a
+    firm stop rule, no unasked hedging, follow-ups answered from earlier answers, and no filler around the answer."""
+    edits = [
+        ("and ask for 5 or 6 results.",
+         "and ask for 8 results. Make the FIRST search wide: use the key terms of the question plus the names or "
+         "spellings a document would likely use for them, so one search is enough."),
+        ("After one round of searches, answer unless a specific fact is still missing.",
+         "Stop rule: when the top passages answer the question, answer immediately. Never search again to confirm "
+         "what you already have. A second round is only for one specific fact that is still missing."),
+        ("- If the results are weak, empty,",
+         "- Do not add caveats such as \"I could not confirm...\" about details the question did not ask for.\n"
+         "- If the results are weak, empty,"),
+        ("- If a request is too vague to search well",
+         "- If this is a follow-up and the earlier answers in this conversation already contain what is asked, and no "
+         "note says files changed, answer from them without searching. Do not reuse their reference numbers: say it "
+         "comes from the earlier answer. Search again when anything is missing or the files changed.\n"
+         "- If a request is too vague to search well"),
+        ("Style: direct and concise.",
+         "Style: direct and concise. Start with the answer: no preamble, no restating the question, no closing "
+         "offers."),
+    ]
+    for old, new in edits:
+        if old not in v4:
+            raise RuntimeError(f"prompt v4 changed; cannot build v5 (missing: {old[:40]!r})")
+        v4 = v4.replace(old, new, 1)
+    return v4
+
+
+PROMPTS["answer"]["v5"] = _v5(PROMPTS["answer"]["v4"])
 CURRENT = {"answer": "v4"}
 
 

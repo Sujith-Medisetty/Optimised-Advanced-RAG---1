@@ -184,3 +184,22 @@ def test_a_judgment_is_json_serialisable() -> None:
     from dataclasses import asdict
 
     assert json.dumps(asdict(Judgment("pass", [True], [False], ["x"], "ok")))
+
+
+def test_an_unreadable_judge_reply_is_asked_again_and_only_failures_are_retried() -> None:
+    from rag.eval import judge as judge_mod
+
+    replies = iter(["", "no json here", reply([True, True, True])])
+    asked: list[int] = []
+
+    def ask(system: str, user: str) -> str:
+        asked.append(1)
+        return next(replies)
+
+    assert judge_answer(ask, jq(), rec()).verdict == "pass" and len(asked) == 3
+    asked.clear()
+    assert judge_answer(lambda s, u: (asked.append(1), "")[1], jq(), rec()).verdict == "error"
+    assert len(asked) == 1 + judge_mod.RETRIES, "gives up after the retries and reports the failure"
+    asked.clear()
+    ok = judge_answer(lambda s, u: (asked.append(1), reply([True, True, True]))[1], jq(), rec())
+    assert ok.verdict == "pass" and len(asked) == 1, "a good reply is never paid for twice"

@@ -62,8 +62,6 @@ ROUTES = {  # "METHOD path": what it does
     "DELETE /api/memory": "Delete all of your notes.",
     "GET /api/evals": "Every stored evaluation run with its accuracy, time, tokens, cost, tags and settings used "
                       "(archived ones only on request).",
-    "GET /api/evals/overview": "The Evals home: key permission, spend today and this week, limits, the running job, "
-                               "latest runs, trend, the judge's check, the default setup and suggestions.",
     "GET /api/evals/options": "Everything the New run wizard offers: question sets with their files, presets, "
                               "tunable options, saved setups, uploaded files, prices, limits and the judge choices.",
     "POST /api/evals/estimate": "What a run would roughly use (tokens, minutes, dollars when prices are known) and "
@@ -72,14 +70,12 @@ ROUTES = {  # "METHOD path": what it does
                              "cost acknowledgement, the files uploaded, and to be within the limits.",
     "GET /api/evals/job": "The running (or last) job: progress, tokens and cost so far.",
     "POST /api/evals/job/stop": "Stop the running job; answers already started finish and are kept.",
-    "GET /api/evals/permission": "Whether the owner's time-limited permission to use saved keys for tests is active.",
-    "POST /api/evals/permission": "Allow saved keys to be used for tests for some hours (default 6, at most 24).",
-    "DELETE /api/evals/permission": "Withdraw that permission now.",
     "GET /api/evals/limits": "The spend limits (per run and per day, in dollars and tokens).",
     "PUT /api/evals/limits": "Change the spend limits.",
     "GET /api/evals/sets": "Question sets (built-in and custom) with counts, split sizes, files needed and warnings.",
     "POST /api/evals/sets": "Create an empty custom question set.",
     "GET /api/evals/sets/{name}": "One set with every question, including drafts waiting for approval.",
+    "PATCH /api/evals/sets/{name}": "Change which documents a custom question set belongs to.",
     "DELETE /api/evals/sets/{name}": "Delete a custom set (built-in sets cannot be deleted).",
     "PUT /api/evals/sets/{name}/questions": "Add or replace one question of a custom set (validated).",
     "DELETE /api/evals/sets/{name}/questions/{qid}": "Remove a question from a custom set.",
@@ -97,7 +93,6 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/evals/judges": "Every judge used, with its agreement with human grades and whether it is validated.",
     "GET /api/evals/grading": "A blind batch of answers (no verdict shown) for a person to grade.",
     "POST /api/evals/grading": "Save one pass / fail / unsure grade.",
-    "GET /api/evals/suggestions": "Plain-rule suggestions for what to check next, with the evidence.",
     "GET /api/evals/compare": "Two runs side by side: accuracy with its likely range, time and token change, the "
                               "questions whose result changed, a keep / reject / inconclusive verdict and warnings.",
     "POST /api/evals/{run_id}/judge": "Judge (or re-judge) a stored run with the saved, answering or a named model.",

@@ -1,0 +1,199 @@
+import { AlertTriangle, Play } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api } from "../../api";
+import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, useToast } from "../../ui";
+import { type Field, Field2, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
+
+type Doc = { id: string; filename: string; space: string; size: number };
+type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
+type Estimate = {
+  answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; minutes: { low: number; mid: number; high: number };
+  usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>;
+};
+
+const numOrNull = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
+const low = (s: string) => s.toLowerCase();
+
+function Step({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) {
+  return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
+}
+
+export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; createSetFor: (names: string[]) => void }) {
+  const toast = useToast();
+  const [o, setO] = useState<Options | null>(null);
+  const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
+  const [picked, setPicked] = useState<string[]>([]);      // chosen question sets
+  const [size, setSize] = useState<"quick" | "all">("quick");
+  const [tries, setTries] = useState(1);
+  const [model, setModel] = useState("");
+  const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
+  const [more, setMore] = useState(false);
+  const [prices, setPrices] = useState({ price_in: "", price_out: "", voyage_rerank: "", voyage_embed: "" });
+  const [workers, setWorkers] = useState(2);
+  const [over, setOver] = useState<Record<string, unknown>>({});
+  const [ack, setAck] = useState(false);
+  const [confirmHigh, setConfirmHigh] = useState(false);
+  const [est, setEst] = useState<Estimate | null>(null);
+  const [estErr, setEstErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    api<Options>("/api/evals/options").then((r) => {
+      setO(r); setModel(String(r.current.model_name ?? ""));
+      setJudge((j) => ({ ...j, mode: r.judge.saved_model ? "saved" : "answering" }));
+      setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
+    }).catch((e) => toast("bad", e.message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const chosenNames = useMemo(() => new Set((o?.files ?? []).filter((f) => docs.includes(f.id)).map((f) => low(f.filename))), [o, docs]);
+  const fits = (s: SetInfo) => s.requires.length === 0 || s.requires.every((r) => chosenNames.has(low(r.name)));
+  const shown = (o?.sets ?? []).filter((s) => docs.length > 0 && fits(s) && s.questions > 0);
+  const hidden = (o?.sets ?? []).filter((s) => !shown.includes(s));
+  // a set that stops fitting when the documents change is dropped from the choice
+  useEffect(() => { setPicked((p) => p.filter((n) => shown.some((s) => s.name === n))); }, [docs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const overrides = useMemo(() => {
+    const out = { ...over } as Record<string, unknown>;
+    if (o && model.trim() && model.trim() !== String(o.current.model_name ?? "")) out.model_name = model.trim();
+    return out;
+  }, [over, model, o]);
+  const body = () => ({
+    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: tries, workers, overrides, setup_name: "", scope_files: docs,
+    judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
+    acknowledged: ack, confirmed_high: confirmHigh,
+  });
+  const key = JSON.stringify([picked, size, tries, workers, overrides, docs, judge, prices]);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    setEst(null); setEstErr("");
+    if (picked.length === 0) return;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }).then((r) => { setEst(r); setEstErr(""); }).catch((e) => setEstErr(e.message));
+    }, 350);
+    return () => clearTimeout(timer.current);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!o) return <Skeleton className="h-60" />;
+  const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const start = async () => {
+    setBusy(true); setMsg("");
+    try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); onStarted(); }
+    catch (e) { const err = e as ApiError; setMsg(err.message); if (err.code === "confirm") setConfirmHigh(true); }
+    finally { setBusy(false); }
+  };
+  const raiseLimit = async () => {
+    if (!est) return;
+    const lim = est.limits, needTok = Math.ceil(est.tokens.mid * 1.5), needUsd = est.usd ? Math.ceil(est.usd.mid * 1.5 * 100) / 100 : lim.per_run_usd;
+    try {
+      await api("/api/evals/limits", { method: "PUT", json: { values: { per_run_tokens: Math.max(lim.per_run_tokens, needTok), per_day_tokens: Math.max(lim.per_day_tokens, needTok * 3), per_run_usd: Math.max(lim.per_run_usd, needUsd), per_day_usd: Math.max(lim.per_day_usd, needUsd * 3) } } });
+      setEst(null); const r = await api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }); setEst(r);
+    } catch (e) { toast("bad", (e as Error).message); }
+  };
+  const dollars = est?.usd;
+  const canStart = !!est && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !o.job?.active;
+  const noSetsFor = docs.length > 0 && shown.length === 0;
+
+  return (
+    <div className="space-y-4">
+      <Step n={1} title="Choose the documents" hint="The assistant will answer using only these.">
+        {o.files.length === 0 ? <div className="text-sm text-muted">No documents are uploaded yet. Add some on the Sources page.</div> : (
+          <>
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-line p-2 space-y-1">
+              {o.files.map((f) => <label key={f.id} className="flex items-center gap-2 text-sm cursor-pointer rounded px-1.5 py-1 hover:bg-surface2/60"><input type="checkbox" checked={docs.includes(f.id)} onChange={() => toggle(docs, setDocs, f.id)} /><span className="min-w-0 flex-1 truncate">{f.filename}</span><span className="text-xs text-muted">{f.space}</span></label>)}
+            </div>
+            <div className="flex gap-3 mt-2 text-xs"><button className="underline text-muted cursor-pointer" onClick={() => setDocs(o.files.map((f) => f.id))}>Select all</button><button className="underline text-muted cursor-pointer" onClick={() => setDocs([])}>Clear</button><span className="text-muted">{docs.length} selected</span></div>
+          </>
+        )}
+      </Step>
+
+      <Step n={2} title="Choose the question sets" hint="Only sets made for the documents you chose are shown. Pick one or several.">
+        {docs.length === 0 ? <div className="text-sm text-muted">Choose a document first.</div> : noSetsFor ? (
+          <Empty icon={<AlertTriangle className="size-5" />} title="No question set for these documents yet" hint="Make one: add your own questions, or let the AI draft them from the documents." action={<Button variant="primary" size="sm" onClick={() => createSetFor(o.files.filter((f) => docs.includes(f.id)).map((f) => f.filename))}>Create a question set</Button>} />
+        ) : (
+          <div className="space-y-1.5">
+            {shown.map((s) => (
+              <label key={s.name} className="flex items-start gap-2.5 rounded-lg border border-line p-3 cursor-pointer hover:bg-surface2/50">
+                <input type="checkbox" className="mt-1" checked={picked.includes(s.name)} onChange={() => toggle(picked, setPicked, s.name)} />
+                <span className="min-w-0 flex-1 text-sm"><span className="font-medium">{s.name}</span> <Badge tone={s.source === "custom" ? "accent" : "neutral"}>{s.source === "custom" ? "yours" : "built in"}</Badge>
+                  <span className="block text-xs text-muted mt-0.5">{s.questions} questions{s.requires.length ? ` · documents: ${s.requires.map((r) => r.name).join(", ")}` : " · works on any documents"}{s.small ? " · few questions, so scores can swing" : ""}</span></span>
+              </label>
+            ))}
+            {hidden.length > 0 && <div className="text-xs text-muted pt-1">{hidden.length} other set(s) need documents you have not chosen.</div>}
+          </div>
+        )}
+      </Step>
+
+      <Step n={3} title="How to run it">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field2 label="Model to test" hint="Uses your saved key. Another model name from the same provider works too."><input className={inputCls} value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model to test" /></Field2>
+          <Field2 label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
+            <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
+              {o.judge.saved_model && <option value="saved">My judge model: {o.judge.saved_model}</option>}
+              <option value="answering">The same model that answers</option>
+              <option value="model">Another model…</option>
+              <option value="none">Nobody (explanations stay unscored)</option>
+            </select>
+            {judge.mode === "model" && <input className={cx(inputCls, "mt-2")} aria-label="Judge model name" placeholder="model name" value={judge.model} onChange={(e) => setJudge({ ...judge, model: e.target.value })} />}
+          </Field2>
+          <Field2 label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
+          <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>
+        </div>
+        <button className="text-sm text-muted underline mt-4 cursor-pointer" onClick={() => setMore(!more)}>{more ? "Hide" : "Show"} more options</button>
+        {more && (
+          <div className="mt-3 space-y-4">
+            <div className="grid sm:grid-cols-4 gap-3">
+              <Field2 label="Model input $/M tokens"><input type="number" step="any" className={inputCls} value={prices.price_in} onChange={(e) => setPrices({ ...prices, price_in: e.target.value })} /></Field2>
+              <Field2 label="Model output $/M"><input type="number" step="any" className={inputCls} value={prices.price_out} onChange={(e) => setPrices({ ...prices, price_out: e.target.value })} /></Field2>
+              <Field2 label="Voyage rerank $/M"><input type="number" step="any" className={inputCls} value={prices.voyage_rerank} onChange={(e) => setPrices({ ...prices, voyage_rerank: e.target.value })} /></Field2>
+              <Field2 label="Voyage embed $/M"><input type="number" step="any" className={inputCls} value={prices.voyage_embed} onChange={(e) => setPrices({ ...prices, voyage_embed: e.target.value })} /></Field2>
+            </div>
+            <div className="text-xs text-muted -mt-2">With all four prices the estimate shows dollars. Without them it shows tokens only.</div>
+            <Field2 label="Answers at once" hint="More is faster; the seconds then include some waiting."><input type="number" min={1} max={8} className={cx(inputCls, "max-w-24")} value={workers} onChange={(e) => setWorkers(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} /></Field2>
+            <div><div className="text-sm font-medium mb-1">Change search settings for this test only</div>
+              <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
+                {o.fields.filter((f) => f.workspace).map((f) => {
+                  const on = f.key in over;
+                  return (
+                    <div key={f.key} className="text-sm"><label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={on} onChange={(e) => setOver((c) => { const n = { ...c }; if (e.target.checked) n[f.key] = o.current[f.key] ?? (f.kind === "bool" ? true : f.choices[0] ?? 0); else delete n[f.key]; return n; })} /> {f.label} <span className="text-xs text-muted">(now {String(o.current[f.key] ?? "–")})</span></label>
+                      {on && (f.kind === "bool" ? <select aria-label={f.label} className={cx(inputCls, "mt-1 ml-6 w-auto")} value={String(over[f.key])} onChange={(e) => setOver((c) => ({ ...c, [f.key]: e.target.value === "true" }))}><option value="true">On</option><option value="false">Off</option></select>
+                        : f.kind === "choice" ? <select aria-label={f.label} className={cx(inputCls, "mt-1 ml-6 w-auto")} value={String(over[f.key])} onChange={(e) => setOver((c) => ({ ...c, [f.key]: e.target.value }))}>{f.choices.map((c) => <option key={c}>{c}</option>)}</select>
+                        : <input aria-label={f.label} type="number" step="any" className={cx(inputCls, "mt-1 ml-6 w-32")} value={String(over[f.key] ?? "")} onChange={(e) => setOver((c) => ({ ...c, [f.key]: numOrNull(e.target.value) }))} />)}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </Step>
+
+      <Card className={cx("p-5 border-2", dollars && dollars.mid > (o.limits.values.confirm_over_usd ?? 1) ? "border-bad/60" : "border-warn/60")}>
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="size-5 shrink-0 mt-0.5 text-warn" />
+          <div className="min-w-0 flex-1 space-y-3">
+            <div><h3 className="font-semibold">This costs real money</h3><p className="text-sm text-muted mt-0.5">Every question is a normal paid request with <b>your saved keys</b>: to the model{judge.mode !== "none" ? " (and the judge)" : ""} and to Voyage for searching. Check the estimate, then start.</p></div>
+            {picked.length === 0 ? <div className="text-sm text-muted">Choose documents and at least one question set to see the estimate.</div> : estErr ? <div className="text-sm text-bad">{estErr}</div> : !est ? <Skeleton className="h-14" /> : (
+              <div className="grid sm:grid-cols-4 gap-3 text-sm">
+                <div><div className="text-xs text-muted">Answers</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{est.questions} questions × {tries}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
+                <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.tokens.low)}–{tokens(est.tokens.high)}</div><div className="text-xs text-muted">about {tokens(est.tokens.mid)}</div></div>
+                <div><div className="text-xs text-muted">Cost</div><div className="text-lg font-semibold tabular">{dollars ? `${usd(dollars.low)}–${usd(dollars.high)}` : "unknown"}</div><div className="text-xs text-muted">{dollars ? `about ${usd(dollars.mid)}` : "add prices under More options"}</div></div>
+                <div><div className="text-xs text-muted">Time</div><div className="text-lg font-semibold tabular">{mins(est.minutes.low)}–{mins(est.minutes.high)}</div><div className="text-xs text-muted">{workers} at once</div></div>
+              </div>
+            )}
+            {est?.notes.map((n) => <div key={n} className="text-xs text-muted">{n}</div>)}
+            {est && est.blocked.length > 0 && <div className="text-sm text-bad">This is {est.blocked.join(" and ")}. <button className="underline cursor-pointer" onClick={raiseLimit}>Raise my limit and continue</button></div>}
+            {est && est.missing_files.length > 0 && <div className="text-sm text-bad">These documents are needed by the chosen sets: {est.missing_files.join(", ")}. Select them in step 1.</div>}
+            <label className="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I understand this uses my keys and costs money{dollars ? ` (about ${usd(dollars.mid)})` : ""}.</label>
+            {est?.needs_confirm && <label className="flex items-start gap-2 text-sm cursor-pointer text-bad"><input type="checkbox" className="mt-1" checked={confirmHigh} onChange={(e) => setConfirmHigh(e.target.checked)} /> This is above ${o.limits.values.confirm_over_usd}. I confirm that I want to spend it.</label>}
+            {msg && <div className="text-sm text-bad">{msg}</div>}
+            {o.job?.active && <div className="text-sm text-warn">A test is already running. Wait for it or stop it first.</div>}
+            <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
+            {est && <div className="text-xs text-muted">{fmtNum(est.answers)} answers. You can stop it any time; answers already started are kept.</div>}
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+}

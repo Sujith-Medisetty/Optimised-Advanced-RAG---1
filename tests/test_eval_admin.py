@@ -1,6 +1,6 @@
 """The Evals page's actions: custom question sets, setups and make-default, limits and estimates, starting a run,
 stopping it, judging it, blind grading, export. No real model or Voyage call is made: the answering function and the
-judge are fakes, and the permission file is real."""
+judge are fakes. A run started from the page needs no time-limited permission (that is for the command line)."""
 
 from __future__ import annotations
 
@@ -52,11 +52,11 @@ def wait_job(ctx: Any) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ access
 def test_every_evals_action_is_for_administrators_only(stack: Any) -> None:
     alice = as_user(stack, "alice")
-    for method, url in (("get", "/api/evals/overview"), ("get", "/api/evals/options"), ("post", "/api/evals/start"),
+    for method, url in (("get", "/api/evals/options"), ("post", "/api/evals/start"),
                         ("post", "/api/evals/estimate"), ("get", "/api/evals/sets"), ("post", "/api/evals/sets"),
-                        ("get", "/api/evals/setups"), ("put", "/api/evals/limits"), ("post", "/api/evals/permission"),
+                        ("get", "/api/evals/setups"), ("put", "/api/evals/limits"),
                         ("get", "/api/evals/grading"), ("get", "/api/evals/audit"), ("post", "/api/evals/job/stop"),
-                        ("get", "/api/evals/suggestions"), ("get", "/api/evals/judges")):
+                        ("get", "/api/evals/judges")):
         assert getattr(alice, method)(url, headers=H).status_code == 403, url
 
 
@@ -66,7 +66,7 @@ def test_changes_need_the_csrf_header(stack: Any) -> None:
     bare = TestClient(stack[0].app)
     bare.cookies.update(admin(stack).cookies)
     for method, url in (("post", "/api/evals/sets"), ("post", "/api/evals/start"), ("put", "/api/evals/limits"),
-                        ("post", "/api/evals/permission"), ("post", "/api/evals/job/stop")):
+                        ("post", "/api/evals/job/stop")):
         assert getattr(bare, method)(url, json={}).status_code == 403, url
 
 
@@ -123,11 +123,29 @@ def test_questions_can_be_imported_in_bulk(stack: Any) -> None:
     assert bad.status_code == 400
 
 
-def test_drafting_needs_the_owners_permission_first(stack: Any) -> None:
+def test_drafting_questions_from_a_document_needs_no_separate_permission(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import live_judge
+    from test_api import POLICY, upload
+
+    _, ctx = stack
+    reply = json.dumps([{"question": "How many days to return physical goods?", "expected": "45 days",
+                         "must_include": [["45"]]}])
+
+    class Writer(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            assert "45 days" in prompt, "the model was shown passages of the chosen file"
+            return reply
+
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Writer())
     c = admin(stack)
+    doc = upload(c, ctx, "policy.md", POLICY)
     make_set(c, questions=[])
-    r = c.post("/api/evals/sets/mine/draft", json={"file_ids": ["u1"], "n": 3}, headers=H)
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "permission"
+    r = c.post("/api/evals/sets/mine/draft", json={"file_ids": [doc["id"]], "n": 3}, headers=H)
+    assert r.status_code == 200, r.text
+    d = c.get("/api/evals/sets/mine").json()
+    assert d["pending"] == 1 and d["questions"] == 0, "drafts count for nothing until approved"
+    assert c.post("/api/evals/sets/mine/draft", json={"file_ids": ["nope"], "n": 3}, headers=H).status_code == 400
 
 
 def test_the_draft_parser_keeps_only_usable_questions() -> None:
@@ -195,26 +213,56 @@ def start(c: Any, **over: Any) -> Any:
     return c.post("/api/evals/start", json=run_body(**over), headers=H)
 
 
-def test_a_run_needs_the_tick_the_owners_permission_and_the_files(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_run_from_the_page_needs_the_tick_and_the_files_but_no_time_limited_permission(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
     c = admin(stack)
     make_set(c)
     assert start(c, acknowledged=False).status_code == 400
-    no_perm = start(c)
-    assert no_perm.status_code == 409 and no_perm.json()["detail"]["code"] == "permission"
-    permission.grant(ctx.settings.data_dir, 1)
+    assert not permission.read(ctx.settings.data_dir), "no permission was ever given"
+    assert start(c).status_code == 200, "pressing Start on the page is the owner's consent"
+    wait_job(ctx)
     make_set(c, "needs", requires=["absent.pdf"])
     r = start(c, set_name="needs")
     assert r.status_code == 400 and r.json()["detail"]["code"] == "files" and "absent.pdf" in r.json()["detail"]["message"]
     assert start(c, set_name="no-such").status_code == 400
 
 
+def test_started_from_code_with_the_permission_check_on_it_still_refuses_without_permission(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, ctx = stack
+    fake_live(monkeypatch)
+    make_set(admin(stack))
+    req = jobs_mod.RunRequest(set_name="mine", acknowledged=True, check_permission=True)
+    with pytest.raises(jobs_mod.JobError) as err:
+        ctx.evals.start(req, "admin@x.test", "admin")
+    assert err.value.code == "permission"
+
+
+def test_several_question_sets_are_run_one_after_another_as_separate_runs(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, ctx = stack
+    fake_live(monkeypatch)
+    c = admin(stack)
+    make_set(c, "first", questions=[FACT])
+    make_set(c, "second", questions=[FACT2, {**FACT, "id": "q3"}])
+    r = c.post("/api/evals/start", json={"set_names": ["first", "second"], "label": "both", "acknowledged": True,
+                                         "workers": 1}, headers=H)
+    assert r.status_code == 200, r.text
+    job = wait_job(ctx)
+    assert job["status"] == "done" and job["done"] == 3 and job["total"] == 3 and len(job["run_ids"]) == 2
+    runs = {x["set"]: x for x in c.get("/api/evals").json()["runs"]}
+    assert set(runs) == {"first", "second"} and runs["second"]["label"] == "both · second"
+    est = c.post("/api/evals/estimate", json={"set_names": ["first", "second"], "workers": 1}, headers=H).json()
+    assert est["questions"] == 3 and est["sets"] == {"first": 1, "second": 2}
+    assert c.post("/api/evals/estimate", json={"set_names": []}, headers=H).status_code == 400
+
+
 def test_a_started_run_answers_every_question_and_is_recorded_with_its_settings(
         stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c)
     r = start(c, label="first", repeats=2, overrides={"search_top_k": 5}, setup_name="tight")
@@ -239,7 +287,6 @@ def test_only_one_run_goes_at_a_time_and_it_can_be_stopped(stack: Any, monkeypat
         return Answer(text="42 7", usage={"input_tokens": 10})
 
     fake_live(monkeypatch, slow)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c, questions=[FACT, FACT2, {**FACT, "id": "q3"}, {**FACT, "id": "q4"}])
     assert start(c).status_code == 200
@@ -255,7 +302,6 @@ def test_only_one_run_goes_at_a_time_and_it_can_be_stopped(stack: Any, monkeypat
 def test_a_run_over_the_limits_is_refused_before_anything_is_spent(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c)
     c.put("/api/evals/limits", json={"values": {"per_run_tokens": 1000}}, headers=H)
@@ -267,7 +313,6 @@ def test_a_run_over_the_limits_is_refused_before_anything_is_spent(stack: Any, m
 def test_a_costly_run_asks_for_a_second_confirmation(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c)
     c.put("/api/evals/limits", json={"values": {"confirm_over_usd": 0.0001}}, headers=H)
@@ -282,29 +327,11 @@ def test_the_cost_cap_stops_a_run_part_way(stack: Any, monkeypatch: pytest.Monke
     _, ctx = stack
     fake_live(monkeypatch, lambda q: Answer(text="42 7", usage={"input_tokens": 10, "cost_usd": 0.5,
                                                                 "voyage_cost_usd": 0.0}))
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c, questions=[{**FACT, "id": f"q{i}"} for i in range(6)])
     assert start(c, price_in=0.0001, price_out=0.0001, voyage_rerank_price=0.0001, max_usd=0.9).status_code == 200
     job = wait_job(ctx)
     assert job["status"] == "stopped" and 1 <= job["done"] < 6 and "limit" in job["message"].lower()
-
-
-def test_a_run_ends_as_stopped_when_the_permission_runs_out(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, ctx = stack
-    fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
-    c = admin(stack)
-    make_set(c)
-
-    def lapse(q: str) -> Answer:
-        permission.revoke(ctx.settings.data_dir)
-        return Answer(text="42 7", usage={})
-
-    fake_live(monkeypatch, lapse)
-    start(c)
-    job = wait_job(ctx)
-    assert job["status"] == "stopped" and job["done"] < 2
 
 
 # ------------------------------------------------------------------------------------------------ judging
@@ -330,17 +357,18 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     judge = FakeJudge()
     seen: dict[str, Any] = {}
 
-    def opener(settings: Any, email: Any = None, model: Any = None, use_separate: bool = True) -> FakeJudge:
-        seen.update(model=model, use_separate=use_separate)
+    def opener(settings: Any, email: Any = None, model: Any = None, use_separate: bool = True,
+               check_permission: bool = True) -> FakeJudge:
+        seen.update(model=model, use_separate=use_separate, check_permission=check_permission)
         return judge
 
     monkeypatch.setattr(live_judge, "open_judge", opener)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c, questions=[FACT, JUDGE_Q])
     assert start(c, judge={"mode": "answering", "repeats": 1}).status_code == 200
     job = wait_job(ctx)
     assert job["status"] == "done" and judge.calls == 1 and seen["use_separate"] is False
+    assert seen["check_permission"] is False, "the page is the owner: no time-limited permission is asked for"
     run = c.get(f"/api/evals/{job['run_id']}").json()
     j1 = next(a for a in run["answers"] if a["qid"] == "j1")
     assert j1["verdict"] == "pass" and j1["judgment"]["reason"] == "covers both"
@@ -352,26 +380,21 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     assert c.post("/api/evals/nope/judge", json={"judge": {"mode": "saved"}}, headers=H).status_code == 400
 
 
-def test_judging_needs_permission_and_a_run_with_explanation_questions(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_judging_needs_a_run_with_explanation_questions(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c)
     start(c)
     run_id = wait_job(ctx)["run_id"]
     r = c.post(f"/api/evals/{run_id}/judge", json={"judge": {"mode": "saved"}}, headers=H)
     assert r.status_code == 400 and "no explanation answers" in r.json()["detail"]["message"]
-    permission.revoke(ctx.settings.data_dir)
-    r2 = c.post(f"/api/evals/{run_id}/judge", json={"judge": {"mode": "saved"}}, headers=H)
-    assert r2.status_code == 409 and r2.json()["detail"]["code"] == "permission"
 
 
 # ------------------------------------------------------------------------------------------------ runs, export, grading
 def finished_run(stack: Any, monkeypatch: pytest.MonkeyPatch, questions: list[dict[str, Any]] | None = None) -> str:
     _, ctx = stack
     fake_live(monkeypatch)
-    permission.grant(ctx.settings.data_dir, 1)
     c = admin(stack)
     make_set(c, questions=questions)
     start(c)
@@ -501,34 +524,10 @@ def test_a_winning_comparison_is_accepted_as_the_reason(stack: Any, monkeypatch:
     assert c.post(f"/api/evals/setups/{sid}/default", json={"run_id": b, "against": a}, headers=H).status_code == 200
 
 
-# ------------------------------------------------------------------------------------------------ overview
-def test_the_overview_gathers_permission_spend_limits_and_suggestions(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, ctx = stack
-    c = admin(stack)
-    empty = c.get("/api/evals/overview").json()
-    assert empty["permission"]["valid"] is False and empty["runs"] == 0
-    assert [s["id"] for s in empty["suggestions"]] == ["first-run"]
-    run_id = finished_run(stack, monkeypatch)
-    o = c.get("/api/evals/overview").json()
-    assert o["runs"] == 1 and o["permission"]["valid"] is True and o["ledger"]["today"]["runs"] == 1
-    assert o["ledger"]["today"]["tokens"] == 2200 and o["latest"][0]["id"] == run_id
-    assert len(o["trend"]) == 1 and o["limits"]["values"]["per_day_usd"] == 20.0
-    ids = {s["id"] for s in o["suggestions"]}
-    assert "validate-judge" in ids and "prices" in ids and "small-mine" in ids
-
-
-def test_permission_can_be_given_and_withdrawn_from_the_page(stack: Any) -> None:
-    c = admin(stack)
-    assert c.get("/api/evals/permission").json()["valid"] is False
-    given = c.post("/api/evals/permission", json={"hours": 2}, headers=H).json()
-    assert given["valid"] is True and 7000 < given["remaining_seconds"] <= 7200
-    assert c.post("/api/evals/permission", json={"hours": 99}, headers=H).status_code == 422
-    assert c.delete("/api/evals/permission", headers=H).json()["valid"] is False
-
-
 def test_the_options_list_gives_the_wizard_everything_it_offers(stack: Any) -> None:
     o = admin(stack).get("/api/evals/options").json()
-    assert {p["id"] for p in o["presets"]} == {"quick", "standard", "release", "holdout"}
+    assert o["files"] == [] and set(o["judge"]) == {"answering_model", "saved_model", "saved_provider"}
+    assert "presets" not in o and "permission" not in o
     assert any(f["key"] == "search_rerank_candidates" for f in o["fields"])
     assert o["current"]["search_top_k"] and o["limits"]["values"] and "price_in" in o["prices"]
 
@@ -551,3 +550,14 @@ def test_the_compare_view_warns_when_the_two_runs_are_not_alike(stack: Any) -> N
     d = admin(stack).get(f"/api/evals/compare?a={a}&b={b}").json()
     text = " ".join(d["warnings"])
     assert "answers at once" in text and "question set changed" in text and "Only 3 questions" in text
+
+
+def test_a_custom_sets_documents_can_be_changed_but_a_built_in_sets_cannot(stack: Any) -> None:
+    c = admin(stack)
+    make_set(c, requires=["a.pdf"])
+    r = c.patch("/api/evals/sets/mine", json={"requires": ["b.pdf", " c.pdf ", "b.pdf", ""]}, headers=H)
+    assert r.json() == {"requires": ["b.pdf", "c.pdf"]}
+    assert [x["name"] for x in c.get("/api/evals/sets/mine").json()["requires"]] == ["b.pdf", "c.pdf"]
+    assert c.get("/api/evals/sets/mine").json()["questions"] == 2, "the questions are kept"
+    built_in = next(s["name"] for s in c.get("/api/evals/sets").json()["sets"] if s["source"] == "built-in")
+    assert c.patch(f"/api/evals/sets/{built_in}", json={"requires": []}, headers=H).status_code == 404

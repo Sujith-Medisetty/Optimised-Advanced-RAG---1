@@ -130,7 +130,7 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(false)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div>
       </Dialog>
       <Dialog open={judging} onClose={() => setJudging(false)} title="Judge this run" wide>
-        <p className="text-sm text-muted mb-3">Only explanation answers are judged. This uses your saved key and costs a little: about 2,500 tokens per answer per repeat. It needs your permission to be active (Overview).</p>
+        <p className="text-sm text-muted mb-3">Only explanation answers are judged. This uses your saved key and costs a little: about 2,500 tokens per answer per repeat.</p>
         <JudgePicker value={choice} onChange={setChoice} info={info} allowNone={false} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setJudging(false)}>Cancel</Button><Button variant="primary" onClick={rejudge}>Start judging</Button></div>
       </Dialog>
