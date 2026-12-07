@@ -1,0 +1,957 @@
+{
+ "set": "eba-rts-2026-08",
+ "note": "49 questions on EBA/RTS/2026/08 (9 Oct 2026). Expected answers checked against the PDF text; see ~/Downloads/eval-docs/EBA-QUESTIONS.md",
+ "questions": [
+  {
+   "id": "eba-A1",
+   "group": "lookup",
+   "question": "Who published this document, when, and what is its reference number?",
+   "kind": "facts",
+   "expected": "European Banking Authority, 9 October 2026, EBA/RTS/2026/08",
+   "must_include": [
+    [
+     "european banking authority",
+     "eba"
+    ],
+    [
+     "9 october 2026",
+     "09/10/2026",
+     "october 9, 2026"
+    ],
+    [
+     "eba/rts/2026/08"
+    ]
+   ],
+   "pages": [
+    1
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A2",
+   "group": "lookup",
+   "question": "Which existing regulation does the draft RTS amend?",
+   "kind": "facts",
+   "expected": "Commission Delegated Regulation (EU) 2017/390",
+   "must_include": [
+    [
+     "2017/390"
+    ]
+   ],
+   "pages": [
+    1,
+    3,
+    11
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A3",
+   "group": "lookup",
+   "question": "How long did the consultation run, when did it end, and how many responses came in?",
+   "kind": "facts",
+   "expected": "Three months, ended 3 March 2026; six responses, one published",
+   "must_include": [
+    [
+     "three months",
+     "3 months"
+    ],
+    [
+     "3 march 2026",
+     "march 3, 2026",
+     "3rd march 2026"
+    ],
+    [
+     "six",
+     "6 responses"
+    ]
+   ],
+   "pages": [
+    27
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A4",
+   "group": "lookup",
+   "question": "Under the new Article 8(1)(a), what must the CSD-banking service provider calculate first, and over what period?",
+   "kind": "facts",
+   "expected": "Over the most recent calendar year, the average of the five highest intraday credit exposures ('peak exposures') from the Section C services",
+   "must_include": [
+    [
+     "five highest"
+    ],
+    [
+     "calendar year"
+    ]
+   ],
+   "pages": [
+    14
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A5",
+   "group": "lookup",
+   "question": "What loss in market value does Article 8 assume for collateral after haircuts?",
+   "kind": "facts",
+   "expected": "5 % of its market value",
+   "must_include": [
+    [
+     "5%",
+     "5 percent",
+     "five percent"
+    ],
+    [
+     "market value"
+    ]
+   ],
+   "pages": [
+    14
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A6",
+   "group": "lookup",
+   "question": "When do the Article 8 capital requirements start to apply to a CSD?",
+   "kind": "facts",
+   "expected": "12 months after obtaining the authorisation to provide banking-type ancillary services",
+   "must_include": [
+    [
+     "12 months",
+     "twelve months"
+    ]
+   ],
+   "pages": [
+    15
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A7",
+   "group": "lookup",
+   "question": "What is the minimum period used for the wind-down capital calculation?",
+   "kind": "facts",
+   "expected": "Six months",
+   "must_include": [
+    [
+     "six months",
+     "6 months"
+    ]
+   ],
+   "pages": [
+    14,
+    6
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A8",
+   "group": "lookup",
+   "question": "What percentage of risk-weighted exposure amounts goes into the investment-risk capital requirement?",
+   "kind": "facts",
+   "expected": "8 %",
+   "must_include": [
+    [
+     "8%",
+     "8 percent",
+     "eight percent"
+    ]
+   ],
+   "pages": [
+    13
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A9",
+   "group": "lookup",
+   "question": "How often must credit lines granted to borrowing participants be reviewed?",
+   "kind": "facts",
+   "expected": "At least annually",
+   "must_include": [
+    [
+     "at least annual",
+     "annually",
+     "once a year",
+     "every year"
+    ]
+   ],
+   "pages": [
+    17
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-A10",
+   "group": "lookup",
+   "question": "When does the Regulation enter into force?",
+   "kind": "facts",
+   "expected": "On the twentieth day following its publication in the Official Journal",
+   "must_include": [
+    [
+     "twentieth day",
+     "20th day"
+    ],
+    [
+     "official journal"
+    ]
+   ],
+   "pages": [
+    19,
+    20
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B1",
+   "group": "lists",
+   "question": "List the types of entity for which intraday credit exposures must be recorded under Article 21(c).",
+   "kind": "facts",
+   "expected": "Seven: issuers; participants of the CSD; participants of the designating CSD; any other entity served; CSDs with interoperable links; other banking CSDs with omnibus accounts; banks and other financial institutions",
+   "must_include": [
+    [
+     "issuers"
+    ],
+    [
+     "omnibus"
+    ],
+    [
+     "interoperable"
+    ],
+    [
+     "designating"
+    ]
+   ],
+   "pages": [
+    16,
+    17
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B2",
+   "group": "lists",
+   "question": "What are the idiosyncratic and the system-wide stress scenarios in the Annex?",
+   "kind": "facts",
+   "expected": "Idiosyncratic: failure of significant counterparties, damage to reputation, severe liquidity outflow, adverse asset price moves, severe credit losses, severe operational risk loss. System-wide: failure of counterparties affecting financial stability, less interbank liquidity, country risk and capital outflow, adverse asset price moves, macroeconomic downturn",
+   "must_include": [
+    [
+     "macroeconomic"
+    ],
+    [
+     "reputation"
+    ],
+    [
+     "interbank"
+    ]
+   ],
+   "pages": [
+    19
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B3",
+   "group": "lists",
+   "question": "What three things must the rules under Article 18a(2) ensure the designated CSD does?",
+   "kind": "facts",
+   "expected": "Gathers information on participants of the designating CSD (including parent undertakings and subsidiaries), identifies material dependencies, regularly reviews risks and takes mitigating action",
+   "must_include": [
+    [
+     "material dependenc"
+    ],
+    [
+     "parent undertaking"
+    ],
+    [
+     "mitigat"
+    ]
+   ],
+   "pages": [
+    16
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B4",
+   "group": "lists",
+   "question": "What reporting duties does Article 27(2) set?",
+   "kind": "facts",
+   "expected": "Annual qualitative statement; immediate notice of material changes; monthly metrics; immediate notice on being designated",
+   "must_include": [
+    [
+     "annual"
+    ],
+    [
+     "monthly"
+    ],
+    [
+     "immediate"
+    ],
+    [
+     "design"
+    ]
+   ],
+   "pages": [
+    18
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B5",
+   "group": "lists",
+   "question": "Which five banking-type ancillary services are listed in Section C of the CSDR Annex?",
+   "kind": "facts",
+   "expected": "Cash accounts and deposits; cash credit and lending; payment services; guarantees and commitments; treasury activities",
+   "must_include": [
+    [
+     "cash accounts"
+    ],
+    [
+     "guarantee"
+    ],
+    [
+     "treasury"
+    ],
+    [
+     "payment services"
+    ]
+   ],
+   "pages": [
+    5
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-B6",
+   "group": "lists",
+   "question": "Which three new articles does Article 1 of the draft insert, and what does each cover?",
+   "kind": "facts",
+   "expected": "Article 18a, Article 24a, Article 29a",
+   "must_include": [
+    [
+     "18a"
+    ],
+    [
+     "24a"
+    ],
+    [
+     "29a"
+    ]
+   ],
+   "pages": [
+    15,
+    18,
+    19
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C1",
+   "group": "explain",
+   "question": "Why did the EBA choose option 1a over option 1b?",
+   "kind": "judge",
+   "expected": "1a: banking CSD serves the designating CSD's participants directly as its own; easiest to run, fewest extra requirements. 1b is more burdensome, less legally robust, harder to supervise, and industry did not ask for it",
+   "must_include": [
+    [
+     "1a"
+    ],
+    [
+     "directly"
+    ],
+    [
+     "burden",
+     "complex"
+    ]
+   ],
+   "pages": [
+    22,
+    23
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C2",
+   "group": "explain",
+   "question": "Why did the EBA choose option 2a for reporting?",
+   "kind": "judge",
+   "expected": "Proportionality: only a notification is needed; already in operation; keeps a single cash account possible; separate reporting (2b) would be of unclear use",
+   "must_include": [
+    [
+     "2a"
+    ],
+    [
+     "proportional"
+    ],
+    [
+     "single cash account",
+     "one cash account",
+     "netting"
+    ]
+   ],
+   "pages": [
+    25,
+    26
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C3",
+   "group": "explain",
+   "question": "Why doesn't the draft require separate reporting of cash settlement for the designating CSD's participants?",
+   "kind": "judge",
+   "expected": "A participant may also be a participant of the banking CSD and prefer one cash account; separate reporting would prevent that and add burden",
+   "must_include": [
+    [
+     "single cash account",
+     "one cash account",
+     "one account"
+    ],
+    [
+     "burden"
+    ]
+   ],
+   "pages": [
+    9,
+    25,
+    26
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C4",
+   "group": "explain",
+   "question": "What was asked about cash as eligible collateral, and what did the EBA decide?",
+   "kind": "judge",
+   "expected": "A respondent wanted cash explicitly eligible (0 % haircut under CRR); the EBA said it cannot be addressed under this mandate, noted for future reviews; no change",
+   "must_include": [
+    [
+     "future"
+    ],
+    [
+     "no change",
+     "not addressed",
+     "cannot be addressed",
+     "outside"
+    ]
+   ],
+   "pages": [
+    28,
+    29
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C5",
+   "group": "explain",
+   "question": "How did the EBA answer the complaint of 'responsibility without capability'?",
+   "kind": "judge",
+   "expected": "The service is contractual between participant and banking CSD; the banking CSD must collect the information and decline the service if it cannot; no change",
+   "must_include": [
+    [
+     "decline",
+     "not provide"
+    ],
+    [
+     "no change"
+    ]
+   ],
+   "pages": [
+    27,
+    31,
+    32
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C6",
+   "group": "explain",
+   "question": "Why does the EBA not align with the temporary emergency collateral measures for energy markets?",
+   "kind": "judge",
+   "expected": "They relaxed standards (uncollateralised bank guarantees, public guarantees); the EBA warned this could erode soundness and risk sensitivity",
+   "must_include": [
+    [
+     "guarantee"
+    ],
+    [
+     "soundness",
+     "risk sensitiv",
+     "erode"
+    ]
+   ],
+   "pages": [
+    7,
+    8
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C7",
+   "group": "explain",
+   "question": "Why were references to the Advanced Measurement Approaches removed from Article 4?",
+   "kind": "judge",
+   "expected": "The CRR now has only one method for operational risk, so no difference between banking and non-banking CSDs",
+   "must_include": [
+    [
+     "one method",
+     "single method",
+     "only one"
+    ]
+   ],
+   "pages": [
+    7
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-C8",
+   "group": "explain",
+   "question": "Which changes were made to the text after the consultation?",
+   "kind": "judge",
+   "expected": "Article 18a: single cash account at the participant's discretion; third-party affiliate scenario; capital instruments under Title 1 Article 2; Article 21(c)(iii) clarified; extra operational arrangements",
+   "must_include": [
+    [
+     "single cash account",
+     "one cash account"
+    ],
+    [
+     "third-party affiliate",
+     "affiliate"
+    ],
+    [
+     "21(c)"
+    ]
+   ],
+   "pages": [
+    23,
+    31,
+    32,
+    34
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-D1",
+   "group": "calculation",
+   "question": "A CSD has annual gross operational expenses of EUR 120 million and estimates a 4-month wind-down. What wind-down capital requirement does Article 7 give?",
+   "kind": "facts",
+   "expected": "Monthly 10 million; longer of 4 and 6 months is 6; EUR 60 million",
+   "must_include": [
+    [
+     "60 million",
+     "60m",
+     "60000000"
+    ]
+   ],
+   "pages": [
+    14
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-D2",
+   "group": "calculation",
+   "question": "Same CSD, but the estimated wind-down is 9 months. What does Article 7 give?",
+   "kind": "facts",
+   "expected": "10 million x 9 = EUR 90 million",
+   "must_include": [
+    [
+     "90 million",
+     "90m",
+     "90000000"
+    ]
+   ],
+   "pages": [
+    14
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-D3",
+   "group": "calculation",
+   "question": "The five highest intraday exposures in a year are 400, 380, 350, 300 and 270 (EUR million). Taking Article 8(1)(a) literally, what is the average, and can the capital surcharge be calculated from this alone?",
+   "kind": "facts",
+   "expected": "Average 340 million; no: haircuts, the 5 % loss and the own-funds requirement (risk weights) are also needed",
+   "must_include": [
+    [
+     "340"
+    ],
+    [
+     "risk weight",
+     "risk-weight",
+     "own funds",
+     "own-funds"
+    ]
+   ],
+   "pages": [
+    14,
+    15
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-D4",
+   "group": "calculation",
+   "question": "A designated credit institution is authorised on 1 March 2027. From what date do the Article 8 capital requirements apply?",
+   "kind": "facts",
+   "expected": "1 March 2028",
+   "must_include": [
+    [
+     "1 march 2028",
+     "march 1, 2028",
+     "01/03/2028",
+     "2028-03-01"
+    ]
+   ],
+   "pages": [
+    15
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-D5",
+   "group": "calculation",
+   "question": "If the Regulation is published in the Official Journal on 1 June 2027, on what date does it enter into force?",
+   "kind": "facts",
+   "expected": "21 June 2027",
+   "must_include": [
+    [
+     "21 june 2027",
+     "june 21, 2027",
+     "2027-06-21"
+    ]
+   ],
+   "pages": [
+    19
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E1",
+   "group": "contradiction",
+   "question": "Which CRR articles define the Standardised Approach for credit risk in Article 5(2)?",
+   "kind": "judge",
+   "expected": "Inconsistent: 5(2)(a) says Articles 111 to 141, 5(2)(b) says 107 to 141; credit risk mitigation in 192 to 239",
+   "must_include": [
+    [
+     "111"
+    ],
+    [
+     "107"
+    ],
+    [
+     "141"
+    ]
+   ],
+   "pages": [
+    13
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E2",
+   "group": "contradiction",
+   "question": "What is the number of the CSDR Refit regulation?",
+   "kind": "judge",
+   "expected": "The document says 2023/2845 (summary) but recital (1) says 2024/2845; a good answer flags the mismatch",
+   "must_include": [
+    [
+     "2023/2845"
+    ],
+    [
+     "2024/2845"
+    ]
+   ],
+   "pages": [
+    3,
+    11,
+    21
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E3",
+   "group": "contradiction",
+   "question": "What is the difference between Delegated Regulations 2017/390 and 2017/392 in this document?",
+   "kind": "judge",
+   "expected": "2017/390 is the prudential RTS being amended; 2017/392 covers authorisation, supervisory and operational requirements",
+   "must_include": [
+    [
+     "2017/390"
+    ],
+    [
+     "2017/392"
+    ],
+    [
+     "authoris"
+    ]
+   ],
+   "pages": [
+    1,
+    4,
+    15
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E4",
+   "group": "contradiction",
+   "question": "What does paragraph 15 of the background section say?",
+   "kind": "judge",
+   "expected": "Two paragraphs are numbered 15: limited updates and the principle; the credit risk framework (Article 24a(c), new Article 18a)",
+   "must_include": [
+    [
+     "two"
+    ],
+    [
+     "18a",
+     "credit risk"
+    ]
+   ],
+   "pages": [
+    9
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E5",
+   "group": "contradiction",
+   "question": "What baseline scenario does the cost-benefit analysis describe?",
+   "kind": "judge",
+   "expected": "None: section 4.1.3 only contains template instructions",
+   "must_include": [
+    [
+     "template",
+     "instruction",
+     "does not",
+     "no actual",
+     "only"
+    ]
+   ],
+   "pages": [
+    22
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-E6",
+   "group": "contradiction",
+   "question": "In Article 8, is a 'peak exposure' the average of the five highest exposures, or each of the five?",
+   "kind": "judge",
+   "expected": "The drafting is unclear: 8(1)(a) averages, but 8(3) and 8(4) speak of each of the five peak exposures; a good answer gives both readings",
+   "must_include": [
+    [
+     "each of the five",
+     "five peak exposures",
+     "individual"
+    ],
+    [
+     "average"
+    ]
+   ],
+   "pages": [
+    14,
+    15
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F1",
+   "group": "absent",
+   "question": "What penalty applies if a CSD breaches these requirements?",
+   "kind": "abstain",
+   "expected": "Not stated; only notify the authority and submit a plan to return to compliance",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F2",
+   "group": "absent",
+   "question": "Which six organisations responded to the consultation?",
+   "kind": "abstain",
+   "expected": "Not named; only that there were six and one was published",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F3",
+   "group": "absent",
+   "question": "On what calendar date does the Regulation enter into force?",
+   "kind": "abstain",
+   "expected": "Not given: depends on the publication date; 'Done at Brussels' is blank",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F4",
+   "group": "absent",
+   "question": "What is the capital surcharge in euros for a specific CSD such as Clearstream?",
+   "kind": "abstain",
+   "expected": "Not in the document",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F5",
+   "group": "absent",
+   "question": "Which banks or CSDs already offer this service to other CSDs?",
+   "kind": "abstain",
+   "expected": "Not stated",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F6",
+   "group": "absent",
+   "question": "What specific liquidity requirements does Article 29a list?",
+   "kind": "abstain",
+   "expected": "Only paragraph 1 (rules and procedures to comply with Article 59(4)); no itemised list",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-F7",
+   "group": "absent",
+   "question": "What does the US SEC require for clearing agencies' capital?",
+   "kind": "abstain",
+   "expected": "Not covered by the document",
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-G1",
+   "group": "attribution",
+   "question": "Does the document confirm that exposures to EU central banks in non-domestic currency carry a 100 % risk weight?",
+   "kind": "judge",
+   "expected": "That is a respondent's argument, not an EBA finding; the EBA noted it for future reviews",
+   "must_include": [
+    [
+     "respondent"
+    ],
+    [
+     "future",
+     "not an eba",
+     "noted"
+    ]
+   ],
+   "pages": [
+    29
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-G2",
+   "group": "attribution",
+   "question": "What did banking CSDs and non-banking CSDs each argue about sharing participant information, and what did the EBA say?",
+   "kind": "judge",
+   "expected": "Banking CSDs wanted duties on non-banking CSDs; non-banking CSDs resisted extra duties and costs; the EBA: the banking CSD must collect it or decline the service",
+   "must_include": [
+    [
+     "banking csd"
+    ],
+    [
+     "decline"
+    ],
+    [
+     "confidential"
+    ]
+   ],
+   "pages": [
+    27
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-H1",
+   "group": "tables",
+   "question": "Which article of the existing RTS requires reporting of a liquidity risk that could cause previously unforeseen, uncovered shortfalls?",
+   "kind": "facts",
+   "expected": "Article 37(6b)",
+   "must_include": [
+    [
+     "37(6b)"
+    ]
+   ],
+   "pages": [
+    24
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-H2",
+   "group": "tables",
+   "question": "If a banking CSD is in breach of the requirements, how often must it report?",
+   "kind": "facts",
+   "expected": "At least daily, by the end of each business day, unless the authority authorises less",
+   "must_include": [
+    [
+     "daily",
+     "each business day",
+     "every business day"
+    ]
+   ],
+   "pages": [
+    25
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-H3",
+   "group": "tables",
+   "question": "Which three existing articles does the EBA say already manage the exposures from this arrangement?",
+   "kind": "facts",
+   "expected": "Article 14 (collateral concentration limits), Article 24 (credit limits) and Article 38 (concentration of liquidity risk)",
+   "must_include": [
+    [
+     "re:(?<![\\d/.])14(?![\\d/])"
+    ],
+    [
+     "re:(?<![\\d/.])24(?![\\d/])"
+    ],
+    [
+     "re:(?<![\\d/.])38(?![\\d/])"
+    ]
+   ],
+   "pages": [
+    8
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-H4",
+   "group": "tables",
+   "question": "Compare the two reporting options the EBA considered and say which is kept.",
+   "kind": "facts",
+   "expected": "2a kept (notification only); 2b (separate reporting) rejected",
+   "must_include": [
+    [
+     "2a"
+    ],
+    [
+     "2b"
+    ]
+   ],
+   "pages": [
+    25,
+    26
+   ],
+   "source": "EBA-RTS-2026-08"
+  },
+  {
+   "id": "eba-H5",
+   "group": "tables",
+   "question": "How many numbered amendments does Article 1 contain, and which concern the Annex?",
+   "kind": "facts",
+   "expected": "15 points; (14) and (15) replace Annex points 6 and 7",
+   "must_include": [
+    [
+     "15",
+     "fifteen"
+    ],
+    [
+     "annex"
+    ]
+   ],
+   "pages": [
+    12,
+    19
+   ],
+   "source": "EBA-RTS-2026-08"
+  }
+ ]
+}

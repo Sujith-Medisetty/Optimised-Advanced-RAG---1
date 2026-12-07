@@ -8,6 +8,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from rag.config import load_settings
 from rag.discovery.scanner import Report, build_report, report_to_dict
@@ -305,6 +306,105 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def eval_store_path(s: Any) -> Path:
+    return Path(s.data_dir) / "eval" / "results.sqlite"
+
+
+def cmd_eval_allow(args: argparse.Namespace) -> int:
+    """The owner's time-limited yes to spending the saved model and Voyage keys on evaluation runs."""
+    from rag.eval import permission
+
+    s = load_settings()
+    if args.revoke:
+        print("permission removed" if permission.revoke(s.data_dir) else "there was no permission")
+        return 0
+    if args.status:
+        print(permission.describe(permission.read(s.data_dir)))
+        return 0
+    perm = permission.grant(s.data_dir, args.hours, granted_by="owner")
+    print(f"granted: {permission.describe(perm)}. It expires by itself; renew it when asked.")
+    return 0
+
+
+def cmd_agent_eval(args: argparse.Namespace) -> int:
+    """Run the whole assistant over a question set and store accuracy, time and cost per question."""
+    from rag.eval import permission
+    from rag.eval.agent_eval import estimate, open_live, run_eval
+    from rag.eval.questions import load_questions, pick
+    from rag.eval.report import format_summary
+    from rag.eval.results import ResultStore, summarize
+
+    s = load_settings()
+    set_name, questions = load_questions(args.questions)
+    chosen = pick(questions, split=args.split, groups=set(args.group) if args.group else None, limit=args.limit)
+    if not chosen:
+        print("no questions match", file=sys.stderr)
+        return 2
+    store = ResultStore(eval_store_path(s))
+    try:
+        past = [r for r in store.runs() if r["status"] == "done"]
+        avg = None
+        if past:
+            sm = summarize(store.answers(past[0]["id"]))
+            avg = sm["input_tokens_mean"] + sm["output_tokens_mean"] or None
+        est = estimate(len(chosen), args.repeats, avg)
+        print(f"{len(chosen)} questions x {args.repeats} = {est['answers']} answers, about {est['tokens']:,} tokens "
+              f"({'a rough assumption: no earlier run to measure' if est['assumed'] else 'from the last run'}), plus "
+              f"Voyage searches and reranking (about 40 passages per search).")
+        try:
+            print(permission.describe(permission.require(s.data_dir)))
+        except permission.EvalPermissionError as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 3
+        if not args.yes and input("Start? [y/N] ").strip().lower() != "y":
+            print("not started")
+            return 0
+        live = open_live(s, args.user)
+        try:
+            def progress(done: int, total: int, rec: Any) -> None:
+                print(f"  {done}/{total} {rec.qid}: {rec.verdict}  {rec.seconds:.1f}s", flush=True)
+
+            run_id = run_eval(chosen, live.answer, store, label=args.label, set_name=set_name,
+                              fingerprint=live.fingerprint, repeats=args.repeats, max_tokens=args.max_tokens,
+                              guard=lambda: permission.require(s.data_dir), progress=progress,
+                              rerank_candidates=live.rerank_candidates)
+        finally:
+            live.close()
+        run = store.run(run_id)
+        if run is not None:
+            print(format_summary(run, store.answers(run_id)))
+        return 0
+    finally:
+        store.close()
+
+
+def cmd_eval_report(args: argparse.Namespace) -> int:
+    """List stored evaluation runs, show one, or compare two (before, after)."""
+    from rag.eval.report import format_compare, format_summary
+    from rag.eval.results import ResultStore, compare
+
+    store = ResultStore(eval_store_path(load_settings()))
+    try:
+        if args.compare:
+            a, b = (store.run(r) for r in args.compare)
+            if a is None or b is None:
+                print("unknown run id", file=sys.stderr)
+                return 2
+            print(format_compare(a, b, compare(store.answers(a["id"]), store.answers(b["id"]))))
+        elif args.run:
+            run = store.run(args.run)
+            if run is None:
+                print("unknown run id", file=sys.stderr)
+                return 2
+            print(format_summary(run, store.answers(run["id"]), args.failures))
+        else:
+            for r in store.runs():
+                print(f"{r['id']}  {r['label']:<24} {r['status']:<8} {r['set']}  model {r['fingerprint'].get('model')}")
+        return 0
+    finally:
+        store.close()
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     from rag.app import build_app
     from rag.index.text import tokenize
@@ -553,6 +653,27 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--misses", type=int, default=8)
     ev.add_argument("--json", help="write the summary to this file")
     ev.set_defaults(func=cmd_eval)
+    ea = sub.add_parser("eval-allow", help="give or take back the time-limited yes to spend the saved keys")
+    ea.add_argument("--hours", type=float, default=6.0)
+    ea.add_argument("--revoke", action="store_true")
+    ea.add_argument("--status", action="store_true")
+    ea.set_defaults(func=cmd_eval_allow)
+    ae = sub.add_parser("agent-eval", help="run the whole assistant over a question set (spends the saved keys)")
+    ae.add_argument("questions", help="a question set (JSON)")
+    ae.add_argument("--label", default="run", help="a short name for this run, for example baseline")
+    ae.add_argument("--repeats", type=int, default=1)
+    ae.add_argument("--split", choices=["dev", "test"], help="only the tuning questions or only the held-back ones")
+    ae.add_argument("--group", action="append", help="only this question group (repeatable)")
+    ae.add_argument("--limit", type=int, help="only the first N questions")
+    ae.add_argument("--max-tokens", type=int, help="stop when this many model tokens were used")
+    ae.add_argument("--user", help="run as this account (default: the first admin)")
+    ae.add_argument("--yes", action="store_true", help="do not ask before starting")
+    ae.set_defaults(func=cmd_agent_eval)
+    er = sub.add_parser("eval-report", help="list, show or compare stored evaluation runs")
+    er.add_argument("run", nargs="?")
+    er.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"))
+    er.add_argument("--failures", type=int, default=10)
+    er.set_defaults(func=cmd_eval_report)
     status = sub.add_parser("status", help="show what is indexed")
     status.set_defaults(func=cmd_status)
     gc = sub.add_parser("gc", help="delete cached vectors no chunk uses (do not run while indexing)")
