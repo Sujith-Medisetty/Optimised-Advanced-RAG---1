@@ -137,6 +137,29 @@ Nothing here is built yet. Do it in this order.
 
 - [ ] **LlamaParse drops small text in the page margin** (an injection paragraph and the page footer at 7 pt below the body were not in the parse). Text in headers, footers and margins is therefore not searchable. Add a parsing eval (item 12) that checks what is lost, and decide whether that is acceptable.
 
+## 4b. New capability: live web search ("fast" and "deep"), in the style of AI search modes
+Today the app only searches the person's own indexed files. Add a mode that searches the live web per question, keeps nothing,
+and can be mixed with the private files in one answer. **Decided:** note it now, build later; nothing is built.
+
+How it works (generic live-search RAG; Google AI Mode is described publicly as "query fan-out", but its exact internals are not documented):
+1. The model splits the question into 3-6 sub-queries and runs them in parallel (query fan-out).
+2. A search provider returns result URLs and snippets; rank and dedupe them.
+3. Fetch the best pages (timeouts, size caps, robots.txt), extract the main text (JavaScript-rendered pages need care).
+4. Cut the text into chunks **in memory** (no index, no storage; at most a short cache with an expiry), then rank the chunks with
+   keyword (BM25) plus dense embeddings plus the reranker, and pass the top chunks to the model with source, title and date.
+5. **Fast mode:** snippets plus the top 2-3 pages, one round, streams quickly. **Deep mode:** more pages, several rounds, follow-up searches.
+
+To do:
+- [ ] Decide the search provider (a search API such as Brave, Tavily, Exa or Bing, or the model provider's built-in web search tool) and the key policy (each person brings their own key, like the other keys).
+- [ ] Query fan-out step (sub-queries in parallel, capped) and a rerank over fetched chunks (reuse the existing hybrid and reranker code on in-memory chunks).
+- [ ] Page fetcher and text extractor with timeouts, size limits, redirects, robots.txt and a polite rate limit.
+- [ ] **Safety:** block requests to private addresses, localhost and cloud metadata endpoints (SSRF); treat page text as untrusted (prompt injection from web pages); domain allow/block lists; per-person rate limits and a cost cap.
+- [ ] **Privacy:** never send private document text or personal data to the search provider; send only the sub-queries, minimised; a visible per-person on/off switch.
+- [ ] UI: a "Search the web" toggle in chat (fast / deep), web sources shown apart from files with the page title, address and date, and a note when web and file sources are mixed.
+- [ ] Citations and quoting limits for web text (short quotes, link back); show when each page was fetched.
+- [ ] Evals for it (add to the plan): freshness (answers match today's facts), citation accuracy on web pages, injection from a hostile page, source quality (does it prefer reliable sources), latency (fast mode target a few seconds) and cost per question.
+- [ ] Check the terms of use of the chosen search provider and of fetching pages.
+
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
 - After any code or web change, restart the :8000 server and say it is live.
