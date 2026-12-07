@@ -55,7 +55,8 @@ function prettyVal(v: unknown): string {
 
 function StageGraph({ run, selected, onSelect }: { run: Run; selected: string; onSelect: (k: string) => void }) {
   return (
-    <div className="overflow-x-auto pb-1 -mx-1 px-1">
+    // overflow-x:auto also clips vertically, so the glow, the 10px pulse, hover grow and focus ring of a circle need room on every side
+    <div className="overflow-x-auto -mx-3 px-3 -mt-3 pt-3 -mb-1 pb-3">
       <ol className="flex items-start w-full min-w-[620px]">
         {run.stages.map((s, i) => {
           const prev = run.stages[i - 1];
@@ -68,7 +69,7 @@ function StageGraph({ run, selected, onSelect }: { run: Run; selected: string; o
                   <motion.div className={cx("absolute inset-0", flowing ? "flow-line" : "bg-ok/60")} initial={false} animate={{ scaleX: filled ? 1 : 0 }} style={{ transformOrigin: "left" }} transition={{ duration: 0.4 }} />
                 </div>
               )}
-              <button onClick={() => onSelect(s.key)} aria-pressed={selected === s.key} className="group flex flex-col items-center w-[72px] shrink-0 cursor-pointer" title={s.label}>
+              <button onClick={() => onSelect(s.key)} aria-pressed={selected === s.key} className="group flex flex-col items-center w-[72px] shrink-0 cursor-pointer outline-none focus-visible:[&>span]:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]" title={s.label}>
                 <motion.span layout whileHover={{ scale: 1.08 }} transition={spring} className={cx("size-9 rounded-full border-2 grid place-items-center transition-shadow", NODE_STYLE[s.status], selected === s.key && "shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_28%,transparent)]")}><NodeIcon status={s.status} /></motion.span>
                 <span className={cx("mt-2 text-[11.5px] leading-tight text-center font-medium", s.status === "pending" || s.status === "skipped" ? "text-muted" : "text-fg")}>{s.label}</span>
                 <span className="text-[11px] text-muted tabular mt-0.5">{s.status === "skipped" ? "skipped" : s.status === "pending" ? "" : s.status === "running" ? "running…" : fmtMs(s.ms)}</span>
