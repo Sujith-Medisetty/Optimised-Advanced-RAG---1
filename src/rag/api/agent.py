@@ -113,6 +113,7 @@ class Refs:
     by_key: dict[tuple[Any, ...], int] = field(default_factory=dict)
     sources: dict[int, dict[str, Any]] = field(default_factory=dict)
     texts: dict[int, str] = field(default_factory=dict)  # the full text the model saw for each ref (never stored)
+    shown: set[int] = field(default_factory=set)  # refs whose full text was really delivered to the model
 
     def ref(self, key: tuple[Any, ...], **info: Any) -> int:
         text = info.pop("text", None)
@@ -152,14 +153,18 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
 
     `skip_seen`: a search passage the model has already read in this answer is replaced by a short "already shown"
     note (its ref number only), and the result says how many passages were new. Later searches then cost fewer tokens,
-    and "nothing new" tells the model it can stop searching. The passage text stays in `refs` for citation checks."""
+    and "nothing new" tells the model it can stop searching. The passage text stays in `refs` for citation checks.
+    A passage counts as read only if (1) its text was really delivered (see `mark_shown`: a result that was cut short
+    delivers nothing) and (2) the text now is exactly the text then, so a passage that was re-indexed with new words
+    during the answer is sent again in full."""
     if "error" in result:
         return result
     if tool == "search_docs":
         items = result.get("results", [])
         for i, r in enumerate(items):
             c = r["citation"]
-            seen = ("c", c["chunk_id"]) in refs.by_key
+            prior = refs.by_key.get(("c", c["chunk_id"]))
+            seen = prior is not None and prior in refs.shown and refs.texts.get(prior) == r["text"]
             r.pop("context_before", None)  # keeps the model's input small; get_chunk_context gives neighbours
             r.pop("context_after", None)
             r["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=c["source_path"], title=c["doc_title"],
@@ -204,6 +209,13 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
                                  title=None, section=None,
                                  snippet=_snip(json.dumps(shown, default=str)))
     return result
+
+
+def mark_shown(tool: str, result: dict[str, Any], refs: Refs) -> None:
+    """Record that the passages in this (already numbered) search result reached the model in full. Called only when
+    the result was sent without being cut short; a stub is not a delivery, so it adds nothing."""
+    if tool == "search_docs":
+        refs.shown.update(r["ref"] for r in result.get("results", []) if "ref" in r and not r.get("already_shown"))
 
 
 def relativize(value: Any, root: str) -> Any:
@@ -373,6 +385,8 @@ class Agent:
         text = json.dumps(result, default=str, ensure_ascii=False)
         if len(text) > MAX_TOOL_RESULT_CHARS:
             text = text[:MAX_TOOL_RESULT_CHARS] + '… [result cut: narrow the request]'
+        else:
+            mark_shown(call.name, result, refs)  # a cut result may not have delivered everything: mark nothing
         return result, text
 
     def _options(self, setup: ModelSetup | None) -> RunOptions:

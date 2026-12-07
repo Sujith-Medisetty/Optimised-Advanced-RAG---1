@@ -268,11 +268,12 @@ def _hit(chunk_id: str, text: str) -> dict:  # type: ignore[type-arg]
 
 
 def test_a_repeated_passage_is_sent_as_a_short_note_and_the_result_says_how_much_was_new() -> None:
-    from rag.api.agent import Refs, annotate
+    from rag.api.agent import Refs, annotate, mark_shown
 
     refs = Refs()
     first = annotate("search_docs", {"results": [_hit("c1", "alpha"), _hit("c2", "beta")]}, refs, skip_seen=True)
     assert [r["text"] for r in first["results"]] == ["alpha", "beta"] and first["new_passages"] == 2
+    mark_shown("search_docs", first, refs)
     second = annotate("search_docs", {"results": [_hit("c2", "beta"), _hit("c3", "gamma")]}, refs, skip_seen=True)
     assert second["results"][0] == {"ref": 2, "already_shown": True}, "the repeat keeps its number, not its text"
     assert second["results"][1]["text"] == "gamma" and second["results"][1]["ref"] == 3
@@ -281,10 +282,11 @@ def test_a_repeated_passage_is_sent_as_a_short_note_and_the_result_says_how_much
 
 
 def test_a_search_that_adds_nothing_tells_the_model_it_can_stop() -> None:
-    from rag.api.agent import Refs, annotate
+    from rag.api.agent import Refs, annotate, mark_shown
 
     refs = Refs()
-    annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
+    first = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
+    mark_shown("search_docs", first, refs)
     again = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
     assert again["new_passages"] == 0 and "Nothing new" in again["note"]
     empty = annotate("search_docs", {"results": []}, refs, skip_seen=True)
@@ -298,3 +300,34 @@ def test_without_the_option_results_are_exactly_as_before() -> None:
     annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs)
     again = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs)
     assert again["results"][0]["text"] == "alpha" and "new_passages" not in again and "note" not in again
+
+
+def test_a_passage_that_was_never_delivered_is_not_called_already_shown() -> None:
+    from rag.api.agent import Refs, annotate
+
+    refs = Refs()
+    annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)  # numbered, but cut off
+    again = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
+    assert again["results"][0]["text"] == "alpha" and again["new_passages"] == 1, "sent in full: never read"
+
+
+def test_a_passage_whose_words_changed_during_the_answer_is_sent_again_in_full() -> None:
+    from rag.api.agent import Refs, annotate, mark_shown
+
+    refs = Refs()
+    first = annotate("search_docs", {"results": [_hit("c1", "Refunds close after 45 days.")]}, refs, skip_seen=True)
+    mark_shown("search_docs", first, refs)
+    again = annotate("search_docs", {"results": [_hit("c1", "Refunds close after 30 days.")]}, refs, skip_seen=True)
+    assert again["results"][0]["text"] == "Refunds close after 30 days." and again["new_passages"] == 1
+    assert refs.texts[1] == "Refunds close after 30 days.", "the citation check uses the newest text"
+
+
+def test_a_stub_does_not_count_as_a_delivery() -> None:
+    from rag.api.agent import Refs, annotate, mark_shown
+
+    refs = Refs()
+    first = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
+    mark_shown("search_docs", first, refs)
+    second = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
+    assert second["results"][0].get("already_shown") and mark_shown("search_docs", second, refs) is None
+    assert refs.shown == {1}
