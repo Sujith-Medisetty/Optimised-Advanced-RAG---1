@@ -110,6 +110,16 @@ input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-text-fill-color: 
 .prose-answer th, .prose-answer td { border-bottom: 1px solid var(--line); padding: 0.5em 0.8em; text-align: left; white-space: nowrap; }
 .prose-answer th { color: var(--muted); font-weight: 560; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .prose-answer blockquote { border-left: 3px solid var(--line-strong); padding-left: 0.9em; color: var(--muted); }
+/* the Guide page: long text tables wrap, parts stand out, sections breathe */
+.guide table { display: table; table-layout: auto; }
+.guide th, .guide td { white-space: normal; vertical-align: top; }
+.guide td:first-child { white-space: normal; min-width: 7rem; }
+.guide h1 { font-size: 1.5rem; margin-top: 2.2em; padding-top: 0.9em; border-top: 1px solid var(--line); }
+.guide > h1:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.guide h2 { font-size: 1.2rem; margin-top: 2em; }
+.guide h3 { margin-top: 1.5em; }
+.guide pre { font-size: 0.9em; line-height: 1.45; }
+.guide hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
 
 @keyframes pulse-dot { 0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1); } }
 .dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--muted); animation: pulse-dot 1.2s infinite; }

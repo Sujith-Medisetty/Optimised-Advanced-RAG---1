@@ -154,3 +154,53 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
     </AnimatePresence>
   );
 }
+
+/** An instant tooltip for the whole app. Any element with a `title` (or `data-tip`) shows its text the moment the
+ * pointer is over it or it has keyboard focus, with no browser delay. The `title` is moved to `data-tip` so the browser's
+ * own slow tooltip never appears; an icon-only element keeps its accessible name through `aria-label`. */
+export function TooltipLayer() {
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null);
+  useEffect(() => {
+    let current: HTMLElement | null = null;
+    const hide = () => { current = null; setTip(null); };
+    const show = (target: EventTarget | null) => {
+      const el = (target as HTMLElement | null)?.closest?.("[title],[data-tip],button[aria-label],a[aria-label]") as HTMLElement | null;
+      if (!el || el === current) return;
+      const title = el.getAttribute("title");
+      if (title) {
+        el.setAttribute("data-tip", title);
+        el.removeAttribute("title");
+        if (!el.hasAttribute("aria-label") && !el.textContent?.trim()) el.setAttribute("aria-label", title);
+      }
+      // an icon-only button or link with no title of its own: its accessible name is its tooltip
+      const iconOnly = !el.getAttribute("data-tip") && !el.textContent?.trim();
+      const text = el.getAttribute("data-tip") ?? (iconOnly ? el.getAttribute("aria-label") : null);
+      if (!text) return;
+      const r = el.getBoundingClientRect();
+      const below = r.top < 56;
+      current = el;
+      setTip({ text, x: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), y: below ? r.bottom + 8 : r.top - 8, below });
+    };
+    const over = (e: Event) => show(e.target);
+    const out = (e: Event) => { if (current && !current.contains((e as PointerEvent).relatedTarget as Node | null)) hide(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") hide(); };
+    document.addEventListener("pointerover", over);
+    document.addEventListener("pointerout", out);
+    document.addEventListener("focusin", over);
+    document.addEventListener("focusout", hide);
+    document.addEventListener("pointerdown", hide);
+    document.addEventListener("keydown", key);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      document.removeEventListener("pointerover", over); document.removeEventListener("pointerout", out);
+      document.removeEventListener("focusin", over); document.removeEventListener("focusout", hide);
+      document.removeEventListener("pointerdown", hide); document.removeEventListener("keydown", key);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, []);
+  if (!tip) return null;
+  return (
+    <div role="tooltip" style={{ position: "fixed", left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.below ? "0" : "-100%"})`, zIndex: 100000 }}
+      className="pointer-events-none max-w-[280px] rounded-lg bg-fg text-bg px-2.5 py-1.5 text-xs leading-snug shadow-lg">{tip.text}</div>
+  );
+}

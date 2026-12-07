@@ -1,24 +1,16 @@
-import { ArrowUp, BookOpen, KeyRound, Code2, FileText, FolderGit2, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
+import { ArrowUp, FileText, FolderGit2, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, streamChat, uploadFile, type ChatEvent } from "../api";
-import type { ChatMsg, Health, Me, Overview, Source } from "../types";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
+import type { ChatMsg, Me, Overview, Source } from "../types";
 import { Badge, Button, cx, ease, fmtBytes, spring, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
 
-type Suggestion = { icon: ReactNode; text: string };
-const DEMO_SUGGESTIONS: Suggestion[] = [
-  { icon: <BookOpen className="size-4" />, text: "What is the refund window for physical goods?" },
-  { icon: <Table2 className="size-4" />, text: "Join orders and products: how much revenue did each product category make, excluding refunded and cancelled orders?" },
-  { icon: <FileText className="size-4" />, text: "How many days of paid leave do employees get, and what carries over?" },
-];
-const CODE_SUGGESTION: Suggestion = { icon: <Code2 className="size-4" />, text: "Where in the code are secrets redacted before indexing?" };
-
 let seq = 0;
 const uid = () => `m${Date.now()}-${seq++}`;
 
-export function Chat({ me, health, overview, convId, title, onConv, onConvsChanged, onNew, onDelete, go }: { me: Me; health: Health | null; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNew: () => void; onDelete: () => void; go: (view: "sources" | "settings") => void }) {
+export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNaming, onTitle, onNew, onDelete, go }: { me: Me; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNaming: (id: string) => void; onTitle: (id: string, title: string | null) => void; onNew: () => void; onDelete: () => void; go: (view: "sources" | "settings") => void }) {
   const toast = useToast();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
@@ -49,8 +41,29 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
     setPanel(null);
     if (!convId) { setMsgs([]); return; }
     if (skipLoad.current === convId) { skipLoad.current = null; return; }
-    api<{ messages: (Omit<ChatMsg, "id"> & { id: number })[] }>(`/api/conversations/${convId}`)
-      .then((r) => { setMsgs(r.messages.map((m) => ({ ...m, id: String(m.id) }))); stick.current = true; })
+    abort.current?.abort();  // another chat was opened: stop watching the old one (its answer keeps being written)
+    setBusy(false);
+    api<{ messages: (Omit<ChatMsg, "id"> & { id: number })[]; running: boolean }>(`/api/conversations/${convId}`)
+      .then((r) => {
+        let loaded: ChatMsg[] = r.messages.map((m) => ({ ...m, id: String(m.id) }));
+        stick.current = true;
+        if (!r.running) { setMsgs(loaded); return; }
+        // an answer is still being written (the page was refreshed, or the chat was opened elsewhere): show the
+        // question it belongs to, then join the answer from its start and follow it live
+        const lastAsked = loaded.map((m) => m.role).lastIndexOf("user");
+        loaded = loaded.slice(0, lastAsked + 1);
+        const aid = uid();
+        setMsgs([...loaded, { id: aid, role: "assistant", text: "", tools: [], streaming: true }]);
+        setBusy(true);
+        const ctl = new AbortController();
+        abort.current = ctl;
+        followChat(convId, eventHandler(aid), ctl.signal)
+          .catch((err) => {
+            if ((err as Error).name === "AbortError") patch(aid, (m) => ({ ...m, streaming: false, text: m.text || "Stopped.", error: undefined }));
+            else patch(aid, (m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : "Lost the connection" }));
+          })
+          .finally(() => { if (abort.current === ctl) { abort.current = null; setBusy(false); onConvsChanged(); } });
+      })
       .catch((e) => toast("bad", e.message));
   }, [convId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -73,19 +86,7 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
     } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not retry"); }
   }
 
-  async function send(text: string) {
-    const question = text.trim();
-    if (!question || busy) return;
-    const aid = uid(), uidMsg = uid();
-    const picked = files;
-    setFiles([]);
-    setInput("");
-    setBusy(true);
-    stick.current = true;
-    setMsgs((all) => [...all, { id: uidMsg, role: "user", text: question, attachments: picked.map((f) => ({ id: "", filename: f.name })) }, { id: aid, role: "assistant", text: "", tools: [], streaming: true }]);
-    const ctl = new AbortController();
-    abort.current = ctl;
-    const onEvent = (e: ChatEvent) => {
+  const eventHandler = (aid: string) => (e: ChatEvent) => {
       switch (e.type) {
         case "conversation": if (!convId) { skipLoad.current = e.id; onConv(e.id); onConvsChanged(); } break;
         case "attachments": { const waiting = e.files.filter((f) => f.status === "queued" || f.status === "indexing"); patch(aid, (m) => ({ ...m, note: waiting.length ? `Reading ${waiting.map((f) => f.filename).join(", ")}…` : undefined })); break; }
@@ -100,9 +101,25 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
         case "delta": patch(aid, (m) => ({ ...m, text: m.text + e.text })); break;
         case "final": patch(aid, (m) => ({ ...m, text: e.text, sources: e.sources, usage: e.usage, mode: e.mode, streaming: false })); break;
         case "error": patch(aid, (m) => ({ ...m, error: e.message, streaming: false })); break;
+        case "naming": onNaming(e.id); break;
+        case "title": onTitle(e.id, e.title); break;
         case "done": patch(aid, (m) => ({ ...m, streaming: false })); break;
       }
     };
+
+  async function send(text: string) {
+    const question = text.trim();
+    if (!question || busy) return;
+    const aid = uid(), uidMsg = uid();
+    const picked = files;
+    setFiles([]);
+    setInput("");
+    setBusy(true);
+    stick.current = true;
+    setMsgs((all) => [...all, { id: uidMsg, role: "user", text: question, attachments: picked.map((f) => ({ id: "", filename: f.name })) }, { id: aid, role: "assistant", text: "", tools: [], streaming: true }]);
+    const ctl = new AbortController();
+    abort.current = ctl;
+    const onEvent = eventHandler(aid);
     try {
       let ids: string[] = [];
       if (picked.length) {  // attached files are added to the person's own files first, then the question is asked
@@ -125,8 +142,8 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); }
   };
+  const stop = () => { if (convId) void api(`/api/conversations/${convId}/stop`, { method: "POST" }).catch(() => {}); abort.current?.abort(); };
   const cite = (m: ChatMsg, n: number) => setPanel({ sources: m.sources ?? [], active: n });
-  const suggestions = health?.demo ? (overview?.repos.length ? [...DEMO_SUGGESTIONS, CODE_SUGGESTION] : DEMO_SUGGESTIONS) : [];
   const empty = msgs.length === 0;
 
   return (
@@ -159,16 +176,6 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
                   </button>
                 )}
                 {!me.llm && <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><Badge tone="warn">{me.model_hint ?? "Add your API key in Settings to start chatting."}</Badge><Button size="sm" variant="primary" onClick={() => go("settings")}><KeyRound className="size-3.5" /> Open Settings</Button></div>}
-                {suggestions.length > 0 && (
-                  <div className="mt-8 grid gap-2.5">
-                    {suggestions.map((s, i) => (
-                      <motion.button key={s.text} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: 0.08 + i * 0.05 }} whileHover={{ y: -2 }} whileTap={{ scale: 0.99 }}
-                        onClick={() => void send(s.text)} className="text-left flex items-start gap-3 rounded-xl border border-line bg-surface hover:border-linestrong px-4 py-3 text-sm cursor-pointer" style={{ boxShadow: "var(--shadow-sm)" }}>
-                        <span className="text-accent mt-0.5">{s.icon}</span><span>{s.text}</span>
-                      </motion.button>
-                    ))}
-                  </div>
-                )}
               </motion.div>
             </div>
           ) : (
@@ -204,7 +211,7 @@ export function Chat({ me, health, overview, convId, title, onConv, onConvsChang
                 <AnimatePresence mode="wait" initial={false}>
                   {busy ? (
                     <motion.div key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>
-                      <Button variant="outline" className="size-10 !p-0 rounded-xl" onClick={() => abort.current?.abort()} aria-label="Stop"><Square className="size-3.5 fill-current" /></Button>
+                      <Button variant="outline" className="size-10 !p-0 rounded-xl" onClick={stop} aria-label="Stop"><Square className="size-3.5 fill-current" /></Button>
                     </motion.div>
                   ) : (
                     <motion.div key="send" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={spring}>

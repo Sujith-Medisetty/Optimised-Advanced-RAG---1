@@ -160,7 +160,7 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
   const icons = { document: FileText, table: FileSpreadsheet, code: Code2 };
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted max-w-3xl">Different content is processed differently. Documents and tables are read, split and embedded once, then only the changed parts are redone. Code is never copied: it is searched live.</p>
+      <p className="text-sm text-muted max-w-3xl">Each kind of content has its own flow. Documents are split into passages and every passage is embedded. Tables only get a short summary embedded, and their numbers come from SQL over the whole file at question time. Code is never copied: it is searched live.</p>
       {lanes.map((lane, li) => {
         const Icon = icons[lane.kind];
         return (
@@ -168,7 +168,9 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
             <Card className="p-5">
               <div className="flex items-center gap-3"><span className="size-9 rounded-lg bg-accentsoft text-accent grid place-items-center"><Icon className="size-4" /></span>
                 <div><div className="font-semibold text-sm flex items-center gap-2">{lane.title}{!lane.indexed && <Badge tone="warn">Not indexed</Badge>}</div><div className="text-xs text-muted">{lane.subtitle}</div></div></div>
-              <ol className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {lane.summary && <p className="mt-3 text-[13px] text-muted leading-relaxed max-w-3xl">{lane.summary}</p>}
+              {lane.indexed && <div className="mt-4 text-[11px] uppercase tracking-wide text-muted font-medium">When you upload</div>}
+              <ol className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {lane.stages.map((s, i) => (
                   <li key={s.key} className="rounded-xl border border-line bg-surface2/40 p-3.5 relative">
                     <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[10.5px] text-muted tabular">{i + 1}</span>{s.label}</div>
@@ -176,6 +178,19 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
                   </li>
                 ))}
               </ol>
+              {lane.ask && lane.ask.length > 0 && (
+                <>
+                  <div className="mt-5 text-[11px] uppercase tracking-wide text-muted font-medium">When you ask a question</div>
+                  <ol className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {lane.ask.map((s, i) => (
+                      <li key={s.key} className="rounded-xl border border-accent/30 bg-accentsoft/40 p-3.5">
+                        <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[10.5px] text-muted tabular">{i + 1}</span>{s.label}</div>
+                        <p className="text-xs text-muted leading-relaxed mt-2">{s.what}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
               {lane.kind === "code" && (
                 <div className="mt-4 rounded-xl bg-warnsoft/60 text-[13px] px-4 py-3 leading-relaxed">No ingestion run exists for code on purpose: there is nothing to keep in sync. A commit is visible to the assistant the moment it is on disk.{overview && overview.repos.length > 0 && <> Currently reachable: <b>{overview.repos.map((r) => `${r.name} (${fmtNum(r.files)} files)`).join(", ")}</b>.</>}</div>
               )}

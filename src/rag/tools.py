@@ -116,9 +116,10 @@ class Tools:
         })
 
     # --------------------------------------------------------------------------------- search
-    def search_docs(self, query: str, top_k: int = 6, product: str | None = None, doc_version: str | None = None,
+    def search_docs(self, query: str, top_k: int | None = None, product: str | None = None, doc_version: str | None = None,
                     path_prefix: str | None = None) -> dict[str, Any]:
-        """Search documentation and data summaries (not source code: use grep_code and the code tools for that)."""
+        """Search documentation and data summaries (not source code: use grep_code and the code tools for that).
+        `top_k` is how many passages to return; leave it out to use the workspace's setting."""
         flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
                         source_kinds=["doc", "data"])
         resp = self.app.searcher.search(query, flt, top_k=top_k)

@@ -2,20 +2,15 @@ import { BookMarked, CheckCircle2, Lock, ShieldCheck, Sparkles } from "lucide-re
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { Health, SignupMode, User } from "../types";
+import type { SignupMode, User } from "../types";
 import { Button, Spinner } from "../ui";
 
-const DEMO = [
-  { email: "admin@demo.local", password: "demo-admin-2026", label: "Dana", role: "Admin · adds files for everyone" },
-  { email: "alice@demo.local", password: "demo-pass-2026", label: "Alice", role: "Engineer · group eng" },
-  { email: "bob@demo.local", password: "demo-pass-2026", label: "Bob", role: "HR · group hr, sees restricted files" },
-];
-
-export function Login({ health, onLogin }: { health: Health | null; onLogin: (u: User) => void }) {
+export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [mode, setMode] = useState<SignupMode>("closed");
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [sent, setSent] = useState(false); // approval mode: the request is with the admins
+  const [forgot, setForgot] = useState(false); // asking an admin for a new password
   useEffect(() => { api<{ signup: SignupMode }>("/api/auth/options").then((o) => setMode(o.signup)).catch(() => {}); }, []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -76,6 +71,8 @@ export function Login({ health, onLogin }: { health: Health | null; onLogin: (u:
               <p className="text-sm text-muted mt-1.5">An admin will look at it. Once it is approved, sign in with the email and password you just chose. If it is declined you can ask again.</p>
               <Button className="mt-4" onClick={() => { setSent(false); setCreating(false); setPassword(""); }}>Back to sign in</Button>
             </motion.div>
+          ) : forgot ? (
+            <Forgot email={email} setEmail={setEmail} onBack={() => setForgot(false)} />
           ) : (<>
             <h2 className="text-2xl font-semibold tracking-tight">{creating ? "Create your account" : "Sign in"}</h2>
             <p className="text-sm text-muted mt-1">{creating ? (mode === "approval" ? "An admin approves new accounts. You will be able to sign in once they do." : "You can start right away. You will add your own API keys in Settings: nothing here is shared.") : "Use your workspace account."}</p>
@@ -92,6 +89,7 @@ export function Login({ health, onLogin }: { health: Health | null; onLogin: (u:
               {error && <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</motion.p>}
               <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : creating ? (mode === "approval" ? "Request access" : "Create account") : "Sign in"}</Button>
             </form>
+            {!creating && <p className="text-sm text-center mt-4"><button type="button" className="text-muted hover:text-fg hover:underline cursor-pointer" onClick={() => { setForgot(true); setError(""); }}>Forgot your password?</button></p>}
             {mode !== "closed" && (
               <p className="text-sm text-muted mt-4 text-center">
                 {creating ? "Already have an account? " : mode === "approval" ? "No account yet? " : "New here? "}
@@ -99,22 +97,43 @@ export function Login({ health, onLogin }: { health: Health | null; onLogin: (u:
               </p>)}
           </>)}
 
-          {health?.demo && (
-            <div className="mt-8">
-              <div className="flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" /> Demo accounts <span className="h-px flex-1 bg-line" /></div>
-              <div className="mt-3 space-y-2">
-                {DEMO.map((d) => (
-                  <motion.button key={d.email} whileTap={{ scale: 0.985 }} disabled={busy} onClick={() => submit(undefined, d)} className="w-full text-left rounded-xl border border-line bg-surface hover:bg-surface2 px-3.5 py-2.5 transition-colors cursor-pointer disabled:opacity-50">
-                    <div className="text-sm font-medium">Continue as {d.label}</div>
-                    <div className="text-xs text-muted">{d.role}</div>
-                  </motion.button>
-                ))}
-              </div>
-              <p className="text-xs text-muted mt-3">Demo mode runs offline with fictional data. Nothing here is a real account.</p>
-            </div>
-          )}
         </div>
       </main>
     </div>
   );
+}
+
+/** There is no email here, so "forgot password" tells the admins, who then give a temporary password. */
+function Forgot({ email, setEmail, onBack }: { email: string; setEmail: (v: string) => void; onBack: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try { await api("/api/auth/forgot", { method: "POST", json: { email } }); setDone(true); }
+    catch (err) { setError(err instanceof Error ? err.message : "Could not send the request"); }
+    finally { setBusy(false); }
+  }
+  if (done) return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line bg-surface p-5">
+      <CheckCircle2 className="size-6 text-ok" />
+      <h2 className="text-xl font-semibold tracking-tight mt-3">Request sent</h2>
+      <p className="text-sm text-muted mt-1.5">If that email has an account, the admins can now see that you asked. They will give you a temporary password, and you choose your own when you sign in with it.</p>
+      <Button className="mt-4" onClick={onBack}>Back to sign in</Button>
+    </motion.div>
+  );
+  return (<>
+    <h2 className="text-2xl font-semibold tracking-tight">Forgot your password?</h2>
+    <p className="text-sm text-muted mt-1">This workspace does not send email. Tell the admins instead: they will give you a temporary password.</p>
+    <form onSubmit={send} className="mt-6 space-y-4">
+      <label className="block text-sm font-medium">Email
+        <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" placeholder="you@company.com" />
+      </label>
+      {error && <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</p>}
+      <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : "Ask the admins"}</Button>
+    </form>
+    <p className="text-sm text-center mt-4"><button type="button" className="text-muted hover:text-fg hover:underline cursor-pointer" onClick={onBack}>Back to sign in</button></p>
+  </>);
 }

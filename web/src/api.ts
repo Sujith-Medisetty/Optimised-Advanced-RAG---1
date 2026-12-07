@@ -41,6 +41,8 @@ export type ChatEvent =
   | { type: "compacted"; folded: number }
   | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "no_model" }
   | { type: "error"; message: string }
+  | { type: "naming"; id: string }
+  | { type: "title"; id: string; title: string | null }
   | { type: "done" };
 
 /** Streams a chat answer as server-sent events. */
@@ -50,7 +52,18 @@ export async function streamChat(body: { message: string; conversation_id?: stri
     headers: { ...HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!r.ok || !r.body) return fail(r);
-  const reader = r.body.getReader();
+  await readEvents(r.body, onEvent);
+}
+
+/** Joins the answer being written for a chat (after a refresh): what happened so far, then the rest live. */
+export async function followChat(conversationId: string, onEvent: (e: ChatEvent) => void, signal: AbortSignal) {
+  const r = await fetch(`/api/conversations/${conversationId}/stream`, { credentials: "same-origin", signal, headers: HEADERS });
+  if (!r.ok || !r.body) return fail(r);
+  await readEvents(r.body, onEvent);
+}
+
+async function readEvents(body: ReadableStream<Uint8Array>, onEvent: (e: ChatEvent) => void) {
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {

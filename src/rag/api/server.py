@@ -5,12 +5,13 @@ SameSite cookies). Permissions are enforced by the same Tools the MCP server use
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from rag.api import auth
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
+from rag.api.live import LiveRuns
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.settings import SettingsError, SettingsService
@@ -33,6 +35,8 @@ from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.interfaces import EmbeddingError
 from rag.tools import Tools
+
+log = logging.getLogger(__name__)
 
 COOKIE = "rag_session"
 CSRF_HEADER = ("x-requested-with", "rag-ui")
@@ -55,8 +59,8 @@ class Ctx:
     chat_slots: threading.BoundedSemaphore
     owns_rag: bool
     signup_limiter: auth.LoginLimiter | None = None
-    demo: bool = False
     code_overview: CodeOverview | None = None
+    runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
 
 
 class LoginBody(BaseModel):
@@ -96,6 +100,25 @@ class SignupBody(BaseModel):
     password: str = Field(min_length=auth.MIN_PASSWORD, max_length=200)
 
 
+class ProfileBody(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=200)
+    current_password: str | None = Field(default=None, max_length=auth.MAX_PASSWORD)  # needed to change the email
+
+
+class PasswordBody(BaseModel):
+    current_password: str = Field(max_length=auth.MAX_PASSWORD)
+    new_password: str = Field(max_length=auth.MAX_PASSWORD)
+
+
+class ForgotBody(BaseModel):
+    email: str = Field(max_length=200)
+
+
+class ResetBody(BaseModel):
+    password: str | None = Field(default=None, max_length=auth.MAX_PASSWORD)  # empty: made up for them
+
+
 class PersonBody(BaseModel):
     role: str | None = None
     disabled: bool | None = None
@@ -108,8 +131,7 @@ class NewUserBody(BaseModel):
     role: str = "user"
 
 
-def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel | None | str = "auto",
-               demo: bool = False) -> FastAPI:
+def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel | None | str = "auto") -> FastAPI:
     """`rag` and `llm` can be given (tests); otherwise they are built from the settings at startup. `llm` forces one
     chat model for everybody; normally each person's own model (Settings page) is used."""
 
@@ -131,12 +153,8 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
-                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), demo, CodeOverview())
+                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), CodeOverview())
         mgr.start()
-        if demo:
-            from rag.api.demo import seed
-
-            seed(db, mgr)
         try:
             yield
         finally:
@@ -156,13 +174,29 @@ def ctx_of(request: Request) -> Ctx:
     return c
 
 
+# what a person with a temporary password may still do: see who they are, choose a new password, leave
+MUST_CHANGE_OK = ("/api/me", "/api/auth/password", "/api/auth/logout", "/api/auth/logout-all")
+
+
 def current_user(request: Request) -> User:
     c = ctx_of(request)
-    uid = auth.read_token(c.secret, request.cookies.get(COOKIE))
-    user = c.db.user_by_id(uid) if uid else None
-    if user is None or user.disabled:
-        raise HTTPException(401, "Please sign in.")
+    session = auth.read_session(c.secret, request.cookies.get(COOKIE))
+    user = c.db.user_by_id(session[0]) if session else None
+    if user is None or user.disabled or session is None or session[1] != user.session_version:
+        raise HTTPException(401, "Please sign in.")  # also: signed out everywhere, or the password changed since
+    if user.must_change and request.url.path not in MUST_CHANGE_OK:
+        raise HTTPException(403, "Choose a new password first.")
     return user
+
+
+def start_session(c: Ctx, response: Response, user: User) -> None:
+    token = auth.make_token(c.secret, user.id, c.settings.session_hours, version=user.session_version)
+    response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
+                        secure=c.settings.cookie_secure, path="/")
+
+
+def valid_email(email: str) -> bool:
+    return "@" in email and "." in email.rsplit("@", 1)[-1] and len(email) >= 5
 
 
 def csrf(request: Request) -> None:
@@ -183,7 +217,8 @@ def tools_for(c: Ctx, user: User) -> Tools:
 
 
 def user_json(u: User) -> dict[str, Any]:
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "disabled": u.disabled}
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "disabled": u.disabled, "created": u.created,
+            "must_change": u.must_change}
 
 
 def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
@@ -236,8 +271,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def health(request: Request) -> dict[str, Any]:
         c = ctx_of(request)
         s = c.settings
-        return {"ok": True, "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None,
-                "demo": c.demo}
+        return {"ok": True, "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None}
 
     @api.post("/api/auth/login")
     def login(body: LoginBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
@@ -259,9 +293,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         if found[0].disabled:
             raise HTTPException(403, "This account has been turned off. Ask an admin.")
         c.limiter.clear(key)
-        token = auth.make_token(c.secret, found[0].id, c.settings.session_hours)
-        response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
-                            secure=c.settings.cookie_secure, path="/")
+        start_session(c, response, found[0])
         return {"user": user_json(found[0])}
 
     @api.get("/api/auth/options")
@@ -281,7 +313,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         if c.signup_limiter.blocked(who):
             raise HTTPException(429, "Too many sign-up attempts from here. Try again later.")
         email = body.email.strip().lower()
-        if "@" not in email or "." not in email.rsplit("@", 1)[-1] or len(email) < 5:
+        if not valid_email(email):
             raise HTTPException(400, "Enter a real email address.")
         if c.db.user_by_email(email):
             raise HTTPException(409, "That email already has an account. Sign in instead.")
@@ -295,14 +327,60 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             c.db.add_signup_request(email, name, pw_hash)
             return {"status": "pending"}
         user = c.db.add_user(email, name, pw_hash, "user")
-        token = auth.make_token(c.secret, user.id, c.settings.session_hours)
-        response.set_cookie(COOKIE, token, max_age=c.settings.session_hours * 3600, httponly=True, samesite="lax",
-                            secure=c.settings.cookie_secure, path="/")
+        start_session(c, response, user)
         return {"status": "created", "user": user_json(user)}
 
     @api.post("/api/auth/logout")
     def logout(response: Response, _: None = Depends(csrf)) -> dict[str, bool]:
         response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @api.post("/api/auth/logout-all")
+    def logout_all(request: Request, response: Response, user: User = Depends(current_user),
+                   _: None = Depends(csrf)) -> dict[str, bool]:
+        """Sign out of every device, this one included: all their cookies carry a version that no longer matches."""
+        ctx_of(request).db.end_sessions(user.id)
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    def password_guard(c: Ctx, request: Request, user: User, given: str) -> None:
+        """Checking a password for someone already signed in is a guessing target too: same limit as sign-in."""
+        key = f"{request.client.host if request.client else '?'}|pw|{user.id}"
+        if c.limiter.blocked(key):
+            raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
+        found = c.db.user_by_email(user.email)
+        if not found or not auth.verify_password(given, found[1]):
+            c.limiter.fail(key)
+            raise HTTPException(400, "That is not your current password.")
+        c.limiter.clear(key)
+
+    @api.post("/api/auth/password")
+    def change_password(body: PasswordBody, request: Request, response: Response, user: User = Depends(current_user),
+                        _: None = Depends(csrf)) -> dict[str, Any]:
+        """Choose a new password. Every other device is signed out; this one gets a fresh session."""
+        c = ctx_of(request)
+        password_guard(c, request, user, body.current_password)
+        if (why := auth.check_new_password(body.new_password)):
+            raise HTTPException(400, why)
+        if body.new_password == body.current_password:
+            raise HTTPException(400, "Choose a password different from the current one.")
+        c.db.set_password(user.id, auth.hash_password(body.new_password), must_change=False)
+        fresh = c.db.user_by_id(user.id)
+        assert fresh is not None
+        start_session(c, response, fresh)
+        return {"user": user_json(fresh)}
+
+    @api.post("/api/auth/forgot")
+    def forgot_password(body: ForgotBody, request: Request, _: None = Depends(csrf)) -> dict[str, bool]:
+        """There is no email here: this tells the admins, who give a temporary password. The answer is the same
+        whether or not the address has an account, so it cannot be used to find out who does."""
+        c = ctx_of(request)
+        who = request.client.host if request.client else "?"
+        assert c.signup_limiter is not None
+        if c.signup_limiter.blocked(who):
+            raise HTTPException(429, "Too many requests from here. Try again later.")
+        c.signup_limiter.fail(who)
+        c.db.request_reset(body.email)
         return {"ok": True}
 
     @api.get("/api/me")
@@ -314,8 +392,30 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 "model": setup.model if setup else None, "model_source": setup.source if setup else None,
                 "model_hint": None if forced or setup else c.prefs.model_hint(user),
                 "missing_keys": c.prefs.missing_keys(user),
-                "pending_requests": c.db.pending_requests() if user.is_admin else 0,
+                "pending_requests": (c.db.pending_requests() + c.db.reset_requests()) if user.is_admin else 0,
                 "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb}
+
+    @api.patch("/api/me")
+    def update_me(body: ProfileBody, request: Request, user: User = Depends(current_user),
+                  _: None = Depends(csrf)) -> dict[str, Any]:
+        """Change your own name or email. A new email needs your current password: it is how you sign in."""
+        c = ctx_of(request)
+        name = (body.name if body.name is not None else user.name).strip()
+        email = (body.email if body.email is not None else user.email).strip().lower()
+        if not name:
+            raise HTTPException(400, "Enter a name.")
+        if email != user.email:
+            if not valid_email(email):
+                raise HTTPException(400, "Enter a real email address.")
+            if body.current_password is None:
+                raise HTTPException(400, "Enter your current password to change your email.")
+            password_guard(c, request, user, body.current_password)
+            if c.db.user_by_email(email) or c.db.signup_request_for(email):
+                raise HTTPException(409, "That email is already in use.")
+        c.db.update_profile(user.id, name, email)
+        fresh = c.db.user_by_id(user.id)
+        assert fresh is not None
+        return {"user": user_json(fresh)}
 
     # ----------------------------------------------------------------------------------- documents
     @api.get("/api/documents")
@@ -354,7 +454,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def delete_document(doc_id: str, request: Request, user: User = Depends(current_user),
                         _: None = Depends(csrf)) -> dict[str, bool]:
         c = ctx_of(request)
-        own_or_admin(c, doc_id, user)
+        rec = own_or_admin(c, doc_id, user)
+        if rec["status"] in BUSY:  # the worker would put its passages back after they were deleted
+            raise HTTPException(409, "This file is being processed right now. Try again when it is done.")
         c.uploads.remove(doc_id)
         return {"ok": True}
 
@@ -478,13 +580,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
     # ------------------------------------------------------------------------------------- search
     @api.get("/api/search")
-    def search(q: str, request: Request, top_k: int = 8, user: User = Depends(current_user)) -> dict[str, Any]:
+    def search(q: str, request: Request, top_k: int | None = None, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
         if not q.strip() or len(q) > 2000:
             raise HTTPException(400, "Give a question of 1 to 2000 characters.")
         t0 = time.monotonic()
         with credentials.using(c.prefs.service_credentials(user.id)):
-            found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k, 20)))
+            found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k or c.rag.searcher.config.top_k, 50)))
         result: dict[str, Any] = relativize(found, str(c.uploads.root) + "/")
         annotate("search_docs", result, Refs())
         result["ms"] = int((time.monotonic() - t0) * 1000)
@@ -508,7 +610,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     # -------------------------------------------------------------------------------------- chat
     @api.get("/api/conversations")
     def conversations(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
-        return {"conversations": ctx_of(request).db.conversations(user.id)}
+        c = ctx_of(request)
+        live = c.runs.running(user.id)
+        return {"conversations": [{**row, "running": row["id"] in live} for row in c.db.conversations(user.id)]}
 
     @api.get("/api/conversations/{cid}")
     def conversation(cid: str, request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
@@ -516,7 +620,26 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         conv = c.db.conversation(cid, user.id)
         if conv is None:
             raise HTTPException(404, "No such conversation.")
-        return {"conversation": conv, "messages": c.db.messages(cid)}
+        live = c.runs.get(cid, user.id)
+        return {"conversation": conv, "messages": c.db.messages(cid), "running": bool(live and not live.finished)}
+
+    @api.get("/api/conversations/{cid}/stream")
+    def follow_answer(cid: str, request: Request, user: User = Depends(current_user)) -> StreamingResponse:
+        """Join the answer being written for this chat: what has happened so far, then the rest as it happens."""
+        c = ctx_of(request)
+        live = c.runs.get(cid, user.id) if c.db.conversation(cid, user.id) else None
+        if live is None:
+            raise HTTPException(404, "Nothing is being answered in this chat.")
+        return StreamingResponse(live.follow(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @api.post("/api/conversations/{cid}/stop")
+    def stop_answer(cid: str, request: Request, user: User = Depends(current_user),
+                    _: None = Depends(csrf)) -> dict[str, bool]:
+        live = ctx_of(request).runs.get(cid, user.id)
+        if live is not None and not live.finished:
+            live.cancel()
+        return {"ok": True}
 
     @api.patch("/api/conversations/{cid}")
     def rename(cid: str, body: RenameBody, request: Request, user: User = Depends(current_user),
@@ -528,12 +651,17 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def clear_conversations(request: Request, user: User = Depends(current_user),
                             _: None = Depends(csrf)) -> dict[str, int]:
         """Clear all of the signed-in user's chats (never anyone else's)."""
-        return {"deleted": ctx_of(request).db.delete_all_conversations(user.id)}
+        c = ctx_of(request)
+        for cid in c.runs.running(user.id):
+            c.runs.drop(cid)
+        return {"deleted": c.db.delete_all_conversations(user.id)}
 
     @api.delete("/api/conversations/{cid}")
     def delete_conversation(cid: str, request: Request, user: User = Depends(current_user),
                             _: None = Depends(csrf)) -> dict[str, bool]:
-        ctx_of(request).db.delete_conversation(cid, user.id)
+        c = ctx_of(request)
+        c.runs.drop(cid)  # an answer still being written for it stops
+        c.db.delete_conversation(cid, user.id)
         return {"ok": True}
 
     @api.post("/api/chat")
@@ -547,12 +675,21 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             rec = c.db.upload(att)
             if rec is None or rec["owner_id"] != user.id or rec["space"] != "personal":
                 raise HTTPException(400, "An attached file was not found. Upload it again.")
+        if cid and (running := c.runs.get(cid, user.id)) is not None and not running.finished:
+            raise HTTPException(409, "This chat is still answering. Wait for it, or press Stop.")
         if not c.chat_slots.acquire(blocking=False):
             raise HTTPException(429, "The assistant is busy. Try again in a few seconds.")
+        first_line = body.message.strip().splitlines()[0]
+        conv = cid or c.db.new_conversation(user.id, first_line)  # made now, so a refresh at once still finds the chat
+        live = c.runs.start(conv, user.id)
+        if live is None:
+            c.chat_slots.release()
+            raise HTTPException(409, "This chat is still answering. Wait for it, or press Stop.")
+
+        namer: list[threading.Thread] = []  # the thread writing this chat's name, if it needs one
 
         def stream() -> Iterator[str]:
             try:
-                conv = cid or c.db.new_conversation(user.id, body.message.strip().splitlines()[0])
                 summary, upto = c.db.conversation_summary(conv)
                 prior = c.db.messages(conv)
                 refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
@@ -563,6 +700,19 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                             for r in (c.db.upload(i) for i in body.attachments) if r]
                 c.db.add_message(conv, "user", {"text": body.message, "attachments": attached})
                 yield sse({"type": "conversation", "id": conv})
+                asked = next((m["text"] for m in prior if m["role"] == "user" and m.get("text")), body.message)
+                placeholder = (asked.strip().splitlines() or [""])[0][:80]
+                row = c.db.conversation(conv, user.id)
+                name_setup = c.prefs.user_model(user)
+                if (c.agent.cfg.auto_title and (name_setup is not None or c.agent.llm is not None)
+                        and row is not None and row["title"] == placeholder):
+                    # still called by its first line (new, or from before names were written): write its name NOW,
+                    # alongside the answer, from the first question (and the first answer if there already is one)
+                    first_answer = next((m["text"] for m in prior if m["role"] == "assistant" and m.get("text")), "")
+                    yield sse({"type": "naming", "id": conv})
+                    namer.append(threading.Thread(target=name_chat, name=f"naming-{conv}", daemon=True,
+                                                  args=(asked, first_answer, placeholder, name_setup)))
+                    namer[0].start()
                 waited = 0.0
                 attached_ids = set(body.attachments)
 
@@ -628,6 +778,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     elif ev["type"] == "error":
                         failure = ev["message"]
                     yield sse(ev)
+                if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
+                    return
                 if final:
                     c.db.add_message(conv, "assistant", {"text": final["text"], "sources": final["sources"],
                                                           "tools": list(trace.values()), "usage": final["usage"],
@@ -640,7 +792,39 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             finally:
                 c.chat_slots.release()
 
-        return StreamingResponse(stream(), media_type="text/event-stream",
+        def work() -> None:
+            """Writes the answer into the live run whether or not any browser is still watching."""
+            lines = stream()
+            try:
+                for line in lines:
+                    live.push(line)
+                    if live.cancelled:
+                        break
+            except Exception:  # stream() reports its own errors; this only guards the thread
+                log.exception("the answer thread failed")
+                live.push(sse({"type": "error", "message": "Something went wrong."}))
+            finally:
+                lines.close()  # releases the assistant slot even when stopped
+                for t in namer:  # normally long finished (it started with the answer); never held up for long
+                    t.join(8)
+                live.finish()
+
+        def name_chat(asked: str, answered: str, placeholder: str, setup: Any) -> None:
+            """A short name for the chat, written while the answer is being written. A name the person typed meanwhile
+            is left alone. The browser is told when it is ready (`title`), or that there will be none."""
+            name = ""
+            try:
+                name = c.agent.title(asked, answered, setup)
+                if name and not c.db.name_conversation(conv, user.id, placeholder, name):
+                    name = ""  # renamed by the person, or the chat is gone
+                if name:
+                    log.info("named chat %s: %s", conv, name)
+            except Exception:
+                log.warning("could not name chat %s", conv, exc_info=True)
+            live.push(sse({"type": "title", "id": conv, "title": name or None}))
+
+        threading.Thread(target=work, name=f"answer-{conv}", daemon=True).start()
+        return StreamingResponse(live.follow(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     # ------------------------------------------------------------------------------------- settings
@@ -746,6 +930,15 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(400, str(exc)) from exc
 
     # ------------------------------------------------------------------------------- stats / admin
+    @api.get("/api/guide")
+    def guide(user: User = Depends(current_user)) -> dict[str, str]:
+        """The guide (docs/GUIDE.md) as text, for the Guide page."""
+        path = Path(__file__).resolve().parents[3] / "docs" / "GUIDE.md"
+        try:
+            return {"markdown": path.read_text(encoding="utf-8")}
+        except OSError:
+            raise HTTPException(404, "The guide file is not installed with this copy of the app.") from None
+
     @api.get("/api/stats")
     def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
@@ -759,7 +952,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return out
 
     def person_json(c: Ctx, u: User) -> dict[str, Any]:
-        return {**user_json(u), "usage": c.db.usage_summary(u.id), **c.db.person_stats(u.id),
+        return {**user_json(u), "reset_requested": u.reset_requested, "usage": c.db.usage_summary(u.id), **c.db.person_stats(u.id),
                 "keys": sorted(c.prefs.service_credentials(u.id)) + (["model"] if c.prefs.user_model(u) else [])}
 
     @api.get("/api/users")
@@ -809,6 +1002,22 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             c.db.set_role(uid, body.role)
         return {"user": person_json(c, target_person(c, uid))}
 
+    @api.post("/api/users/{uid}/password")
+    def reset_person_password(uid: str, body: ResetBody, request: Request, admin: User = Depends(admin_only),
+                              _: None = Depends(csrf)) -> dict[str, Any]:
+        """Give someone a temporary password (made up, or typed). They are signed out everywhere and must choose their
+        own at next sign-in. The made-up one is returned once and not stored anywhere readable."""
+        c = ctx_of(request)
+        person = target_person(c, uid)
+        if person.id == admin.id:
+            raise HTTPException(400, "Change your own password on your profile page.")
+        typed = (body.password or "").strip()
+        if typed and (why := auth.check_new_password(typed)):
+            raise HTTPException(400, why)
+        password = typed or auth.generate_password()
+        c.db.set_password(uid, auth.hash_password(password), must_change=True)
+        return {"temporary": None if typed else password, "user": person_json(c, target_person(c, uid))}
+
     @api.delete("/api/users/{uid}")
     def delete_person(uid: str, request: Request, admin: User = Depends(admin_only),
                       _: None = Depends(csrf)) -> dict[str, Any]:
@@ -822,10 +1031,14 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         if any(r["owner_id"] == uid and r["status"] in ("queued", "indexing") for r in c.db.uploads()):
             raise HTTPException(409, "Their files are still being processed. Try again in a moment.")
         stats = c.db.person_stats(uid)
+        for cid in c.runs.running(uid):  # an answer still being written for them stops
+            c.runs.drop(cid)
+        keys: set[str] = set()
         for rec in [r for r in c.db.uploads() if r["owner_id"] == uid and r["space"] == "personal"]:
-            c.uploads.remove(rec["id"])
+            keys |= c.uploads.remove(rec["id"], forget_vectors=False)
         c.db.delete_user(uid)
         c.uploads.remove_person_files(uid)
+        c.rag.writer.forget_vectors(keys)  # once for all of their files, not once per file
         return {"ok": True, "removed": stats}
 
     @api.post("/api/requests/{rid}/approve")

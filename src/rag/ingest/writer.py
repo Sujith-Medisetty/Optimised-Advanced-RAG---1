@@ -26,7 +26,7 @@ from rag.index.base import PUBLIC, ChunkRecord, VectorIndex, path_prefixes
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
 from rag.ingest.diff import DiffPolicy, plan_update
-from rag.ingest.hashing import embedding_key, embedding_text
+from rag.ingest.hashing import canonical, embedding_key, embedding_text, identity_hash
 from rag.ingest.sync import StoredChunk, UpdateReport
 from rag.ingest.trace import StageTrace, span
 from rag.interfaces import Embedder
@@ -141,18 +141,29 @@ class IndexWriter:
 
         with span(trace, "diff") as step:
             if force_full:
-                plan = plan_update([], [c.content_hash for c in chunks])
+                plan = plan_update([], [identity_hash(c.text) for c in chunks])
                 keep_map: dict[int, int] = {}
                 removed_idx = list(range(len(old)))
                 reason, full = "forced", True
             else:
-                plan = plan_update([c.content_hash for c in old], [c.content_hash for c in chunks], self.policy)
+                # compared by words, so a parser's changed bold marks or bullet symbols are not an edit
+                plan = plan_update([identity_hash(c.text) for c in old], [identity_hash(c.text) for c in chunks],
+                                   self.policy)
                 keep_map = {j: i for i, j in plan.keep}
                 removed_idx = list(plan.remove)
                 reason, full = plan.reason, plan.full_reindex
             added = list(plan.add)
+            # a pipeline change (model, cleanup, chunking) re-embeds everything; otherwise a kept passage whose words
+            # and context are the same reuses its vector even if only the formatting changed
+            refresh = old_meta is not None and old_meta.pipeline_version != meta.pipeline_version
+            reworded = [j for j, i in keep_map.items() if old[i].text != chunks[j].text]
+            if not refresh and old_meta is not None:
+                for j, i in keep_map.items():
+                    if old[i].embed_key != keys[j] and (
+                            canonical(embedding_text(old[i], old_meta.title)) == canonical(embedding_text(chunks[j], meta.title))):
+                        keys[j] = old[i].embed_key
             step.update(kept=len(keep_map), added=len(added), removed=len(removed_idx), before=len(old),
-                        after=len(chunks), full_reindex=full, reason=reason)
+                        after=len(chunks), full_reindex=full, reason=reason, formatting_only=len(reworded))
 
         stored: list[StoredChunk] = []
         for j, c in enumerate(chunks):
@@ -162,9 +173,10 @@ class IndexWriter:
                                       c.page_start, c.page_end, c.start_line, c.end_line, c.overlap_before,
                                       c.language, c.symbol, c.symbol_kind))
 
-        # a changed pipeline (cleanup, chunking, keyword settings) rewrites the stored vectors of kept chunks too
-        refresh = old_meta is not None and old_meta.pipeline_version != meta.pipeline_version
-        in_place = [j for j, i in keep_map.items() if refresh or old[i].embed_key != keys[j]]
+        # a changed pipeline (cleanup, chunking, keyword settings) rewrites the stored vectors of kept chunks too;
+        # a kept passage with new formatting is rewritten with its text refreshed but its vector reused (no model call)
+        in_place = [j for j, i in keep_map.items()
+                    if refresh or old[i].embed_key != keys[j] or old[i].text != chunks[j].text]
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
         with span(trace, "embed") as step:
             embedded, hits = self._embed_missing(need)
@@ -223,6 +235,20 @@ class IndexWriter:
     def remove(self, doc_id: str) -> int:
         with self.locks.hold(doc_id):
             return self._remove(doc_id)
+
+    def chunk_keys(self, doc_id: str) -> set[str]:
+        """The cache keys of a document's vectors (take them before removing it, to forget them afterwards)."""
+        return {c.embed_key for c in self.manifest.chunks(doc_id)}
+
+    def forget_vectors(self, keys: set[str]) -> int:
+        """Delete these cached vectors unless a stored chunk still uses them (an identical passage in another file).
+        A removed file must not leave a numeric copy of its content behind."""
+        if not keys:
+            return 0
+        used = {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
+        dead = sorted(keys - used)
+        self.cache.delete(dead)
+        return len(dead)
 
     def _remove(self, doc_id: str) -> int:
         """Delete a document everywhere. Index first, manifest last, so a crash can be retried."""

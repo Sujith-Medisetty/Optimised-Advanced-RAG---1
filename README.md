@@ -3,6 +3,9 @@
 Local-first, production-standard RAG: git-style incremental sync, hybrid retrieval,
 code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
 
+**New here? Read the [Guide](docs/GUIDE.md)** (also the *Guide* page inside the app): Part 1 explains every page for users
+and admins, Part 2 explains how it works inside, with every setting and web route listed in the appendices.
+
 ## Status
 - [x] Phase 0: corpus discovery scanner (`rag scan`)
 - [x] Phase 1: skeleton, config, swappable interfaces, Postgres schema, local services
@@ -54,13 +57,18 @@ uv pip install -e ".[dev]"                 # the web app reads PDF/Word/PowerPoi
 # once: build the UI (Node 20+)
 cd web && npm install && npm run build && cd ..
 
-# try it now: offline, free, fictional data, localhost only (demo logins are shown on the sign-in page)
-rag serve --demo            # http://127.0.0.1:8000
-
-# for real use: your .env (storage and index locations), your own accounts; keys are added in the app (Settings)
+# your .env (storage and index locations), your own accounts; keys are added in the app (Settings)
 rag user-add you@company.com --role admin --name "You"      # asks for a password
-rag serve
+rag serve                   # http://127.0.0.1:8000
+
+# locked out (nobody left who can reset passwords)? set one from the server's command line
+rag user-passwd you@company.com
 ```
+
+**Accounts.** Sign-in is email and password (scrypt-hashed) with a 12-hour signed session cookie. Everyone has a
+profile page (name, email, password, "sign out everywhere"). There is no email service, so "Forgot your password?" tells
+the admins, who give a temporary password from the People page; the person must choose their own at next sign-in.
+Changing a password or resetting it signs out every other device.
 
 * **Chat** streams the answer token by token, with the agent's steps (searches, table queries, code lookups) and
   numbered citations; click a number to see the exact lines. The agent is a LangGraph graph over LangChain chat

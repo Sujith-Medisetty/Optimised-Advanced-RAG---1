@@ -1,15 +1,15 @@
-export type User = { id: string; email: string; name: string; role: "admin" | "user"; disabled?: boolean };
+export type User = { id: string; email: string; name: string; role: "admin" | "user"; disabled?: boolean; created?: number; must_change?: boolean };
 export type SignupMode = "closed" | "approval" | "open";
 export type MissingKey = { key: string; label: string; why: string };
-export type Person = User & { disabled: boolean; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
+export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
 export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
 export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number };
-export type Health = { ok: boolean; embedder: string; reranker: string; code: boolean; demo: boolean };
+export type Health = { ok: boolean; embedder: string; reranker: string; code: boolean };
 
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
-  created: number; updated: number; /** read by an older version of the pipeline */ stale?: boolean;
+  created: number; updated: number;
 };
 export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
 export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };
@@ -23,7 +23,8 @@ export type Run = {
   created: number; started: number | null; finished: number | null; space: "company" | "personal";
 };
 export type RunsResponse = { runs: Run[]; counts: { running: number; queued: number; succeeded: number; failed: number } };
-export type Lane = { kind: "document" | "table" | "code"; title: string; subtitle: string; indexed: boolean; stages: { key: string; label: string; what: string }[] };
+export type LaneStage = { key: string; label: string; what: string };
+export type Lane = { kind: "document" | "table" | "code"; title: string; subtitle: string; indexed: boolean; summary?: string; stages: LaneStage[]; ask?: LaneStage[] };
 
 export type Source = {
   n: number; kind: "doc" | "code" | "table"; path: string; title: string | null; section: string | null;
@@ -56,7 +57,7 @@ export type ChatMsg = {
   pending?: { id: string; filename: string; status: string }[]; failedFiles?: FailedFile[];
 };
 export type FailedFile = { id: string; filename: string; note: string; can_retry: boolean; retried?: boolean };
-export type Conversation = { id: string; title: string; updated: number };
+export type Conversation = { id: string; title: string; updated: number; running?: boolean };
 
 export type SearchHit = {
   chunk_id: string; score: number; text: string; ref: number;

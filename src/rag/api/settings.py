@@ -67,8 +67,8 @@ SPECS: list[Spec] = [
          "https://api.minimax.io/v1 (keys only work in the region they were made in).",
          "Your model", admin_only=True),
     Spec("compaction_model", "user", "text", "Model for summaries",
-         "Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long. Empty = the "
-         "model above.", "Your model"),
+         "Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes "
+         "each chat's name. Empty = the model above.", "Your model"),
     # ---- personal: behaviour
     Spec("answer_style", "user", "choice", "Answer style", "How long answers should be.", "Preferences",
          tuple(STYLES), "balanced"),

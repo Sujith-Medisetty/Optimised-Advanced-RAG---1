@@ -19,9 +19,11 @@ file and network access switched off, a memory cap and a deadline.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import csv
 import fcntl
+import io
 import hashlib
 import json
 import math
@@ -33,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -83,28 +86,85 @@ def sheet_names(path: Path) -> list[str]:
         return []
     from openpyxl import load_workbook
 
-    wb = load_workbook(path, read_only=True)
+    try:
+        wb = load_workbook(path, read_only=True)
+    except zipfile.BadZipFile:
+        raise ValueError(f"{path.name} is not a valid .xlsx workbook: it is damaged, or it is another format "
+                         "saved with an .xlsx name") from None
     try:
         return list(wb.sheetnames)
     finally:
         wb.close()
 
 
+SNIFF_BYTES = 8_000_000  # how much of a BIG file is read to tell its text encoding (DuckDB retries if it was wrong)
+_DELIMITERS = (",", ";", "\t", "|")
+
+
+def _encoding(path: Path) -> str:
+    """utf-8 (a BOM is fine), or cp1252 for an older Windows export: the file is decoded as it really is, so an
+    accented letter stays a letter instead of becoming a replacement character."""
+    limit = None if path.stat().st_size <= BIG_FILE_BYTES else SNIFF_BYTES
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    seen = 0
+    try:
+        with path.open("rb") as f:
+            while chunk := f.read(1 << 20):
+                seen += len(chunk)
+                decoder.decode(chunk, final=False)
+                if limit is not None and seen >= limit:
+                    return "utf-8-sig"
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return "cp1252"
+    return "utf-8-sig"
+
+
+def _delimiter(path: Path) -> str:
+    """Tab for .tsv. For .csv, the separator that splits the first rows into the same number (2 or more) of cells:
+    a comma, or a semicolon (the usual in much of Europe), a tab or a bar."""
+    if path.suffix.lower() == ".tsv":
+        return "\t"
+    with path.open("rb") as f:
+        head = f.read(65_536).decode(_encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1", errors="replace")
+    best, width = ",", 1
+    for d in _DELIMITERS:
+        records: list[list[str]] = []
+        for row in csv.reader(io.StringIO(head), delimiter=d):
+            if any(c.strip() for c in row):
+                records.append(row)
+            if len(records) == 6:
+                break
+        counts = {len(r) for r in records[:5]}
+        if len(counts) == 1 and (n := counts.pop()) > width:
+            best, width = d, n
+    return best
+
+
 def _rows(path: Path, sheet: str | None = None) -> Iterator[list[str]]:
+    """The rows of the file as text. A row with nothing in it is skipped (blank lines, empty spreadsheet rows)."""
     ext = path.suffix.lower()
     if ext in (".csv", ".tsv"):
-        with path.open(newline="", encoding="utf-8", errors="replace") as f:
-            yield from csv.reader(f, delimiter="\t" if ext == ".tsv" else ",")
+        with path.open(newline="", encoding=_encoding(path), errors="replace") as f:
+            for row in csv.reader(f, delimiter=_delimiter(path)):
+                if any(c.strip() for c in row):
+                    yield row
     else:
         from openpyxl import load_workbook
 
-        wb = load_workbook(path, read_only=True, data_only=True)
+        try:
+            wb = load_workbook(path, read_only=True, data_only=True)
+        except zipfile.BadZipFile:
+            raise ValueError(f"{path.name} is not a valid .xlsx workbook: it is damaged, or it is another format "
+                             "saved with an .xlsx name") from None
         try:
             if sheet is not None and sheet not in wb.sheetnames:
                 raise ValueError(f"no sheet {sheet!r}; sheets are: {', '.join(wb.sheetnames)}")
             ws = wb[sheet] if sheet is not None else wb.worksheets[0]
             for row in ws.iter_rows(values_only=True):
-                yield ["" if v is None else str(v) for v in row]
+                cells = ["" if v is None else str(v) for v in row]
+                if any(c.strip() for c in cells):
+                    yield cells
         finally:
             wb.close()
 
@@ -289,6 +349,10 @@ def build_small(path: Path, sheet: str | None, scrub: bool, dest: Path) -> dict[
             writer.writerow((row + [""] * width)[:width])  # ragged rows: pad short ones, cut long ones
     con = _duck(dest.parent)
     try:
+        if Path(raw_csv.name).stat().st_size == 0:  # a header and no rows: a table with columns and nothing in them
+            empty = ", ".join(f'CAST(NULL AS VARCHAR) AS "{c}"' for c in cols)
+            con.execute(f"COPY (SELECT {empty} WHERE false) TO {_lit(str(dest))} (FORMAT parquet)")
+            return {"mode": "cells", "masked_columns": [], "secret_kinds": sorted(set(found))}
         spec = ", ".join(f"'{c}': 'VARCHAR'" for c in cols)
         con.execute(f"CREATE VIEW raw AS SELECT * FROM read_csv({_lit(raw_csv.name)}, header=false, "
                     f"columns={{{spec}}}, quote='\"', escape='\"', nullstr='', all_varchar=true)")
@@ -327,21 +391,37 @@ def build_big(path: Path, scrub: bool, dest: Path) -> dict[str, Any]:
     if not header:
         raise ValueError("the table is empty")
     cols = _clean_columns(header)
-    delim = "\t" if path.suffix.lower() == ".tsv" else ","
+    delim = _delimiter(path)
     names = "[" + ", ".join(_lit(c) for c in cols) + "]"
-    con = _duck(dest.parent)
-    try:
-        con.execute(f"CREATE VIEW raw AS SELECT * FROM read_csv({_lit(str(path))}, header=true, names={names}, "
-                    f"all_varchar=true, delim={_lit(delim)}, null_padding=true, quote='\"', escape='\"', nullstr='')")
-        con.execute(f"CREATE TABLE sample AS SELECT * FROM raw USING SAMPLE {TYPE_SAMPLE_ROWS} ROWS")
-        masked, kinds = _mask_plan(con, cols) if scrub else (frozenset(), [])
-        out = f"TO {_lit(str(dest))} (FORMAT parquet, COMPRESSION zstd)"
-        try:  # types come from the random sample; a later value that does not fit makes the cast fail loudly
-            con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked)} FROM raw) {out}")
-        except duckdb.ConversionException:
-            con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked, typed=False)} FROM raw) {out}")
-    finally:
-        con.close()
+    named = ", ".join(f'"{c}"' for c in cols)  # a row with extra cells must not add columns to the sample
+    # Attempts, cheapest first. The fast parallel strict reader handles quoted line breaks in cells. A file with ragged
+    # rows needs null_padding, which DuckDB cannot combine with parallel reading, so that one runs on a single thread.
+    # A file that is not UTF-8 (an older Windows export) is read again as latin-1.
+    attempts = [(None, False), (None, True), ("latin-1", False), ("latin-1", True)]
+    i = 0
+    while i < len(attempts):
+        encoding, padded = attempts[i]
+        con = _duck(dest.parent)
+        try:
+            extra = ", null_padding=true, parallel=false" if padded else ""
+            extra += f", encoding={_lit(encoding)}" if encoding else ""
+            con.execute(f"CREATE VIEW raw AS SELECT * FROM read_csv({_lit(str(path))}, header=true, names={names}, "
+                        f"all_varchar=true, delim={_lit(delim)}, quote='\"', escape='\"', nullstr=''{extra})")
+            con.execute(f"CREATE TABLE sample AS SELECT {named} FROM raw USING SAMPLE {TYPE_SAMPLE_ROWS} ROWS")
+            masked, kinds = _mask_plan(con, cols) if scrub else (frozenset(), [])
+            out = f"TO {_lit(str(dest))} (FORMAT parquet, COMPRESSION zstd)"
+            try:  # types come from the random sample; a later value that does not fit makes the cast fail loudly
+                con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked)} FROM raw) {out}")
+            except duckdb.ConversionException:
+                con.execute(f"COPY (SELECT {_typed_select(con, cols, 'sample', masked, typed=False)} FROM raw) {out}")
+            break
+        except duckdb.InvalidInputException as exc:  # a CSV structure or encoding error: read it again, tolerantly
+            text = str(exc).lower()
+            i = 2 if encoding is None and ("utf-8" in text or "unicode" in text) else i + 1
+            if i >= len(attempts):
+                raise
+        finally:
+            con.close()
     return {"mode": "columns", "masked_columns": sorted(masked), "secret_kinds": sorted(set(kinds))}
 
 
@@ -361,13 +441,18 @@ def _ensure_cache(path: Path, sheet: str | None, scrub: bool, cache_dir: Path) -
         tmp = Path(tempfile.mkdtemp(dir=cache_dir, prefix=".build-"))
         try:
             built = tmp / dest.name
-            info = _run_watched(
-                [sys.executable, "-m", "rag.tables_build"],
-                {"path": str(path), "sheet": sheet, "scrub": scrub, "dest": str(built), "big": big},
-                timeout=BUILD_TIMEOUT_SECONDS, max_rss_mb=MAX_BUILD_RSS_MB, what="the conversion",
-                env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            try:
+                info = _run_watched(
+                    [sys.executable, "-m", "rag.tables_build"],
+                    {"path": str(path), "sheet": sheet, "scrub": scrub, "dest": str(built), "big": big},
+                    timeout=BUILD_TIMEOUT_SECONDS, max_rss_mb=MAX_BUILD_RSS_MB, what="the conversion",
+                    env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            except QueryError as exc:
+                if str(exc).startswith("the conversion"):
+                    raise
+                raise QueryError(f"{path.name} could not be read as a table: {exc}") from None
             os.replace(built, dest)
-            _meta_file(dest).write_text(json.dumps(info))
+            _meta_file(dest).write_text(json.dumps({**info, "source": str(path.resolve())}))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
             shutil.rmtree(cache_dir / ".duck-tmp", ignore_errors=True)
@@ -376,6 +461,28 @@ def _ensure_cache(path: Path, sheet: str | None, scrub: bool, cache_dir: Path) -
             with contextlib.suppress(OSError):
                 old.unlink()
     return dest
+
+
+def forget(path: Path, cache_dir: Path) -> int:
+    """Delete every cached copy (Parquet) of this file's data: the cache is a full copy of the table. Call it before the
+    file itself is removed. Returns how many were deleted."""
+    if not cache_dir.is_dir():
+        return 0
+    sheets: list[str | None] = [None]
+    with contextlib.suppress(Exception):  # a damaged workbook has no sheets to name; the source check below still works
+        sheets += sheet_names(path)
+    prefixes = {hashlib.sha256(f"{path.resolve()}|{s or ''}".encode()).hexdigest()[:16] for s in sheets}
+    gone = 0
+    for parquet in cache_dir.glob("*.parquet"):
+        try:
+            source = json.loads(_meta_file(parquet).read_text()).get("source")
+        except (OSError, ValueError):
+            source = None
+        if parquet.name.split("-")[0] in prefixes or source == str(path.resolve()):
+            parquet.unlink(missing_ok=True)
+            _meta_file(parquet).unlink(missing_ok=True)
+            gone += 1
+    return gone
 
 
 def _plain(v: Any) -> Any:
@@ -449,6 +556,18 @@ def _rss_mb(pid: int) -> float:
         return 0.0
 
 
+def reason(exc: BaseException) -> str:
+    """One short, readable line for a failure: the first line of the message, without file paths or SQL echoes."""
+    text = str(exc).strip() or type(exc).__name__
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), text)
+    first = re.sub(r"^(Invalid Input Error|Conversion Error|IO Error|Parser Error|Binder Error|Catalog Error):\s*", "", first)
+    if "CSV Error" in first:
+        why = next((ln.strip() for ln in text.splitlines()[1:] if "not utf-8" in ln or "Expected Number of Columns" in ln
+                    or "Possible fixes" in ln), "")
+        first = "the file could not be read as a CSV" + (f" ({why[:140]})" if why else f" ({first[:100]})")
+    return first[:300]
+
+
 def _run_watched(cmd: list[str], request: dict[str, Any], *, timeout: float, max_rss_mb: float, what: str,
                  env: dict[str, str] | None = None) -> dict[str, Any]:
     """Run a helper process with a JSON request on stdin and a JSON reply on stdout; kill it if it runs too long
@@ -474,7 +593,8 @@ def _run_watched(cmd: list[str], request: dict[str, Any], *, timeout: float, max
             raise QueryError(f"{what} was stopped: {stopped}")
     stdout, stderr = box.get("out", ("", ""))
     if proc.returncode != 0 or not stdout:
-        raise QueryError(f"{what} failed: {stderr.strip()[-300:] or 'no output'}")
+        last = next((ln for ln in reversed(stderr.strip().splitlines()) if re.match(r"^\w+(\.\w+)*(Error|Exception)\b", ln)), "")
+        raise QueryError(f"{what} failed: {last[:300] or 'the helper process stopped without a result'}")
     result: dict[str, Any] = json.loads(stdout)
     if "error" in result:
         raise QueryError(result["error"])
@@ -575,7 +695,8 @@ def describe(
     """Column names and types, row count and the first rows: what an agent needs to write a correct query."""
     sheets = sheet_names(path)
     if next(_rows(path, sheet), None) is None:
-        return {"sheets": sheets, "columns": [], "rows": 0, "sample": []}
+        return {"sheets": sheets, "columns": [], "rows": 0, "sample": [],
+                "note": "The file (or this sheet) has no header and no rows, so there is nothing to query."}
     with contextlib.ExitStack() as stack:
         folder = cache_dir or Path(stack.enter_context(tempfile.TemporaryDirectory()))
         cache = _ensure_cache(path, sheet, scrub, folder)

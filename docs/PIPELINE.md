@@ -1,5 +1,7 @@
 # Pipeline Plan: how documents get in, stay fresh, and get found
 
+> This is the original **design plan** and the reasons behind it. For how the app works today (including tables, the web app, accounts, deletes and live answers), read [GUIDE.md](GUIDE.md), which is also the *Guide* page in the app.
+
 Plain-language plan for the RAG system. Part A covers how content is **ingested and kept in sync**.
 Part B covers how it is **searched**. Part C covers how we **prove it is accurate**.
 Everything here reflects decisions made during planning. Items marked **(verify)** depend on facts
@@ -107,8 +109,11 @@ correctly re-embeds just that section.
    three times, there are three chunk records with the same hash, each with its own ID and position.
    When identical copies are added or removed, a fixed tie-break rule (match earliest copies first) keeps
    the result deterministic.
-4. **Matching is exact.** There is no fuzzy "almost the same" pairing. A reworded unit counts as removed
-   plus added. (The cost is small, and the result is always exactly the new text.)
+4. **Matching is exact on the words.** There is no fuzzy "almost the same" pairing: a reworded unit counts as
+   removed plus added. Only presentation is ignored when comparing (bold marks, bullet symbols, heading marks,
+   spacing), because a parser does not write the same page identically twice. Digits, signs, currency, letter
+   case and every word still count. A kept passage with new formatting keeps its ID and vector and has its
+   stored text refreshed. (The cost is small, and the stored text is always exactly the new text.)
 5. **No rebuild on big edits:** unchanged chunks keep their IDs however much else changed. Only an extremely
    large diff falls back to a full re-index of that document.
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 import time
 import types
@@ -40,6 +41,8 @@ from rag.api.prompts import system_prompt
 from rag.api.settings import ModelSetup
 from rag.tools import Tools
 
+log = logging.getLogger(__name__)
+
 TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
               "list_documents", "describe_table", "query_table", "query_tables", "glob_files", "grep_code",
               "read_code"]
@@ -58,6 +61,10 @@ STYLE_NOTES = {"concise": "\n\nAnswer style: be brief. Lead with the answer; ski
 SUMMARY_PROMPT = ("Summarise this conversation so far for the assistant's own later use. Keep every fact, file name, "
                   "file id, number, decision and open question that a follow-up could depend on. Under 250 words. "
                   "Write only the summary.")
+
+TITLE_PROMPT = ("Write a short title for this conversation, 3 to 6 words, in the language the person wrote in. Name the "
+                "topic, not the act of asking (not \"Question about...\"). Reply with the title only: no quotes, no "
+                "full stop.")
 
 NO_MODEL_REPLY = (
     "No language model is connected, so I can't work out what you're asking. Open Settings, add your API key and "
@@ -174,11 +181,12 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs) -> dict[str, Any]:
                                 start_line=m["line"], end_line=m["line"], snippet=_snip(m["text"]))
     elif tool in ("query_table", "query_tables", "describe_table"):
         label = "tables" if tool == "query_tables" else "path"
+        rows = result.get("rows")  # a list of result rows for a query; describe_table's is the row COUNT (an int)
         result["ref"] = refs.ref(("t", tool, json.dumps(result.get(label), sort_keys=True, default=str),
-                                  len(result.get("rows", []) or [])), kind="table",
+                                  len(rows) if isinstance(rows, list) else rows), kind="table",
                                  path=result.get("path") or ", ".join((result.get("tables") or {}).values()),
                                  title=None, section=None,
-                                 snippet=_snip(json.dumps(result.get("rows") or result.get("sample"), default=str)))
+                                 snippet=_snip(json.dumps(rows if isinstance(rows, list) and rows else result.get("sample"), default=str)))
     return result
 
 
@@ -259,6 +267,15 @@ class AgentConfig:
     uploads_root: str = ""  # absolute prefix that is hidden from the model and the user (see relativize)
     code_enabled: bool = False
     context_budget: int = 24000
+    auto_title: bool = True  # name a new chat from its first exchange
+
+
+def tidy_title(raw: str) -> str:
+    """A model's title cleaned up: one line, no quotes or label, no full stop, at most 60 characters."""
+    raw = re.sub(r"<think(ing)?>.*?</think(ing)?>", "", raw, flags=re.S | re.I)  # reasoning models show their thinking
+    line = next((ln.strip() for ln in raw.strip().splitlines() if ln.strip()), "")
+    line = re.sub(r"^(title|name)\s*:\s*", "", line, flags=re.I).strip(" \"'`*#“”‘’.")
+    return line[:60].rstrip() if len(line) >= 2 else ""
 
 
 def cost_usd(usage: dict[str, int], price_in: float | None, price_out: float | None) -> float | None:
@@ -350,6 +367,23 @@ class Agent:
             small = self.factory(setup, setup.compaction_model)
         return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
                           setup.price_out, small, setup.max_output_tokens)
+
+    def title(self, question: str, answer: str, setup: ModelSetup | None) -> str:
+        """A short name for a new conversation, written by the person's small model (or their main one). Empty when
+        no model is available or the call fails: the caller keeps the first line of the question as the name."""
+        if not self.cfg.auto_title or (setup is None and self.llm is None):
+            return ""
+        try:
+            model = self.llm or self.factory(setup, setup.compaction_model or None)  # type: ignore[union-attr]
+            out = model.invoke([SystemMessage(TITLE_PROMPT),
+                                HumanMessage(f"Question: {question[:600]}" + (f"\n\nAnswer: {answer[:900]}" if answer else ""))])
+        except Exception:
+            log.warning("could not name the chat", exc_info=True)
+            return ""
+        name = tidy_title(str(out.text))
+        if not name:
+            log.warning("the model returned no usable chat name: %r", str(out.text)[:120])
+        return name
 
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
@@ -495,6 +529,7 @@ class Agent:
             yield {"type": "error", "message": str(exc)}
             return
         except Exception as exc:
+            log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the server log
             yield {"type": "error", "message": explain_error(exc, host)}
             return
         text = outcome["text"]

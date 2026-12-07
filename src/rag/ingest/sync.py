@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 from rag.ingest.chunker import Chunk
 from rag.ingest.diff import DiffPolicy, plan_update
-from rag.ingest.hashing import embedding_key, embedding_text
+from rag.ingest.hashing import embedding_key, embedding_text, identity_hash
 from rag.interfaces import Embedder
 
 
@@ -115,9 +115,9 @@ def sync_document(
 ) -> UpdateReport:
     old = index.chunks(doc_id)
     keys = [embedding_key(c, title, embedder.model, model_version) for c in chunks]
-    plan = plan_update([c.content_hash for c in old], [c.content_hash for c in chunks], policy)
+    plan = plan_update([identity_hash(c.text) for c in old], [identity_hash(c.text) for c in chunks], policy)
     if force_full and not plan.full_reindex:
-        plan = plan_update([], [c.content_hash for c in chunks])
+        plan = plan_update([], [identity_hash(c.text) for c in chunks])
         old_for_keep: dict[int, int] = {}
     else:
         old_for_keep = dict((j, i) for i, j in plan.keep)

@@ -57,7 +57,10 @@ class User:
     role: str
     groups: tuple[str, ...]
     disabled: bool = False
-
+    created: float = 0.0
+    must_change: bool = False  # an admin set a temporary password: nothing works until the person chooses their own
+    session_version: int = 0  # raised to end every signed-in session of this person
+    reset_requested: float | None = None  # when they asked an admin for a new password (no email here)
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
@@ -78,6 +81,11 @@ class AppDB:
                 self._conn.execute("ALTER TABLE conversations ADD COLUMN summarized_upto INTEGER NOT NULL DEFAULT 0")
             if "disabled" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}:
                 self._conn.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+            have = {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}
+            for col, ddl in (("session_version", "INTEGER NOT NULL DEFAULT 0"), ("must_change", "INTEGER NOT NULL DEFAULT 0"),
+                             ("reset_requested", "REAL")):
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
             if "user_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)")}:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")  # whose keys it uses
         path.chmod(0o600)
@@ -103,14 +111,16 @@ class AppDB:
     @staticmethod
     def _user(r: sqlite3.Row) -> User:
         return User(r["id"], r["email"], r["name"], r["role"], tuple(g for g in r["groups"].split(",") if g),
-                    bool(r["disabled"]))
+                    bool(r["disabled"]), float(r["created"] or 0), bool(r["must_change"]), int(r["session_version"]),
+                    r["reset_requested"])
 
     def add_user(self, email: str, name: str, password_hash: str, role: str = "user",
                  groups: tuple[str, ...] = ()) -> User:
         uid = new_id("u")
+        now = time.time()
         self._run("INSERT INTO users (id, email, name, password_hash, role, groups, created) VALUES (?,?,?,?,?,?,?)",
-                  (uid, email.strip().lower(), name, password_hash, role, ",".join(groups), time.time()))
-        return User(uid, email.strip().lower(), name, role, groups)
+                  (uid, email.strip().lower(), name, password_hash, role, ",".join(groups), now))
+        return User(uid, email.strip().lower(), name, role, groups, created=now)
 
     def user_by_email(self, email: str) -> tuple[User, str] | None:
         r = self._one("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
@@ -131,6 +141,28 @@ class AppDB:
 
     def set_role(self, uid: str, role: str) -> None:
         self._run("UPDATE users SET role = ? WHERE id = ?", (role, uid))
+
+    def set_password(self, uid: str, password_hash: str, must_change: bool = False) -> None:
+        """New password. Every session they had is ended (their cookies carry the old version) and a pending
+        "forgot password" request is closed."""
+        self._run("UPDATE users SET password_hash = ?, must_change = ?, session_version = session_version + 1, "
+                  "reset_requested = NULL WHERE id = ?", (password_hash, int(must_change), uid))
+
+    def end_sessions(self, uid: str) -> None:
+        self._run("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (uid,))
+
+    def update_profile(self, uid: str, name: str, email: str) -> None:
+        self._run("UPDATE users SET name = ?, email = ? WHERE id = ?", (name, email.strip().lower(), uid))
+
+    def request_reset(self, email: str) -> bool:
+        """Mark that this person asked for a new password. False when there is no such active account."""
+        with self._lock:
+            cur = self._conn.execute("UPDATE users SET reset_requested = ? WHERE email = ? AND disabled = 0",
+                                     (time.time(), email.strip().lower()))
+            return cur.rowcount > 0
+
+    def reset_requests(self) -> int:
+        return int(self._all("SELECT COUNT(*) AS n FROM users WHERE reset_requested IS NOT NULL AND disabled = 0")[0]["n"])
 
     def person_stats(self, uid: str) -> dict[str, int]:
         """What a person has stored (shown before an admin removes them)."""
@@ -295,6 +327,13 @@ class AppDB:
 
     def rename_conversation(self, cid: str, user_id: str, title: str) -> None:
         self._run("UPDATE conversations SET title=? WHERE id=? AND user_id=?", (title[:80], cid, user_id))
+
+    def name_conversation(self, cid: str, user_id: str, old: str, new: str) -> bool:
+        """Give a chat its written name, unless the person already renamed it meanwhile (the title is still `old`)."""
+        with self._lock:
+            cur = self._conn.execute("UPDATE conversations SET title=? WHERE id=? AND user_id=? AND title=?",
+                                     (new[:80], cid, user_id, old[:80]))
+            return cur.rowcount > 0
 
     def delete_conversation(self, cid: str, user_id: str) -> None:
         if self.conversation(cid, user_id):

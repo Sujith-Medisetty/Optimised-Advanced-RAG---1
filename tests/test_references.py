@@ -243,3 +243,18 @@ def test_a_search_shows_how_each_passage_ranked_and_the_model_never_sees_that(st
     tool_row = next(m for m in saved["messages"] if m["role"] == "assistant")["tools"][0]
     assert tool_row["trace"]["rows"] == trace["rows"]  # kept with the answer, so it can be opened later
     assert "trace" not in str(llm.seen)  # what the model was sent has the passages, never the ranking details
+
+
+def test_table_tool_results_become_sources_whatever_their_shape() -> None:
+    """describe_table reports `rows` as a COUNT, query_table as a list of rows. Both must register a source: the stress
+    test hit a TypeError (shown to the person as "The model call failed") on every describe_table call."""
+    from rag.api.agent import Refs, annotate
+
+    refs = Refs()
+    described = {"path": "company/orders.csv", "rows": 21_070_859, "columns": [{"name": "order_id", "type": "VARCHAR"}],
+                 "sample": [["ORD-000000001"]]}
+    queried = {"path": "company/orders.csv", "columns": ["n"], "rows": [[21_000_000]]}
+    annotate("describe_table", described, refs)
+    annotate("query_table", queried, refs)
+    assert described["ref"] != queried["ref"]
+    assert refs.sources[described["ref"]]["path"] == "company/orders.csv"

@@ -1,19 +1,21 @@
-import { BarChart3, BookMarked, FolderOpen, LogOut, Menu, MessageSquare, Moon, Plus, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
+import { BarChart3, BookMarked, BookOpen, FolderOpen, LogOut, Menu, MessageSquare, Moon, Pencil, Plus, Sparkles, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, setUnauthorizedHandler } from "./api";
 import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { PeoplePage } from "./components/PeoplePage";
+import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
 import { SettingsPage } from "./components/SettingsPage";
 import { PipelinePage } from "./components/PipelinePage";
 import { SourcesPage } from "./components/SourcesPage";
 import { UsagePage } from "./components/UsagePage";
-import type { Conversation, Health, Me, Overview } from "./types";
+import { GuidePage } from "./components/GuidePage";
+import type { Conversation, Me, Overview } from "./types";
 import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
 
-type View = "chat" | "sources" | "pipeline" | "usage" | "people" | "settings";
-const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people", "settings"];
+type View = "chat" | "sources" | "pipeline" | "usage" | "people" | "settings" | "profile" | "guide";
+const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "people", "settings", "profile", "guide"];
 const parse = (): { view: View; arg: string | null } => {
   const [, v, arg] = location.hash.split("/");
   return { view: (VIEWS.includes(v as View) ? v : "chat") as View, arg: arg || null };
@@ -34,7 +36,6 @@ export default function App() {
   const toast = useToast();
   const theme = useTheme();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const [health, setHealth] = useState<Health | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [route, setRoute] = useState(parse);
   const [convs, setConvs] = useState<Conversation[]>([]);
@@ -44,7 +45,6 @@ export default function App() {
   const loadMe = useCallback(() => api<Me>("/api/me").then(setMe).catch((e) => { if (e instanceof ApiError && e.status === 401) setMe(null); else toast("bad", e.message); }), [toast]);
   useEffect(() => {
     setUnauthorizedHandler(() => setMe(null));
-    api<Health>("/api/health").then(setHealth).catch(() => {});
     void loadMe();
     const h = () => { setRoute(parse()); setMenu(false); };
     window.addEventListener("hashchange", h);
@@ -59,6 +59,26 @@ export default function App() {
 
   const go = (view: View, arg?: string | null) => { location.hash = arg ? `#/${view}/${arg}` : `#/${view}`; };
   async function logout() { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); setMe(null); setConvs([]); setOverview(null); location.hash = ""; }
+  const [naming, setNaming] = useState<string[]>([]);  // chats whose name is being written right now
+  const startNaming = useCallback((id: string) => {
+    setNaming((cur) => (cur.includes(id) ? cur : [...cur, id]));
+    window.setTimeout(() => setNaming((cur) => cur.filter((x) => x !== id)), 20000);  // never stay "naming…" for ever
+  }, []);
+  const gotTitle = useCallback((id: string, title: string | null) => {
+    setNaming((cur) => cur.filter((x) => x !== id));
+    if (title) setConvs((all) => all.map((x) => (x.id === id ? { ...x, title } : x)));
+    void loadConvs();
+  }, [loadConvs]);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  async function saveName(c: Conversation) {
+    const title = draft.trim();
+    setRenaming(null);
+    if (!title || title === c.title) return;
+    setConvs((all) => all.map((x) => (x.id === c.id ? { ...x, title } : x)));
+    await api(`/api/conversations/${c.id}`, { method: "PATCH", json: { title } }).catch((e) => toast("bad", e.message));
+    void loadConvs();
+  }
   async function removeConv(c: Conversation) {
     await api(`/api/conversations/${c.id}`, { method: "DELETE" }).catch(() => {});
     if (route.view === "chat" && route.arg === c.id) go("chat");
@@ -74,7 +94,9 @@ export default function App() {
   }
 
   if (me === undefined) return <div className="h-full grid place-items-center"><Spinner className="size-6 text-muted" /></div>;
-  if (me === null) return <Login health={health} onLogin={() => void loadMe()} />;
+  if (me === null) return <Login onLogin={() => void loadMe()} />;
+
+  if (me.user.must_change) return <ForcedPassword me={me} onDone={() => void loadMe()} onSignOut={() => void logout()} />;
 
   const isAdmin = me.user.role === "admin";
   const nav: { id: View; label: string; icon: ReactNode; badge?: number }[] = [
@@ -84,6 +106,7 @@ export default function App() {
     { id: "usage", label: "Usage", icon: <BarChart3 className="size-4" /> },
     ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" />, badge: me.pending_requests || undefined }] : []),
     { id: "settings", label: "Settings", icon: <Settings className="size-4" /> },
+    { id: "guide", label: "Guide", icon: <BookOpen className="size-4" /> },
   ];
 
   const sidebar = (
@@ -111,7 +134,14 @@ export default function App() {
         <AnimatePresence initial={false}>
           {convs.map((c) => (
             <motion.div key={c.id} layout="position" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} transition={ease} className={cx("group flex items-center rounded-lg transition-colors", route.view === "chat" && route.arg === c.id ? "bg-surface2" : "hover:bg-surface2/70")}>
-              <button onClick={() => go("chat", c.id)} className="flex-1 min-w-0 text-left h-9 px-2.5 text-[13px] truncate cursor-pointer" title={c.title}>{c.title}</button>
+              {renaming === c.id
+                ? <input autoFocus maxLength={80} value={draft} aria-label="Chat name" onChange={(e) => setDraft(e.target.value)} onBlur={() => void saveName(c)} onKeyDown={(e) => { if (e.key === "Enter") void saveName(c); if (e.key === "Escape") setRenaming(null); }} className="flex-1 min-w-0 h-8 mx-1 px-2 rounded-md border border-line bg-surface text-[13px] outline-none focus:border-accent" />
+                : <>
+                    <button onClick={() => go("chat", c.id)} onDoubleClick={() => { setDraft(c.title); setRenaming(c.id); }} className="flex-1 min-w-0 text-left h-9 px-2.5 text-[13px] truncate cursor-pointer" title={c.title}><span className={cx("transition-opacity duration-500", naming.includes(c.id) && "animate-pulse text-muted")}>{c.title}</span></button>
+                    {naming.includes(c.id) && <span className="mr-1 shrink-0 text-accent" title="Naming this chat…" aria-label="Naming this chat"><Sparkles className="size-3.5 animate-pulse" /></span>}
+                    {c.running && <span className="size-1.5 mr-1 rounded-full bg-accent animate-pulse shrink-0" title="Answering…" aria-label="Answering" />}
+                    <button onClick={() => { setDraft(c.title); setRenaming(c.id); }} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 size-7 grid place-items-center text-muted hover:text-fg cursor-pointer transition-opacity" title="Rename" aria-label={`Rename chat ${c.title}`}><Pencil className="size-3.5" /></button>
+                  </>}
               <button onClick={() => void removeConv(c)} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 size-7 mr-1 grid place-items-center text-muted hover:text-bad cursor-pointer transition-opacity" aria-label={`Delete chat ${c.title}`}><Trash2 className="size-3.5" /></button>
             </motion.div>
           ))}
@@ -119,15 +149,17 @@ export default function App() {
       </div>
       <div className="border-t border-line p-3 space-y-2.5">
         <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model} (your own key)` : "No language model yet: add your API key in Settings"}>
-          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : <button onClick={() => go("settings")} className="hover:text-fg underline-offset-2 hover:underline cursor-pointer">Add your API key</button>}{health?.demo && <span className="ml-1 text-warn">· demo data</span>}
+          <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : <button onClick={() => go("settings")} className="hover:text-fg underline-offset-2 hover:underline cursor-pointer">Add your API key</button>}
         </div>
         <div className="flex items-center gap-2.5">
-          <div className="size-8 rounded-full bg-accentsoft text-accent grid place-items-center text-sm font-semibold shrink-0">{me.user.name[0]?.toUpperCase()}</div>
-          <div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{me.user.name}</div><div className="text-xs text-muted truncate">{isAdmin ? "Admin" : "Member"}</div></div>
+          <button onClick={() => go("profile")} title="Your profile, password and sessions" aria-label="Your profile" className={cx("flex items-center gap-2.5 min-w-0 flex-1 rounded-lg -m-1 p-1 text-left cursor-pointer transition-colors hover:bg-surface2", route.view === "profile" && "bg-accentsoft")}>
+            <span className="size-8 rounded-full bg-accentsoft text-accent grid place-items-center text-sm font-semibold shrink-0">{me.user.name[0]?.toUpperCase()}</span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-medium truncate">{me.user.name}</span><span className="block text-xs text-muted truncate">{isAdmin ? "Admin" : "Member"}</span></span>
+          </button>
           <button onClick={theme.toggle} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" aria-label={theme.dark ? "Switch to light mode" : "Switch to dark mode"}>
             <AnimatePresence mode="wait" initial={false}><motion.span key={theme.dark ? "s" : "m"} initial={{ rotate: -80, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 80, opacity: 0 }} transition={{ duration: 0.15 }}>{theme.dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</motion.span></AnimatePresence>
           </button>
-          <button onClick={logout} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" aria-label="Sign out"><LogOut className="size-4" /></button>
+          <button onClick={logout} className="size-8 grid place-items-center rounded-lg text-muted hover:bg-surface2 hover:text-fg cursor-pointer transition-colors" title="Sign out" aria-label="Sign out"><LogOut className="size-4" /></button>
         </div>
       </div>
     </div>
@@ -153,11 +185,13 @@ export default function App() {
           <div className="flex-1 min-h-0 relative">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
-                {route.view === "chat" && <Chat me={me} health={health} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} go={(v) => go(v)} />}
+                {route.view === "chat" && <Chat me={me} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} onNaming={startNaming} onTitle={gotTitle} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "usage" && <UsagePage me={me} />}
+                {route.view === "guide" && <GuidePage />}
                 {route.view === "people" && isAdmin && <PeoplePage me={me} onChanged={() => void loadMe()} />}
+                {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={() => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; }} />}
                 {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
               </motion.div>
             </AnimatePresence>

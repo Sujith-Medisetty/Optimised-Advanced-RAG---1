@@ -1,0 +1,116 @@
+# The future to-do list (master)
+
+One place for everything still to do. Status: `[ ]` not started, `[~]` partly, `[x]` done.
+Last updated: 2026-12-06. Owner decisions are marked **Decided**.
+
+Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md`; this file points to it.
+
+---
+
+## 0. Right now (in progress)
+
+- [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
+- [ ] Upload `v8` then `v13` (see `eval/diff_test/UPLOAD-PLAN.md`, copy in Downloads) and grade against the plan. Two uploads only (LlamaParse credits).
+- [ ] Grade the CSV stress chat against `~/Downloads/csv-stress/QUESTIONS.md`.
+
+## 1. Evaluation plan (Phases 1-6)
+
+Goal: measure every layer, know the numbers, block changes that make them worse. Do not call it "production ready" until Phase 5 and sections 2-3 are done.
+
+Tools: **RAGAS** (draft test questions; score answers), **DeepEval** (score answers; the build gate), **Phoenix** (trace real questions), **Promptfoo** (red-team), plus our own checks (retrieval metrics, citations, permissions, diff).
+Judges send document passages to a model: decide the judge (own key + hosted model, or local) before running.
+
+### Phase 1: Retrieval (the foundation)
+- [ ] 1. Golden set of ~100 questions over the real documents: factual, numeric, exact-ID, paraphrase, multi-passage, plus ~15 unanswerable. Right passage(s) marked. Drafted with RAGAS test-set generation, **reviewed by the owner**. Existing starting points: `eval/unseen/budget_golden.json`, `eval/orderflow_golden.json`.
+- [ ] 2. Own runner: recall@5, recall@10, MRR, nDCG, precision@5.
+- [ ] 3. Ablations: hybrid vs dense-only, rerank on/off, chunk size 300/500/800, overlap on/off.
+- [ ] 4. Embedding model comparison on our documents (if more than one is available).
+
+### Phase 2: Answers
+- [ ] 5. Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.
+- [ ] 6. Abstention rate on the unanswerable questions.
+- [ ] 7. Judge check: owner hand-labels ~30 answers; see which scorer tracks the owner's judgment.
+- [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
+
+### Phase 3: Agent, tables, robustness
+- [ ] 9. Agent metrics: right tool, steps per question, cost per question, no loops.
+- [ ] 10. Table questions: grade the CSV stress chat (exact answers).
+- [ ] 11. Parser variance: standing test that parses the same file twice and reports how many passages differ.
+- [ ] 12. Messy input: scanned PDF, multi-column layout, table-heavy page.
+
+### Phase 4: Security
+- [ ] 13. Prompt injection: the v13 test plus a dozen more injection texts.
+- [ ] 14. Leak attempts: system prompt, API keys, other people's files, through chat and through the tools.
+- [ ] 15. Promptfoo red-team run for breadth.
+- [ ] 16. Permission matrix: every combination of owner / shared / private across search, tools, chat history and delete.
+
+### Phase 5: Freshness and operations
+- [ ] 17. Real re-upload runs (v8, v13) graded against the plan.
+- [ ] 18. Latency: p50 and p95 for search and first token.
+- [ ] 19. Load test: e.g. 10 users chatting at once, with a large library.
+- [ ] 20. Failure drills: kill Qdrant mid-upload, provider rate limits, restart the server.
+- [ ] 21. Backup and restore drill for `data/` and Qdrant.
+
+### Phase 6: Make it permanent
+- [ ] 22. Regression gate: one command re-runs Phases 1, 2 and 4 on every change (DeepEval + our own tests) and fails if a score drops past a threshold.
+- [ ] 23. **Phoenix** tracing for real questions; thumbs up/down in the app; sample traces scored.
+- [ ] 24. One-page scorecard with the latest numbers and the date.
+
+Needs from the owner: review of the golden questions (1), 30 hand labels (7), OK to use the Voyage key for embedding questions (2-5), the judge decision, a real machine for 19-21.
+
+## 2. Sign-in and production standards (see `docs/TODO-before-deploy.md`)
+**Decided:** email + password is fine for local/trial use only.
+- [ ] Google sign-in (OpenID Connect, code flow + PKCE) next to passwords; match by verified email; keep sign-up modes, roles, approval.
+- [ ] Optionally turn off password sign-in for people who use Google.
+- [ ] HTTPS and `cookie_secure` on.
+- [ ] Server-side session table (sign out one device; admin can end a person's sessions).
+- [ ] Optional TOTP two-factor for password users.
+- [ ] Audit log: sign-ins, failed sign-ins, password resets, role changes, deletes.
+- [ ] Real email for invites and "forgot password" (today it only flags the request for an admin).
+- [ ] Rate limits that see the real client address behind the proxy (trusted proxy headers).
+- [ ] **MCP server gets its own auth** (OAuth 2.1 for remote clients, or revocable per-person tokens); every call runs as a real person with the web app's file permissions; rate limits, audit entries, TLS.
+- [ ] SAML/SCIM only if enterprise customers need it (use a broker: Auth0, Keycloak, WorkOS).
+- **Decided not to do now:** automatic model routing by question difficulty.
+
+## 3. Deploy to a VM: the complete setup
+Nothing here is built yet. Do it in this order.
+
+**Machine and network**
+- [ ] Size the VM: RAM for Qdrant + the app (a 45 GB Qdrant with stale test collections used ~6 GB RAM and caused system memory pressure on the laptop), disk for `data/` and Qdrant storage, swap.
+- [ ] Domain name and DNS; firewall allows only 80/443 (and SSH from known addresses). Qdrant (6333/6334) and the app port are **not** public.
+- [ ] Reverse proxy (Caddy or nginx) with automatic HTTPS (Let's Encrypt), HTTP to HTTPS redirect, request size limit matching `UPLOAD_MAX_MB`, long timeouts / no buffering for the live answer stream (SSE), and trusted proxy headers.
+
+**Run the services**
+- [ ] Non-root service user. `systemd` units (or Docker Compose) for: the Qdrant server (bound to localhost, API key set) and the web app (`python -m rag.cli serve`), both restart-on-failure, start on boot, with log rotation.
+- [ ] Build the web app (`web`: `npm ci && npm run build`) and serve `web/dist` from the app.
+- [ ] Production config: `UPLOAD_MAX_MB`, `cookie_secure`, `TOOL_*` MCP settings, Qdrant URL and key, data folder on persistent disk. No secrets in the repo or in logs.
+- [ ] Back up `data/.session_secret` and `data/.settings_key` **apart from** the database (losing the settings key makes every saved API key unreadable).
+
+**Data safety**
+- [ ] Scheduled backups of `data/` (app.db, store.sqlite, uploads, parse_cache) and Qdrant snapshots; copy off the VM; a tested restore (eval item 21). `rag reconcile` can rebuild Qdrant from the manifest and cache.
+- [ ] SQLite is single-writer: confirm one app process, or move app data to Postgres before running several.
+- [ ] Disk-full and quota alerts.
+
+**Operations**
+- [ ] Health checks (`/api/health`), uptime monitoring, error alerts, disk/RAM alerts.
+- [ ] Phoenix (or similar) tracing and cost/usage dashboards (eval item 23).
+- [ ] Update procedure: pull, test, build, restart, check health; rollback steps written down.
+- [ ] **Tests never run against the production Qdrant.** The test suite creates `pytest_*` collections and only deletes them when it finishes; a killed run left 282 of them (45 GB). Use a separate Qdrant instance or port for tests and make cleanup survive interrupts.
+- [ ] Test runs can exhaust file handles (Qdrant holds thousands of open files): run the suite in batches or raise limits.
+- [ ] Security review pass (see `docs/TODO-before-deploy.md`) and a final run of eval Phases 4 and 5 on the VM.
+
+## 4. Known bugs and loose ends
+- [ ] Dropped-reference numbering bug (numbering breaks when a reference is dropped).
+- [ ] `get_chunk_context` sources lack page numbers.
+- [ ] Parser heading-level inconsistency (LlamaParse sometimes flips heading levels, changing section paths and causing extra re-embeds).
+- [ ] Shorter-answer prompt (v5).
+- [ ] Golden eval needs the owner's Voyage key (section 1).
+- [ ] Backend `stale` / `reread-stale` kept but unused by the UI.
+- [ ] `data/demo` folder left over; `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections in Qdrant: ask before removing.
+- [ ] `.xls` (old Excel) is not supported.
+- [ ] Caption lines from LlamaParse (`icon: …`, `map: …`) are indexed as text and vary between parses; consider dropping standalone captions (not done because some are glued to real paragraphs).
+
+## 5. Standing rules (from the owner)
+- Never read secrets into the conversation.
+- After any code or web change, restart the :8000 server and say it is live.
+- Commit locally only after tests pass; never push without being asked; never run tests concurrently.

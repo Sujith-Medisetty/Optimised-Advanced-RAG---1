@@ -16,7 +16,7 @@ from hypothesis import strategies as st
 
 from helpers import FakeEmbedder, scale
 from rag.ingest.chunker import ChunkerConfig
-from rag.ingest.hashing import embedding_key
+from rag.ingest.hashing import embedding_key, identity_hash
 from rag.ingest.pipeline import IngestConfig, chunk_markdown
 from rag.ingest.sync import EmbeddingCache, InMemoryIndex, rebuild_document, sync_document
 
@@ -197,7 +197,8 @@ def fresh() -> tuple[InMemoryIndex, EmbeddingCache, FakeEmbedder]:
 
 
 def ids_and_hashes(index: InMemoryIndex) -> dict[str, str]:
-    return {c.chunk_id: c.content_hash for c in index.chunks("d")}
+    """A kept passage must have the same WORDS (the diff ignores bold marks, bullet symbols, heading marks, spacing)."""
+    return {c.chunk_id: identity_hash(c.text) for c in index.chunks("d")}
 
 
 def run_update(old_md: str, new_md: str):  # type: ignore[no-untyped-def]
@@ -232,7 +233,7 @@ def test_incremental_update_equals_full_rebuild(doc, edits, w1, w2, pages1, page
     new_keys = {embedding_key(c, TITLE, emb.model) for c in new_c}
     assert emb.texts_embedded - embedded_before <= len(new_keys - old_keys)
 
-    # 3. IDENTITY: a chunk that keeps its ID must be the same text
+    # 3. IDENTITY: a chunk that keeps its ID must have the same words (formatting-only changes are not edits)
     after = ids_and_hashes(index)
     for cid, h in after.items():
         if cid in before:

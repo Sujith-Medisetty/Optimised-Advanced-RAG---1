@@ -277,6 +277,29 @@ def test_big_files_are_converted_by_duckdb_and_typed(big: Path, tmp_path: Path) 
     assert tables.query(big, "SELECT zip FROM t WHERE order_id = 1", cache_dir=c)["rows"] == [["01001"]]
 
 
+def test_big_files_with_line_breaks_inside_cells_convert_and_keep_every_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Free-text columns often hold quoted line breaks. The stress file (3 GB) failed to convert on exactly this."""
+    monkeypatch.setattr(tables, "BIG_FILE_BYTES", 1000)
+    p = tmp_path / "notes.csv"
+    rows = ["id,amount,note"]
+    for i in range(1, 2001):
+        rows.append(f'{i},{i}.5,"Fragile,\nhandle ""with"" care"' if i % 7 == 0 else f"{i},{i}.5,plain")
+    p.write_text("\n".join(rows) + "\n")
+    r = tables.query(p, "SELECT count(*), count(*) FILTER (WHERE note LIKE '%' || chr(10) || '%') FROM t", cache_dir=tmp_path / "c")
+    assert r["rows"] == [[2000, 285]]
+    assert tables.query(p, "SELECT note FROM t WHERE id = 7", cache_dir=tmp_path / "c")["rows"] == [['Fragile,\nhandle "with" care']]
+
+
+def test_big_files_with_short_rows_still_convert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A row with fewer cells than the header is padded with nulls (the tolerant, single-threaded read)."""
+    monkeypatch.setattr(tables, "BIG_FILE_BYTES", 1000)
+    p = tmp_path / "ragged.csv"
+    rows = ["id,amount,note"] + [f"{i},{i}.5" if i % 10 == 0 else f"{i},{i}.5,x" for i in range(1, 1501)]
+    p.write_text("\n".join(rows) + "\n")
+    r = tables.query(p, "SELECT count(*), count(*) FILTER (WHERE note IS NULL) FROM t", cache_dir=tmp_path / "c")
+    assert r["rows"] == [[1500, 150]]
+
+
 def test_big_files_mask_secret_columns_and_say_so(big: Path, tmp_path: Path) -> None:
     c = tmp_path / "c"
     d = tables.describe(big, cache_dir=c)
@@ -340,3 +363,68 @@ def test_a_conversion_reports_its_own_peak_memory(tmp_path: Path) -> None:
     tables.describe(p, cache_dir=tmp_path / "c")
     info = tables.cache_info(next((tmp_path / "c").glob("*.parquet")))
     assert 0 < info["peak_mb"] < tables.MAX_BUILD_RSS_MB
+
+
+# ------------------------------------------------------------------------------ awkward real-world files
+@pytest.fixture(params=["small", "big"])
+def either(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Every awkward file is checked on both paths: Python for small files, DuckDB for big ones."""
+    monkeypatch.setattr(tables, "BIG_FILE_BYTES", 100 if request.param == "big" else 200_000_000)
+    return request.param
+
+
+def _count(p: Path, tmp_path: Path) -> int:
+    return int(tables.query(p, "SELECT count(*) FROM t", cache_dir=tmp_path / "c")["rows"][0][0])  # type: ignore[index]
+
+
+def test_a_semicolon_separated_file_has_its_columns(either: str, tmp_path: Path) -> None:
+    p = tmp_path / "eu.csv"
+    p.write_text("id;amount;city\n" + "\n".join(f"{i};{i},5;Köln" for i in range(1, 200)) + "\n")
+    d = tables.describe(p, cache_dir=tmp_path / "c")
+    assert [c["name"] for c in d["columns"]] == ["id", "amount", "city"]  # type: ignore[attr-defined]
+    assert d["rows"] == 199
+
+
+def test_an_older_windows_encoding_keeps_its_accents(either: str, tmp_path: Path) -> None:
+    p = tmp_path / "old.csv"
+    p.write_bytes(("id,name\n" + "\n".join(f"{i},José {i} Zürich" for i in range(1, 200)) + "\n").encode("latin-1"))
+    r = tables.query(p, "SELECT name FROM t WHERE id = 7", cache_dir=tmp_path / "c")
+    assert r["rows"] == [["José 7 Zürich"]]
+
+
+def test_blank_lines_are_not_rows(either: str, tmp_path: Path) -> None:
+    p = tmp_path / "gaps.csv"
+    p.write_text("id,v\n\n" + "\n\n".join(f"{i},{i}" for i in range(1, 200)) + "\n\n\n")
+    assert _count(p, tmp_path) == 199
+
+
+def test_a_header_only_file_is_an_empty_table_not_an_error(either: str, tmp_path: Path) -> None:
+    p = tmp_path / "head.csv"
+    p.write_text("id,amount,status\n")
+    d = tables.describe(p, cache_dir=tmp_path / "c")
+    assert [c["name"] for c in d["columns"]] == ["id", "amount", "status"] and d["rows"] == 0  # type: ignore[attr-defined]
+    assert _count(p, tmp_path) == 0
+
+
+def test_rows_with_too_many_or_too_few_cells_are_kept(either: str, tmp_path: Path) -> None:
+    p = tmp_path / "ragged.csv"
+    rows = [f"{i},{i}" if i % 9 == 0 else f"{i},{i},x,extra,more" if i % 7 == 0 else f"{i},{i},x" for i in range(1, 200)]
+    p.write_text("a,b,c\n" + "\n".join(rows) + "\n")
+    assert _count(p, tmp_path) == 199
+
+
+def test_a_broken_workbook_says_what_is_wrong(tmp_path: Path) -> None:
+    p = tmp_path / "fake.xlsx"
+    p.write_bytes(b"this is not a zip file")
+    with pytest.raises(ValueError, match="not a valid .xlsx workbook"):
+        tables.summarize(p, cache_dir=tmp_path / "c")
+
+
+def test_a_failed_conversion_is_one_readable_line_not_a_traceback_tail() -> None:
+    import duckdb
+
+    try:
+        duckdb.sql("SELECT * FROM read_csv('/nonexistent/nowhere.csv')").fetchall()
+    except Exception as exc:  # noqa: BLE001
+        text = tables.reason(exc)
+    assert "\n" not in text and "Traceback" not in text and len(text) <= 300

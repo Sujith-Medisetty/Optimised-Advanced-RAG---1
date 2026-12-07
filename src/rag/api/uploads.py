@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from rag import credentials, progress
+from rag import credentials, progress, tables
 from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
@@ -100,7 +100,7 @@ class UploadManager:
             self._thread.join(timeout=30)
 
     def wait_idle(self, timeout: float = 60.0) -> None:
-        """Block until the queue is empty (used by tests and by demo seeding)."""
+        """Block until the queue is empty (used by tests)."""
         done = threading.Event()
 
         def wait() -> None:
@@ -205,7 +205,8 @@ class UploadManager:
             raise UploadError("no such file", 404)
         with Path(source["stored_path"]).open("rb") as handle:
             rec = self.replace(target_id, source["filename"], handle, user_id)
-        self.remove(source_id)
+        # the replacement is about to read this very content: keep its parsed text and vectors (they were paid for)
+        self.remove(source_id, forget_vectors=False, keep_parsed=True)
         return rec
 
     def retry(self, upload_id: str, user_id: str) -> dict[str, Any]:
@@ -269,18 +270,40 @@ class UploadManager:
     def remove_person_files(self, user_id: str) -> None:
         """Delete a person's personal files from the search index and from disk (their rows are already gone)."""
         folder = self.root / "personal" / user_id
+        keys: set[str] = set()
         for path in sorted(folder.rglob("*")) if folder.exists() else []:
             if path.is_file():
-                self.app.writer.remove(doc_id_for(path))
+                keys |= self._wipe(path)
         shutil.rmtree(folder, ignore_errors=True)
+        self.app.writer.forget_vectors(keys)
 
-    def remove(self, upload_id: str) -> None:
+    def remove(self, upload_id: str, *, forget_vectors: bool = True, keep_parsed: bool = False) -> set[str]:
+        """Delete a file COMPLETELY: its passages in the search index, its chunks and cached vectors, the parsed text,
+        a table's converted copy, the file on disk, and its record and run history. Returns the cache keys of its
+        vectors; pass `forget_vectors=False` when removing many files and forget them once at the end."""
         rec = self.db.upload(upload_id)
         if rec is None:
-            return
-        self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))
-        Path(rec["stored_path"]).unlink(missing_ok=True)
+            return set()
+        keys = self._wipe(Path(rec["stored_path"]), keep_parsed)
         self.db.delete_upload(upload_id)
+        if forget_vectors:
+            self.app.writer.forget_vectors(keys)
+        return keys
+
+    def _wipe(self, path: Path, keep_parsed: bool = False) -> set[str]:
+        doc_id = doc_id_for(path)
+        state = self.app.manifest.get_doc(doc_id)
+        keys = self.app.writer.chunk_keys(doc_id)
+        self.app.writer.remove(doc_id)
+        if state is not None and state[0].file_hash and not keep_parsed:  # the parsed text is a copy of the file, unless another file is identical
+            shared = any((o := self.app.manifest.get_doc(d)) is not None and o[0].file_hash == state[0].file_hash
+                         for d in self.app.manifest.doc_ids())
+            if not shared:
+                self.app.parse_cache.forget(state[0].file_hash, state[0].parser, state[0].parser_version)
+        if tables.supports(path):
+            tables.forget(path, self.app.settings.data_dir / "tables")
+        path.unlink(missing_ok=True)
+        return keys
 
     # ----------------------------------------------------------------------------------- worker
     def _work(self) -> None:

@@ -42,6 +42,7 @@ def stack(tmp_path: Path) -> Iterator[tuple[Any, Any]]:
     api = create_app(s, rag=rag, llm=None)
     with TestClient(api) as client:
         ctx = client.app.state.ctx  # type: ignore[attr-defined]
+        ctx.agent.cfg.auto_title = False  # naming a chat makes one more model call; tests that want it turn it on
         ctx.db.add_user("admin@x.test", "Admin", auth.hash_password("admin-pass-1"), "admin")
         ctx.db.add_user("alice@x.test", "Alice", auth.hash_password("alice-pass-1"), "user")
         ctx.db.add_user("bob@x.test", "Bob", auth.hash_password("bob-pass-123"), "user")

@@ -18,6 +18,22 @@ from pathlib import Path
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
 MIN_PASSWORD = 8
+MAX_PASSWORD = 200
+
+
+def check_new_password(password: str) -> str | None:
+    """Why a password cannot be used, or None when it can."""
+    if len(password) < MIN_PASSWORD:
+        return f"Use at least {MIN_PASSWORD} characters."
+    if len(password) > MAX_PASSWORD:
+        return f"Use at most {MAX_PASSWORD} characters."
+    return None
+
+
+def generate_password() -> str:
+    """A temporary password an admin can read out: 12 characters, no look-alikes, never reused."""
+    alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(12))
 
 
 def hash_password(password: str) -> str:
@@ -51,14 +67,22 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def make_token(secret: bytes, user_id: str, hours: int, now: float | None = None) -> str:
-    body = _b64(json.dumps({"u": user_id, "exp": int((now or time.time()) + hours * 3600)}).encode())
+def make_token(secret: bytes, user_id: str, hours: int, now: float | None = None, version: int = 0) -> str:
+    """`version` is the person's session version: raising it (new password, "sign out everywhere") ends every older
+    session at once, because their cookies carry the old number."""
+    body = _b64(json.dumps({"u": user_id, "v": version, "exp": int((now or time.time()) + hours * 3600)}).encode())
     sig = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}"
 
 
 def read_token(secret: bytes, token: str | None, now: float | None = None) -> str | None:
     """The user id in a valid, unexpired token, else None."""
+    session = read_session(secret, token, now)
+    return session[0] if session else None
+
+
+def read_session(secret: bytes, token: str | None, now: float | None = None) -> tuple[str, int] | None:
+    """(user id, session version) of a valid, unexpired token, else None. A token from before versions has 0."""
     if not token or "." not in token:
         return None
     body, _, sig = token.partition(".")
@@ -69,7 +93,7 @@ def read_token(secret: bytes, token: str | None, now: float | None = None) -> st
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
         if data["exp"] < (now or time.time()):
             return None
-        return str(data["u"])
+        return str(data["u"]), int(data.get("v", 0))
     except (ValueError, KeyError, TypeError):
         return None
 

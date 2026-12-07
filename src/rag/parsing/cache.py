@@ -54,8 +54,25 @@ class ParseCache:
         self._atomic_write(
             meta_path,
             json.dumps({"parser": doc.parser, "parser_version": doc.parser_version,
-                        "pages": doc.pages, "meta": doc.meta}),
+                        "pages": doc.pages, "meta": doc.meta, "file_hash": file_hash}),
         )
+
+    def forget(self, file_hash: str, parser: str = "", version: str = "") -> int:
+        """Delete every cached reading of this file (the parsed text is a copy of its content). Returns how many."""
+        paths = {self._paths(self.key(file_hash, parser, version))} if parser else set()
+        for meta_path in self._root.glob("*/*.json"):  # readings made by other parser versions name their file
+            try:
+                if json.loads(meta_path.read_text()).get("file_hash") == file_hash:
+                    paths.add((meta_path.with_suffix(".md"), meta_path))
+            except (OSError, ValueError):
+                continue
+        gone = 0
+        for md_path, meta_path in paths:
+            for p in (md_path, meta_path):
+                if p.exists():
+                    p.unlink(missing_ok=True)
+                    gone += p is md_path
+        return gone
 
     @staticmethod
     def _atomic_write(target: Path, text: str) -> None:

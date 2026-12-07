@@ -1,4 +1,4 @@
-import { Check, Plus, ShieldCheck, ShieldOff, Trash2, UserCheck, UserRound, UserX, X } from "lucide-react";
+import { Check, Copy, KeyRound, Plus, ShieldCheck, ShieldOff, Trash2, UserCheck, UserRound, UserX, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
@@ -19,6 +19,9 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Person | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState<Person | null>(null);
+  const [typed, setTyped] = useState("");
+  const [given, setGiven] = useState<string | null>(null); // the temporary password, shown once
   const [form, setForm] = useState({ email: "", name: "", password: "", role: "user" });
   const load = () => api<Listing>("/api/users").then(setData).catch((e) => toast("bad", e.message));
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -37,6 +40,18 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   async function setMode(mode: SignupMode) {
     await act(() => call("PUT", "/api/settings/workspace", { values: { signup_mode: mode } }), "Sign-up rule saved");
   }
+  async function resetPassword(e: FormEvent) {
+    e.preventDefault();
+    if (!resetting) return;
+    setBusy(true);
+    try {
+      const r = await api<{ temporary: string | null }>(`/api/users/${resetting.id}/password`, { method: "POST", json: typed ? { password: typed } : {} });
+      setGiven(r.temporary ?? typed);
+      await load(); onChanged();
+    } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not set the password"); }
+    finally { setBusy(false); }
+  }
+  function closeReset() { if (busy) return; setResetting(null); setTyped(""); setGiven(null); }
   async function remove() {
     if (!removing) return;
     setBusy(true);
@@ -95,11 +110,13 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
                   <span className="flex gap-1.5">
                     {u.role === "admin" ? <Badge tone="accent"><ShieldCheck className="size-3" />Admin</Badge> : <Badge>Member</Badge>}
                     {u.disabled && <Badge tone="bad">Access off</Badge>}
+                    {u.reset_requested && <Badge tone="warn"><KeyRound className="size-3" />Asked for a new password</Badge>}
                   </span>
                   {!you(u) && (
                     <span className="flex gap-1">
                       <Button size="sm" variant="ghost" title={u.role === "admin" ? "Make a member" : "Make an admin"} aria-label={u.role === "admin" ? `Make ${u.name} a member` : `Make ${u.name} an admin`} onClick={() => void act(() => call("PATCH", `/api/users/${u.id}`, { role: u.role === "admin" ? "user" : "admin" }), u.role === "admin" ? `${u.name} is now a member` : `${u.name} is now an admin`)}>{u.role === "admin" ? <ShieldOff className="size-4" /> : <ShieldCheck className="size-4" />}</Button>
                       <Button size="sm" variant="ghost" title={u.disabled ? "Give access back" : "Turn access off (keeps their data)"} aria-label={u.disabled ? `Give ${u.name} access back` : `Turn off access for ${u.name}`} onClick={() => void act(() => call("PATCH", `/api/users/${u.id}`, { disabled: !u.disabled }), u.disabled ? `${u.name} can sign in again` : `${u.name} is signed out and blocked`)}>{u.disabled ? <UserCheck className="size-4" /> : <UserX className="size-4" />}</Button>
+                      <Button size="sm" variant="ghost" title="Set a temporary password" aria-label={`Set a temporary password for ${u.name}`} onClick={() => setResetting(u)}><KeyRound className="size-4" /></Button>
                       <Button size="sm" variant="ghost" className="hover:!text-bad" title="Delete this person and all their data" aria-label={`Delete ${u.name} and all their data`} onClick={() => setRemoving(u)}><Trash2 className="size-4" /></Button>
                     </span>)}
                 </motion.li>))}</AnimatePresence></ul>
@@ -127,6 +144,23 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
           <p className="text-xs text-muted">They add their own model and service keys in Settings after signing in.</p>
           <div className="pt-2 flex justify-end gap-2"><Button type="button" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" variant="primary">Add person</Button></div>
         </form>
+      </Dialog>
+
+      <Dialog open={resetting !== null} onClose={closeReset} title={`New password for ${resetting?.name ?? ""}`}>
+        {resetting && (given ? (
+          <div className="space-y-3">
+            <p className="text-sm text-muted">Give this to <span className="text-fg font-medium">{resetting.name}</span> in person or over a channel you trust. It is shown only now. They must choose their own password when they sign in, and every device they were signed in on is signed out.</p>
+            <div className="flex items-center gap-2"><code className="flex-1 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm font-mono select-all break-all">{given}</code>
+              <Button size="icon" variant="outline" title="Copy" aria-label="Copy the password" onClick={() => { void navigator.clipboard?.writeText(given); toast("ok", "Copied"); }}><Copy className="size-4" /></Button></div>
+            <div className="pt-1 flex justify-end"><Button variant="primary" onClick={closeReset}>Done</Button></div>
+          </div>
+        ) : (
+          <form onSubmit={resetPassword} className="space-y-3">
+            <p className="text-sm text-muted">Leave the box empty to have one made up, or type one (8+ characters). {resetting.name} has to choose their own at next sign-in, and is signed out everywhere now.</p>
+            <label className="block text-xs text-muted">Temporary password (optional)<input minLength={8} type="text" autoComplete="off" spellCheck={false} className={field} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Make one up for me" /></label>
+            <div className="pt-1 flex justify-end gap-2"><Button type="button" disabled={busy} onClick={closeReset}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>Set password</Button></div>
+          </form>
+        ))}
       </Dialog>
 
       <Dialog open={removing !== null} onClose={() => !busy && setRemoving(null)} title={`Delete ${removing?.name ?? ""}?`}>

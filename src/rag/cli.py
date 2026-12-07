@@ -439,15 +439,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from rag.api.server import create_app
 
     s = load_settings()
-    if args.demo:  # offline and free: fake embeddings, fictional data, localhost only, well-known demo logins
-        if args.host not in ("127.0.0.1", "localhost"):
-            print("demo mode only runs on localhost")
-            return 2
-        root = Path(__file__).resolve().parents[2]
-        s = s.model_copy(update={"data_dir": Path("./data/demo"), "embedder": "hashing", "hashing_dimension": 512,
-                                 "reranker": "lexical", "qdrant_collection": "demo_chunks", "code_roots": [root],
-                                 "code_acl_groups": ["*"]})
-    uvicorn.run(create_app(s, demo=args.demo), host=args.host, port=args.port, log_level="info")
+    uvicorn.run(create_app(s), host=args.host, port=args.port, log_level="info")
     return 0
 
 
@@ -472,19 +464,44 @@ def cmd_user_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_user_passwd(args: argparse.Namespace) -> int:
+    """Set someone's password from the server's command line: the way back in when the only admin is locked out."""
+    import getpass
+
+    from rag.api import auth
+    from rag.api.db import AppDB
+
+    s = load_settings()
+    db = AppDB(s.data_dir / "app.db")
+    found = db.user_by_email(args.email)
+    if not found:
+        print("No account with that email.")
+        return 2
+    password = getpass.getpass("New password (min 8 characters): ")
+    if auth.check_new_password(password) or password != getpass.getpass("Repeat: "):
+        print("Passwords differ, or are too short or too long.")
+        return 2
+    db.set_password(found[0].id, auth.hash_password(password), must_change=args.must_change)
+    print(f"password set for {args.email}; every device they were signed in on is signed out")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rag")
     sub = parser.add_subparsers(dest="cmd", required=True)
     serve = sub.add_parser("serve", help="run the web app (API + UI)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
-    serve.add_argument("--demo", action="store_true", help="offline demo with fictional data and demo logins")
     serve.set_defaults(func=cmd_serve)
     user_add = sub.add_parser("user-add", help="create an account")
     user_add.add_argument("email")
     user_add.add_argument("--name", default="")
     user_add.add_argument("--role", choices=["admin", "user"], default="user")
     user_add.set_defaults(func=cmd_user_add)
+    user_passwd = sub.add_parser("user-passwd", help="set an account's password (signs them out everywhere)")
+    user_passwd.add_argument("email")
+    user_passwd.add_argument("--must-change", action="store_true", help="make them choose their own at next sign-in")
+    user_passwd.set_defaults(func=cmd_user_passwd)
     scan = sub.add_parser("scan", help="Phase 0: discover and size the corpus (no API calls)")
     scan.add_argument("paths", nargs="*", help="override SOURCE_PATHS")
     scan.add_argument("--no-hash", action="store_true", help="skip duplicate hashing")

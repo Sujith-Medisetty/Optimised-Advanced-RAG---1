@@ -444,8 +444,10 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
             with span(trace, "parse") as step:
                 text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets,
                                         cache_dir=s.data_dir / "tables")
-                step.update(engine="DuckDB + Parquet" if tables.is_big(path) else "streaming read",
-                            secrets_masked=len(table_secrets))
+                step.update(engine=("DuckDB + Parquet" if tables.is_big(path) else
+                                    "openpyxl, one summary per sheet" if path.suffix.lower() == ".xlsx" else
+                                    "streaming read"),
+                            rows_indexed=False, secrets_masked=len(table_secrets))
             parser, parser_version = "table-summary", "1"
         except Exception as exc:  # openpyxl / csv raise many types
             raise ParserError(f"cannot read table {path.name}: {exc}") from exc
@@ -469,7 +471,9 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
 
     with span(trace, "chunk") as step:
         chunks = chunk_markdown(text, for_parser(app.ingest, parser))
-        step.update(chunks=len(chunks), strategy="sections are hard walls, 300-800 tokens")
+        step.update(chunks=len(chunks), strategy=("one short summary per file (per sheet for Excel)"
+                                                  if source_kind == "data" else
+                                                  "sections are hard walls, about 500 tokens (120-800)"))
     title = title_of(text, path)
     if not chunks:
         return drop("empty after parsing")
