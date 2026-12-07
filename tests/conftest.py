@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -7,22 +8,41 @@ from typing import Any
 import httpx
 import pytest
 
-from qdrant_env import PREFIX, server_url
+from qdrant_env import CREATED, PREFIX, server_url
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _drop_test_collections():  # type: ignore[no-untyped-def]
+def _delete(url: str, names: list[str]) -> None:
+    for name in names:
+        with contextlib.suppress(httpx.HTTPError):
+            httpx.delete(f"{url}/collections/{name}", timeout=30)
+
+
+@pytest.fixture(autouse=True)
+def _drop_this_tests_collections() -> Iterator[None]:
+    """Each test deletes the Qdrant collections it made, when it ends. Without this a long run piles up thousands of
+    collections (each holds files open) and the server runs out of file handles; it also lets the suite run on
+    several workers at once, since no worker has to wait for the end of the session to clean up."""
+    start = len(CREATED)
     yield
+    mine, CREATED[start:] = CREATED[start:], []
+    url = server_url() if mine else None
+    if url:
+        _delete(url, mine)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """A final sweep for anything left (a crashed test). Only the main process does it: a parallel worker finishing
+    early must not delete the collections another worker is still using."""
+    if hasattr(session.config, "workerinput"):
+        return
     url = server_url()
     if url is None:
         return
     try:
         names = [c["name"] for c in httpx.get(f"{url}/collections", timeout=10).json()["result"]["collections"]]
-        for name in names:
-            if name.startswith(PREFIX):
-                httpx.delete(f"{url}/collections/{name}", timeout=30)
     except httpx.HTTPError:
-        pass
+        return
+    _delete(url, [n for n in names if n.startswith(PREFIX)])
 
 
 @pytest.fixture

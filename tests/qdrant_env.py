@@ -13,6 +13,7 @@ import pytest
 from rag.index.qdrant_launcher import is_up
 
 PREFIX = "pytest_"
+CREATED: list[str] = []  # every collection a test asked for, in order; conftest deletes each test's own at its end
 
 
 def server_url() -> str | None:
@@ -28,11 +29,14 @@ def require_server() -> str:
 
 
 def new_collection() -> str:
-    return f"{PREFIX}{uuid.uuid4().hex[:10]}"
+    name = f"{PREFIX}{uuid.uuid4().hex[:10]}"
+    CREATED.append(name)
+    return name
 
 
 def settings_for(tmp_path: Path) -> dict[str, object]:
     """Settings that point an app at the server with a collection tied to this test's folder (so re-opening the
     app in the same test finds the same index)."""
-    return {"index_backend": "qdrant", "qdrant_url": require_server(),
-            "qdrant_collection": PREFIX + hashlib.sha1(str(tmp_path).encode()).hexdigest()[:10]}
+    name = PREFIX + hashlib.sha1(str(tmp_path).encode()).hexdigest()[:10]
+    CREATED.append(name)
+    return {"index_backend": "qdrant", "qdrant_url": require_server(), "qdrant_collection": name}
