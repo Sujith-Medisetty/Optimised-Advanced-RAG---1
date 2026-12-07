@@ -60,7 +60,8 @@ STYLE_NOTES = {"concise": "\n\nAnswer style: be brief. Lead with the answer; ski
                "detailed": "\n\nAnswer style: be thorough. Explain the reasoning and give the supporting details."}
 SUMMARY_PROMPT = ("Summarise this conversation so far for the assistant's own later use. Keep every fact, file name, "
                   "file id, number, decision and open question that a follow-up could depend on. Under 250 words. "
-                  "Write only the summary.")
+                  "Say that figures and claims come from earlier answers and may be out of date if a file has "
+                  "changed since. Write only the summary.")
 
 TITLE_PROMPT = ("Write a short title for this conversation, 3 to 6 words, in the language the person wrote in. "
                 "Name the "

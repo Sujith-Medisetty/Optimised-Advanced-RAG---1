@@ -87,6 +87,11 @@ class AppDB:
                              ("reset_requested", "REAL")):
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
+            if "content_at" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(uploads)")}:
+                # when the file's CONTENT last changed in the index (new file ready, or new text indexed): chats compare
+                # it with the time an answer was written to know whether that answer used an older version
+                self._conn.execute("ALTER TABLE uploads ADD COLUMN content_at REAL NOT NULL DEFAULT 0")
+                self._conn.execute("UPDATE uploads SET content_at = updated")
             if "user_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)")}:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")  # whose keys it uses
         path.chmod(0o600)
@@ -227,7 +232,8 @@ class AppDB:
                    size: int) -> dict[str, Any]:
         """Every upload is a NEW file, even when another file has the same name. Replacing is `replace_upload`."""
         now = time.time()
-        self._run("INSERT INTO uploads VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        self._run("INSERT INTO uploads (id, filename, stored_path, space, owner_id, acl_groups, size, status, note, "
+                  "chunks, created, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                   (upload_id, filename, stored_path, space, owner_id, "", size, "queued", "", 0, now, now))
         return self.upload(upload_id) or {}
 
@@ -248,6 +254,9 @@ class AppDB:
     def set_upload(self, upload_id: str, status: str, note: str = "", chunks: int | None = None) -> None:
         self._run("UPDATE uploads SET status=?, note=?, chunks=COALESCE(?, chunks), updated=? WHERE id=?",
                   (status, note[:500], chunks, time.time(), upload_id))
+
+    def mark_content_changed(self, upload_id: str) -> None:
+        self._run("UPDATE uploads SET content_at=? WHERE id=?", (time.time(), upload_id))
 
     def uploads(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self._all("SELECT * FROM uploads ORDER BY updated DESC")]

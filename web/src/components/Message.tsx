@@ -199,12 +199,15 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
   const modelCalls = (m.timeline ?? []).filter((t) => t.kind === "model").length;
   if (m.role === "user") {
     return (
+      <>
+      {m.notice_ui && <div className="flex items-center gap-3 my-3 text-xs text-warn"><span className="h-px flex-1 bg-line" /><span className="inline-flex items-center gap-1.5"><AlertTriangle className="size-3.5" />{m.notice_ui}: earlier answers that used it may be out of date</span><span className="h-px flex-1 bg-line" /></div>}
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="flex justify-end">
         <div className="max-w-[85%]">
           {!!m.attachments?.length && <div className="flex flex-wrap justify-end gap-1.5 mb-1.5">{m.attachments.map((a, i) => <span key={a.id || i} className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 h-6 text-xs max-w-[220px]"><Paperclip className="size-3 text-muted shrink-0" /><span className="truncate">{a.filename}</span></span>)}</div>}
           <div className="rounded-2xl rounded-br-md bg-surface2 px-4 py-2.5 text-[0.94rem] leading-relaxed whitespace-pre-wrap break-words w-fit ml-auto">{m.text}</div>
         </div>
       </motion.div>
+      </>
     );
   }
   const cited = new Set((m.sources ?? []).map((s) => s.n));

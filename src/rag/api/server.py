@@ -25,7 +25,7 @@ from rag.api import auth
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
-from rag.api.freshness import changed_files, stale_note
+from rag.api.freshness import answer_tag, build_notice, stale_answers
 from rag.api.live import LiveRuns
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
@@ -625,10 +625,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(404, "No such conversation.")
         live = c.runs.get(cid, user.id)
         messages = c.db.messages(cid)
-        changed = changed_files(c.rag.index, messages)  # files an earlier answer cited that have changed since
-        for m in messages:
-            if m["id"] in changed:
-                m["changed_files"] = changed[m["id"]]
+        uploads = {r["id"]: r for r in c.db.uploads()}
+        for st in stale_answers(messages, uploads, lambda r: can_see(r, user), only_unnotified=False):
+            for m in messages:  # answers that used a file which has changed since: the screen says so
+                if m["id"] == st.message_id:
+                    m["changed_files"] = list(dict.fromkeys([*st.changed, *st.removed, *st.added]))
         return {"conversation": conv, "messages": messages, "running": bool(live and not live.finished)}
 
     @api.get("/api/conversations/{cid}/stream")
@@ -698,15 +699,24 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
         def stream() -> Iterator[str]:
             try:
+                started = time.time()
                 summary, upto = c.db.conversation_summary(conv)
                 prior = c.db.messages(conv)
                 refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
                 history = [{"id": m["id"], "role": m["role"],
-                            "text": m["text"] + attachment_note(m.get("attachments", []))}
+                            "text": m["text"] + attachment_note(m.get("attachments", [])) + m.get("notice", "")}
                            for m in prior if m.get("text") and not m.get("error") and m["id"] > upto]
                 attached = [{"id": r["id"], "filename": r["filename"]}
                             for r in (c.db.upload(i) for i in body.attachments) if r]
-                c.db.add_message(conv, "user", {"text": body.message, "attachments": attached})
+                # earlier answers built on files that changed since: ONE notice, saved with this question so it stays in
+                # the history (nothing already sent is edited, so the model's cache is kept)
+                notice = build_notice(
+                    stale_answers(prior, {r["id"]: r for r in c.db.uploads()}, lambda r: can_see(r, user),
+                                  only_unnotified=True), prior, upto)
+                c.db.add_message(conv, "user", {
+                    "text": body.message, "attachments": attached,
+                    **({"notice": notice.text, "notice_ui": notice.ui, "notice_for": notice.message_ids,
+                        "notice_at": started} if notice else {})})
                 yield sse({"type": "conversation", "id": conv})
                 asked = next((m["text"] for m in prior if m["role"] == "user" and m.get("text")), body.message)
                 placeholder = (asked.strip().splitlines() or [""])[0][:80]
@@ -758,7 +768,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                         {"id": r["id"], "filename": r["filename"], "note": r["note"],
                          "can_retry": can_change(r, user)} for r in broken[:8]]})
                 note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
-                note += stale_note(changed_files(c.rag.index, prior))
+                note += notice.text if notice else ""
                 if still:
                     note += (f"\n[Still being processed and NOT searchable yet: {names(still)}. If the question could "
                              "depend on them, answer from what is available, say plainly that those files are not "
@@ -791,9 +801,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
                 if final:
-                    c.db.add_message(conv, "assistant", {"text": final["text"], "sources": final["sources"],
-                                                          "tools": list(trace.values()), "usage": final["usage"],
-                                                          "mode": final["mode"]})
+                    c.db.add_message(conv, "assistant", {
+                        "text": final["text"], "sources": final["sources"], "tools": list(trace.values()),
+                        "usage": final["usage"], "mode": final["mode"],
+                        "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)})
                 elif failure:
                     c.db.add_message(conv, "assistant", {"text": "", "error": failure, "tools": list(trace.values())})
                 yield sse({"type": "done"})

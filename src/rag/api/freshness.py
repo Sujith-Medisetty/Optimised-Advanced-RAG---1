@@ -1,52 +1,150 @@
-"""Are the sources of an earlier answer still what they were?
+"""Is an earlier answer in a chat still based on the current files?
 
-An answer cites passages by id. When a file is replaced or deleted, the passages whose words changed get new ids and
-the old ones leave the index (passages that did not change keep theirs). So "this cited passage is no longer in the
-index" means exactly "the text this answer relied on has changed or is gone". The check is one batched lookup, with no
-model call. It never raises: if the index cannot be asked, nothing is reported and the chat carries on.
+Every file has `content_at`: when its content last changed in the index. Every saved answer carries a small tag: the
+files it used (cited or not) and when it started reading. At each new question the chat is checked: an answer is out
+of date if a file it used changed after it started (or was removed), and an answer that found nothing is out of date
+if a file the person can see was added or changed after it. That is a few small lookups: no model call, no tokens.
+
+What the person and the model are told:
+  * one update notice, saved with the next question, so it stays in the history once (old messages are never edited,
+    which keeps the model's prompt cache intact). It names the changed files and the earlier questions affected.
+  * answers that used nothing (answered from the chat itself) inherit the tag of the answer before them, so a figure
+    repeated from an out-of-date answer stays out of date.
+A false alarm costs one extra search; a missed warning costs a wrong answer, so every doubt resolves to warn.
 """
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
-log = logging.getLogger(__name__)
+_UPLOAD_ID = re.compile(r"(?:^|/)(f_[0-9a-f]{12})(?:/|$)")
+QUESTION_CHARS = 70
+MAX_NAMED = 6
 
-MAX_PASSAGES = 300  # the most recent cited passages looked at (a long chat must stay cheap)
+
+def used_files(sources: Mapping[int, dict[str, Any]] | Sequence[dict[str, Any]]) -> list[dict[str, str]]:
+    """The uploaded files behind a set of sources: [{id, name}], in order, once each. Other paths are skipped."""
+    items = sources.values() if isinstance(sources, Mapping) else sources
+    out: list[dict[str, str]] = []
+    for s in items:
+        path = str(s.get("path") or "")
+        m = _UPLOAD_ID.search(path)
+        if m and all(o["id"] != m.group(1) for o in out):
+            out.append({"id": m.group(1), "name": path.rsplit("/", 1)[-1]})
+    return out
 
 
-def changed_files(index: Any, messages: Sequence[dict[str, Any]]) -> dict[int, list[str]]:
-    """{message id: file names} for assistant messages that cited a passage which has since changed or been removed."""
-    cited: list[tuple[int, str, str]] = []  # (message id, passage id, file)
+def answer_tag(consulted: Mapping[int, dict[str, Any]], tool_calls: int, started: float,
+               earlier: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """What to save with an answer. `earlier`: the chat's messages so far (to inherit from when no tools were used)."""
+    files = used_files(consulted)
+    if files:
+        return {"kind": "files", "files": files, "read_at": started}
+    if tool_calls > 0:
+        return {"kind": "empty", "files": [], "read_at": started}  # searched and found nothing
+    for m in reversed(earlier):  # answered from the chat alone: only as fresh as the answers it drew on
+        if m.get("role") == "assistant" and isinstance(m.get("tag"), dict) and m["tag"].get("kind") != "none":
+            # `from` names the answer whose files this one really depends on, so being told about that answer covers
+            # this one too (otherwise the same notice would repeat on every later turn)
+            return {**m["tag"], "from": m["tag"].get("from", m["id"])}
+    return {"kind": "none", "files": [], "read_at": started}
+
+
+@dataclass
+class Stale:
+    message_id: int
+    changed: list[str] = field(default_factory=list)  # file names replaced since
+    removed: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)  # for answers that found nothing: files that appeared since
+
+
+def _notified_at(messages: Sequence[Mapping[str, Any]]) -> dict[int, float]:
+    seen: dict[int, float] = {}
     for m in messages:
-        if m.get("role") != "assistant":
+        if m.get("role") == "user" and m.get("notice_for"):
+            for mid in m["notice_for"]:
+                seen[int(mid)] = max(seen.get(int(mid), 0.0), float(m.get("notice_at", 0.0)))
+    return seen
+
+
+def stale_answers(messages: Sequence[Mapping[str, Any]], uploads: Mapping[str, dict[str, Any]],
+                  visible: Callable[[dict[str, Any]], bool], *, only_unnotified: bool) -> list[Stale]:
+    """`uploads`: every upload by id (to see what changed or was removed). `visible`: may this person see that file."""
+    told = _notified_at(messages) if only_unnotified else {}
+    seen_files = [u for u in uploads.values() if visible(u)]
+    out: list[Stale] = []
+    for m in messages:
+        tag = m.get("tag")
+        if m.get("role") != "assistant" or not isinstance(tag, dict) or tag.get("kind") in (None, "none"):
             continue
-        for s in m.get("sources") or []:
-            if s.get("chunk_id") and s.get("path"):
-                cited.append((int(m["id"]), str(s["chunk_id"]), str(s["path"])))
-    cited = cited[-MAX_PASSAGES:]
-    if not cited:
-        return {}
-    try:
-        present = {h.chunk_id for h in index.get(sorted({c for _, c, _ in cited}))}
-    except Exception:  # noqa: BLE001 - a freshness label must never break a chat
-        log.warning("could not check whether earlier sources changed", exc_info=True)
-        return {}
-    out: dict[int, list[str]] = {}
-    for mid, chunk, path in cited:
-        if chunk not in present and path not in out.setdefault(mid, []):
-            out[mid].append(path)
-    return {mid: files for mid, files in out.items() if files}
+        since = max(float(tag.get("read_at", 0.0)), told.get(int(m["id"]), 0.0), told.get(int(tag.get("from", 0)), 0.0))
+        st = Stale(int(m["id"]))
+        if tag["kind"] == "files":
+            for f in tag.get("files", []):
+                row = uploads.get(f["id"])
+                if row is None:
+                    st.removed.append(f["name"])
+                elif float(row.get("content_at", 0.0)) > since:
+                    st.changed.append(str(row.get("filename") or f["name"]))
+        else:  # found nothing: a file that appeared or changed since could now hold the answer
+            st.added = [str(u["filename"]) for u in seen_files if float(u.get("content_at", 0.0)) > since]
+        if st.changed or st.removed or st.added:
+            out.append(st)
+    return out
 
 
-def stale_note(changed: dict[int, list[str]]) -> str:
-    """The line added to the next question, so the model does not lean on an answer built on old text."""
-    files = sorted({f for fs in changed.values() for f in fs})
-    if not files:
-        return ""
-    names = ", ".join(files[:6]) + (f" and {len(files) - 6} more" if len(files) > 6 else "")
-    return (f"\n[Files used in earlier answers of this chat have changed or been removed since: {names}. Those earlier "
-            "answers may be out of date: do not repeat their figures or claims as current. Search again and answer "
-            "from what the search returns now.]")
+def _question_before(messages: Sequence[Mapping[str, Any]], message_id: int) -> str:
+    asked = ""
+    for m in messages:
+        if int(m["id"]) == message_id:
+            break
+        if m.get("role") == "user" and m.get("text"):
+            asked = " ".join(str(m["text"]).split())
+    return asked if len(asked) <= QUESTION_CHARS else asked[:QUESTION_CHARS].rstrip() + "…"
+
+
+def _names(files: list[str]) -> str:
+    uniq = list(dict.fromkeys(files))
+    return ", ".join(uniq[:MAX_NAMED]) + (f" and {len(uniq) - MAX_NAMED} more" if len(uniq) > MAX_NAMED else "")
+
+
+@dataclass
+class Notice:
+    text: str  # for the model, saved with the person's next question
+    ui: str  # one line for the chat screen
+    message_ids: list[int]
+
+
+def build_notice(stale: Sequence[Stale], messages: Sequence[Mapping[str, Any]],
+                 summarized_upto: int = 0) -> Notice | None:
+    if not stale:
+        return None
+    changed = [f for s in stale for f in s.changed]
+    removed = [f for s in stale for f in s.removed]
+    added = [f for s in stale for f in s.added]
+    parts: list[str] = []
+    ui: list[str] = []
+    if changed or removed:
+        said = []
+        if changed:
+            said.append(f"{_names(changed)} {'was' if len(set(changed)) == 1 else 'were'} replaced")
+            ui.append(f"{_names(changed)} was updated")
+        if removed:
+            said.append(f"{_names(removed)} {'was' if len(set(removed)) == 1 else 'were'} removed")
+            ui.append(f"{_names(removed)} was removed")
+        parts.append(" and ".join(said))
+    if added:
+        parts.append(f"{_names(added)} {'was' if len(set(added)) == 1 else 'were'} added or changed")
+        ui.append(f"{_names(added)} was added or changed")
+    asked = [q for s in stale if (q := _question_before(messages, s.message_id))]
+    listed = "; ".join(f'"{q}"' for q in asked[:MAX_NAMED])
+    listed += f" and {len(asked) - MAX_NAMED} more" if len(asked) > MAX_NAMED else ""
+    text = (f"\n[Update: {', and '.join(parts)} since earlier answers in this chat. Those answers may be out of date "
+            f"(they used these files or, if they found nothing, could now find it): {listed}. Search again "
+            "before using their facts or repeating that nothing was found. Other earlier answers are still valid.")
+    if any(s.message_id <= summarized_upto for s in stale):
+        text += " The conversation summary may also contain figures from them."
+    return Notice(text + "]", "; ".join(ui), [s.message_id for s in stale])

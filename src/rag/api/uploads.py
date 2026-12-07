@@ -376,6 +376,8 @@ class UploadManager:
             chunks = len(self.app.manifest.chunks(doc_id_for(path)))
             note = f"{irun.secrets_redacted} secret(s) redacted" if irun.secrets_redacted else ""
             self.db.set_upload(upload_id, "ready", note, chunks)
+            if irun.indexed:  # new text is searchable now (not for an identical file or a permissions-only change)
+                self.db.mark_content_changed(upload_id)
             outcome = "unchanged" if irun.unchanged else "indexed"
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),
                                summary={**summary, "outcome": outcome, "chunks": chunks})
