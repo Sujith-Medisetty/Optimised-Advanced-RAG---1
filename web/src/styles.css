@@ -91,6 +91,18 @@ button, a, [role="tab"] { -webkit-tap-highlight-color: transparent; }
 .composer textarea:focus-visible { outline: none; }
 input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-text-fill-color: var(--fg); -webkit-box-shadow: 0 0 0 1000px var(--surface) inset; transition: background-color 9999s; }
 
+/* Every dropdown: our own arrow, with room on the right (the browser's own sits flush against the border). */
+select {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  padding-right: 2.25rem !important;
+  background-repeat: no-repeat; background-position: right 0.8rem center; background-size: 1rem 1rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.dark select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9a93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+select:disabled { cursor: not-allowed; opacity: .6; }
+
 .scroll-smooth { scroll-behavior: smooth; }
 .tabular { font-variant-numeric: tabular-nums; }
 
