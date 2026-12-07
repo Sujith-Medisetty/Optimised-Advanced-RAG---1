@@ -159,7 +159,7 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
  * pointer is over it or it has keyboard focus, with no browser delay. The `title` is moved to `data-tip` so the browser's
  * own slow tooltip never appears; an icon-only element keeps its accessible name through `aria-label`. */
 export function TooltipLayer() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null);
+  const [tip, setTip] = useState<{ text: string; x: number; y: number; below: boolean; cx: number } | null>(null);
   useEffect(() => {
     let current: HTMLElement | null = null;
     const hide = () => { current = null; setTip(null); };
@@ -179,7 +179,8 @@ export function TooltipLayer() {
       const r = el.getBoundingClientRect();
       const below = r.top < 56;
       current = el;
-      setTip({ text, x: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), y: below ? r.bottom + 8 : r.top - 8, below });
+      const cx = r.left + r.width / 2;  // where the notch points: the middle of the element, even if the tooltip is pushed off-centre
+      setTip({ text, x: Math.min(Math.max(cx, 150), window.innerWidth - 150), y: below ? r.bottom + 9 : r.top - 9, below, cx });
     };
     const over = (e: Event) => show(e.target);
     const out = (e: Event) => { if (current && !current.contains((e as PointerEvent).relatedTarget as Node | null)) hide(); };
@@ -214,8 +215,13 @@ export function TooltipLayer() {
             left: { type: "spring", stiffness: 520, damping: 38, mass: 0.7 }, top: { type: "spring", stiffness: 520, damping: 38, mass: 0.7 },
             opacity: { duration: 0.12, ease: "easeOut" }, scale: { type: "spring", stiffness: 600, damping: 30 },
           }}
-          className="pointer-events-none max-w-[280px] rounded-md bg-fg/95 text-bg px-2.5 py-1.5 text-xs font-medium leading-snug shadow-[0_6px_18px_-4px_rgba(0,0,0,0.35)] ring-1 ring-black/5"
-        >{tip.text}</motion.div>
+          className="pointer-events-none max-w-[280px] rounded-md bg-fg text-bg px-2.5 py-1.5 text-xs font-medium leading-snug shadow-[0_6px_18px_-4px_rgba(0,0,0,0.35)]"
+        >
+          {tip.text}
+          {/* the notch: a small diamond on the edge facing the element, kept inside the rounded ends */}
+          <span aria-hidden className="absolute block size-2 bg-fg rounded-[1px]"
+            style={{ left: `clamp(12px, calc(50% + ${tip.cx - tip.x}px), calc(100% - 12px))`, [tip.below ? "top" : "bottom"]: -3, transform: "translateX(-50%) rotate(45deg)", transition: "left 160ms ease-out" }} />
+        </motion.div>
       )}
     </AnimatePresence>
   );
