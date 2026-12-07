@@ -29,6 +29,8 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"({s['unscored']} unscored need a judge, {s['errors']} errors, {s['flaky_questions']} flaky)",
              f"  citation accuracy: {pct(s['citation_accuracy'])}",
              f"  time: median {s['seconds_median']:.1f}s  slowest 5%: {s['seconds_p95']:.1f}s",
+             f"  where the time goes: model {s['model_seconds_mean']:.1f}s, tools {s['tool_seconds_mean']:.1f}s "
+             "(per answer, on average; 0 for runs made before this was recorded)",
              f"  per answer: {s['model_calls_mean']:.1f} model calls, {s['searches_mean']:.1f} searches, "
              f"{s['rerank_passages_mean']:.0f} passages reranked, {s['input_tokens_mean']:.0f} in / "
              f"{s['output_tokens_mean']:.0f} out tokens ({s['cache_read_tokens_mean']:.0f} read from cache)"

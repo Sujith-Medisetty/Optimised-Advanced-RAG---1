@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,10 +50,19 @@ def keep_source(src: dict[str, Any]) -> dict[str, Any]:
         "snippet": str(src.get("snippet", ""))[:300]}
 
 
+def split_seconds(usage: dict[str, Any]) -> tuple[float, float]:
+    """(model seconds, tool seconds) from an answer's timeline: where the time went."""
+    tl = usage.get("timeline", [])
+    model = sum(e.get("ms", 0) for e in tl if e.get("kind") == "model")
+    tool = sum(e.get("ms", 0) for e in tl if e.get("kind") == "tool")
+    return round(model / 1000, 2), round(tool / 1000, 2)
+
+
 def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_candidates: int) -> AnswerRecord:
     score = score_answer(q, ans.text, ans.sources, ans.error)
     u = ans.usage
     searches = count_searches(u)
+    model_s, tool_s = split_seconds(u)
     return AnswerRecord(
         qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question,
         answer=ans.text, sources=[keep_source(s) for s in ans.sources], verdict=score.verdict,
@@ -60,48 +70,72 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         seconds=round(seconds, 2), model_calls=int(u.get("model_calls", 0)), tool_calls=int(u.get("tool_calls", 0)),
         searches=searches, rerank_passages=searches * rerank_candidates, input_tokens=int(u.get("input_tokens", 0)),
         output_tokens=int(u.get("output_tokens", 0)), cache_read_tokens=int(u.get("cache_read_tokens", 0)),
-        cost_usd=u.get("cost_usd"), error=ans.error[:300])
+        cost_usd=u.get("cost_usd"), error=ans.error[:300], model_seconds=model_s, tool_seconds=tool_s)
 
 
 def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, label: str, set_name: str,
              fingerprint: dict[str, Any], repeats: int = 1, max_tokens: int | None = None,
              guard: Callable[[], object] | None = None,
              progress: Callable[[int, int, AnswerRecord], None] | None = None,
-             rerank_candidates: int = 0) -> str:
-    """Ask every question `repeats` times. Returns the run id. Stops early (and says why in the run's status) when
-    the permission runs out (`guard` raises), the token budget is used up, or answers keep failing."""
-    run_id = store.create_run(label, set_name, repeats, fingerprint)
-    total, done, spent, failures = len(questions) * repeats, 0, 0, 0
+             rerank_candidates: int = 0, workers: int = 1) -> str:
+    """Ask every question `repeats` times, `workers` at a time. Returns the run id. Stops early (and says why in the
+    run's status) when the permission runs out (`guard` raises), the token budget is used up, or answers keep failing.
+
+    Accuracy, tokens and searches do not depend on how many answers run at once, so a run may use several workers. The
+    seconds of each answer then include some waiting caused by the others (the model provider's limits, the machine):
+    compare seconds only between runs made with the same number of workers, and time a final choice with one worker.
+    Only this thread stores results and checks the permission, so the stop rules work the same with any number."""
+    run_id = store.create_run(label, set_name, repeats, {**fingerprint, "workers": workers})
+    jobs = [(repeat, q) for repeat in range(1, repeats + 1) for q in questions]
+    total, done, spent, failures = len(jobs), 0, 0, 0
     status, note = "done", ""
-    try:
-        for repeat in range(1, repeats + 1):
-            for q in questions:
-                if guard is not None:
-                    guard()
-                if max_tokens is not None and spent >= max_tokens:
-                    status, note = "stopped", f"the token budget ({max_tokens:,}) was used up"
-                    raise StopIteration
-                started = time.monotonic()
+
+    def work(repeat: int, q: EvalQuestion) -> tuple[AnswerRecord | None, str]:
+        started = time.monotonic()
+        try:
+            ans = answer(q.question)
+        except permission.EvalPermissionError as exc:
+            return None, str(exc)
+        except Exception as exc:  # never keep the message: it could carry request details
+            ans = Answer(error=f"the answer failed ({type(exc).__name__})")
+        return record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates), ""
+
+    stop = ""  # why no more questions are started
+    pending: set[Future[tuple[AnswerRecord | None, str]]] = set()
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        queue = iter(jobs)
+        while True:
+            while not stop and len(pending) < max(1, workers):
+                job = next(queue, None)
+                if job is None:
+                    break
                 try:
-                    ans = answer(q.question)
-                except permission.EvalPermissionError:
-                    raise
-                except Exception as exc:  # never keep the message: it could carry request details
-                    ans = Answer(error=f"the answer failed ({type(exc).__name__})")
-                rec = record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates)
+                    if guard is not None:
+                        guard()
+                except permission.EvalPermissionError as exc:
+                    status, note, stop = "stopped", str(exc), "permission"
+                    break
+                if max_tokens is not None and spent >= max_tokens:
+                    status, note, stop = "stopped", f"the token budget ({max_tokens:,}) was used up", "budget"
+                    break
+                pending.add(pool.submit(work, *job))
+            if not pending:
+                break
+            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in finished:  # answers already started are kept and stored: they have been paid for
+                rec, why = fut.result()
+                if rec is None:
+                    status, note, stop = "stopped", why, stop or "permission"
+                    continue
                 store.add(run_id, rec)
                 done += 1
                 spent += rec.input_tokens + rec.output_tokens
                 failures = failures + 1 if rec.verdict == "error" else 0
                 if progress is not None:
                     progress(done, total, rec)
-                if failures >= MAX_CONSECUTIVE_ERRORS:
-                    status, note = "aborted", f"{failures} answers in a row failed: check the model and the keys"
-                    raise StopIteration
-    except StopIteration:
-        pass
-    except permission.EvalPermissionError as exc:
-        status, note = "stopped", str(exc)
+                if failures >= MAX_CONSECUTIVE_ERRORS and not stop:
+                    status, stop = "aborted", "errors"
+                    note = f"{failures} answers in a row failed: check the model and the keys"
     store.finish(run_id, status, note)
     return run_id
 
@@ -140,7 +174,8 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "context_budget": getattr(setup, "context_budget", None), "prompt": prompt_version,
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,
-        "search_candidates": settings.search_candidates, "commit": commit}
+        "search_candidates": settings.search_candidates, "skip_seen": settings.agent_skip_seen_passages,
+        "commit": commit}
 
 
 def git_commit(root: Path) -> str:
@@ -192,10 +227,12 @@ def open_live(settings: Settings, email: str | None = None) -> LiveAgent:
     creds = prefs.service_credentials(user.id)
     uploads_root = str((settings.data_dir / "uploads").resolve()) + "/"
     agent = Agent(None, AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok,
-                                    settings.llm_price_out_per_mtok, uploads_root, rag.code is not None))
-    tools = Tools(rag, ("admin",) if user.is_admin else (), viewer=user.id)
+                                    settings.llm_price_out_per_mtok, uploads_root, rag.code is not None,
+                                    skip_seen_passages=effective.agent_skip_seen_passages))
+    groups = ("admin",) if user.is_admin else ()
 
     def answer(question: str) -> Answer:
+        tools = Tools(rag, groups, viewer=user.id)  # one per answer: answers may run side by side
         final: dict[str, Any] | None = None
         error = ""
         for ev in agent.run(question, [], tools, Refs(next_n=1), None, "", setup=setup, creds=creds):

@@ -149,7 +149,8 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         mgr.quota_mb = int(prefs.workspace_value("member_storage_mb"))
         model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
-                          str(mgr.root) + "/", built.code is not None)
+                          str(mgr.root) + "/", built.code is not None,
+                          skip_seen_passages=settings.agent_skip_seen_passages)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,

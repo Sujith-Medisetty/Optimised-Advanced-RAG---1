@@ -59,6 +59,8 @@ class AnswerRecord:
     cache_read_tokens: int = 0
     cost_usd: float | None = None
     error: str = ""
+    model_seconds: float = 0.0  # time spent waiting for the model (all calls added up)
+    tool_seconds: float = 0.0  # time spent in tools: searching, reranking, reading
 
 
 class ResultStore:
@@ -147,6 +149,8 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "citation_accuracy": (sum(pages) / len(pages)) if pages else None,
         "seconds_median": percentile(secs, 0.5), "seconds_p95": percentile(secs, 0.95), "seconds_mean": _mean(secs),
         "model_calls_mean": _mean([r.model_calls for r in records]),
+        "model_seconds_mean": _mean([r.model_seconds for r in records]),
+        "tool_seconds_mean": _mean([r.tool_seconds for r in records]),
         "searches_mean": _mean([r.searches for r in records]),
         "rerank_passages_mean": _mean([r.rerank_passages for r in records]),
         "input_tokens_mean": _mean([r.input_tokens for r in records]),

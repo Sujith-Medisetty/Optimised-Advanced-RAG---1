@@ -147,19 +147,33 @@ def _snip(text: str | None) -> str:
     return t if len(t) <= SNIPPET_CHARS else t[:SNIPPET_CHARS].rstrip() + "…"
 
 
-def annotate(tool: str, result: dict[str, Any], refs: Refs) -> dict[str, Any]:
-    """Add "ref" numbers to the citable items of a tool result and register them as sources. Mutates `result`."""
+def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = False) -> dict[str, Any]:
+    """Add "ref" numbers to the citable items of a tool result and register them as sources. Mutates `result`.
+
+    `skip_seen`: a search passage the model has already read in this answer is replaced by a short "already shown"
+    note (its ref number only), and the result says how many passages were new. Later searches then cost fewer tokens,
+    and "nothing new" tells the model it can stop searching. The passage text stays in `refs` for citation checks."""
     if "error" in result:
         return result
     if tool == "search_docs":
-        for r in result.get("results", []):
+        items = result.get("results", [])
+        for i, r in enumerate(items):
             c = r["citation"]
+            seen = ("c", c["chunk_id"]) in refs.by_key
             r.pop("context_before", None)  # keeps the model's input small; get_chunk_context gives neighbours
             r.pop("context_after", None)
             r["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=c["source_path"], title=c["doc_title"],
                                 section=c["section"], page_start=c["page_start"], page_end=c["page_end"],
                                 start_line=c["start_line"], end_line=c["end_line"], snippet=_snip(r["text"]),
                                 chunk_id=c["chunk_id"], text=r["text"])
+            if skip_seen and seen:
+                items[i] = {"ref": r["ref"], "already_shown": True}
+        if skip_seen and items:
+            fresh = sum(1 for r in items if not r.get("already_shown"))
+            result["new_passages"] = fresh
+            if not fresh:
+                result["note"] = ("Nothing new: every passage here was already shown to you. Answer from what you "
+                                  "have, unless one specific fact is still missing.")
     elif tool == "get_chunk_context":
         for c in result.get("chunks", []):
             c["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=result.get("source_path"),
@@ -270,6 +284,7 @@ class AgentConfig:
     code_enabled: bool = False
     context_budget: int = 24000
     auto_title: bool = True  # name a new chat from its first exchange
+    skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
 
 
 def tidy_title(raw: str) -> str:
@@ -354,7 +369,7 @@ class Agent:
         except TypeError as exc:  # the model sent wrong arguments
             return {"error": f"bad arguments: {exc}"}, ""
         result = relativize(result, self.cfg.uploads_root) if self.cfg.uploads_root else result
-        annotate(call.name, result, refs)
+        annotate(call.name, result, refs, self.cfg.skip_seen_passages)
         text = json.dumps(result, default=str, ensure_ascii=False)
         if len(text) > MAX_TOOL_RESULT_CHARS:
             text = text[:MAX_TOOL_RESULT_CHARS] + '… [result cut: narrow the request]'

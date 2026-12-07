@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 from pathlib import Path
 from typing import Any
 
@@ -363,3 +364,73 @@ def test_a_run_needs_its_files_uploaded_and_ready(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(agent_eval, "open_live", lambda *a, **k: pytest.fail("a run started with files missing"))
     assert main(["agent-eval", str(REPO / "eval/sets/eba.json"), "--limit", "2", "--yes"]) == 4
     assert "upload these files first" in capsys.readouterr().err
+
+
+def test_the_time_is_split_into_waiting_for_the_model_and_working_in_tools() -> None:
+    usage = {"timeline": [{"kind": "model", "ms": 3000}, {"kind": "tool", "name": "search_docs", "ms": 4200},
+                          {"kind": "model", "ms": 1500}]}
+    assert agent_eval.split_seconds(usage) == (4.5, 4.2)
+    assert agent_eval.split_seconds({}) == (0.0, 0.0)
+    rec = agent_eval.record_of(fq("q"), 1, agent_eval.Answer("x", usage=usage), 9.0, 40)
+    assert (rec.model_seconds, rec.tool_seconds) == (4.5, 4.2)
+
+
+# ------------------------------------------------------------------------------------------ several at once
+def test_workers_run_answers_side_by_side_and_every_answer_is_stored_once(tmp_path: Path) -> None:
+    import threading
+
+    lock, live, peak = threading.Lock(), [0], [0]
+
+    def slow(question: str) -> agent_eval.Answer:
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.05)
+        with lock:
+            live[0] -= 1
+        return agent_eval.Answer("the answer is 42", usage={"input_tokens": 10, "output_tokens": 5})
+
+    qs = [fq(f"q{i}") for i in range(12)]
+    store = ResultStore(tmp_path / "r.sqlite")
+    run_id = run_eval(qs, slow, store, label="p", set_name="s", fingerprint={}, repeats=2, workers=4)
+    rows = store.answers(run_id)
+    assert len(rows) == 24 and len({(r.qid, r.repeat) for r in rows}) == 24
+    assert 2 <= peak[0] <= 4, "answers did run together, and never more than the number of workers"
+    assert store.run(run_id)["status"] == "done" and store.run(run_id)["fingerprint"]["workers"] == 4
+
+
+def test_with_workers_the_stop_rules_still_hold(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "r.sqlite")
+    calls = [0]
+
+    def broken(question: str) -> agent_eval.Answer:
+        calls[0] += 1
+        raise RuntimeError("secret detail that must not be kept")
+
+    run_id = run_eval([fq(f"q{i}") for i in range(40)], broken, store, label="b", set_name="s", fingerprint={},
+                      workers=4)
+    assert store.run(run_id)["status"] == "aborted" and calls[0] < 15, "it stopped paying for a broken run"
+    assert all("secret" not in r.error for r in store.answers(run_id))
+
+    store2 = ResultStore(tmp_path / "r2.sqlite")
+    ok = lambda q: agent_eval.Answer("x", usage={"input_tokens": 600, "output_tokens": 0})  # noqa: E731
+    run_id = run_eval([fq(f"q{i}") for i in range(40)], ok, store2, label="t", set_name="s", fingerprint={},
+                      max_tokens=3000, workers=4)
+    assert store2.run(run_id)["status"] == "stopped" and 5 <= len(store2.answers(run_id)) <= 9
+
+
+def test_with_workers_an_expired_permission_stops_new_questions(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "r.sqlite")
+    asked = [0]
+
+    def guard() -> None:
+        if asked[0] >= 6:
+            raise permission.EvalPermissionError("the permission has run out")
+
+    def ans(q: str) -> agent_eval.Answer:
+        asked[0] += 1
+        return agent_eval.Answer("x")
+
+    run_id = run_eval([fq(f"q{i}") for i in range(30)], ans, store, label="g", set_name="s", fingerprint={},
+                      guard=guard, workers=3)
+    assert store.run(run_id)["status"] == "stopped" and len(store.answers(run_id)) <= 9

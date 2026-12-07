@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 4096  # hidden reasoning of some models counts toward this
     llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls
+    agent_skip_seen_passages: bool = False  # later searches do not resend passages the model already read
     llm_price_in_per_mtok: float | None = None  # USD per million input tokens (cost shown only if both are set)
     llm_price_out_per_mtok: float | None = None
     # --- web app / API ------------------------------------------------------------------------

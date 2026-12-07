@@ -373,7 +373,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
             run_id = run_eval(chosen, live.answer, store, label=args.label, set_name=set_name,
                               fingerprint=live.fingerprint, repeats=args.repeats, max_tokens=args.max_tokens,
                               guard=lambda: permission.require(s.data_dir), progress=progress,
-                              rerank_candidates=live.rerank_candidates)
+                              rerank_candidates=live.rerank_candidates, workers=args.workers)
         finally:
             live.close()
         run = store.run(run_id)
@@ -671,6 +671,9 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--split", choices=["dev", "test"], help="only the tuning questions or only the held-back ones")
     ae.add_argument("--group", action="append", help="only this question group (repeatable)")
     ae.add_argument("--limit", type=int, help="only the first N questions")
+    ae.add_argument("--workers", type=int, default=1,
+                    help="answers asked at the same time (accuracy and tokens are unaffected; seconds are only "
+                         "comparable between runs with the same number)")
     ae.add_argument("--spread", type=int, help="N questions taken in turn from every group (a small, even sample)")
     ae.add_argument("--max-tokens", type=int, help="stop when this many model tokens were used")
     ae.add_argument("--user", help="run as this account (default: the first admin)")
