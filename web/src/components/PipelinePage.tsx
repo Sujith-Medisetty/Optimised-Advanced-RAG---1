@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, CircleDashed, Code2, FileSpreadsheet, FileText, Loader2, Minus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Code2, Cpu, Database, Equal, FileSpreadsheet, FileText, Fingerprint, Hash, History, Info, Layers, Link2, Loader2, Minus, Plus, RefreshCw, Scissors, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
@@ -115,6 +115,42 @@ function Waterfall({ run }: { run: Run }) {
   );
 }
 
+// What each detail field means, shown as a small icon with an instant tooltip. A stage-specific entry ("embed.reason")
+// wins over a general one ("reason").
+type Help = { icon: typeof Info; tip: string };
+const FIELD_HELP: Record<string, Help> = {
+  kept: { icon: Equal, tip: "Passages that are in both versions with the same words. They keep their id and their saved vector, so they cost nothing." },
+  added: { icon: Plus, tip: "Passages in the new version that were not in the old one: new text, and the new side of every edit. They are embedded unless an identical one is already saved." },
+  removed: { icon: Minus, tip: "Passages in the old version that are not in the new one: deleted text, and the old side of every edit. They are taken out of search." },
+  before: { icon: History, tip: "Passages this file had in the index before this run." },
+  after: { icon: Layers, tip: "Passages this file has in the index now." },
+  full_reindex: { icon: RefreshCw, tip: "Whether the whole file was rebuilt. 'no' means only the differences were applied." },
+  formatting_only: { icon: Type, tip: "Kept passages whose words did not change, only their formatting (bold marks, bullet symbols, heading marks, spacing). They count as unchanged: the text is refreshed and the saved vector is reused." },
+  reason: { icon: CircleHelp, tip: "Why this step did what it did." },
+  "diff.reason": { icon: CircleHelp, tip: "'incremental' means only the differences were applied. 'first ingest' means there was no earlier version to compare with." },
+  embedded: { icon: Sparkles, tip: "Passages sent to the embedding model in this run. This is the part that costs money. It can be larger than 'added' because a kept passage whose section changed is embedded again." },
+  cache_hits: { icon: Zap, tip: "Passages whose vector was already saved (from this or another file), so nothing was paid for." },
+  model: { icon: Cpu, tip: "The embedding model that turned the passages into vectors." },
+  written: { icon: Database, tip: "Passages written to the search index in this run." },
+  "index.removed": { icon: Minus, tip: "Passages deleted from the search index in this run." },
+  metadata_updates: { icon: Link2, tip: "Kept passages whose details (for example page numbers) were updated in the index without embedding them again." },
+  total_chunks: { icon: Hash, tip: "Passages this file has in the index after this run." },
+  chunks: { icon: Scissors, tip: "How many passages the text was cut into." },
+  strategy: { icon: Scissors, tip: "How the text was cut: sections are hard walls, and passages aim for about 500 tokens." },
+  characters: { icon: FileText, tip: "How much text the reader returned." },
+  parser: { icon: FileText, tip: "The reader that turned the file into text." },
+  engine: { icon: Cpu, tip: "The engine the reader used." },
+  rows_indexed: { icon: Hash, tip: "Rows of the table loaded so exact questions can be answered with SQL." },
+  secrets_masked: { icon: ShieldCheck, tip: "Cells where a password or key was hidden before the data was loaded." },
+  bytes: { icon: Boxes, tip: "Size of the file." },
+  sha256: { icon: Fingerprint, tip: "A short fingerprint of the file's exact bytes. If it matches the previous version, nothing is read again." },
+  previous: { icon: Fingerprint, tip: "The fingerprint of the previous version. Empty on a first upload." },
+  found: { icon: ShieldCheck, tip: "How many passwords or keys were found in the text." },
+  action: { icon: ShieldCheck, tip: "What the workspace rule did about them: redact (hide them), skip (refuse the file) or off." },
+  error: { icon: AlertTriangle, tip: "Why this step failed." },
+};
+const helpFor = (stage: string, key: string): Help | undefined => FIELD_HELP[`${stage}.${key}`] ?? FIELD_HELP[key];
+
 function Detail({ stage }: { stage: Stage | undefined }) {
   if (!stage) return null;
   const detail = stage.detail ?? {};
@@ -134,7 +170,17 @@ function Detail({ stage }: { stage: Stage | undefined }) {
       {live && Boolean(detail.now || detail.waiting) && <p className="mt-2 text-[13px] text-muted flex items-center gap-1.5"><Loader2 className="size-3.5 spin shrink-0" />{String(detail.waiting ?? detail.now)}</p>}
       {entries.length === 0 ? <p className="text-xs text-muted mt-1.5">{live ? "Working on it…" : stage.status === "pending" ? "Has not run yet." : "No extra detail for this step."}</p> : (
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-[13px]">
-          {entries.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{prettyKey(k)}</dt><dd className={cx("tabular break-words", k === "error" && "text-bad")}>{prettyVal(v)}</dd></div>)}
+          {entries.map(([k, v]) => {
+            const help = helpFor(stage.key, k);
+            return (
+              <div key={k} className="contents">
+                <dt className="text-muted">
+                  {help ? <span tabIndex={0} data-tip={help.tip} className="inline-flex items-center gap-1.5 cursor-help rounded outline-none focus-visible:ring-2 focus-visible:ring-accent/40"><help.icon className="size-3.5 shrink-0 opacity-80" aria-hidden />{prettyKey(k)}</span> : prettyKey(k)}
+                </dt>
+                <dd className={cx("tabular break-words", k === "error" && "text-bad")}>{prettyVal(v)}</dd>
+              </div>
+            );
+          })}
         </dl>
       )}
     </motion.div>
