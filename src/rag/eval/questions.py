@@ -5,8 +5,10 @@ Each question says how it is checked:
            none of `must_not_include` may appear. Exact, cheap, repeatable: use it wherever one right answer exists.
   abstain  the right answer is "the document does not say". Passes when the answer says so (and invents nothing from
            `must_not_include`).
-  judge    an explanation or comparison: needs a judge model or a person. Until one is wired in it is reported as
-           "unscored" and never counted as right or wrong. `must_include` is then only a hint (anchor coverage).
+  judge    an explanation or comparison: needs a judge model or a person. It carries a `rubric` (the points a good
+           answer covers), `mistakes` (things that make it wrong) and `needed` (how many points must be covered; all by
+           default). Until a judge has scored it, it is reported as "unscored" and never counted as right or wrong.
+           `must_include` is then only a hint (anchor coverage).
 
 Questions are split into `dev` (used while tuning) and `test` (held back, looked at only to confirm). The split is
 stable: it comes from the question id, so it never changes when questions are added.
@@ -36,6 +38,9 @@ class EvalQuestion:
     source: str = ""  # a part of the file name a good citation points to
     split: str = ""  # "dev" or "test"; empty = decided from the id
     notes: str = ""
+    rubric: tuple[str, ...] = ()  # judge questions: the points a good answer covers
+    mistakes: tuple[str, ...] = ()  # judge questions: what must not be said
+    needed: int = 0  # how many rubric points must be covered; 0 = all of them
 
     def which_split(self) -> str:
         return self.split or split_of(self.id)
@@ -54,12 +59,17 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
                    for g in raw.get("must_include", []))  # type: ignore[attr-defined]
     if kind == "facts" and not groups:
         raise ValueError(f"question {raw.get('id')!r}: a facts question needs must_include")
+    rubric = tuple(str(p) for p in raw.get("rubric", []))  # type: ignore[attr-defined]
+    if kind == "judge" and not rubric:
+        raise ValueError(f"question {raw.get('id')!r}: a judge question needs a rubric")
     return EvalQuestion(
         id=str(raw["id"]), group=str(raw.get("group", "")), question=str(raw["question"]), kind=kind,
         expected=str(raw.get("expected", "")), must_include=groups,
         must_not_include=tuple(str(p) for p in raw.get("must_not_include", [])),  # type: ignore[attr-defined]
         pages=tuple(int(p) for p in raw.get("pages", [])),  # type: ignore[attr-defined]
-        source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")))
+        source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")),
+        rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
+        needed=int(raw.get("needed", 0)))  # type: ignore[call-overload]
 
 
 def load_questions(path: str | Path) -> tuple[str, list[EvalQuestion]]:
@@ -71,6 +81,17 @@ def load_questions(path: str | Path) -> tuple[str, list[EvalQuestion]]:
     if dupes:
         raise ValueError(f"duplicate question ids: {dupes}")
     return str(raw.get("set", Path(path).stem)), questions
+
+
+def find_set(set_name: str, root: str | Path = "eval/sets") -> Path | None:
+    """The question file whose `set` name is `set_name` (a stored run only remembers the name)."""
+    for path in sorted(Path(root).glob("*.json")):
+        try:
+            if json.loads(path.read_text(encoding="utf-8")).get("set", path.stem) == set_name:
+                return path
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def load_requires(path: str | Path) -> list[str]:

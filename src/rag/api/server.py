@@ -27,6 +27,7 @@ from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.freshness import answer_tag, build_notice, stale_answers
 from rag.api.live import LiveRuns
+from rag.api.memory import MemoryError_, MemoryService, extract_markers
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.settings import SettingsError, SettingsService
@@ -61,12 +62,18 @@ class Ctx:
     owns_rag: bool
     signup_limiter: auth.LoginLimiter | None = None
     code_overview: CodeOverview | None = None
+    memory: MemoryService | None = None
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
 
 
 class LoginBody(BaseModel):
     email: str = Field(max_length=200)
     password: str = Field(max_length=200)
+
+
+class NoteBody(BaseModel):
+    text: str
+    suggested: bool = False  # saved from the assistant's suggestion (rather than typed by the person)
 
 
 class ChatBody(BaseModel):
@@ -156,6 +163,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), CodeOverview())
+        app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
         mgr.start()
         try:
             yield
@@ -625,6 +633,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(404, "No such conversation.")
         live = c.runs.get(cid, user.id)
         messages = c.db.messages(cid)
+        saved = {n["text"].lower() for n in c.memory.notes(user.id)} if c.memory else set()
+        for m in messages:
+            if m.get("suggested_notes"):
+                m["suggested_notes"] = [{"text": t, "saved": t.lower() in saved} for t in m["suggested_notes"]]
         uploads = {r["id"]: r for r in c.db.uploads()}
         for st in stale_answers(messages, uploads, lambda r: can_see(r, user), only_unnotified=False):
             for m in messages:  # answers that used a file which has changed since: the screen says so
@@ -781,8 +793,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 final: dict[str, Any] | None = None
                 failure = ""
                 setup = c.prefs.user_model(user)
+                marks: list[tuple[str, str]] = []
+                memory = c.memory.prompt_block(user.id) if c.memory else ""
                 for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
-                                      summary=summary, creds=c.prefs.service_credentials(user.id)):
+                                      summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
                     if ev["type"] == "compacted":  # older messages were folded into a summary: keep it for next time
                         if ev["upto"] is not None:
                             c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
@@ -794,16 +808,31 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                         trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
                                                **({"trace": ev["trace"]} if ev.get("trace") else {}))
                     elif ev["type"] == "final":
+                        clean, marks = extract_markers(ev["text"])  # the model's proposed memory notes leave the text
+                        ev = {**ev, "text": clean}
                         final = ev
                     elif ev["type"] == "error":
                         failure = ev["message"]
                     yield sse(ev)
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
+                if final and c.memory:
+                    have = {n["text"].lower() for n in c.memory.notes(user.id)}
+                    for kind, text in marks:
+                        if text.lower() in have:
+                            continue
+                        if kind == "save":  # the person asked for it in words: saved at once, and said so
+                            try:
+                                yield sse({"type": "memory_saved", **c.memory.add(user.id, text, "you asked")})
+                            except MemoryError_ as exc:
+                                yield sse({"type": "memory_refused", "text": text, "why": str(exc)})
+                        else:  # a suggestion: nothing is saved until the person presses Save
+                            yield sse({"type": "memory_suggestion", "text": text})
                 if final:
                     c.db.add_message(conv, "assistant", {
                         "text": final["text"], "sources": final["sources"], "tools": list(trace.values()),
                         "usage": final["usage"], "mode": final["mode"],
+                        **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
                         "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)})
                 elif failure:
                     c.db.add_message(conv, "assistant", {"text": "", "error": failure, "tools": list(trace.values())})
@@ -960,6 +989,47 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             return {"markdown": path.read_text(encoding="utf-8")}
         except OSError:
             raise HTTPException(404, "The guide file is not installed with this copy of the app.") from None
+
+    # --------------------------------------------------------------------------------------- memory notes
+    def memory_of(request: Request) -> MemoryService:
+        mem = ctx_of(request).memory
+        if mem is None:
+            raise HTTPException(503, "Memory is not available.")
+        return mem
+
+    @api.get("/api/memory")
+    def memory_list(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
+        from rag.api import memory as m
+
+        return {"notes": memory_of(request).notes(user.id),
+                "limits": {"note_chars": m.MAX_NOTE_CHARS, "notes": m.MAX_NOTES, "total_chars": m.MAX_TOTAL_CHARS}}
+
+    @api.post("/api/memory")
+    def memory_add(body: NoteBody, request: Request, user: User = Depends(current_user),
+                   _: None = Depends(csrf)) -> dict[str, Any]:
+        try:
+            return {"note": memory_of(request).add(user.id, body.text, "suggested" if body.suggested else "you")}
+        except MemoryError_ as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @api.patch("/api/memory/{note_id}")
+    def memory_edit(note_id: str, body: NoteBody, request: Request, user: User = Depends(current_user),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        try:
+            return {"note": memory_of(request).update(user.id, note_id, body.text)}
+        except MemoryError_ as exc:
+            raise HTTPException(404 if str(exc) == "No such note." else 400, str(exc)) from exc
+
+    @api.delete("/api/memory/{note_id}")
+    def memory_delete(note_id: str, request: Request, user: User = Depends(current_user),
+                      _: None = Depends(csrf)) -> dict[str, Any]:
+        if not memory_of(request).delete(user.id, note_id):
+            raise HTTPException(404, "No such note.")
+        return {"ok": True}
+
+    @api.delete("/api/memory")
+    def memory_clear(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
+        return {"deleted": memory_of(request).clear(user.id)}
 
     @api.get("/api/stats")
     def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:

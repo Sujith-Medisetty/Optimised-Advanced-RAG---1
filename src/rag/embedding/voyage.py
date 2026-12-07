@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rag import credentials, progress
+from rag import credentials, progress, usage
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
 
@@ -128,6 +128,7 @@ class VoyageEmbedder:
                 f"voyage returned {len(vectors[0])}-dim vectors but {self._dimension} was configured"
             )
         self.tokens_used += int(payload.get("usage", {}).get("total_tokens", 0))
+        usage.add("embed_tokens", int(payload.get("usage", {}).get("total_tokens", 0)))
         return vectors
 
     def _forget_stale_limits(self) -> None:

@@ -424,7 +424,7 @@ class Agent:
 
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
-            summary: str = "", creds: Mapping[str, str] | None = None) -> Iterator[dict[str, Any]]:
+            summary: str = "", creds: Mapping[str, str] | None = None, memory: str = "") -> Iterator[dict[str, Any]]:
         """`creds`: the asking person's own service keys (Voyage ...), used only while their tools run.
         `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
         started = time.monotonic()
@@ -488,7 +488,8 @@ class Agent:
         def call_model(state: GraphState) -> dict[str, Any]:
             write = get_stream_writer()
             allow = state["calls_made"] < opts.max_tool_calls
-            extra = f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
+            extra = f"\n\n{memory}" if memory else ""  # the person's own notes: the same on every call, so cacheable
+            extra += f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
             prompt = [system_message(extra), *state["messages"][state["keep_from"]:]]
             if not allow:
                 prompt.append(HumanMessage(LIMIT_NUDGE))

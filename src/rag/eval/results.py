@@ -19,7 +19,7 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS answers (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY (run_id, qid, repeat));
+CREATE TABLE IF NOT EXISTS judgments (
+  run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, judge_id TEXT NOT NULL, created REAL NOT NULL,
+  data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, judge_id));
+CREATE TABLE IF NOT EXISTS labels (
+  run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL, PRIMARY KEY (run_id, qid, repeat));
 """
 
 
@@ -59,6 +65,10 @@ class AnswerRecord:
     cache_read_tokens: int = 0
     cost_usd: float | None = None
     error: str = ""
+    rerank_tokens: int = 0  # Voyage tokens this answer used for reranking
+    embed_tokens: int = 0  # Voyage tokens for embedding the questions it searched
+    voyage_cost_usd: float | None = None
+    judged_by: str = ""  # the judge that gave this answer's verdict (empty: scored by exact checks)
     model_seconds: float = 0.0  # time spent waiting for the model (all calls added up)
     tool_seconds: float = 0.0  # time spent in tools: searching, reranking, reading
 
@@ -100,6 +110,50 @@ class ResultStore:
     def answers(self, run_id: str) -> list[AnswerRecord]:
         rows = self._db.execute("SELECT data FROM answers WHERE run_id=? ORDER BY qid, repeat", (run_id,))
         return [AnswerRecord(**json.loads(r[0])) for r in rows]
+
+    # ---- the judge's verdicts live beside the answers, never inside them: an old run can be judged (or judged again by
+    # another judge) later without touching what was recorded when it was run
+    def add_judgment(self, run_id: str, qid: str, repeat: int, judge_id: str, data: dict[str, Any]) -> None:
+        self._db.execute("INSERT OR REPLACE INTO judgments VALUES (?,?,?,?,?,?)",
+                         (run_id, qid, repeat, judge_id, time.time(), json.dumps(data)))
+        self._db.commit()
+
+    def judge_ids(self, run_id: str) -> list[str]:
+        """Judges that scored this run, most recent first."""
+        rows = self._db.execute("SELECT judge_id, MAX(created) c FROM judgments WHERE run_id=? GROUP BY judge_id "
+                                "ORDER BY c DESC", (run_id,))
+        return [r[0] for r in rows]
+
+    def judgments(self, run_id: str, judge_id: str | None = None) -> dict[tuple[str, int], dict[str, Any]]:
+        """{(question id, repeat): judgment} by one judge (the most recent one when not named)."""
+        jid = judge_id or next(iter(self.judge_ids(run_id)), None)
+        if jid is None:
+            return {}
+        rows = self._db.execute("SELECT qid, repeat, data FROM judgments WHERE run_id=? AND judge_id=?", (run_id, jid))
+        return {(r[0], r[1]): json.loads(r[2]) for r in rows}
+
+    def set_label(self, run_id: str, qid: str, repeat: int, label: str, note: str = "") -> None:
+        self._db.execute("INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?,?)",
+                         (run_id, qid, repeat, label, note[:500], time.time()))
+        self._db.commit()
+
+    def labels(self) -> dict[tuple[str, str, int], str]:
+        """A person's pass / fail / unsure per answer, across every run."""
+        return {(r[0], r[1], r[2]): r[3] for r in self._db.execute("SELECT run_id, qid, repeat, label FROM labels")}
+
+
+def apply_judgments(records: Sequence[AnswerRecord], judged: dict[tuple[str, int], dict[str, Any]],
+                    judge_id: str) -> list[AnswerRecord]:
+    """The records with each judge-type answer's verdict taken from the judge (pass / fail), so that summaries and
+    comparisons count them. An answer the judge could not score stays 'unscored'."""
+    out = []
+    for r in records:
+        j = judged.get((r.qid, r.repeat))
+        if r.kind == "judge" and j and j.get("verdict") in ("pass", "fail"):
+            out.append(replace(r, verdict=j["verdict"], judged_by=judge_id))
+        else:
+            out.append(r)
+    return out
 
 
 # ------------------------------------------------------------------------------------------ summaries
@@ -157,6 +211,10 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "output_tokens_mean": _mean([r.output_tokens for r in records]),
         "cache_read_tokens_mean": _mean([r.cache_read_tokens for r in records]),
         "cost_usd_mean": _mean([c for c in costs if c is not None]) if costs and None not in costs else None,
+        "rerank_tokens_mean": _mean([r.rerank_tokens for r in records]),
+        "embed_tokens_mean": _mean([r.embed_tokens for r in records]),
+        "voyage_cost_usd_mean": (_mean([r.voyage_cost_usd for r in records if r.voyage_cost_usd is not None])
+                                 if records and all(r.voyage_cost_usd is not None for r in records) else None),
     }
 
 

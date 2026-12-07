@@ -434,3 +434,35 @@ def test_with_workers_an_expired_permission_stops_new_questions(tmp_path: Path) 
     run_id = run_eval([fq(f"q{i}") for i in range(30)], ans, store, label="g", set_name="s", fingerprint={},
                       guard=guard, workers=3)
     assert store.run(run_id)["status"] == "stopped" and len(store.answers(run_id)) <= 9
+
+
+# ------------------------------------------------------------------------------------------ Voyage usage per answer
+def test_each_answer_counts_only_its_own_voyage_tokens_even_side_by_side() -> None:
+    import threading
+
+    from rag import usage
+
+    results: dict[str, dict[str, int]] = {}
+
+    def one(name: str, n: int) -> None:
+        with usage.collecting() as spent:
+            for _ in range(3):
+                usage.add("rerank_tokens", n)
+                time.sleep(0.01)
+            usage.add("embed_tokens", n // 10)
+        results[name] = dict(spent)
+
+    threads = [threading.Thread(target=one, args=(f"t{i}", 100 * (i + 1))) for i in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert results == {f"t{i}": {"rerank_tokens": 300 * (i + 1), "embed_tokens": 10 * (i + 1)} for i in range(4)}
+    usage.add("rerank_tokens", 5)  # no collector open: nothing happens and nothing breaks
+
+
+def test_voyage_tokens_and_cost_reach_the_record_and_the_summary() -> None:
+    rec = agent_eval.record_of(fq("q"), 1, agent_eval.Answer(
+        "x", usage={"rerank_tokens": 9000, "embed_tokens": 40, "voyage_cost_usd": 0.00045}), 5.0, 40)
+    assert (rec.rerank_tokens, rec.embed_tokens, rec.voyage_cost_usd) == (9000, 40, 0.00045)
+    assert summarize([rec])["rerank_tokens_mean"] == 9000 and summarize([rec])["voyage_cost_usd_mean"] == 0.00045
+    plain = agent_eval.record_of(fq("q"), 1, agent_eval.Answer("x"), 5.0, 40)
+    assert summarize([plain])["voyage_cost_usd_mean"] is None, "no price given: no invented cost"

@@ -78,3 +78,5 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Form"]
 "tests/*" = ["E501"]
 # Prose descriptions shown in the UI.
 "src/rag/api/overview.py" = ["E501"]
+# An HTML page embedded as one string.
+"src/rag/eval/labels.py" = ["E501"]

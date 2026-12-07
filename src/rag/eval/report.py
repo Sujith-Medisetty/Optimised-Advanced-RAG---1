@@ -17,8 +17,16 @@ def change(x: float | None) -> str:
     return "n/a" if x is None else f"{x:+.0f}%"
 
 
-def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_failures: int = 10) -> str:
+def voyage_cost_text(s: dict[str, Any]) -> str:
+    if s["voyage_cost_usd_mean"] is None:
+        return " (give --voyage-rerank-price / --voyage-embed-price to see $)"
+    return f", ${s['voyage_cost_usd_mean']:.5f}"
+
+
+def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_failures: int = 10,
+                   judge: str = "") -> str:
     s = summarize(records)
+    voyage_cost = voyage_cost_text(s)
     fp = run["fingerprint"]
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(run["created"]))
     lines = [f"run {run['id']}  [{run['label']}]  {when}  status: {run['status']}"
@@ -28,13 +36,17 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"  accuracy: {pct(s['accuracy'])} on {s['scored_questions']} scored questions "
              f"({s['unscored']} unscored need a judge, {s['errors']} errors, {s['flaky_questions']} flaky)",
              f"  citation accuracy: {pct(s['citation_accuracy'])}",
+             *([f"  {judge}"] if judge else []),
              f"  time: median {s['seconds_median']:.1f}s  slowest 5%: {s['seconds_p95']:.1f}s",
              f"  where the time goes: model {s['model_seconds_mean']:.1f}s, tools {s['tool_seconds_mean']:.1f}s "
              "(per answer, on average; 0 for runs made before this was recorded)",
              f"  per answer: {s['model_calls_mean']:.1f} model calls, {s['searches_mean']:.1f} searches, "
              f"{s['rerank_passages_mean']:.0f} passages reranked, {s['input_tokens_mean']:.0f} in / "
              f"{s['output_tokens_mean']:.0f} out tokens ({s['cache_read_tokens_mean']:.0f} read from cache)"
-             + (f", ${s['cost_usd_mean']:.4f}" if s["cost_usd_mean"] is not None else ", cost: set a price to see $")]
+             + (f", model ${s['cost_usd_mean']:.4f}" if s["cost_usd_mean"] is not None
+                else ", model cost: give --price-in / --price-out to see $"),
+             f"  Voyage per answer: {s['rerank_tokens_mean']:.0f} rerank tokens, "
+             f"{s['embed_tokens_mean']:.0f} embedding tokens" + voyage_cost]
     for g, v in s["by_group"].items():
         lines.append(f"    {g or '-':<14} {pct(v['accuracy']):>7}  ({v['questions']} questions)")
     bad = [r for r in records if r.verdict in ("fail", "error")][:show_failures]

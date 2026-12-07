@@ -205,7 +205,14 @@
      "11b"
     ]
    ],
-   "source": "canada-budget"
+   "source": "canada-budget",
+   "rubric": [
+    "Identifies two separate First Nations housing amounts",
+    "One of them is $11 billion over 10 years for stabilising core housing funding"
+   ],
+   "mistakes": [
+    "Gives only one amount, or the same amount twice"
+   ]
   },
   {
    "id": "bud-11",

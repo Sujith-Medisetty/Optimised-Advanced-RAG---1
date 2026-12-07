@@ -40,6 +40,9 @@ export type ChatEvent =
   | { type: "delta"; text: string }
   | { type: "compacted"; folded: number }
   | { type: "final"; text: string; sources: NonNullable<ChatMsg["sources"]>; usage: NonNullable<ChatMsg["usage"]>; mode: "answer" | "no_model" }
+  | { type: "memory_suggestion"; text: string }
+  | { type: "memory_saved"; text: string }
+  | { type: "memory_refused"; text: string; why: string }
   | { type: "error"; message: string }
   | { type: "naming"; id: string }
   | { type: "title"; id: string; title: string | null }

@@ -70,7 +70,9 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         seconds=round(seconds, 2), model_calls=int(u.get("model_calls", 0)), tool_calls=int(u.get("tool_calls", 0)),
         searches=searches, rerank_passages=searches * rerank_candidates, input_tokens=int(u.get("input_tokens", 0)),
         output_tokens=int(u.get("output_tokens", 0)), cache_read_tokens=int(u.get("cache_read_tokens", 0)),
-        cost_usd=u.get("cost_usd"), error=ans.error[:300], model_seconds=model_s, tool_seconds=tool_s)
+        cost_usd=u.get("cost_usd"), error=ans.error[:300], model_seconds=model_s, tool_seconds=tool_s,
+        rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
+        voyage_cost_usd=u.get("voyage_cost_usd"))
 
 
 def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, label: str, set_name: str,
@@ -175,7 +177,9 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,
         "search_candidates": settings.search_candidates, "skip_seen": settings.agent_skip_seen_passages,
-        "commit": commit}
+        "price_in": getattr(setup, "price_in", None), "price_out": getattr(setup, "price_out", None),
+        "voyage_rerank_price": settings.voyage_rerank_price_per_mtok,
+        "voyage_embed_price": settings.voyage_embed_price_per_mtok, "commit": commit}
 
 
 def git_commit(root: Path) -> str:
@@ -195,9 +199,14 @@ class LiveAgent:
     close: Callable[[], None]
 
 
-def open_live(settings: Settings, email: str | None = None) -> LiveAgent:
-    """Build the answering function from the app's saved settings. Needs the owner's valid permission."""
+def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
+              price_out: float | None = None) -> LiveAgent:
+    """Build the answering function from the app's saved settings. Needs the owner's valid permission.
+    `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars."""
     permission.require(settings.data_dir)
+    from dataclasses import replace
+
+    from rag import usage as usage_count
     from rag.api.agent import Agent, AgentConfig, Refs
     from rag.api.db import AppDB
     from rag.api.prompts import system_prompt
@@ -223,6 +232,9 @@ def open_live(settings: Settings, email: str | None = None) -> LiveAgent:
     if setup is None:
         db.close()
         raise ValueError("that account has no chat model saved (Settings page)")
+    if price_in is not None or price_out is not None:
+        setup = replace(setup, price_in=price_in if price_in is not None else setup.price_in,
+                        price_out=price_out if price_out is not None else setup.price_out)
     rag = build_app(effective, deferred=True)
     creds = prefs.service_credentials(user.id)
     uploads_root = str((settings.data_dir / "uploads").resolve()) + "/"
@@ -235,14 +247,20 @@ def open_live(settings: Settings, email: str | None = None) -> LiveAgent:
         tools = Tools(rag, groups, viewer=user.id)  # one per answer: answers may run side by side
         final: dict[str, Any] | None = None
         error = ""
-        for ev in agent.run(question, [], tools, Refs(next_n=1), None, "", setup=setup, creds=creds):
-            if ev["type"] == "final":
-                final = ev
-            elif ev["type"] == "error":
-                error = str(ev["message"])
+        with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
+            for ev in agent.run(question, [], tools, Refs(next_n=1), None, "", setup=setup, creds=creds):
+                if ev["type"] == "final":
+                    final = ev
+                elif ev["type"] == "error":
+                    error = str(ev["message"])
         if final is None:
             return Answer(error=error or "no answer")
-        return Answer(final["text"], list(final["sources"]), dict(final["usage"]), error)
+        used = {**final["usage"], "rerank_tokens": spent.get("rerank_tokens", 0),
+                "embed_tokens": spent.get("embed_tokens", 0)}
+        rr, em = effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok
+        if rr is not None and em is not None:
+            used["voyage_cost_usd"] = round((used["rerank_tokens"] * rr + used["embed_tokens"] * em) / 1_000_000, 6)
+        return Answer(final["text"], list(final["sources"]), used, error)
 
     def close() -> None:
         rag.close()

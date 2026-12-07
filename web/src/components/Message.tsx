@@ -1,10 +1,11 @@
-import { AlertTriangle, Check, ChevronRight, RefreshCw, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
+import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { api } from "../api";
 import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem } from "../types";
-import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum } from "../ui";
+import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum, useToast } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
 function withCitations(text: string) {
@@ -222,6 +223,7 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
         <Timeline m={m} open={live ? (m.timeline?.length ?? 0) > 0 : openSteps} live={live} />
         {m.mode === "no_model" && <div className="mb-2"><Badge tone="warn">No language model connected</Badge></div>}
         {!m.streaming && (m.pending?.length ?? 0) > 0 && <div className="mb-2 flex gap-2 items-start rounded-xl bg-warnsoft text-warn px-3.5 py-2.5 text-sm"><Spinner className="size-3.5 mt-1 shrink-0" /><span><span className="font-medium">Still being read: </span>{m.pending!.map((f) => f.filename).join(", ")}. This answer does not include {m.pending!.length > 1 ? "them" : "it"} yet. Ask again when {m.pending!.length > 1 ? "they are" : "it is"} ready.</span></div>}
+        {!m.streaming && <NoteOffers m={m} />}
         {!m.streaming && (m.changed_files?.length ?? 0) > 0 && <div className="mb-2 flex gap-2 items-start rounded-xl bg-warnsoft text-warn px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" /><span><span className="font-medium">This answer used an older version of: </span>{m.changed_files!.map((f) => f.split("/").pop()).join(", ")}. The file has changed since, so ask again to get an answer from the current version.</span></div>}
         {(m.failedFiles?.length ?? 0) > 0 && <div className="mb-2 space-y-1.5">{m.failedFiles!.map((f) => (
           <div key={f.id} role="alert" className="flex flex-wrap gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />
@@ -255,3 +257,26 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
     </motion.div>
   );
 });
+
+/** Notes the assistant suggests keeping about the person: nothing is saved until they press Save. */
+function NoteOffers({ m }: { m: ChatMsg }) {
+  const toast = useToast();
+  const [done, setDone] = useState<Record<string, "saved" | "dismissed">>({});
+  const offers = (m.suggested_notes ?? []).filter((n) => !n.saved && !done[n.text]);
+  async function save(text: string) {
+    try { await api("/api/memory", { method: "POST", json: { text, suggested: true } }); setDone((d) => ({ ...d, [text]: "saved" })); toast("ok", "Saved to your notes"); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not save"); }
+  }
+  return (
+    <>
+      {(m.saved_notes ?? []).map((t) => <div key={t} className="mb-2 flex gap-2 items-center rounded-xl bg-surface2 px-3.5 py-2 text-sm text-muted"><BookMarked className="size-4 shrink-0" />Saved to your notes: {t}</div>)}
+      {offers.map((n) => (
+        <div key={n.text} className="mb-2 flex flex-wrap gap-2 items-center rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
+          <BookMarked className="size-4 text-accent shrink-0" /><span className="min-w-0 flex-1">Remember this about you? <span className="font-medium">{n.text}</span></span>
+          <Button size="sm" variant="primary" onClick={() => void save(n.text)}>Save</Button>
+          <Button size="sm" variant="ghost" onClick={() => setDone((d) => ({ ...d, [n.text]: "dismissed" }))}>Not now</Button>
+        </div>
+      ))}
+    </>
+  );
+}

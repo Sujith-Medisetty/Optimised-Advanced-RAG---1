@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # "lexical" = offline stand-in; "voyage" | "cohere" = managed cross-encoders; "none" = skip reranking.
     reranker: str = "lexical"
     voyage_rerank_model: str = ""
+    voyage_rerank_price_per_mtok: float | None = None  # USD per million tokens: only used to show cost in evaluations
+    voyage_embed_price_per_mtok: float | None = None
     cohere_api_key: str = Field(default="", repr=False)
     cohere_rerank_model: str = ""
 

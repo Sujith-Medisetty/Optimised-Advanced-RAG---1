@@ -35,6 +35,10 @@ CREATE INDEX IF NOT EXISTS run_time ON runs(created DESC);
 CREATE TABLE IF NOT EXISTS app_settings (
   scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, secret INTEGER NOT NULL DEFAULT 0,
   updated REAL NOT NULL, updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY (scope, key));
+CREATE TABLE IF NOT EXISTS user_notes (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'you',
+  created REAL NOT NULL, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS user_notes_user ON user_notes(user_id, created);
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS conv_user ON conversations(user_id, updated DESC);
@@ -190,6 +194,7 @@ class AppDB:
             self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
         self._run("DELETE FROM conversations WHERE user_id = ?", (uid,))
         self._run("DELETE FROM app_settings WHERE scope = ?", (uid,))
+        self._run("DELETE FROM user_notes WHERE user_id = ?", (uid,))
         self._run("DELETE FROM runs WHERE user_id = ? AND upload_id IN (SELECT id FROM uploads WHERE owner_id = ?)",
                   (uid, uid))
         self._run("DELETE FROM users WHERE id = ?", (uid,))
@@ -254,6 +259,30 @@ class AppDB:
     def set_upload(self, upload_id: str, status: str, note: str = "", chunks: int | None = None) -> None:
         self._run("UPDATE uploads SET status=?, note=?, chunks=COALESCE(?, chunks), updated=? WHERE id=?",
                   (status, note[:500], chunks, time.time(), upload_id))
+
+    # ------------------------------------------------------------------------------- notes (sealed by MemoryService)
+    def user_notes(self, user_id: str) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._all("SELECT * FROM user_notes WHERE user_id = ? ORDER BY created, id",
+                                           (user_id,))]
+
+    def add_user_note(self, note_id: str, user_id: str, body: str, source: str, now: float) -> None:
+        self._run("INSERT INTO user_notes (id, user_id, body, source, created, updated) VALUES (?,?,?,?,?,?)",
+                  (note_id, user_id, body, source, now, now))
+
+    def update_user_note(self, note_id: str, user_id: str, body: str, now: float) -> bool:
+        with self._lock:
+            cur = self._conn.execute("UPDATE user_notes SET body=?, updated=? WHERE id=? AND user_id=?",
+                                     (body, now, note_id, user_id))
+            return cur.rowcount > 0
+
+    def delete_user_note(self, note_id: str, user_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM user_notes WHERE id=? AND user_id=?", (note_id, user_id))
+            return cur.rowcount > 0
+
+    def delete_user_notes(self, user_id: str) -> int:
+        with self._lock:
+            return self._conn.execute("DELETE FROM user_notes WHERE user_id=?", (user_id,)).rowcount
 
     def mark_content_changed(self, upload_id: str) -> None:
         self._run("UPDATE uploads SET content_at=? WHERE id=?", (time.time(), upload_id))

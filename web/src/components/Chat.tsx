@@ -100,6 +100,9 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
           timeline: (m.timeline ?? []).map((t) => (t.kind === "tool" && t.id === e.id ? { ...t, ok: e.ok, ms: e.ms } : t)) })); break;
         case "delta": patch(aid, (m) => ({ ...m, text: m.text + e.text })); break;
         case "final": patch(aid, (m) => ({ ...m, text: e.text, sources: e.sources, usage: e.usage, mode: e.mode, streaming: false })); break;
+        case "memory_suggestion": patch(aid, (m) => ({ ...m, suggested_notes: [...(m.suggested_notes ?? []), { text: e.text, saved: false }] })); break;
+        case "memory_saved": patch(aid, (m) => ({ ...m, saved_notes: [...(m.saved_notes ?? []), e.text] })); break;
+        case "memory_refused": patch(aid, (m) => ({ ...m, note: `Not saved as a note: ${e.why}` })); break;
         case "error": patch(aid, (m) => ({ ...m, error: e.message, streaming: false })); break;
         case "naming": onNaming(e.id); break;
         case "title": onTitle(e.id, e.title); break;

@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from rag import credentials
+from rag import credentials, usage
 from rag.index.text import AnalyzerConfig, tokenize
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
@@ -85,6 +85,8 @@ class _RestReranker:
         if resp.status_code != 200:
             raise RerankError(f"rerank returned HTTP {resp.status_code}: {resp.text[:200]}")
         result: dict[str, Any] = resp.json()
+        usage.add("rerank_tokens", int((result.get("usage") or {}).get("total_tokens", 0) or 0))
+        usage.add("rerank_calls", 1)
         return result
 
     @staticmethod

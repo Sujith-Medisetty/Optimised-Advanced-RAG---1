@@ -335,6 +335,10 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
     from rag.eval.results import ResultStore, summarize
 
     s = load_settings()
+    if args.voyage_rerank_price is not None or args.voyage_embed_price is not None:
+        s = s.model_copy(update={k: v for k, v in (("voyage_rerank_price_per_mtok", args.voyage_rerank_price),
+                                                   ("voyage_embed_price_per_mtok", args.voyage_embed_price))
+                                 if v is not None})
     set_name, questions = load_questions(args.questions)
     chosen = pick(questions, split=args.split, groups=set(args.group) if args.group else None, limit=args.limit)
     if args.spread:
@@ -365,7 +369,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
         if not args.yes and input("Start? [y/N] ").strip().lower() != "y":
             print("not started")
             return 0
-        live = open_live(s, args.user)
+        live = open_live(s, args.user, args.price_in, args.price_out)
         try:
             def progress(done: int, total: int, rec: Any) -> None:
                 print(f"  {done}/{total} {rec.qid}: {rec.verdict}  {rec.seconds:.1f}s", flush=True)
@@ -387,25 +391,159 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
 def cmd_eval_report(args: argparse.Namespace) -> int:
     """List stored evaluation runs, show one, or compare two (before, after)."""
     from rag.eval.report import format_compare, format_summary
-    from rag.eval.results import ResultStore, compare
+    from rag.eval.results import ResultStore, apply_judgments, compare
 
     store = ResultStore(eval_store_path(load_settings()))
+
+    def scored(run_id: str) -> tuple[list[Any], str | None]:
+        """The run's answers, with judge-type answers scored by the judge when one has scored the run."""
+        records = store.answers(run_id)
+        if args.no_judge:
+            return records, None
+        jid = args.judge or next(iter(store.judge_ids(run_id)), None)
+        return (apply_judgments(records, store.judgments(run_id, jid), jid), jid) if jid else (records, None)
+
     try:
         if args.compare:
             a, b = (store.run(r) for r in args.compare)
             if a is None or b is None:
                 print("unknown run id", file=sys.stderr)
                 return 2
-            print(format_compare(a, b, compare(store.answers(a["id"]), store.answers(b["id"]))))
+            print(format_compare(a, b, compare(scored(a["id"])[0], scored(b["id"])[0])))
         elif args.run:
             run = store.run(args.run)
             if run is None:
                 print("unknown run id", file=sys.stderr)
                 return 2
-            print(format_summary(run, store.answers(run["id"]), args.failures))
+            records, jid = scored(run["id"])
+            print(format_summary(run, records, args.failures, judge=judge_line(store, jid)))
         else:
             for r in store.runs():
                 print(f"{r['id']}  {r['label']:<24} {r['status']:<8} {r['set']}  model {r['fingerprint'].get('model')}")
+        return 0
+    finally:
+        store.close()
+
+
+def judge_line(store: Any, judge_id: str | None) -> str:
+    """One line for reports: who judged and whether that judge has been checked against a person's grades."""
+    from rag.eval.judge import agreement
+
+    if not judge_id:
+        return ""
+    labels = store.labels()
+    verdicts = {}
+    for run in store.runs():
+        for (qid, repeat), j in store.judgments(run["id"], judge_id).items():
+            verdicts[(run["id"], qid, repeat)] = j.get("verdict", "error")
+    ag = agreement(labels, verdicts)
+    if not ag["compared"]:
+        return f"judge: {judge_id} (not validated: no answers graded by a person yet)"
+    state = "validated" if ag["compared"] >= 25 and ag["rate"] >= 0.9 and ag["false_pass"] <= 1 else "NOT validated"
+    return (f"judge: {judge_id} ({state}: agrees with a person on {ag['agree']} of {ag['compared']} answers, "
+            f"{ag['false_pass']} wrongly passed, {ag['false_fail']} wrongly failed)")
+
+
+def cmd_eval_judge(args: argparse.Namespace) -> int:
+    """Score the explanation answers of a stored run with a judge model (needs the model-key permission)."""
+    from rag.eval import permission
+    from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
+    from rag.eval.live_judge import open_judge
+    from rag.eval.questions import find_set, load_questions
+    from rag.eval.results import ResultStore
+
+    s = load_settings()
+    store = ResultStore(eval_store_path(s))
+    try:
+        run = store.run(args.run)
+        if run is None:
+            print("unknown run id", file=sys.stderr)
+            return 2
+        path = Path(args.questions) if args.questions else find_set(run["set"])
+        if path is None:
+            print(f"no question file for set {run['set']!r}: pass --questions", file=sys.stderr)
+            return 2
+        questions = {q.id: q for q in load_questions(path)[1]}
+        records = store.answers(run["id"])
+        todo = [r for r in records if questions.get(r.qid) is not None and questions[r.qid].kind == "judge"]
+        if not todo:
+            print("this run has no judge-type answers")
+            return 0
+        print(f"{len(todo)} answers to judge, {args.repeats} time(s) each: about {len(todo) * args.repeats * 2500:,} "
+              "tokens of the chat model (no Voyage).")
+        try:
+            print(permission.describe(permission.require(s.data_dir, ("model",))))
+        except permission.EvalPermissionError as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 3
+        if not args.yes and input("Start? [y/N] ").strip().lower() != "y":
+            print("not started")
+            return 0
+        judge = open_judge(s, args.user, args.judge_model)
+        try:
+            results = judge_run(todo, questions, judge.ask, repeats=args.repeats, workers=args.workers,
+                                guard=lambda: permission.require(s.data_dir, ("model",)),
+                                progress=lambda n, total: print(f"  {n}/{total}", flush=True))
+        finally:
+            judge.close()
+        jid = f"{judge.name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
+        for (qid, repeat), j in results.items():
+            store.add_judgment(run["id"], qid, repeat, jid, judgment_json(j))
+        counts: dict[str, int] = {}
+        for j in results.values():
+            counts[j.verdict] = counts.get(j.verdict, 0) + 1
+        print(f"judge {jid}: {counts} ({len(todo) - len(results)} not scored)")
+        return 0
+    finally:
+        store.close()
+
+
+def cmd_eval_labels(args: argparse.Namespace) -> int:
+    """Grading by a person: export a page of answers to grade, import the grades, check the judge against them."""
+    from rag.eval.judge import agreement
+    from rag.eval.labels import export_html, parse_labels, pick_for_labelling
+    from rag.eval.questions import find_set, load_questions
+    from rag.eval.results import ResultStore
+
+    s = load_settings()
+    store = ResultStore(eval_store_path(s))
+    try:
+        if args.action == "export":
+            items, questions = [], {}
+            for rid in args.runs:
+                run = store.run(rid)
+                if run is None:
+                    print(f"unknown run id {rid}", file=sys.stderr)
+                    return 2
+                path = find_set(run["set"])
+                if path is None:
+                    print(f"no question file for set {run['set']!r}", file=sys.stderr)
+                    return 2
+                qs = {q.id: q for q in load_questions(path)[1]}
+                questions.update(qs)
+                items += [(rid, r) for r in store.answers(rid) if qs.get(r.qid) and qs[r.qid].kind == "judge"
+                          and r.answer.strip()]
+            chosen = pick_for_labelling(items, args.n)
+            Path(args.out).write_text(export_html(chosen, questions), encoding="utf-8")
+            print(f"wrote {args.out}: {len(chosen)} answers to grade")
+        elif args.action == "import":
+            rows = parse_labels(Path(args.file).read_text(encoding="utf-8"))
+            for r in rows:
+                store.set_label(r["run"], r["qid"], r["repeat"], r["label"], r["note"])
+            print(f"imported {len(rows)} grades")
+        else:
+            labels = store.labels()
+            jids = {j for run in store.runs() for j in store.judge_ids(run["id"])}
+            for jid in sorted(jids):
+                verdicts = {(run["id"], q, rep): j.get("verdict", "error") for run in store.runs()
+                            for (q, rep), j in store.judgments(run["id"], jid).items()}
+                ag = agreement(labels, verdicts)
+                rate = f"{ag['rate']:.0%}" if ag["rate"] is not None else "n/a"
+                print(f"{jid}: agrees on {ag['agree']} of {ag['compared']} ({rate}); wrongly passed "
+                      f"{ag['false_pass']}, wrongly failed {ag['false_fail']}")
+                for run_id, qid, repeat in ag["disagreements"][:10]:
+                    print(f"   differs: run {run_id} {qid} repeat {repeat}: person={labels[(run_id, qid, repeat)]} "
+                          f"judge={verdicts[(run_id, qid, repeat)]}")
         return 0
     finally:
         store.close()
@@ -671,6 +809,26 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--split", choices=["dev", "test"], help="only the tuning questions or only the held-back ones")
     ae.add_argument("--group", action="append", help="only this question group (repeatable)")
     ae.add_argument("--limit", type=int, help="only the first N questions")
+    ej = sub.add_parser("eval-judge", help="score the explanation answers of a stored run with a judge model")
+    ej.add_argument("run")
+    ej.add_argument("--questions", help="the question file (default: found from the run's set name)")
+    ej.add_argument("--judge-model", help="a different model name from the same provider (a different judge is better)")
+    ej.add_argument("--repeats", type=int, default=1, help="judge each answer this many times; the majority counts")
+    ej.add_argument("--workers", type=int, default=4)
+    ej.add_argument("--user")
+    ej.add_argument("--yes", action="store_true")
+    ej.set_defaults(func=cmd_eval_judge)
+    el = sub.add_parser("eval-labels", help="answers graded by a person, to check the judge against")
+    el.add_argument("action", choices=["export", "import", "check"])
+    el.add_argument("--runs", nargs="+", default=[], help="export: the runs to take answers from")
+    el.add_argument("--n", type=int, default=30, help="export: how many answers")
+    el.add_argument("--out", default="grade-these-answers.html")
+    el.add_argument("--file", help="import: the downloaded grades file")
+    el.set_defaults(func=cmd_eval_labels)
+    ae.add_argument("--voyage-rerank-price", type=float, help="USD per million Voyage rerank tokens")
+    ae.add_argument("--voyage-embed-price", type=float, help="USD per million Voyage embedding tokens")
+    ae.add_argument("--price-in", type=float, help="USD per million INPUT tokens of the chat model (shows cost in $)")
+    ae.add_argument("--price-out", type=float, help="USD per million OUTPUT tokens of the chat model")
     ae.add_argument("--workers", type=int, default=1,
                     help="answers asked at the same time (accuracy and tokens are unaffected; seconds are only "
                          "comparable between runs with the same number)")
@@ -683,6 +841,8 @@ def main(argv: list[str] | None = None) -> int:
     er.add_argument("run", nargs="?")
     er.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"))
     er.add_argument("--failures", type=int, default=10)
+    er.add_argument("--judge", help="use this judge's verdicts (default: the most recent judge of the run)")
+    er.add_argument("--no-judge", action="store_true", help="leave explanation answers unscored")
     er.set_defaults(func=cmd_eval_report)
     status = sub.add_parser("status", help="show what is indexed")
     status.set_defaults(func=cmd_status)
