@@ -21,7 +21,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 
 from rag import credentials
-from rag.api import auth
+from rag.api import auth, evals_view
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
@@ -1030,6 +1030,46 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.delete("/api/memory")
     def memory_clear(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         return {"deleted": memory_of(request).clear(user.id)}
+
+    # ---------------------------------------------------------------------------------- evaluation history (admin)
+    @api.get("/api/evals")
+    def evals_list(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        from rag.eval import permission
+
+        c = ctx_of(request)
+        perm = permission.read(c.settings.data_dir)
+        store = evals_view.open_store(c.settings.data_dir)
+        try:
+            return {"runs": evals_view.list_runs(store) if store else [],
+                    "permission": permission.describe(perm) if perm else "no permission to use keys is active"}
+        finally:
+            if store:
+                store.close()
+
+    @api.get("/api/evals/compare")
+    def evals_compare(a: str, b: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = evals_view.open_store(ctx_of(request).settings.data_dir)
+        try:
+            out = evals_view.compare_runs(store, a, b) if store else None
+        finally:
+            if store:
+                store.close()
+        if out is None:
+            raise HTTPException(404, "Unknown run.")
+        return out
+
+    @api.get("/api/evals/{run_id}")
+    def evals_run(run_id: str, request: Request, judge: str | None = None,
+                  _: User = Depends(admin_only)) -> dict[str, Any]:
+        store = evals_view.open_store(ctx_of(request).settings.data_dir)
+        try:
+            out = evals_view.run_detail(store, run_id, judge) if store else None
+        finally:
+            if store:
+                store.close()
+        if out is None:
+            raise HTTPException(404, "Unknown run.")
+        return out
 
     @api.get("/api/stats")
     def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-import { BarChart3, BookMarked, BookOpen, FolderOpen, LogOut, Menu, MessageSquare, Moon, Pencil, Plus, Sparkles, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
+import { BarChart3, BookMarked, BookOpen, FlaskConical, FolderOpen, LogOut, Menu, MessageSquare, Moon, Pencil, Plus, Sparkles, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, setUnauthorizedHandler } from "./api";
@@ -6,6 +6,7 @@ import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { PeoplePage } from "./components/PeoplePage";
 import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
+import { EvalsPage } from "./components/EvalsPage";
 import { MemoryPage } from "./components/MemoryPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { PipelinePage } from "./components/PipelinePage";
@@ -15,8 +16,8 @@ import { GuidePage } from "./components/GuidePage";
 import type { Conversation, Me, Overview } from "./types";
 import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
 
-type View = "chat" | "sources" | "pipeline" | "usage" | "memory" | "people" | "settings" | "profile" | "guide";
-const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "memory", "people", "settings", "profile", "guide"];
+type View = "chat" | "sources" | "pipeline" | "usage" | "memory" | "evals" | "people" | "settings" | "profile" | "guide";
+const VIEWS: View[] = ["chat", "sources", "pipeline", "usage", "memory", "evals", "people", "settings", "profile", "guide"];
 const parse = (): { view: View; arg: string | null } => {
   const [, v, arg] = location.hash.split("/");
   return { view: (VIEWS.includes(v as View) ? v : "chat") as View, arg: arg || null };
@@ -106,6 +107,7 @@ export default function App() {
     { id: "pipeline", label: "Pipeline", icon: <Workflow className="size-4" /> },
     { id: "usage", label: "Usage", icon: <BarChart3 className="size-4" /> },
     { id: "memory", label: "Memory", icon: <BookMarked className="size-4" /> },
+    ...(isAdmin ? [{ id: "evals" as const, label: "Evals", icon: <FlaskConical className="size-4" /> }] : []),
     ...(isAdmin ? [{ id: "people" as const, label: "People", icon: <Users className="size-4" />, badge: me.pending_requests || undefined }] : []),
     { id: "settings", label: "Settings", icon: <Settings className="size-4" /> },
     { id: "guide", label: "Guide", icon: <BookOpen className="size-4" /> },
@@ -192,6 +194,7 @@ export default function App() {
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "usage" && <UsagePage me={me} />}
                 {route.view === "memory" && <MemoryPage />}
+                {route.view === "evals" && isAdmin && <EvalsPage />}
                 {route.view === "guide" && <GuidePage />}
                 {route.view === "people" && isAdmin && <PeoplePage me={me} onChanged={() => void loadMe()} />}
                 {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={() => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; }} />}
