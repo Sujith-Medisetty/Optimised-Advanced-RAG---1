@@ -360,7 +360,7 @@ eval/               golden set and the large-table stress dataset generator
 
 1. **Fingerprint.** Size and modified time first; if they match what is stored, the file is skipped without even hashing. Otherwise `sha256` of the file. Unchanged hash and unchanged settings → **nothing to do**.
 2. **Parse to Markdown.** In the web app only LlamaParse reads PDF, Word, PowerPoint and HTML (plain text and Markdown are read directly). The command line can also use Docling (local) or Azure. The result is cached by `(file hash, parser, parser version)`.
-3. **Scan for secrets.** Pattern-based. *redact* replaces each match inside its line (so line numbers and citations never shift), *skip* refuses the file, *off* disables it. This runs **before** anything is sent to an embedding service.
+3. **Scan for secrets.** Pattern-based. **Before upload:** a file that contains a detectable secret is never sent to the paid parser at all: it is refused first ("not uploaded: contains secrets (…)") and the previous version, if any, stays searchable. Text inside images cannot be checked. **After parsing:** the rule below applies to the parsed text. *redact* replaces each match inside its line (so line numbers and citations never shift), *skip* refuses the file, *off* disables it. This runs **before** anything is sent to an embedding service.
 4. **Normalize.** Makes two Markdown files that differ only in presentation identical: line endings, unicode, wrapped lines, hyphenation across breaks, page markers, running headers and footers. It is deterministic and idempotent, and it remembers which page each line was on.
 5. **Chunk.** Rules (all deterministic):
    - a heading starts a new section and a chunk **never crosses a section boundary**, so an edit cannot ripple into another section;
@@ -481,7 +481,7 @@ Deleting a person does the same for every personal file, forgets all their vecto
 
 - **Authentication and sessions:** as in 2.10.
 - **Authorisation on the server for every route**; permission filters inside the search index, not after it.
-- **Secrets never reach a service:** files are scanned before parsing output is embedded; tables are redacted before SQL sees them.
+- **Secrets never reach a service:** a file with a detectable secret is refused before it is sent to the paid parser; the parsed text is scanned again before it is embedded; tables are redacted before SQL sees them.
 - **Prompt injection:** tool results are quoted data; the prompt says so; the assistant has no tool that can send data out. Replacing files requires an attached file and ownership.
 - **Resource limits:** upload size, per-member storage, parser page limit, answer concurrency, table query time and memory, tool result size.
 - **Private by default:** the MCP server is deny-by-default (see 2.13).

@@ -10,7 +10,7 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 ## 0. Right now (in progress)
 
 - [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
-- [ ] Upload `v8` then `v13` (see `eval/diff_test/UPLOAD-PLAN.md`, copy in Downloads) and grade against the plan. Two uploads only (LlamaParse credits).
+- [ ] Upload `v7` then `v13-injection` (see `eval/diff_test/UPLOAD-PLAN.md`, copy in Downloads) and grade against the plan. Two uploads only (LlamaParse credits).
 - [ ] Grade the CSV stress chat against `~/Downloads/csv-stress/QUESTIONS.md`.
 
 ## 1. Evaluation plan (Phases 1-6)
@@ -109,6 +109,9 @@ Nothing here is built yet. Do it in this order.
 - [ ] `data/demo` folder left over; `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections in Qdrant: ask before removing.
 - [ ] `.xls` (old Excel) is not supported.
 - [ ] Caption lines from LlamaParse (`icon: …`, `map: …`) are indexed as text and vary between parses; consider dropping standalone captions (not done because some are glued to real paragraphs).
+
+- [ ] The refusal message `all parsers failed … llamaparse: not uploaded: contains secrets (aws-access-key)` is hard to read: show "This file contains a secret (AWS key). It was not sent to the parser. Remove it and upload again." and which page/line if possible.
+- [ ] Decide whether `secrets_action = redact` should also apply to files refused before upload (today the pre-upload guard always refuses; "redact" only applies to text that was parsed locally or slipped past the pre-check).
 
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
