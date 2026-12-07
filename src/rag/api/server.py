@@ -25,6 +25,7 @@ from rag.api import auth
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
+from rag.api.freshness import changed_files, stale_note
 from rag.api.live import LiveRuns
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
@@ -623,7 +624,12 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         if conv is None:
             raise HTTPException(404, "No such conversation.")
         live = c.runs.get(cid, user.id)
-        return {"conversation": conv, "messages": c.db.messages(cid), "running": bool(live and not live.finished)}
+        messages = c.db.messages(cid)
+        changed = changed_files(c.rag.index, messages)  # files an earlier answer cited that have changed since
+        for m in messages:
+            if m["id"] in changed:
+                m["changed_files"] = changed[m["id"]]
+        return {"conversation": conv, "messages": messages, "running": bool(live and not live.finished)}
 
     @api.get("/api/conversations/{cid}/stream")
     def follow_answer(cid: str, request: Request, user: User = Depends(current_user)) -> StreamingResponse:
@@ -752,6 +758,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                         {"id": r["id"], "filename": r["filename"], "note": r["note"],
                          "can_retry": can_change(r, user)} for r in broken[:8]]})
                 note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
+                note += stale_note(changed_files(c.rag.index, prior))
                 if still:
                     note += (f"\n[Still being processed and NOT searchable yet: {names(still)}. If the question could "
                              "depend on them, answer from what is available, say plainly that those files are not "

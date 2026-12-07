@@ -51,7 +51,7 @@ export type Usage = {
   model: string | null; prompt: string | null; cost_usd: number | null;
 };
 export type ChatMsg = {
-  id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; note?: string; sources?: Source[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
+  id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; note?: string; sources?: Source[]; changed_files?: string[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
   mode?: "answer" | "no_model"; error?: string; streaming?: boolean;
   /** files that were still being read, or had failed, when this answer was written */
   pending?: { id: string; filename: string; status: string }[]; failedFiles?: FailedFile[];
