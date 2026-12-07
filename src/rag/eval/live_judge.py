@@ -16,6 +16,8 @@ class LiveJudge:
     ask: Ask
     name: str  # the model that judges, for the record
     close: Any
+    from_settings: bool = False  # a separate judge saved in Settings
+    same_as_answerer: bool = False  # the judge is the model that wrote the answers: less independent
 
 
 def open_judge(settings: Settings, email: str | None = None, model: str | None = None) -> LiveJudge:
@@ -35,7 +37,10 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
         user = found[0] if found else None
     else:
         user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
-    setup = prefs.user_model(user) if user is not None and not user.disabled else None
+    active = user is not None and not user.disabled
+    own = prefs.user_model(user) if active and user is not None else None
+    separate = prefs.judge_model(user) if active and user is not None and model is None else None
+    setup = separate or own
     if setup is None:
         db.close()
         raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
@@ -52,4 +57,5 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
                 state["fixed"] = False
         return str(chat.invoke(messages).text)
 
-    return LiveJudge(ask, model or setup.model, db.close)
+    return LiveJudge(ask, model or setup.model, db.close, separate is not None,
+                     own is not None and (model or setup.model) == own.model and setup.provider == own.provider)

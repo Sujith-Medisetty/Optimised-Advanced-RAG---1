@@ -255,11 +255,8 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                     error = str(ev["message"])
         if final is None:
             return Answer(error=error or "no answer")
-        used = {**final["usage"], "rerank_tokens": spent.get("rerank_tokens", 0),
-                "embed_tokens": spent.get("embed_tokens", 0)}
-        rr, em = effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok
-        if rr is not None and em is not None:
-            used["voyage_cost_usd"] = round((used["rerank_tokens"] * rr + used["embed_tokens"] * em) / 1_000_000, 6)
+        used = {**final["usage"], **usage_count.voyage_fields(
+            spent, effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok)}
         return Answer(final["text"], list(final["sources"]), used, error)
 
     def close() -> None:

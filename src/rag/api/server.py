@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field
 
-from rag import credentials
+from rag import credentials, usage
 from rag.api import auth, evals_view
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
@@ -37,6 +37,7 @@ from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.interfaces import EmbeddingError
 from rag.tools import Tools
+from rag.usage import voyage_fields
 
 log = logging.getLogger(__name__)
 
@@ -795,25 +796,28 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 setup = c.prefs.user_model(user)
                 marks: list[tuple[str, str]] = []
                 memory = c.memory.prompt_block(user.id) if c.memory else ""
-                for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
-                                      summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
-                    if ev["type"] == "compacted":  # older messages were folded into a summary: keep it for next time
-                        if ev["upto"] is not None:
-                            c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
-                        yield sse({"type": "compacted", "folded": ev["folded"]})
-                        continue
-                    if ev["type"] == "tool":
-                        trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
-                    elif ev["type"] == "tool_result":
-                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
-                                               **({"trace": ev["trace"]} if ev.get("trace") else {}))
-                    elif ev["type"] == "final":
-                        clean, marks = extract_markers(ev["text"])  # the model's proposed memory notes leave the text
-                        ev = {**ev, "text": clean}
-                        final = ev
-                    elif ev["type"] == "error":
-                        failure = ev["message"]
-                    yield sse(ev)
+                with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
+                    for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
+                                          summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
+                        if ev["type"] == "compacted":  # older messages were folded into a summary: keep it
+                            if ev["upto"] is not None:
+                                c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
+                            yield sse({"type": "compacted", "folded": ev["folded"]})
+                            continue
+                        if ev["type"] == "tool":
+                            trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
+                        elif ev["type"] == "tool_result":
+                            trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
+                                                   **({"trace": ev["trace"]} if ev.get("trace") else {}))
+                        elif ev["type"] == "final":
+                            clean, marks = extract_markers(ev["text"])  # proposed memory notes leave the text
+                            pol = c.prefs.policy
+                            ev = {**ev, "text": clean, "usage": {**ev["usage"], **voyage_fields(
+                                spent, pol.voyage_rerank_price_per_mtok, pol.voyage_embed_price_per_mtok)}}
+                            final = ev
+                        elif ev["type"] == "error":
+                            failure = ev["message"]
+                        yield sse(ev)
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
                 if final and c.memory:

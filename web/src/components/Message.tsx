@@ -170,7 +170,10 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
   const cached = u.cache_read_tokens ?? 0;
   const peak = models.length ? Math.max(...models.map(promptTokens)) : fresh + cached;
   const started = models.length ? promptTokens(models[0]) : 0;
-  const cost = fmtCost(u.cost_usd);
+  // what the turn cost: the model's price plus Voyage (search and rerank), each shown only when its price is known
+  const modelCost = u.cost_usd ?? null, voyageCost = u.voyage_cost_usd ?? null;
+  const cost = modelCost == null && voyageCost == null ? null : fmtCost((modelCost ?? 0) + (voyageCost ?? 0));
+  const costParts = [modelCost != null ? `model ${fmtCost(modelCost)}` : null, voyageCost != null ? `search ${fmtCost(voyageCost)}` : null].filter(Boolean).join(" + ");
   const steps = u.timeline?.length ?? 0;
   return (
     <div className="mt-4">
@@ -183,7 +186,7 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
             {models.length > 0 && <Stat i={3} label="Context" value={tok(peak)} sub={`started at ${tok(started)} (instructions + earlier chat)`} />}
           </>
         ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}
-        {cost && <Stat i={4} label="Cost" value={cost} sub={calls > 1 ? `over ${calls} model calls` : undefined} />}
+        {cost && <Stat i={4} label="Cost" value={cost} sub={costParts + (calls > 1 ? ` · ${calls} model calls` : "")} />}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
         {steps > 0 && <button onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-fg cursor-pointer transition-colors"><ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} every step ({calls ? `${calls} model call${calls > 1 ? "s" : ""}, ` : ""}{u.tool_calls} tool call{u.tool_calls === 1 ? "" : "s"})</button>}

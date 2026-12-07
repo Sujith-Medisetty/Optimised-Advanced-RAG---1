@@ -28,3 +28,13 @@ def add(kind: str, n: int) -> None:
     counts = _current.get()
     if counts is not None and n:
         counts[kind] = counts.get(kind, 0) + int(n)
+
+
+def voyage_fields(spent: dict[str, int], rerank_price: float | None,
+                  embed_price: float | None) -> dict[str, float | int | None]:
+    """What one answer spent at Voyage, for its usage record: the tokens, and the dollars when BOTH prices are known
+    (prices are USD per million tokens; a missing price means no dollar figure, never a made-up one)."""
+    rr, em = int(spent.get("rerank_tokens", 0)), int(spent.get("embed_tokens", 0))
+    cost = round((rr * rerank_price + em * embed_price) / 1_000_000, 6) if rerank_price is not None \
+        and embed_price is not None else None
+    return {"rerank_tokens": rr, "embed_tokens": em, "voyage_cost_usd": cost}

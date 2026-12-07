@@ -21,7 +21,7 @@ function Numbers({ u }: { u: UsageTotals }) {
         <Big i={0} label="Questions answered" value={fmtNum(u.answers)} />
         <Big i={1} label="Typical answer time" value={avg} note={u.answers ? `${(u.tool_calls / u.answers).toFixed(1)} lookups per answer` : "Ask something in chat"} />
         <Big i={2} label="Tokens used" value={fmtNum(tokens)} note={u.cache_read_tokens ? `${fmtNum(u.cache_read_tokens)} were served from cache, which is cheaper` : "Text the model read and wrote"} />
-        <Big i={3} label="Estimated cost" value={u.cost_usd ? (fmtCost(u.cost_usd) ?? "–") : "–"} note={u.cost_usd ? undefined : "Set the model prices in .env to see cost"} />
+        <Big i={3} label="Estimated cost" value={u.cost_usd || u.voyage_cost_usd ? (fmtCost(u.cost_usd + (u.voyage_cost_usd ?? 0)) ?? "–") : "–"} note={u.cost_usd || u.voyage_cost_usd ? (u.voyage_cost_usd ? `model ${fmtCost(u.cost_usd) ?? "–"} + Voyage ${fmtCost(u.voyage_cost_usd)}` : "The model only. Set the Voyage prices (admin, Settings) to include search.") : "Set your model prices in Settings to see cost"} />
       </div>
       {tokens > 0 && (
         <Card className="mt-3 p-5">

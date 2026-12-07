@@ -437,7 +437,8 @@ class AppDB:
         sql = ("SELECT m.body FROM messages m JOIN conversations c ON c.id = m.conversation_id "
                "WHERE m.role = 'assistant'" + (" AND c.user_id = ?" if user_id else ""))
         total = {"answers": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "tool_calls": 0,
-                 "cost_usd": 0.0, "seconds": 0.0, "cache_write_tokens": 0}
+                 "cost_usd": 0.0, "seconds": 0.0, "cache_write_tokens": 0,
+                 "voyage_cost_usd": 0.0, "rerank_tokens": 0}
         for r in self._all(sql, (user_id,) if user_id else ()):
             body = json.loads(r["body"])
             u = body.get("usage") or {}
@@ -447,6 +448,8 @@ class AppDB:
             total["cache_read_tokens"] += int(u.get("cache_read_tokens", 0))
             total["tool_calls"] += int(u.get("tool_calls", 0))
             total["cost_usd"] += float(u.get("cost_usd") or 0.0)
+            total["voyage_cost_usd"] += float(u.get("voyage_cost_usd") or 0.0)
+            total["rerank_tokens"] += int(u.get("rerank_tokens", 0))
             total["seconds"] += float(u.get("seconds") or 0.0)
             total["cache_write_tokens"] += int(u.get("cache_write_tokens", 0))
         return total

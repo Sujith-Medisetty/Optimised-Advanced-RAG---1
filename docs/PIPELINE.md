@@ -1,6 +1,6 @@
 # Pipeline Plan: how documents get in, stay fresh, and get found
 
-> This is the original **design plan** and the reasons behind it. For how the app works today (including tables, the web app, accounts, deletes and live answers), read [GUIDE.md](GUIDE.md), which is also the *Guide* page in the app.
+> This is the original **design plan** and the reasons behind it. For how the app works today (including tables, the web app, accounts, deletes, live answers, stale-answer protection, memory notes and the evaluation runner), read [GUIDE.md](GUIDE.md), which is also the *Guide* page in the app. Where this plan and the Guide differ, the Guide is right; the status table at the end says what exists.
 
 Plain-language plan for the RAG system. Part A covers how content is **ingested and kept in sync**.
 Part B covers how it is **searched**. Part C covers how we **prove it is accurate**.
@@ -232,8 +232,8 @@ required. An optional small rewriter can be added later for non-agent callers if
 ## B3. The agent loop (second line of defence)
 The first search does not have to be perfect. The agent can: search again with different words, widen or
 narrow filters, open a whole section (`read_section`), fetch neighbours (`get_chunk_context`), or switch to
-code tools. The loop is capped (about 4-8 steps) and skips chunks already seen. If evidence stays weak, the
-agent says so instead of guessing.
+code tools. The loop is capped (12 lookups by default, set per person) and can skip passages already seen
+(an option, off until evaluations show it keeps accuracy). If evidence stays weak, the agent says so instead of guessing.
 
 ## B4. Why both kinds of search
 | | Keyword (BM25) | Semantic (embeddings) |
@@ -285,7 +285,7 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 2. **Retrieval metrics:** recall@k (is the right chunk in the top k?), MRR, nDCG. Measured on retrieval
    alone, separate from how the LLM answers (the two novels are famous, so answer quality there cannot
    prove retrieval; measure the retrieval directly).
-3. **Answer metrics:** faithfulness to retrieved text, citation correctness, and correct abstention.
+3. **Answer metrics:** faithfulness to retrieved text, citation correctness, and correct abstention. (Built as the answer-evaluation runner: exact checks for facts and abstention, a rubric-based judge for explanations, per-answer time, tokens and cost; see GUIDE.md 2.14.)
 4. **Debug view:** for any question, show the query, both candidate lists, scores before and after
    reranking, and what the agent received.
 5. **One change at a time:** chunk size, embedding model, reranker, thresholds. Keep only what the numbers
@@ -343,17 +343,22 @@ redacted from results; tools are deny-by-default (trusted callers or `CODE_ACL_G
 | Live code navigation: `glob_files`, `grep_code` (sandboxed process, deadline), `read_code` | Built; no code is chunked or embedded; language-agnostic. No symbol tools: grep patterns such as `def name` cover them. |
 | CSV/TSV/XLSX: a searchable summary in the index; exact answers from DuckDB (`describe_table`, `query_table`, `query_tables` to join several files) over a disposable Parquet cache, queried in a separate process that is killed on a time or memory breach. Small files: cell-by-cell secret redaction (about 3 MB/s). Big CSV/TSV (over 200 MB): converted by DuckDB at disk speed with per-column secret masking | Built. Conversions and queries each run in their own watched process (killed at 1.5 GB or on timeout), one at a time, so a 4 GB VM stays up; measured 6.3 GB CSV (45M rows): converted in 18 s with a 395 MB peak, queries 0.1-0.9 s. Excel above 100 MB is refused. The 1 TB case is not measured (estimated ~50 min to convert, ~350 GB of cache). Not built: database/warehouse connector, partitioned Parquet for incremental appends. |
 | Secrets scanning (redact / skip / off): before chunking, on file and table reads, and as a local pre-check that keeps files with findings off paid parsers | Built; pattern-based safety net, not a guarantee. Images and scanned pages cannot be checked. |
-| Agent toolbox (12 tools: search_docs, 3 doc readers, list_documents, describe_table, query_table, query_tables, glob_files, grep_code, read_code) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
+| Agent toolbox (12 tools: `search_docs`, `get_chunk_context`, `read_section`, `get_document_outline`, `read_file_range`, `list_documents`, `describe_table`, `query_table`, `query_tables`, `glob_files`, `grep_code`, `read_code`; the web app adds `find_uploaded_files` and `replace_uploaded_file`) and MCP server (stdio) with permission groups | Built; verified with a real MCP client over stdio. |
 | Indexing: change check without hashing, parallel preparation, watch mode, resumable runs, per-file failure isolation, request rate limit, search tracing | Built. |
 | Local backup/restore; Postgres manifest | Backup built and tested. Postgres written to the same contract; needs a live database to run its test. |
+| Web app: accounts, chat agent with cited answers, shared and personal files, sealed keys, live progress | Built (see GUIDE.md). Answers whose files later changed are flagged and the model is told once (per-file `content_at`, answer tags, an appended notice). Per-person memory notes. |
+| Answer evaluation: question sets (EBA 49, budget 18, CSV 21, unseen 15), runner with the owner's key permission, exact checks, model judge with rubric, a person's grades to validate it, results store, before/after verdict, read-only Evals page | Built (Part C, point 3). The judge is unvalidated until a person has graded about 30 answers. |
 
 Not built: distributed ingestion workers / queue (Temporal), OCR and vision, a type-resolved code index (SCIP or
-tree-sitter), trigram exact search, dashboards, authentication for the MCP server beyond the
+tree-sitter), trigram exact search, an evaluation dashboard that can start runs and take custom questions (the
+read-only Evals page exists), authentication for the MCP server beyond the
 configured group list, `git diff` change detection and commit SHAs in citations (file hashes are used instead),
-metadata records for ignored files, rollback to an earlier version,
+metadata records for ignored files, rollback to an earlier version and a version history of uploads,
 "latest version preferred" ranking, automatic escalation between docs and code search,
-surfacing doc-versus-code conflicts, answer-quality metrics, and a 100-300 question golden set (there are 60).
-Spreadsheets are queried with SQLite (not DuckDB). `rag gc` removes unused cached vectors.
+surfacing doc-versus-code conflicts, faithfulness scoring with a validated judge (the judge exists, validation is pending),
+and a 100-300 question retrieval golden set (there are 60; the answer sets have 103 questions in all).
+Spreadsheets are queried with DuckDB over a Parquet cache. `rag gc` removes unused cached vectors.
 
-Known limits: embedded Qdrant (used for local runs) is brute force and slows with size (p50 about 140 ms at 2.7k
-chunks); a Qdrant server with HNSW is the production path. The offline embedder is lexical, not semantic.
+Known limits: the app and the tests use a Qdrant **server** (there is no embedded mode); the offline embedder is
+lexical, not semantic. Measured on an in-memory index earlier, brute-force search slowed with size (p50 about 140 ms at
+2.7k chunks); a Qdrant server with HNSW is the path for size.

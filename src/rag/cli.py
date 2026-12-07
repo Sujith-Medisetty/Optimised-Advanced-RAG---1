@@ -480,6 +480,10 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
             print("not started")
             return 0
         judge = open_judge(s, args.user, args.judge_model)
+        print(f"judge: {judge.name} ("
+              + ("the separate judge saved in Settings" if judge.from_settings else "your answering model's key")
+              + ")" + (": the same model that writes the answers, so it may favour its own style; a different judge "
+                       "is better (Settings, Judge model)" if judge.same_as_answerer else ""))
         try:
             results = judge_run(todo, questions, judge.ask, repeats=args.repeats, workers=args.workers,
                                 guard=lambda: permission.require(s.data_dir, ("model",)),

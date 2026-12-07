@@ -83,6 +83,18 @@ SPECS: list[Spec] = [
     Spec("price_in", "user", "number", "Price per million input tokens (USD)",
          "Optional. With both prices set, each answer shows its estimated cost.", "Cost display", lo=0, hi=10000),
     Spec("price_out", "user", "number", "Price per million output tokens (USD)", "", "Cost display", lo=0, hi=10000),
+    # ---- personal (admins): the model that grades answers in evaluations. Better a different model than the one that
+    # answers, because a model tends to favour its own style. Empty = the evaluation uses your answering model.
+    Spec("judge_provider", "user", "choice", "Provider",
+         "Who runs the judge. A different company than your answering model is best.", "Judge model (evaluations)",
+         tuple(PROVIDERS), "anthropic", admin_only=True),
+    Spec("judge_api_key", "user", "secret", "API key",
+         "Optional. The key for the judge, stored encrypted. Empty = the judge uses your answering model.",
+         "Judge model (evaluations)", admin_only=True),
+    Spec("judge_model_name", "user", "text", "Model", "The exact model id of the judge.", "Judge model (evaluations)",
+         admin_only=True),
+    Spec("judge_base_url", "user", "text", "Server URL", "Only for OpenAI-compatible servers.",
+         "Judge model (evaluations)", admin_only=True),
     # ---- workspace (admins)
     # ---- personal: keys for the services this workspace uses (used only for your own files and questions)
     Spec("voyage_api_key", "user", "secret", "Voyage API key",
@@ -115,6 +127,12 @@ SPECS: list[Spec] = [
          labels=(("lexical", "Offline stand-in"), ("voyage", "Voyage AI"), ("none", "None")),
          config=True),
     Spec("voyage_rerank_model", "workspace", "text", "Voyage rerank model", "For example rerank-2.5.", "Reranking",
+         config=True),
+    Spec("voyage_rerank_price_per_mtok", "workspace", "number", "Rerank price per million tokens (USD)",
+         "Optional. With this and the embedding price set, the cost shown for each answer includes Voyage.",
+         "Reranking", lo=0, hi=10000, config=True),
+    Spec("voyage_embed_price_per_mtok", "workspace", "number", "Embedding price per million tokens (USD)",
+         "Optional. Used for the question's own embedding in the cost of an answer.", "Reranking", lo=0, hi=10000,
          config=True),
     # ---- workspace: parsing
     Spec("llamaparse_tier", "workspace", "choice", "LlamaParse mode",
@@ -423,6 +441,19 @@ class SettingsService:
                 return None  # (no server URL would send the key to OpenAI)
             return ModelSetup(provider, model, own_key, self._saved(user.id, "base_url"), "you", **prefs)
         return None
+
+    def judge_model(self, user: User) -> ModelSetup | None:
+        """The model that grades answers in evaluations, when an admin saved a separate one; else None (the caller then
+        uses the answering model). Its key is only opened by the evaluation commands, after the owner's permission."""
+        key = self._saved(user.id, "judge_api_key")
+        if not key:
+            return None
+        provider = self._saved(user.id, "judge_provider") or "anthropic"
+        model = self._saved(user.id, "judge_model_name") or DEFAULT_MODELS.get(provider, "")
+        base = self._saved(user.id, "judge_base_url")
+        if not model or (provider == "openai_compatible" and not base):
+            return None
+        return ModelSetup(provider, model, key, base, "judge")
 
     def model_hint(self, user: User) -> str:
         """Why chat cannot run for this person, in words (shown in the UI)."""

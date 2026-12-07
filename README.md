@@ -16,6 +16,10 @@ and admins, Part 2 explains how it works inside, with every setting and web rout
 - [x] Phase 3: evaluation harness + 60 golden questions (retrieval metrics, abstain-threshold sweep)
 - [x] Phase 4: live code navigation (glob / grep / read; code is not indexed), table data,
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
+- [x] Web app: accounts, chat with a cited agent, shared and personal files, settings with keys sealed in the app,
+      live progress, stale-answer protection, per-person memory notes
+- [x] Answer evaluation runner (accuracy, speed, tokens, cost), model judge checked against a person's grades,
+      read-only Evals page (the experiments themselves are tracked in `docs/TODO-FUTURE.md`)
 - [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
 - [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML) and a real Postgres server
 - [ ] Not verified: Voyage/Azure/LlamaParse (now the v2 API with modes)/Cohere adapters (tested with mocked HTTP only), OCR of scanned pages,
@@ -37,6 +41,12 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag status                       # what is indexed
 .venv/bin/rag gc                           # delete cached vectors nothing uses any more
 .venv/bin/rag eval eval/orderflow_golden.json --docs tests/fixtures/orderflow_docs   # measure retrieval quality
+# Answer evaluation (uses your saved model and Voyage keys, so it needs your fresh yes first; see below)
+.venv/bin/rag eval-allow --hours 6         # your time-limited permission (--status, --revoke)
+.venv/bin/rag agent-eval eval/sets/eba.json --label baseline --workers 4 --price-in USD --price-out USD   # prices per million tokens
+.venv/bin/rag eval-judge RUN_ID            # grade the explanation answers with a judge model
+.venv/bin/rag eval-labels export --runs RUN_ID --n 30    # a page for a person to grade; then import / check
+.venv/bin/rag eval-report RUN_ID           # or: --compare BEFORE AFTER
 .venv/bin/rag watch                        # keep the index fresh (polls; cheap when nothing changed)
 .venv/bin/rag mcp                          # serve the knowledge base over MCP (stdio); deny-by-default: set TOOL_TRUSTED=true for local full access
 .venv/bin/rag tool grep_code '{"pattern": "def refund"}'   # call one agent tool by hand (needs CODE_ROOTS + TOOL_TRUSTED)
@@ -123,7 +133,7 @@ Changing a password or resetting it signs out every other device.
   back it (a weak match is flagged). Section
   names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read before
   this change keep their old page numbers until they are replaced or re-read.
-* **Answers stay in your sources.** The prompt (answer.v3) answers only from documents, tables and code, leads with the
+* **Answers stay in your sources.** The prompt (answer.v4) answers only from documents, tables and code, leads with the
   direct answer, and does not retell whole documents or walk through chapters unless asked.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
@@ -133,6 +143,19 @@ Changing a password or resetting it signs out every other device.
   message and (up to 30 seconds) for the person's own files still being read, saying what it waits for. Files from
   others that are still being read, or that failed, are never ignored silently: the answer says they are not ready,
   and the chat shows them (with Retry for failed ones).
+* **Stale answers.** Each file records when its text last really changed, and each answer records which files it used.
+  If a file is replaced while a chat continues, the old answer shows "This answer used an older version of ..." and the
+  next message carries one appended notice telling the model which earlier answers may be out of date, so it searches again
+  (messages are never edited, so the provider's prompt cache keeps working). A replacement with identical content is not
+  a change.
+* **Memory.** A page of short notes the assistant keeps about you (preferences and context). The assistant may suggest a
+  note; nothing is saved until you press Save. Limits (25 notes, 200 characters each, 3,000 in all) keep chats cheap;
+  notes are sealed in the app database, visible only to their owner (not to admins), and removed with the account.
+  Documents always win over a note.
+* **Cost of an answer** = the model's price (your own, in Settings) plus Voyage search (rerank and question embedding,
+  prices set by an admin under Reranking). A part is shown only when its price is known.
+* **Evals** (admins): a read-only page of stored evaluation runs: accuracy, time, tokens and cost, a run's answers with the
+  judge's checklist and reason, and a before/after comparison with a keep / reject / inconclusive verdict.
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking
@@ -145,6 +168,28 @@ Changing a password or resetting it signs out every other device.
 * Sessions are signed HttpOnly cookies, state-changing requests need an `X-Requested-With` header, logins are
   rate-limited. Set `COOKIE_SECURE=true` behind HTTPS.
 
+## Evaluating the assistant (owner only)
+
+`rag agent-eval` asks real questions through the real assistant and stores every answer in `data/eval/results.sqlite`:
+
+* **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15); each question is checked by exact
+  phrases (`facts`), by "the document does not say" (`abstain`) or by a rubric (`judge`). A set lists the files it needs
+  and the runner refuses to start without them. A stable dev / test split (from the question id) keeps tuning honest.
+* **Your keys are used only after your fresh yes:** `rag eval-allow --hours 6` (24 at most) writes
+  `data/eval-permission.json`; without a valid one every command that would open a saved key refuses. The command shows
+  an estimate first, can cap tokens (`--max-tokens`) and stops after five errors in a row. Keys are never printed or stored in results.
+* **Measured per answer:** correct or not, cited page, seconds (model time and tool time), model calls, searches, passages
+  reranked, tokens read / written / cached, model cost, Voyage rerank and embedding tokens (dollars when prices are given).
+  `--workers N` runs N answers at once; seconds are comparable only between equal worker counts.
+* **The judge** (`eval-judge`) answers only "which rubric points are covered, and is a listed mistake made"; pass or
+  fail is decided in code, by majority over repeats. An admin can save a separate judge model in Settings (a different
+  model from the answerer is better). It is not trusted until it agrees with a person's grades on about 30 answers
+  (`eval-labels export / import / check`); reports say "not validated" until then.
+* **Verdict** (`eval-report --compare A B`): a paired bootstrap over questions. *Reject* if accuracy is clearly lower;
+  *keep* only if accuracy's worst case is within 2 points AND time, tokens or cost fell at least 5%; else *inconclusive*.
+  Accuracy is the gate; speed and cost are optimised inside it. What is still planned (running from the page, custom
+  questions, suggestions) is in `docs/TODO-FUTURE.md`.
+
 ## Layout
 - `src/rag/interfaces.py`: Parser / Chunker / Embedder / Reranker / VectorIndex contracts
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
@@ -153,11 +198,14 @@ Changing a password or resetting it signs out every other device.
   - Tables from PDF parsers (HTML, often one long line) become pipe tables, one row per line (`htmltable.py`): spans are expanded, a table that continues on the next page keeps its column header, and a long table splits between rows with the header repeated, so a number is never separated from its columns.
 - `src/rag/index/`: code-aware tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher
-- `src/rag/store/`: manifest + embedding cache (in-memory and SQLite); `src/rag/eval/`: golden-set metrics
+- `src/rag/store/`: manifest + embedding cache (in-memory and SQLite); `src/rag/eval/`: golden-set metrics (`golden.py`) and
+  the answer-evaluation runner (`agent_eval.py`, `scoring.py`, `judge.py`, `labels.py`, `results.py`, `report.py`, `permission.py`)
+- `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
+  `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
 - `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
 - `src/rag/api/`: the web API; `agent.py` (LangGraph agent), `models.py` (LangChain chat models per provider), `settings.py` + `vault.py` (per-user and workspace settings, encrypted keys)
-- `eval/`: golden questions; `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests
+- `eval/`: golden questions, `sets/` (answer-evaluation sets), `unseen/` (files they need); `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
 - `scripts/make_sample_corpus.py`: synthetic pilot data

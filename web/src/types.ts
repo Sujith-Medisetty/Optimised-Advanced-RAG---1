@@ -49,6 +49,7 @@ export type Usage = {
   input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; tool_calls: number; seconds: number;
   total_ms?: number; model_ms?: number; tool_ms?: number; model_calls?: number; timeline?: TimelineItem[];
   model: string | null; prompt: string | null; cost_usd: number | null;
+  rerank_tokens?: number; embed_tokens?: number; voyage_cost_usd?: number | null;
 };
 export type ChatMsg = {
   id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; notice_ui?: string; note?: string; sources?: Source[]; changed_files?: string[]; suggested_notes?: { text: string; saved: boolean }[]; saved_notes?: string[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
@@ -64,7 +65,7 @@ export type SearchHit = {
   citation: { source_path: string; doc_title: string; section: string; page_start: number | null; start_line: number | null; end_line: number | null };
 };
 export type SearchResult = { query: string; abstained: boolean; reason: string | null; results: SearchHit[]; ms: number };
-export type UsageTotals = { answers: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; cost_usd: number; seconds: number };
+export type UsageTotals = { answers: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; cost_usd: number; voyage_cost_usd?: number; seconds: number };
 export type Stats = { documents: number; ready: number; chunks: number; mine: UsageTotals; everyone?: UsageTotals; users?: number };
 
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */

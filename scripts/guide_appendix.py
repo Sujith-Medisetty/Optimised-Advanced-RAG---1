@@ -54,6 +54,18 @@ ROUTES = {  # "METHOD path": what it does
     "POST /api/settings/models": "List the models a key can use.",
     "GET /api/stats": "Counts and usage (admins also get totals for everyone).",
     "GET /api/guide": "This guide, as text.",
+    "GET /api/memory": "Your memory notes, and the limits (notes, characters). Only you can read them.",
+    "POST /api/memory": "Save a note about you (typed, or from the assistant's suggestion). Refused when too long, too many, "
+                        "a duplicate, or when it looks like a key or password.",
+    "PATCH /api/memory/{note_id}": "Change the text of one of your notes.",
+    "DELETE /api/memory/{note_id}": "Delete one of your notes.",
+    "DELETE /api/memory": "Delete all of your notes.",
+    "GET /api/evals": "Every stored evaluation run with its accuracy, time, tokens and cost, and whether the owner's "
+                      "permission to use keys for tests is active. Read-only.",
+    "GET /api/evals/compare": "Two runs side by side: accuracy with its likely range, time and token change, the "
+                              "questions whose result changed, and a keep / reject / inconclusive verdict.",
+    "GET /api/evals/{run_id}": "One run: its numbers, accuracy by kind of question, and every answer with the judge's "
+                               "checklist and reason.",
     "GET /api/users": "All people, with usage and what they hold.",
     "POST /api/users": "Add a person.",
     "PATCH /api/users/{uid}": "Turn access on or off, or change a role (not your own).",
@@ -73,11 +85,13 @@ def settings_table() -> str:
     for s in SPECS:
         if (s.scope, s.group) != group:
             group = (s.scope, s.group)
-            who = "each person" if s.scope == "user" else "admins"
+            same_group = [x for x in SPECS if (x.scope, x.group) == (s.scope, s.group)]
+            admins_only = s.scope == "workspace" or all(x.admin_only for x in same_group)
+            who = "admins" if admins_only else "each person"
             out.append(f"| **{s.group}** ({who}) | | | | |")
         default = s.default if s.default is not None else getattr(env, s.key, None)
         shown = "none" if default in (None, "") else str(default)
-        who = "person" if s.scope == "user" else "admin"
+        who = "admin" if s.scope == "workspace" or s.admin_only else "person"
         help_ = (s.help or "").replace("|", "/").replace("\n", " ")
         out.append(f"| {s.label} | `{s.key}` | {who} | {shown} | {help_} |")
     return "\n".join(out)

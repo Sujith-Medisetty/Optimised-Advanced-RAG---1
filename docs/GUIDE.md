@@ -35,7 +35,9 @@ Two promises the app keeps:
 | **Chat** | everyone | Ask questions, see the answer with references, open the activity view to see what the assistant did. |
 | **Sources** | everyone | Add, replace, re-read, retry and delete files. Search inside your files by name or by what they say, without the assistant. |
 | **Pipeline** | everyone | A picture of how a file gets in and how a question gets answered, with live runs and timings per step. |
-| **Usage** | everyone (admins see all) | Questions asked, tokens used and, if you entered prices, the estimated cost. |
+| **Usage** | everyone (admins see all) | Questions asked, tokens used and, if prices are set, the estimated cost (your model plus Voyage search). |
+| **Memory** | everyone | Short notes the assistant keeps about you, such as how you like answers. Only you can see them. |
+| **Evals** | admins | The history of test runs of the assistant: accuracy, speed, tokens and cost, with the judge's reasons. Read-only. |
 | **People** | admins | Add and remove people, approve sign-up requests, reset passwords, change roles. |
 | **Settings** | everyone (admins see more) | Your model and keys. Admins also tune search, embeddings, parsing, safety and sign-up. |
 | **Profile** | everyone | Your name, email, password, and "sign out everywhere". Click your name at the bottom left. |
@@ -114,6 +116,9 @@ Click a number to open a panel with the source passage, the file, the page and t
 - **Refreshing is safe.** The answer is written by the server, not by your open tab. If you refresh, close the tab, or open the chat on another device while it is working, you come back to the same chat, see your question, and the progress and answer pick up where they are, live. A small pulsing dot in the sidebar marks a chat that is still answering.
 - **Chat names.** A new chat is named automatically from your first question, a moment after you send it (a sparkle shows while it is being written). Rename any chat with the pencil icon or by double-clicking its name. A name you typed is never overwritten.
 - **Long chats** are shortened automatically: when a conversation grows past your *Shorten the chat after* setting, older messages are summarised and the last few stay word for word.
+- **When a file changes under an earlier answer.** If a file an earlier answer used is replaced (or re-read and its text really changed) while you keep chatting, that answer shows **"This answer used an older version of …"**. On your next message the assistant is told once, in plain words, which earlier answers may be out of date and searches again before using their facts; you see a divider such as "refunds.md was updated". Answers that said "I found nothing" are also flagged if a new file you can see might now contain it. Replacing a file with identical content is not a change. The assistant is only reminded once per change.
+- **Memory suggestions.** When you state something lasting about how to help you ("I always want tables"), the assistant may offer **"Remember this about you?"** under its answer. Nothing is saved until you press **Save**. If you say "remember that …" it is saved at once and the answer says so. Notes are about you, never facts from your documents: the documents always win over a note, and a note is never cited.
+- **Cost of a turn.** The cost card adds your model's price and Voyage's price for the search (embedding the question and reranking). Each part is shown only when its price is known.
 - **One answer at a time per chat.** Asking again while a chat is still answering is refused politely. Up to 8 answers are written at once across the whole server.
 - **No model yet?** Chat tells you to add your key in Settings. The Sources page can already search your files.
 - **Tips:** ask for what you want (a number, a list, a comparison); name the file when you know it; for tables ask the real question ("how many orders were refunded in March, by country?") and the assistant writes the query.
@@ -130,15 +135,23 @@ Everyone brings their **own** keys. They are stored encrypted, and only you can 
 | **Most lookups per question** | After this many searches or reads the assistant must answer (default 12). |
 | **Longest answer** | Output limit, including the hidden thinking some models do (default 4096). |
 | **Shorten the chat after** | The size at which old messages are summarised (default 24,000 tokens). |
-| **Prices** | Optional. With both set, each answer shows its estimated cost. |
+| **Prices** | Optional. With both set, each answer shows its estimated cost for the model. |
+| **Judge model** (admins) | Optional. The model that grades answers in evaluations. A different model from the one that writes the answers is best, because a model tends to favour its own style. Empty = evaluations use your answering model. Its key is only opened by the evaluation commands, after the owner's permission. |
 | **Voyage API key** | Used to embed your files and your questions, and to rerank, when the workspace uses Voyage. |
 | **LlamaParse API key** | Used to read your PDF, Word, PowerPoint and HTML files. Reading is charged to the account of whoever added the file. |
 
 Your keys are used **only for your own work**: your questions use your keys, and a file is read and embedded with the keys of the person who added it. Nobody else's key is ever used for you.
 
-## 1.7 Usage
+## 1.7 Usage and Memory
 
-Shows the questions you asked, the typical answer time (and lookups per answer), the tokens used (and how many came from the cheaper cache), and the estimated cost if you entered prices. Admins can switch between **Mine** and **Everyone**.
+**Usage** shows the questions you asked, the typical answer time (and lookups per answer), the tokens used (and how many came from the cheaper cache), and the estimated cost. The cost is your model's price (set by you in Settings) plus Voyage's price for search (set once by an admin under Reranking); each is added only when its prices are known. Admins can switch between **Mine** and **Everyone**.
+
+**Memory** is a list of short notes the assistant uses to fit its answers to you (for example "prefers answers as tables", "works on CSDR rules").
+- Add, edit or delete notes yourself, or press **Save** when the assistant suggests one in chat. **Delete all** clears the list.
+- Limits keep chats cheap: at most 25 notes, 200 characters each and 3,000 in all (about 750 tokens). Going over is refused with a message; nothing is dropped silently.
+- A note that looks like a key or a password is refused. The same note is not saved twice.
+- **Only you can see your notes**: not other members and not administrators. They are stored encrypted in the app database and removed when your account is deleted.
+- Notes are sent to the model with every question, so keep them short and lasting. They never replace the documents: if a note conflicts with a document, the document wins.
 
 ## 1.8 For admins
 
@@ -153,6 +166,8 @@ Shows the questions you asked, the typical answer time (and lookups per answer),
   - **Code folders:** which server folders the assistant may explore, and whether admins only or everyone may.
   - Every setting is listed with its default in Appendix A.
 - **Pipeline page:** shows the lanes (documents, tables, code) and the live and recent runs, with the time each step took. This is the first place to look when a file seems slow or stuck.
+- **Evals page:** the history of evaluation runs (see 2.14). Tick two runs and press **Compare selected** to see accuracy with its likely range, time, tokens and cost side by side, the questions whose result changed, and a verdict: *keep*, *reject* or *inconclusive*. Open a run to see every answer, the checklist the judge used and its reason, and whether a person's grade disagrees. The page only reads stored results: runs are started from the command line, and the owner's time-limited permission is needed before any run uses saved keys.
+- **Voyage prices and judge model:** under Reranking an admin can enter Voyage's price per million tokens (rerank and embedding) so the cost of each answer includes search. Under *Judge model* an admin can save a separate model for grading evaluations.
 
 ## 1.9 What deleting does
 
@@ -161,7 +176,8 @@ Shows the questions you asked, the typical answer time (and lookups per answer),
 | **A file** | Its passages from the search index, its stored chunks, its cached vectors (unless an identical passage in another file still uses them), its parsed text (unless an identical file still uses it), a table's converted copy, the file on disk, its record and its run history. | Chat messages that already quoted it. They are your conversation history. A file that is still being read cannot be deleted: try again when it finishes. |
 | **A chat** | Every message and the chat's summary. An answer still being written for it is stopped. | Nothing. |
 | **All chats** | Every chat of yours, and only yours. | Your files. |
-| **A person** (admin) | Their account, their saved keys and settings, all their chats, all their personal files (everywhere above), and any answers they had running. | Files they added for **everyone** stay. |
+| **A person** (admin) | Their account, their saved keys and settings, their memory notes, all their chats, all their personal files (everywhere above), and any answers they had running. | Files they added for **everyone** stay. |
+| **Your memory notes** | One note, or all of them from the Memory page. | Nothing. |
 
 ## 1.10 Common messages
 
@@ -175,6 +191,8 @@ Shows the questions you asked, the typical answer time (and lookups per answer),
 | "This chat is still answering" | Wait, or press Stop. |
 | "Cannot read table …" | The file is damaged or not really a table. The message names the problem (for example an `.xlsx` that is another format). |
 | "Choose a new password first" | An admin gave you a temporary password. Choose your own. |
+| "This answer used an older version of …" | A file that answer used has changed since. Ask again to get an answer from the current version. |
+| "Not saved as a note: …" | The note was too long, a duplicate, one too many, or looked like a key. The message says which. |
 
 ---
 
@@ -319,7 +337,9 @@ The important idea: **one core** (`rag/app.py` and the modules under it) does th
 
 | Store | What is in it | Notes |
 |---|---|---|
-| `data/app.db` (SQLite) | People, sessions' versions, sealed keys and settings, file records, chats and messages, usage, pipeline runs | The web app's own database. |
+| `data/app.db` (SQLite) | People, sessions' versions, sealed keys and settings, file records (with `content_at`, the time the file's text last really changed), chats and messages (each answer carries a tag saying which files it used; a message can carry an update notice), usage, pipeline runs, and `user_notes` (memory notes, sealed) | The web app's own database. |
+| `data/eval/results.sqlite` | Evaluation runs: every answer with its scores, times, tokens and cost; the judge's verdicts (beside the answers, never inside them); a person's grades | Written only by the `rag eval-*` commands. The Evals page reads it. |
+| `data/eval-permission.json` | The owner's time-limited yes for tests to use saved model and Voyage keys | Without a valid one, the evaluation commands refuse to start. |
 | `data/store.sqlite` (SQLite) | The **manifest** (every document's stored chunks, versions, a "dirty" mark for interrupted updates) and the **embedding cache** (key → vector) | The source of truth for the search index. Optionally Postgres for the manifest from the command line. |
 | **Qdrant server** | One collection holding dense and sparse (keyword) vectors plus each passage's metadata | Server only. There is deliberately no embedded mode, because only the real engine is tested. It can always be rebuilt from the manifest and the cache (`rag reconcile`) without paying for embeddings again. |
 | `data/uploads/` | The files. `company/<file id>/<name>` and `personal/<person>/<file id>/<name>` | Each upload gets its own folder, so equal names never collide. |
@@ -345,13 +365,20 @@ src/rag/
   store/            SQLite and Postgres manifest + embedding cache
   security/         secret scanning and redaction
   code/             live code navigation (glob, grep, read)
-  eval/             golden questions and metrics
+  eval/             golden questions and metrics (retrieval), and the answer-evaluation runner: agent_eval.py (runs
+                    questions through the real assistant), questions.py, scoring.py (exact checks), judge.py +
+                    live_judge.py (model grading), labels.py (a person's grades), results.py (store, summaries,
+                    comparison), report.py, permission.py (the owner's key permission)
+  usage.py          counts what one answer spends at Voyage (rerank and embedding tokens), safely side by side
   api/              the web app: server.py (routes), auth.py, db.py, settings.py (+ SPECS), uploads.py,
                     agent.py (the loop), prompts.py, live.py (answers that outlive the tab), vault.py,
-                    filetools.py, evidence.py, models.py, overview.py (what the Pipeline page shows)
+                    filetools.py, evidence.py, models.py, overview.py (what the Pipeline page shows),
+                    freshness.py (stale-answer protection), memory.py (per-person notes), evals_view.py (read-only
+                    views for the Evals page)
 web/src/            React app: App.tsx (shell, sidebar, routing), components/ (one file per page)
 tests/              the automated suite
-eval/               golden set and the large-table stress dataset generator
+eval/               retrieval golden set, `sets/` (answer-evaluation question sets), `unseen/` (files the set needs)
+                    and the large-table stress dataset generator
 ```
 
 ## 2.4 Documents in: the ingestion pipeline
@@ -409,7 +436,7 @@ Every number above is a setting (Appendix A) that takes effect immediately.
 
 ## 2.8 The assistant
 
-**The loop (LangGraph).** A compact state machine: *compact if the chat is too long* → *call the model with the tools bound* → if it asked for tools, *run them* and loop → else *answer*. After the allowed number of lookups (12 by default) a nudge forces it to answer with what it has. Each model call and tool call is timed and streamed to the browser as events (`model_call`, `tool`, `tool_result`, `delta`, `final`, `done`), which is the activity view.
+**The loop (LangGraph).** A compact state machine: *compact if the chat is too long* → *call the model with the tools bound* → if it asked for tools, *run them* and loop → else *answer*. After the allowed number of lookups (12 by default) a nudge forces it to answer with what it has. Each model call and tool call is timed and streamed to the browser as events (`conversation`, `attachments`, `processing`, `failed_files`, `model_call`, `tool`, `tool_result`, `delta`, `compacted`, `final`, `memory_suggestion`, `memory_saved`, `memory_refused`, `naming`, `title`, `error`, `done`), which is the activity view. An optional setting (`AGENT_SKIP_SEEN_PASSAGES`, off by default) makes later searches in one answer replace passages the model already read with a short "already shown" stub, which saves input tokens; it only counts a passage as read when it was really delivered (not cut off) and its words are unchanged.
 
 **The toolbox** (`tools.py`; the same tools back the web app, the MCP server and `rag tool`):
 
@@ -429,7 +456,18 @@ Every tool result is capped (14,000 characters) and runs **as the asking person*
 
 **References.** Each tool result item gets a ref number. After the answer, `annotate` turns tool results into **sources** (file, page, section, lines, snippet, and for tables the SQL and rows). `evidence.py` then picks the sentences of each passage that share the most content words with the claim citing it. Plain word overlap, no model call: cheap and deterministic.
 
-**Long chats.** When the live conversation exceeds the person's context budget, older messages are summarised by the summary model (the last 4 stay verbatim). The summary is stored with the chat and used on later turns.
+**Long chats.** When the live conversation exceeds the person's context budget, older messages are summarised by the summary model (the last 4 stay verbatim). The summary is stored with the chat and used on later turns. The summary prompt tells the model that figures in it come from earlier answers and may be out of date.
+
+**Stale answers (`api/freshness.py`).** Search results are only valid for the files as they were when read, so a chat must not keep trusting an answer after its files changed.
+- Each upload has `content_at`, set only when new text was really indexed (an identical replacement, or a re-read with unchanged words, does not move it).
+- Each assistant answer is saved with a **tag**: the files it used (read from the source paths), or "found nothing", with the time it read them. An answer that used no tools inherits the tag of the answer it drew on, with a `from` link so that telling the model about the origin also covers the derived answers.
+- On a new user message the server compares the tags with the current `content_at` of those files (and, for "found nothing" answers, files the person can now see that were added later). If anything is stale it builds **one notice** and stores it with that user message. The history sent to the model is rebuilt as the message text, the attachment note and the notice, so the notice is **appended**: earlier messages are never edited and the provider's prompt cache keeps working. The same change is never announced twice.
+- The web page shows a banner on the old answer (`changed_files`, computed live) and a divider above the user message that carried the notice.
+- A false alarm costs one extra search; a missed warning gives a wrong answer, so when in doubt it warns.
+
+**Memory notes (`api/memory.py`).** Each person's notes are sealed with the same key as saved API keys in the `user_notes` table and are read only through that person's own account (there is no admin route). When a turn starts, `prompt_block` adds the rules and the person's notes to the instructions (the same on every call of a turn, so it can be cached). The rules tell the model that notes are about the person, that documents win over a note, that a note is never cited, and how to propose one: it ends its answer with `[[suggest: note]]` (the person must approve) or, when asked to remember, `[[save: note]]`. The server removes these markers from the text, streams `memory_suggestion`, `memory_saved` or `memory_refused` events, and keeps pending suggestions on the saved message until the person presses Save. Limits (`MAX_NOTE_CHARS` 200, `MAX_NOTES` 25, `MAX_TOTAL_CHARS` 3,000) are enforced by size because every note costs tokens in every chat; notes that look like secrets (the shared scanner) are refused.
+
+**Turn cost.** `usage.collecting()` wraps each answer, so Voyage rerank and embedding tokens are counted for that answer only, even with many answers at once. The final usage record carries `rerank_tokens`, `embed_tokens` and, when **both** Voyage prices (workspace settings) are set, `voyage_cost_usd`. The model's `cost_usd` uses the person's own prices. The cost card and the Usage page add the two.
 
 **Chat names.** At the start of a turn, if a chat is still called by its first line (new, or from before names were written), a separate thread asks the person's summary model for a 3–6 word title **in parallel with the answer**. It is applied only if the title is still the first line, so a name the person typed is never overwritten. The browser gets `naming` and `title` events (and the sidebar shows a sparkle while waiting). Reasoning-model `<think>` blocks are stripped.
 
@@ -461,7 +499,7 @@ Limit: runs live in the server's memory, so restarting the server ends any answe
 
 **Settings** (`settings.py`). `SPECS` is the single list of settings: key, scope (`user` or `workspace`), kind, label, bounds, default. `PUT /api/settings/{scope}` validates every value against its spec (all or nothing), stores it, then for workspace settings builds the *effective* settings (environment defaults + saved overrides) and calls `apply_workspace` → `App.refresh`, which swaps, live, the searcher configuration, the ingest configuration, the parser router, the embedder, the reranker and the code navigator. A change to the embedding identity (provider, model, size) changes what a stored vector means, so it needs `confirm_reindex` and re-embeds every file. Saved secrets are never sent back to the page; showing one needs a separate `reveal` call, and only for your own.
 
-**Database.** `app.db` is SQLite in WAL mode with additive migrations (new columns are added on start). Passwords are stored only as scrypt hashes and keys only sealed.
+**Database.** `app.db` is SQLite in WAL mode with additive migrations (new columns and tables are added on start, for example `uploads.content_at` and `user_notes`). Passwords are stored only as scrypt hashes and keys and memory notes only sealed.
 
 ## 2.11 Deleting, precisely
 
@@ -475,7 +513,7 @@ Limit: runs live in the server's memory, so restarting the server ends any answe
 6. delete its record and run history;
 7. delete its cached vectors **unless some other chunk still uses the same embedding key** (identical passages in two files share one vector).
 
-Deleting a person does the same for every personal file, forgets all their vectors **once** at the end, removes their chats, settings and sealed keys, and cancels their running answers. A file that is `queued` or `indexing` cannot be deleted (the worker would write its passages back); the API answers 409.
+Deleting a person does the same for every personal file, forgets all their vectors **once** at the end, removes their chats, settings, memory notes and sealed keys, and cancels their running answers. A file that is `queued` or `indexing` cannot be deleted (the worker would write its passages back); the API answers 409.
 
 ## 2.12 Security model
 
@@ -502,6 +540,11 @@ Deleting a person does the same for every personal file, forgets all their vecto
 | `reconcile` | Repair drift between the manifest and the search index. |
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `eval` | Measure retrieval quality on the golden questions (with a threshold sweep). |
+| `eval-allow [--hours N] [--revoke] [--status]` | The owner's time-limited yes (6 hours by default, 24 at most) that lets the evaluation commands use the saved model and Voyage keys. |
+| `agent-eval QUESTIONS` | Run a question set through the real assistant and store every answer (see 2.14). |
+| `eval-judge RUN` | Grade the explanation answers of a stored run with a judge model. |
+| `eval-labels export / import / check` | A page of answers for a person to grade, loading their grades, and checking the judge against them. |
+| `eval-report [RUN] [--compare A B]` | Summary of one run or a before/after comparison with a verdict. |
 | `gc` | Delete cached vectors nothing uses (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `backup`, `restore` | Save and restore the local state (manifest and vector cache). |
@@ -511,11 +554,17 @@ Deleting a person does the same for every personal file, forgets all their vecto
 
 ## 2.14 Testing and evaluation
 
-- **The suite** (`pytest`, over 700 tests): the web API, auth, settings, uploads, deletes, tables (including awkward files), references, live answers, chat names, the incremental pipeline (incremental result equals rebuild), the search stack. It runs against a **real Qdrant server** with offline embeddings, and a scripted fake chat model that can be told exactly what to say. Do not run two pytest processes at once: they share the local Qdrant.
+- **The suite** (`pytest`, close to 900 tests): the web API, auth, settings, uploads, deletes, tables (including awkward files), references, live answers, chat names, stale-answer protection, memory notes, turn cost, the evaluation runner and judge, the incremental pipeline (incremental result equals rebuild), the search stack. It runs against a **real Qdrant server** with offline embeddings, and a scripted fake chat model that can be told exactly what to say. Do not run two pytest processes at once: they share the local Qdrant. `pytest -n 4` runs the suite on four workers (about 16 minutes instead of 21).
 - **Settings audit** (`tests/test_settings_apply.py`): every setting is set through the API and the code that *uses* it is checked, so a setting that saves but does nothing fails the build.
 - **Delete audit** (`tests/test_delete_everything.py`): checks every place a file's content can live, before and after.
 - **Retrieval evaluation** (`rag eval`): 60 golden questions with expected sources, reporting recall/precision-style metrics and a sweep of the "not found" threshold. Needs real keys for a real result.
 - **Stress data** (`eval/stress/`): a generator for a multi-GB synthetic set of hard tables and an answer key, to test table answers at scale.
+- **Answer evaluation (owner only).** Retrieval metrics do not show whether the assistant answers correctly, quickly and cheaply, so `rag agent-eval` asks real questions through the real assistant (the same agent, tools and prompt) and stores every answer in `data/eval/results.sqlite`.
+  - **Question sets** (`eval/sets/*.json`): `eba` (49 questions), `budget` (18), `csv-stress` (21) and `unseen` (15). Each question is checked one of three ways: `facts` (every group of accepted phrases must appear, none of the forbidden ones), `abstain` (the right answer is "the document does not say") or `judge` (an explanation, graded against a rubric by a judge model or a person). A set lists the files it needs (`requires`) and the runner refuses to start without them. Questions are split into **dev** (used while tuning) and **test** (held back) from a hash of the question id, so the split never changes.
+  - **Spending your keys** needs the owner's fresh, time-limited permission (`eval-allow`); the command shows an estimate first, stops after five errors in a row and can cap tokens (`--max-tokens`). `--workers N` asks N questions at once; seconds are only comparable between runs with the same number.
+  - **What each answer records:** correct or not, whether a cited page is right, seconds split into **model time and tool time**, model calls, searches, passages reranked, tokens read, written and cached, model cost, and Voyage rerank and embedding tokens (with dollars when prices are given with `--price-in`, `--price-out`, `--voyage-rerank-price`, `--voyage-embed-price`).
+  - **The judge** is only asked which rubric points an answer covers and whether it makes a listed mistake; pass or fail is decided in code (enough points, no mistake), by majority over repeats, a tie counting as fail. Verdicts are stored beside the answers, so an old run can be judged again later. A judge is **not trusted** until a person has graded about 30 answers (`eval-labels export` makes a blind grading page) and it agrees on at least 90% with at most one wrong pass; reports say "not validated" until then. A different model from the answering model is better (Settings, Judge model).
+  - **Comparing** (`eval-report --compare`): a paired bootstrap over questions gives accuracy's likely range. Verdict: *reject* if accuracy is clearly lower; *keep* only if its worst case is within 2 points AND time, tokens or cost fell at least 5%; otherwise *inconclusive*. Accuracy is the gate; speed and cost are optimised inside it.
 
 ## 2.15 Extending
 
@@ -532,7 +581,9 @@ Deleting a person does the same for every personal file, forgets all their vecto
 - **One indexing worker.** Files are read one at a time.
 - **Not supported:** `.xls` (save as `.xlsx`), automatic model routing by question difficulty (decided against for now).
 - **Parsers:** heading levels from PDF parsing can be inconsistent; the Voyage, LlamaParse and Azure adapters are tested with mocked HTTP only, never against the live services in the automated suite.
-- **Chat history is not rewritten** when a file it quoted is deleted.
+- **Chat history is not rewritten** when a file it quoted is deleted. When a file is *replaced*, the person and the model are told (see 2.8), but the check is per file, not per passage, so an edit elsewhere in the same file also warns.
+- **Memory** is capped by size (25 notes, 3,000 characters), has no admin view, and is not shared between people. Whoever can read both the database and the key file can read notes, as with saved keys.
+- **Evaluations** are started from the command line; the Evals page is read-only for now. An unvalidated judge's numbers are labelled as such. Version history of uploads (listing and restoring earlier versions) is not built.
 - **Kept for compatibility:** an API route that re-reads files read by an older pipeline; the interface no longer uses it.
 
 ---
@@ -547,7 +598,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Provider | `model_provider` | person | anthropic | Who runs the model. |
 | API key | `api_key` | person | none | Your own key. Stored encrypted; only you can reveal it. |
 | Model | `model_name` | person | none | The exact model id. Use “Load models” to pick from your account. |
-| Server URL | `base_url` | person | none | Required for these servers. Use the address from your provider's docs, for example https://api.minimax.io/v1 (keys only work in the region they were made in). |
+| Server URL | `base_url` | admin | none | Required for these servers. Use the address from your provider's docs, for example https://api.minimax.io/v1 (keys only work in the region they were made in). |
 | Model for summaries | `compaction_model` | person | none | Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes each chat's name. Empty = the model above. |
 | **Preferences** (each person) | | | | |
 | Answer style | `answer_style` | person | balanced | How long answers should be. |
@@ -557,6 +608,11 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Cost display** (each person) | | | | |
 | Price per million input tokens (USD) | `price_in` | person | none | Optional. With both prices set, each answer shows its estimated cost. |
 | Price per million output tokens (USD) | `price_out` | person | none |  |
+| **Judge model (evaluations)** (admins) | | | | |
+| Provider | `judge_provider` | admin | anthropic | Who runs the judge. A different company than your answering model is best. |
+| API key | `judge_api_key` | admin | none | Optional. The key for the judge, stored encrypted. Empty = the judge uses your answering model. |
+| Model | `judge_model_name` | admin | none | The exact model id of the judge. |
+| Server URL | `judge_base_url` | admin | none | Only for OpenAI-compatible servers. |
 | **Your service keys** (each person) | | | | |
 | Voyage API key | `voyage_api_key` | person | none | Embeds your files and questions, and reranks results, when the workspace uses Voyage. |
 | LlamaParse API key | `llamaparse_api_key` | person | none | Reads your PDF, Word, PowerPoint and HTML files. Cost is charged to your LlamaParse account. |
@@ -570,6 +626,8 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Reranking** (admins) | | | | |
 | Reranker | `reranker` | admin | lexical | Re-orders the best matches before the assistant reads them. “None” skips it. |
 | Voyage rerank model | `voyage_rerank_model` | admin | none | For example rerank-2.5. |
+| Rerank price per million tokens (USD) | `voyage_rerank_price_per_mtok` | admin | none | Optional. With this and the embedding price set, the cost shown for each answer includes Voyage. |
+| Embedding price per million tokens (USD) | `voyage_embed_price_per_mtok` | admin | none | Optional. Used for the question's own embedding in the cost of an answer. |
 | **Parsing** (admins) | | | | |
 | LlamaParse mode | `llamaparse_tier` | admin | cost_effective | How hard LlamaParse works on each page. More capable modes cost more credits per page, charged to whoever adds the file, on their own LlamaParse key (check LlamaIndex's pricing page). Applies to files added from now on. |
 | Largest PDF sent to LlamaParse (pages) | `parser_managed_max_pages` | admin | 0 | A cost guard: a PDF with more pages is refused with a clear message instead of being sent. 0 = no limit. |
@@ -638,6 +696,14 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `POST /api/settings/reveal` | signed in | Show one of your own saved secrets. |
 | `POST /api/settings/models` | signed in | List the models a key can use. |
 | `GET /api/guide` | signed in | This guide, as text. |
+| `GET /api/memory` | signed in | Your memory notes, and the limits (notes, characters). Only you can read them. |
+| `POST /api/memory` | signed in | Save a note about you (typed, or from the assistant's suggestion). Refused when too long, too many, a duplicate, or when it looks like a key or password. |
+| `PATCH /api/memory/{note_id}` | signed in | Change the text of one of your notes. |
+| `DELETE /api/memory/{note_id}` | signed in | Delete one of your notes. |
+| `DELETE /api/memory` | signed in | Delete all of your notes. |
+| `GET /api/evals` | admin | Every stored evaluation run with its accuracy, time, tokens and cost, and whether the owner's permission to use keys for tests is active. Read-only. |
+| `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, and a keep / reject / inconclusive verdict. |
+| `GET /api/evals/{run_id}` | admin | One run: its numbers, accuracy by kind of question, and every answer with the judge's checklist and reason. |
 | `GET /api/stats` | signed in | Counts and usage (admins also get totals for everyone). |
 | `GET /api/users` | admin | All people, with usage and what they hold. |
 | `POST /api/users` | admin | Add a person. |
