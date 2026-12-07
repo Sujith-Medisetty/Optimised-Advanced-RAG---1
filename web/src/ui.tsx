@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -198,9 +198,25 @@ export function TooltipLayer() {
       window.removeEventListener("scroll", hide, true);
     };
   }, []);
-  if (!tip) return null;
+  const still = useReducedMotion();
+  // One tooltip element, so moving from one icon to the next makes it glide there instead of blinking out and in. It
+  // grows in from its anchor like a Material tooltip (a quick fade and scale) and fades out faster than it came in.
   return (
-    <div role="tooltip" style={{ position: "fixed", left: tip.x, top: tip.y, transform: `translate(-50%, ${tip.below ? "0" : "-100%"})`, zIndex: 100000 }}
-      className="pointer-events-none max-w-[280px] rounded-lg bg-fg text-bg px-2.5 py-1.5 text-xs leading-snug shadow-lg">{tip.text}</div>
+    <AnimatePresence>
+      {tip && (
+        <motion.div
+          key="tooltip" role="tooltip"
+          style={{ position: "fixed", zIndex: 100000, transformOrigin: tip.below ? "50% 0%" : "50% 100%" }}
+          initial={{ left: tip.x, top: tip.y, x: "-50%", y: tip.below ? "0%" : "-100%", opacity: 0, scale: still ? 1 : 0.88 }}
+          animate={{ left: tip.x, top: tip.y, x: "-50%", y: tip.below ? "0%" : "-100%", opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: still ? 1 : 0.94, transition: { duration: still ? 0 : 0.09, ease: "easeIn" } }}
+          transition={still ? { duration: 0 } : {
+            left: { type: "spring", stiffness: 520, damping: 38, mass: 0.7 }, top: { type: "spring", stiffness: 520, damping: 38, mass: 0.7 },
+            opacity: { duration: 0.12, ease: "easeOut" }, scale: { type: "spring", stiffness: 600, damping: 30 },
+          }}
+          className="pointer-events-none max-w-[280px] rounded-md bg-fg/95 text-bg px-2.5 py-1.5 text-xs font-medium leading-snug shadow-[0_6px_18px_-4px_rgba(0,0,0,0.35)] ring-1 ring-black/5"
+        >{tip.text}</motion.div>
+      )}
+    </AnimatePresence>
   );
 }
