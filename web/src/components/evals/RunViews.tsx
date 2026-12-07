@@ -81,7 +81,7 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const openJudge = async () => {
     const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
-    if (o) { setInfo(o.judge); setChoice((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering" })); }
+    if (o) { setInfo(o.judge); setChoice((c) => ({ ...c, mode: "answering" })); }
     setJudging(true);
   };
   const save = async (extra: Record<string, unknown> = {}) => {

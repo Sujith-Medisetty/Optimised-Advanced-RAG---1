@@ -41,7 +41,7 @@ export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; cr
   useEffect(() => {
     api<Options>("/api/evals/options").then((r) => {
       setO(r); setModel(String(r.current.model_name ?? ""));
-      setJudge((j) => ({ ...j, mode: r.judge.saved_model ? "saved" : "answering" }));
+      setJudge((j) => ({ ...j, mode: "answering" }));  // the model that answers also checks explanations, unless you pick another
       setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
     }).catch((e) => toast("bad", e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
