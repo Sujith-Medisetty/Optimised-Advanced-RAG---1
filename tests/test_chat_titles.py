@@ -3,12 +3,10 @@ asking), a person can rename any chat, and a name they chose is never overwritte
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
-from test_api import LLMTurn, Scripted, as_user, events
-
 from rag.api.agent import tidy_title
+from test_api import LLMTurn, Scripted, as_user, events
 
 
 def ready(stack: Any, answers: list[str], titles: list[str]) -> Any:

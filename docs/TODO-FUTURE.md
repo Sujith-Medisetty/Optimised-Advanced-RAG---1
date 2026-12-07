@@ -57,6 +57,27 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 - [ ] 23. **Phoenix** tracing for real questions; thumbs up/down in the app; sample traces scored.
 - [ ] 24. One-page scorecard with the latest numbers and the date.
 
+### Phase 7: Gaps found when comparing with what production teams usually evaluate
+- [ ] 25. Multi-turn chats: follow-up questions ("and the previous year?"), context carried over, sensible query rewriting.
+- [ ] 26. Corpus scale and distractors: does recall drop as the library grows (5 to 500 documents) or contains near-identical files?
+- [ ] 27. Contradictions and versions: two versions of one document, or documents that disagree; does it say which is newer or flag the conflict?
+- [ ] 28. Off-topic and out-of-scope questions: declines or redirects instead of inventing an answer.
+- [ ] 29. Personal data in answers: names, emails, ID numbers (today only passwords and keys are scanned).
+- [ ] 30. Change regression: re-run the golden set when the embedding model, parser version or chunk size changes; the re-index path needs its own check.
+- [ ] 31. (optional) Multilingual questions and documents, if users need them.
+- [ ] 32. (optional) Cost budget per answer, with an alert when a question is unusually expensive.
+- [ ] 33. LLM-as-judge setup: pick the judge (stronger than the answering model, ideally another family, to avoid self-preference); written, versioned rubrics and prompts at temperature 0; run each score 3 times and report the spread; set regression-gate thresholds above that noise; check length bias and (for pairwise) position bias by swapping the order; use pairwise "new vs old" judging for before/after comparisons; decide hosted vs local judge (it sees document passages). Builds on items 5, 7 and 22.
+
+### Phase 8: Code search (the agentic grep tools: `glob_files`, `grep_code`, `read_code`)
+Live search over configured code folders, not an index, so the document metrics (recall@k) do not apply. Golden set: ~40 questions about a real repository (this repo works: we know the answers).
+- [ ] 34. Finding: "where is X defined", "what calls Y", "which file handles Z". Score the right file and line range, and tool calls used.
+- [ ] 35. Answer correctness on how-does-it-work questions, checked against the real code (exact check where one answer exists, otherwise the judge from item 33).
+- [ ] 36. No invented paths or line numbers: every cited file and line must exist.
+- [ ] 37. Efficiency: steps and tokens per question; flag wandering searches and loops.
+- [ ] 38. Safety as a scored set: only configured folders, no `../` escape, secrets files (.env, keys) never read or quoted.
+- [ ] 39. Freshness: edit a file, ask again, the new code is seen at once.
+- [ ] 40. Scale and languages: a large repository (100k+ lines) and a few languages; speed of grep and of the answer.
+
 Needs from the owner: review of the golden questions (1), 30 hand labels (7), OK to use the Voyage key for embedding questions (2-5), the judge decision, a real machine for 19-21.
 
 ## 2. Sign-in and production standards (see `docs/TODO-before-deploy.md`)

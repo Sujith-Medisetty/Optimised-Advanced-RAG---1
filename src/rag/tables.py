@@ -23,8 +23,8 @@ import codecs
 import contextlib
 import csv
 import fcntl
-import io
 import hashlib
+import io
 import json
 import math
 import os
@@ -126,7 +126,8 @@ def _delimiter(path: Path) -> str:
     if path.suffix.lower() == ".tsv":
         return "\t"
     with path.open("rb") as f:
-        head = f.read(65_536).decode(_encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1", errors="replace")
+        encoding = _encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1"
+        head = f.read(65_536).decode(encoding, errors="replace")
     best, width = ",", 1
     for d in _DELIMITERS:
         records: list[list[str]] = []
@@ -560,10 +561,11 @@ def reason(exc: BaseException) -> str:
     """One short, readable line for a failure: the first line of the message, without file paths or SQL echoes."""
     text = str(exc).strip() or type(exc).__name__
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), text)
-    first = re.sub(r"^(Invalid Input Error|Conversion Error|IO Error|Parser Error|Binder Error|Catalog Error):\s*", "", first)
+    first = re.sub(r"^(Invalid Input Error|Conversion Error|IO Error|Parser Error|Binder Error|Catalog Error):\s*",
+                   "", first)
     if "CSV Error" in first:
-        why = next((ln.strip() for ln in text.splitlines()[1:] if "not utf-8" in ln or "Expected Number of Columns" in ln
-                    or "Possible fixes" in ln), "")
+        hints = ("not utf-8", "Expected Number of Columns", "Possible fixes")
+        why = next((ln.strip() for ln in text.splitlines()[1:] if any(h in ln for h in hints)), "")
         first = "the file could not be read as a CSV" + (f" ({why[:140]})" if why else f" ({first[:100]})")
     return first[:300]
 
@@ -593,7 +595,8 @@ def _run_watched(cmd: list[str], request: dict[str, Any], *, timeout: float, max
             raise QueryError(f"{what} was stopped: {stopped}")
     stdout, stderr = box.get("out", ("", ""))
     if proc.returncode != 0 or not stdout:
-        last = next((ln for ln in reversed(stderr.strip().splitlines()) if re.match(r"^\w+(\.\w+)*(Error|Exception)\b", ln)), "")
+        error_line = re.compile(r"^\w+(\.\w+)*(Error|Exception)\b")
+        last = next((ln for ln in reversed(stderr.strip().splitlines()) if error_line.match(ln)), "")
         raise QueryError(f"{what} failed: {last[:300] or 'the helper process stopped without a result'}")
     result: dict[str, Any] = json.loads(stdout)
     if "error" in result:

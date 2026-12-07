@@ -8,7 +8,6 @@ and a safety net so that NO text is ever lost: any non-blank line the parser pro
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
 from markdown_it import MarkdownIt

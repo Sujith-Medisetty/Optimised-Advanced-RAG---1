@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from test_api import H, Scripted, as_user, events, says, upload
 
 from rag.api.settings import SPECS
 from rag.tools import Tools
+from test_api import H, Scripted, as_user, events, says, upload
 
 WORDS = ("zebra stripes herd savanna grass water river dusk dawn " * 12).strip()
 LONG = "# Zebras\n\n" + "\n\n".join(f"## Part {i}\n\n{WORDS} part{i}." for i in range(8))

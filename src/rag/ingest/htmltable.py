@@ -14,12 +14,14 @@ The chunker already splits long pipe tables between rows and repeats the header 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
 _MAX_SPAN = 50  # a hostile colspan must not blow up memory
 _MAX_HEADER_ROWS = 3
-_PLAIN_ATTRS = frozenset(("colspan", "rowspan", "style", "class", "align", "valign", "width", "height", "bgcolor", "scope", "id"))
+_PLAIN_ATTRS = frozenset(("colspan", "rowspan", "style", "class", "align", "valign", "width", "height", "bgcolor",
+                          "scope", "id"))
 _TABLE_START = re.compile(r"^\s*<(?:table|thead|tbody|tr)\b", re.IGNORECASE)
 
 
@@ -47,7 +49,8 @@ class _Rows(HTMLParser):
         self._cell: _Cell | None = None
         self._in_head = False
         self._row_head = False
-        self.lossy = False  # something was seen that the pipe table cannot carry (a comment, a declaration, an attribute with words)
+        # something was seen that the pipe table cannot carry (a comment, a declaration, an attribute with words)
+        self.lossy = False
 
     def _close_cell(self) -> None:
         if self._cell is not None and self._row is not None:
@@ -213,7 +216,10 @@ def to_pipe_table(html: str, inherit: tuple[str, ...] | None = None) -> PipeTabl
     if not any(cell for r in body for cell in r):
         return None
     keep = [c for c in range(width) if any(r[c] for r in grid) or (header is not None and header[c])]
-    pick = lambda r: [r[c] for c in keep]  # noqa: E731
+
+    def pick(r: Sequence[str]) -> list[str]:
+        return [r[c] for c in keep]
+
     lines: list[str] = []
     if header:
         lines += [_line(pick(list(header))), "| " + " | ".join("---" for _ in keep) + " |"]

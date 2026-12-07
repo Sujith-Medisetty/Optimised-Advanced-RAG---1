@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi.testclient import TestClient
-from test_api import H, as_user, login
 
 from rag.api import auth
+from test_api import H, as_user, login
 
 
 def client(stack: Any, email: str, password: str) -> TestClient:

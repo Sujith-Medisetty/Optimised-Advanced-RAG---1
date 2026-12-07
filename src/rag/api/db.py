@@ -82,7 +82,8 @@ class AppDB:
             if "disabled" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}:
                 self._conn.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
             have = {r["name"] for r in self._conn.execute("PRAGMA table_info(users)")}
-            for col, ddl in (("session_version", "INTEGER NOT NULL DEFAULT 0"), ("must_change", "INTEGER NOT NULL DEFAULT 0"),
+            for col, ddl in (("session_version", "INTEGER NOT NULL DEFAULT 0"),
+                             ("must_change", "INTEGER NOT NULL DEFAULT 0"),
                              ("reset_requested", "REAL")):
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
@@ -162,7 +163,8 @@ class AppDB:
             return cur.rowcount > 0
 
     def reset_requests(self) -> int:
-        return int(self._all("SELECT COUNT(*) AS n FROM users WHERE reset_requested IS NOT NULL AND disabled = 0")[0]["n"])
+        rows = self._all("SELECT COUNT(*) AS n FROM users WHERE reset_requested IS NOT NULL AND disabled = 0")
+        return int(rows[0]["n"])
 
     def person_stats(self, uid: str) -> dict[str, int]:
         """What a person has stored (shown before an admin removes them)."""

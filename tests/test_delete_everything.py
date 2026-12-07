@@ -9,10 +9,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from rag.app import doc_id_for
 from test_api import Scripted, as_user, events, says
 from test_api import upload as _upload
-
-from rag.app import doc_id_for
 
 TEXT = "# Zebra handbook\n\n## Stripes\n\nA zebra's stripes are unique to each animal, like fingerprints.\n\n## Herds\n\nZebras live in herds."
 
@@ -29,7 +28,6 @@ def places(ctx: Any, rec: dict[str, Any]) -> dict[str, Any]:
     path = Path(rec["stored_path"])
     doc_id = doc_id_for(path)
     keys = ctx.rag.writer.chunk_keys(doc_id)
-    state = ctx.rag.manifest.get_doc(doc_id)
     cached = set(ctx.rag.cache.all_keys())
     parsed = [m for m in (ctx.rag.settings.data_dir / "parse_cache").glob("*/*.json")
               if rec.get("hash") and json.loads(m.read_text()).get("file_hash") == rec["hash"]]  # this file's, not others'

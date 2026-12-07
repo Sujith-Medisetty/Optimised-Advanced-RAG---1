@@ -159,8 +159,11 @@ class IndexWriter:
             reworded = [j for j, i in keep_map.items() if old[i].text != chunks[j].text]
             if not refresh and old_meta is not None:
                 for j, i in keep_map.items():
-                    if old[i].embed_key != keys[j] and (
-                            canonical(embedding_text(old[i], old_meta.title)) == canonical(embedding_text(chunks[j], meta.title))):
+                    if old[i].embed_key == keys[j]:
+                        continue
+                    same_words = (canonical(embedding_text(old[i], old_meta.title))
+                                  == canonical(embedding_text(chunks[j], meta.title)))
+                    if same_words:
                         keys[j] = old[i].embed_key
             step.update(kept=len(keep_map), added=len(added), removed=len(removed_idx), before=len(old),
                         after=len(chunks), full_reindex=full, reason=reason, formatting_only=len(reworded))

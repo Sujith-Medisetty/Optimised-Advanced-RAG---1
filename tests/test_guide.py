@@ -9,9 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from test_api import H, as_user
-
 from rag.api.settings import SPECS
+from test_api import H, as_user
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = (ROOT / "docs" / "GUIDE.md").read_text(encoding="utf-8")
@@ -44,9 +43,9 @@ def test_every_route_is_explained() -> None:
 def test_the_appendices_match_what_the_script_makes() -> None:
     """Hand edits to the generated tables would be lost; they must come from the code."""
     sys.path.insert(0, str(ROOT / "scripts"))
-    from guide_appendix import routes_table, settings_table  # type: ignore[import-not-found]
-
     import os
+
+    from guide_appendix import routes_table, settings_table  # type: ignore[import-not-found]
     os.chdir(ROOT)
     assert settings_table() in GUIDE, "Appendix A is out of date: regenerate it with scripts/guide_appendix.py"
     assert routes_table() in GUIDE, "Appendix B is out of date: regenerate it with scripts/guide_appendix.py"

@@ -580,7 +580,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
     # ------------------------------------------------------------------------------------- search
     @api.get("/api/search")
-    def search(q: str, request: Request, top_k: int | None = None, user: User = Depends(current_user)) -> dict[str, Any]:
+    def search(q: str, request: Request, top_k: int | None = None,
+               user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
         if not q.strip() or len(q) > 2000:
             raise HTTPException(400, "Give a question of 1 to 2000 characters.")
@@ -772,7 +773,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     if ev["type"] == "tool":
                         trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
                     elif ev["type"] == "tool_result":
-                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"], **({"trace": ev["trace"]} if ev.get("trace") else {}))
+                        trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
+                                               **({"trace": ev["trace"]} if ev.get("trace") else {}))
                     elif ev["type"] == "final":
                         final = ev
                     elif ev["type"] == "error":
@@ -804,7 +806,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 log.exception("the answer thread failed")
                 live.push(sse({"type": "error", "message": "Something went wrong."}))
             finally:
-                lines.close()  # releases the assistant slot even when stopped
+                if (close := getattr(lines, "close", None)) is not None:
+                    close()  # releases the assistant slot even when stopped
                 for t in namer:  # normally long finished (it started with the answer); never held up for long
                     t.join(8)
                 live.finish()
@@ -952,7 +955,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return out
 
     def person_json(c: Ctx, u: User) -> dict[str, Any]:
-        return {**user_json(u), "reset_requested": u.reset_requested, "usage": c.db.usage_summary(u.id), **c.db.person_stats(u.id),
+        return {**user_json(u), "reset_requested": u.reset_requested, "usage": c.db.usage_summary(u.id),
+                **c.db.person_stats(u.id),
                 "keys": sorted(c.prefs.service_credentials(u.id)) + (["model"] if c.prefs.user_model(u) else [])}
 
     @api.get("/api/users")

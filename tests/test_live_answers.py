@@ -7,9 +7,8 @@ import threading
 import time
 from typing import Any
 
-from test_api import LLMTurn, Scripted, as_user, events
-
 from rag.api.live import LiveRun, LiveRuns
+from test_api import LLMTurn, Scripted, as_user, events
 
 
 def slow_model(ctx: Any, gate: threading.Event, text: str = "The full answer.") -> None:

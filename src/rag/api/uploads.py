@@ -295,7 +295,8 @@ class UploadManager:
         state = self.app.manifest.get_doc(doc_id)
         keys = self.app.writer.chunk_keys(doc_id)
         self.app.writer.remove(doc_id)
-        if state is not None and state[0].file_hash and not keep_parsed:  # the parsed text is a copy of the file, unless another file is identical
+        # the parsed text is a copy of the file, unless another file is identical
+        if state is not None and state[0].file_hash and not keep_parsed:
             shared = any((o := self.app.manifest.get_doc(d)) is not None and o[0].file_hash == state[0].file_hash
                          for d in self.app.manifest.doc_ids())
             if not shared:

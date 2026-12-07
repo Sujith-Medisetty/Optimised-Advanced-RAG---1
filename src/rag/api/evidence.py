@@ -48,7 +48,7 @@ def _sentences(text: str) -> list[str]:
 def _table_header(passage: str) -> str:
     """The header line of the pipe table in a passage ("| | 2026 | 2027 |"), or "" when there is none."""
     lines = passage.split("\n")
-    for a, b in zip(lines, lines[1:]):
+    for a, b in zip(lines, lines[1:], strict=False):
         if a.lstrip().startswith("|") and _RULE.match(b) and "-" in b:
             return _plain(a)[:_HEADER_CHARS]
     return ""

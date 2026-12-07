@@ -62,7 +62,8 @@ SUMMARY_PROMPT = ("Summarise this conversation so far for the assistant's own la
                   "file id, number, decision and open question that a follow-up could depend on. Under 250 words. "
                   "Write only the summary.")
 
-TITLE_PROMPT = ("Write a short title for this conversation, 3 to 6 words, in the language the person wrote in. Name the "
+TITLE_PROMPT = ("Write a short title for this conversation, 3 to 6 words, in the language the person wrote in. "
+                "Name the "
                 "topic, not the act of asking (not \"Question about...\"). Reply with the title only: no quotes, no "
                 "full stop.")
 
@@ -182,11 +183,12 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs) -> dict[str, Any]:
     elif tool in ("query_table", "query_tables", "describe_table"):
         label = "tables" if tool == "query_tables" else "path"
         rows = result.get("rows")  # a list of result rows for a query; describe_table's is the row COUNT (an int)
+        shown = rows if isinstance(rows, list) and rows else result.get("sample")
         result["ref"] = refs.ref(("t", tool, json.dumps(result.get(label), sort_keys=True, default=str),
                                   len(rows) if isinstance(rows, list) else rows), kind="table",
                                  path=result.get("path") or ", ".join((result.get("tables") or {}).values()),
                                  title=None, section=None,
-                                 snippet=_snip(json.dumps(rows if isinstance(rows, list) and rows else result.get("sample"), default=str)))
+                                 snippet=_snip(json.dumps(shown, default=str)))
     return result
 
 
@@ -374,9 +376,14 @@ class Agent:
         if not self.cfg.auto_title or (setup is None and self.llm is None):
             return ""
         try:
-            model = self.llm or self.factory(setup, setup.compaction_model or None)  # type: ignore[union-attr]
-            out = model.invoke([SystemMessage(TITLE_PROMPT),
-                                HumanMessage(f"Question: {question[:600]}" + (f"\n\nAnswer: {answer[:900]}" if answer else ""))])
+            if self.llm is not None:
+                model = self.llm
+            elif setup is not None:
+                model = self.factory(setup, setup.compaction_model or None)
+            else:
+                return ""
+            asked = f"Question: {question[:600]}" + (f"\n\nAnswer: {answer[:900]}" if answer else "")
+            out = model.invoke([SystemMessage(TITLE_PROMPT), HumanMessage(asked)])
         except Exception:
             log.warning("could not name the chat", exc_info=True)
             return ""
@@ -529,7 +536,7 @@ class Agent:
             yield {"type": "error", "message": str(exc)}
             return
         except Exception as exc:
-            log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the server log
+            log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the log
             yield {"type": "error", "message": explain_error(exc, host)}
             return
         text = outcome["text"]
