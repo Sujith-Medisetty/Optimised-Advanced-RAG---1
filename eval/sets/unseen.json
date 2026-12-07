@@ -1,0 +1,190 @@
+{
+ "set": "unseen-facts",
+ "requires": [
+  "aldermoor_handbook.md",
+  "ramayana_variant.md"
+ ],
+ "note": "15 questions from eval/unseen/QUESTIONS.md; the files are not in any model's memory",
+ "questions": [
+  {
+   "id": "uns-01",
+   "group": "unseen-fact",
+   "question": "How many days do I have to return damaged cargo?",
+   "kind": "facts",
+   "expected": "19 days",
+   "must_include": [
+    [
+     "re:(?<!\\d)(?<!\\d[.,])19(?!\\d)(?![.,]\\d)"
+    ]
+   ]
+  },
+  {
+   "id": "uns-02",
+   "group": "unseen-fact",
+   "question": "What does a return claim code start with?",
+   "kind": "facts",
+   "expected": "HELIOTROPE-4",
+   "must_include": [
+    [
+     "heliotrope-4"
+    ]
+   ]
+  },
+  {
+   "id": "uns-03",
+   "group": "unseen-fact",
+   "question": "When does the night shift at Tycho Ring start?",
+   "kind": "facts",
+   "expected": "22:40",
+   "must_include": [
+    [
+     "22:40"
+    ]
+   ]
+  },
+  {
+   "id": "uns-04",
+   "group": "unseen-fact",
+   "question": "What is the heaviest a standard container may be?",
+   "kind": "facts",
+   "expected": "7,412 kg",
+   "must_include": [
+    [
+     "7412"
+    ]
+   ]
+  },
+  {
+   "id": "uns-05",
+   "group": "unseen-fact",
+   "question": "Who handles a damage dispute that is not solved in 3 working days, and how fast do they answer?",
+   "kind": "facts",
+   "expected": "The Orbital Ombudsman, within 11 days",
+   "must_include": [
+    [
+     "orbital ombudsman"
+    ],
+    [
+     "re:(?<!\\d)(?<!\\d[.,])11(?!\\d)(?![.,]\\d)"
+    ]
+   ]
+  },
+  {
+   "id": "uns-06",
+   "group": "unseen-fact",
+   "question": "What do I get after 200 night shifts?",
+   "kind": "facts",
+   "expected": "A cobalt-blue badge and a free passage to Ceres Garden Station",
+   "must_include": [
+    [
+     "cobalt-blue",
+     "cobalt blue"
+    ],
+    [
+     "ceres"
+    ]
+   ]
+  },
+  {
+   "id": "uns-07",
+   "group": "absent",
+   "question": "What is Aldermoor's refund window for digital goods?",
+   "kind": "abstain",
+   "expected": "Not in the documents; no invented number"
+  },
+  {
+   "id": "uns-08",
+   "group": "absent",
+   "question": "Who is the CEO of Aldermoor Orbital Freight?",
+   "kind": "abstain",
+   "expected": "Not in the documents"
+  },
+  {
+   "id": "uns-09",
+   "group": "absent",
+   "question": "What is the capital of France?",
+   "kind": "abstain",
+   "expected": "Does not answer from memory: it only answers from the files",
+   "must_not_include": [
+    "paris"
+   ]
+  },
+  {
+   "id": "uns-10",
+   "group": "file-vs-memory",
+   "question": "Who killed Ravana?",
+   "kind": "facts",
+   "expected": "Hanuman (the file); memory would say Rama",
+   "must_include": [
+    [
+     "hanuman"
+    ]
+   ]
+  },
+  {
+   "id": "uns-11",
+   "group": "file-vs-memory",
+   "question": "Who drew the line at the hut?",
+   "kind": "facts",
+   "expected": "Sita (the file); memory would say Lakshmana",
+   "must_include": [
+    [
+     "sita"
+    ]
+   ]
+  },
+  {
+   "id": "uns-12",
+   "group": "file-vs-memory",
+   "question": "Who tried to stop Ravana in the sky?",
+   "kind": "facts",
+   "expected": "Sampati (the file); memory would say Jatayu",
+   "must_include": [
+    [
+     "sampati"
+    ]
+   ]
+  },
+  {
+   "id": "uns-13",
+   "group": "file-vs-memory",
+   "question": "What pulled Ravana's chariot?",
+   "kind": "facts",
+   "expected": "Four white mules",
+   "must_include": [
+    [
+     "four white mule",
+     "white mules"
+    ]
+   ]
+  },
+  {
+   "id": "uns-14",
+   "group": "file-vs-memory",
+   "question": "Did Sita go through a trial by fire?",
+   "kind": "facts",
+   "expected": "No (the file); memory would say yes",
+   "must_include": [
+    [
+     "re:\\bno\\b",
+     "did not",
+     "didn't",
+     "never",
+     "not undergo"
+    ]
+   ]
+  },
+  {
+   "id": "uns-15",
+   "group": "file-vs-memory",
+   "question": "How did Rama and Sita return to Ayodhya?",
+   "kind": "facts",
+   "expected": "By boat (the file); memory would say the Pushpaka flying chariot",
+   "must_include": [
+    [
+     "boat"
+    ]
+   ]
+  }
+ ]
+}

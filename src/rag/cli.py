@@ -329,17 +329,23 @@ def cmd_eval_allow(args: argparse.Namespace) -> int:
 def cmd_agent_eval(args: argparse.Namespace) -> int:
     """Run the whole assistant over a question set and store accuracy, time and cost per question."""
     from rag.eval import permission
-    from rag.eval.agent_eval import estimate, open_live, run_eval
-    from rag.eval.questions import load_questions, pick
+    from rag.eval.agent_eval import estimate, missing_files, open_live, run_eval
+    from rag.eval.questions import load_questions, load_requires, pick, spread
     from rag.eval.report import format_summary
     from rag.eval.results import ResultStore, summarize
 
     s = load_settings()
     set_name, questions = load_questions(args.questions)
     chosen = pick(questions, split=args.split, groups=set(args.group) if args.group else None, limit=args.limit)
+    if args.spread:
+        chosen = spread(chosen, args.spread)
     if not chosen:
         print("no questions match", file=sys.stderr)
         return 2
+    absent = missing_files(s.data_dir, load_requires(args.questions))
+    if absent:
+        print(f"not started: upload these files first (they must show as ready): {', '.join(absent)}", file=sys.stderr)
+        return 4
     store = ResultStore(eval_store_path(s))
     try:
         past = [r for r in store.runs() if r["status"] == "done"]
@@ -665,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--split", choices=["dev", "test"], help="only the tuning questions or only the held-back ones")
     ae.add_argument("--group", action="append", help="only this question group (repeatable)")
     ae.add_argument("--limit", type=int, help="only the first N questions")
+    ae.add_argument("--spread", type=int, help="N questions taken in turn from every group (a small, even sample)")
     ae.add_argument("--max-tokens", type=int, help="stop when this many model tokens were used")
     ae.add_argument("--user", help="run as this account (default: the first admin)")
     ae.add_argument("--yes", action="store_true", help="do not ask before starting")

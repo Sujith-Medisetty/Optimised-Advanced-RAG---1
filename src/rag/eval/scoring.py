@@ -24,6 +24,8 @@ ABSTAIN_PHRASES = (
     "doesn't provide", "not provided", "not given", "does not give", "does not name", "not named", "not addressed",
     "no information", "cannot find", "can't find", "could not find", "couldn't find", "unable to find",
     "not included", "does not appear", "doesn't appear", "is not covered", "not covered",
+    "cannot be answered", "can't be answered", "cannot be calculated", "cannot be determined", "cannot be derived",
+    "no cost or margin", "no column", "unanswerable",
 )
 
 _THINK = re.compile(r"<think(ing)?>.*?</think(ing)?>", re.S | re.I)

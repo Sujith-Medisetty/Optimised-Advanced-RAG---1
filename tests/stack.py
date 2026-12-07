@@ -103,13 +103,17 @@ def make_stack(backend: str = "memory", manifest: str = "memory", tmp: Path | No
 
 
 def observable(stack: Stack, doc_id: str = "d1") -> list[tuple[Any, ...]]:
-    """Everything observable about a document, independent of chunk IDs: used to compare two stacks."""
+    """Everything observable about a document, independent of chunk IDs: used to compare two stacks.
+
+    The embedding KEY is left out on purpose. It is only the name a vector is stored under, and a passage whose words
+    did not change (only whitespace or a bold mark did) keeps the key it already had, while a fresh build names it
+    after the new exact text. What matters is the vector found through the key, and that is compared."""
     chunks = stack.manifest.chunks(doc_id)
     hits = {h.chunk_id: h for h in stack.raw_index.get([c.chunk_id for c in chunks])}
     out = []
     for c in chunks:
         h = hits[c.chunk_id]
-        out.append((c.content_hash, c.embed_key, c.ordinal, c.text, tuple(sorted((k, repr(v)) for k, v in h.payload.items())),
+        out.append((c.content_hash, c.ordinal, c.text, tuple(sorted((k, repr(v)) for k, v in h.payload.items())),
                     h.text, tuple(stack.cache.get(c.embed_key) or ())))
     return out
 

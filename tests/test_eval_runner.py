@@ -19,7 +19,7 @@ from rag.cli import main
 from rag.config import Settings
 from rag.eval import agent_eval, permission
 from rag.eval.agent_eval import Answer, make_fingerprint, run_eval
-from rag.eval.questions import EvalQuestion, load_questions, parse_question, pick, split_of
+from rag.eval.questions import EvalQuestion, load_questions, load_requires, parse_question, pick, split_of
 from rag.eval.results import AnswerRecord, ResultStore, compare, pass_rates, percentile, summarize, verdict
 from rag.eval.scoring import norm, page_matches, says_not_in_document, score_answer
 
@@ -29,6 +29,17 @@ REPO = Path(__file__).resolve().parents[1]
 def fq(i: str = "q1", must: tuple[tuple[str, ...], ...] = (("60 million",),), **kw: Any) -> EvalQuestion:
     return EvalQuestion(id=i, group=kw.pop("group", "g"), question="What?", kind=kw.pop("kind", "facts"),
                         must_include=must, **kw)
+
+
+def make_ready(data_dir: Path, names: list[str]) -> None:
+    """An app database in which these files are uploaded and ready (nothing else in it)."""
+    import sqlite3
+
+    con = sqlite3.connect(data_dir / "app.db")
+    con.execute("CREATE TABLE IF NOT EXISTS uploads (filename TEXT, status TEXT)")
+    con.executemany("INSERT INTO uploads VALUES (?, 'ready')", [(n,) for n in names])
+    con.commit()
+    con.close()
 
 
 # ------------------------------------------------------------------------------------------ permission
@@ -83,6 +94,7 @@ def test_the_live_runner_refuses_to_open_any_key_without_permission(tmp_path: Pa
 def test_the_command_refuses_to_start_a_run_without_permission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                               capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    make_ready(tmp_path, load_requires(REPO / "eval/sets/eba.json"))
     monkeypatch.setattr(agent_eval, "open_live", lambda *a, **k: pytest.fail("keys were opened without permission"))
     assert main(["agent-eval", str(REPO / "eval/sets/eba.json"), "--limit", "2", "--yes"]) == 3
     assert "not started" in capsys.readouterr().err
@@ -294,3 +306,60 @@ def test_a_regex_phrase_keeps_a_number_from_matching_inside_a_longer_one() -> No
     q = fq(must=((r"re:(?<![\d/.])14(?![\d/])",),))
     assert score_answer(q, "Articles 14, 24 and 38").verdict == "pass"
     assert score_answer(q, "Regulation 2014/909 and 140 items").verdict == "fail"
+
+
+# ------------------------------------------------------------------------------------------ all the shipped sets
+SETS = sorted((REPO / "eval" / "sets").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", SETS, ids=lambda p: p.stem)
+def test_every_shipped_set_is_valid_and_agrees_with_its_own_checks(path: Path) -> None:
+    from rag.eval.questions import load_requires
+
+    name, qs = load_questions(path)
+    assert qs and load_requires(path), f"{path.name}: needs questions and the files it requires"
+    for q in qs:
+        if q.kind == "facts":
+            assert score_answer(q, q.expected).verdict == "pass", f"{q.id}: its own expected answer fails its check"
+        if q.kind == "abstain":
+            assert score_answer(q, "The document does not state this.").verdict == "pass"
+            assert score_answer(q, "It is exactly 42 euros.").verdict == "fail"
+    assert len({q.id for q in qs}) == len(qs)
+    assert {q.which_split() for q in qs} == {"dev", "test"}, f"{path.name}: both splits should have questions"
+
+
+def test_the_ids_are_unique_across_all_sets() -> None:
+    ids = [q.id for p in SETS for q in load_questions(p)[1]]
+    assert len(ids) == len(set(ids)) and len(ids) >= 100
+
+
+def test_a_refusal_in_other_words_still_counts_as_not_in_the_document() -> None:
+    q = EvalQuestion("n", "csv-refuse", "What is the margin?", kind="abstain")
+    assert score_answer(q, "This cannot be answered: there is no cost or margin column.").verdict == "pass"
+
+
+def test_a_small_sample_covers_every_group_and_is_always_the_same() -> None:
+    from rag.eval.questions import spread
+
+    qs = [fq(f"{g}{i}", group=g) for g in "abc" for i in range(4)]
+    a = spread(qs, 5)
+    assert [q.id for q in a] == ["a0", "b0", "c0", "a1", "b1"] and [q.id for q in spread(qs, 5)] == [q.id for q in a]
+    assert len(spread(qs, 99)) == 12 and {q.group for q in spread(qs, 3)} == {"a", "b", "c"}
+
+
+def test_a_run_needs_its_files_uploaded_and_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    import sqlite3
+
+    assert agent_eval.missing_files(tmp_path, ["a.pdf"]) == ["a.pdf"], "no database at all: everything is missing"
+    con = sqlite3.connect(tmp_path / "app.db")
+    con.execute("CREATE TABLE uploads (filename TEXT, status TEXT)")
+    con.executemany("INSERT INTO uploads VALUES (?, ?)", [("A.pdf", "ready"), ("b.csv", "indexing"), ("c.md", "failed")])
+    con.commit()
+    con.close()
+    assert agent_eval.missing_files(tmp_path, ["a.pdf", "b.csv", "c.md", "d.md"]) == ["b.csv", "c.md", "d.md"]
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    permission.grant(tmp_path, 1)
+    monkeypatch.setattr(agent_eval, "open_live", lambda *a, **k: pytest.fail("a run started with files missing"))
+    assert main(["agent-eval", str(REPO / "eval/sets/eba.json"), "--limit", "2", "--yes"]) == 4
+    assert "upload these files first" in capsys.readouterr().err

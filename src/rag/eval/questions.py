@@ -73,6 +73,26 @@ def load_questions(path: str | Path) -> tuple[str, list[EvalQuestion]]:
     return str(raw.get("set", Path(path).stem)), questions
 
 
+def load_requires(path: str | Path) -> list[str]:
+    """File names (as uploaded in the app) the set needs before its questions can be answered."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return [str(n) for n in raw.get("requires", [])]
+
+
+def spread(questions: list[EvalQuestion], n: int) -> list[EvalQuestion]:
+    """`n` questions taken in turn from every group (the first of each, then the second of each ...), so a small
+    sample still covers every kind of question. Deterministic: the same sample every time."""
+    queues: dict[str, list[EvalQuestion]] = {}
+    for q in questions:
+        queues.setdefault(q.group, []).append(q)
+    out: list[EvalQuestion] = []
+    while len(out) < n and any(queues.values()):
+        for g in queues:
+            if queues[g] and len(out) < n:
+                out.append(queues[g].pop(0))
+    return out
+
+
 def pick(questions: list[EvalQuestion], *, split: str | None = None, groups: set[str] | None = None,
          limit: int | None = None) -> list[EvalQuestion]:
     out = [q for q in questions

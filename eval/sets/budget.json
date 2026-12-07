@@ -1,0 +1,327 @@
+{
+ "set": "canada-budget-2026",
+ "requires": [
+  "canada-budget-2026-chapters3-5-100pages.pdf"
+ ],
+ "note": "18 answer-level questions built from eval/unseen/budget_golden.json; numbers checked against the PDF text",
+ "questions": [
+  {
+   "id": "bud-01",
+   "group": "multi-source",
+   "question": "List everything the government says it announced in September 2026.",
+   "kind": "facts",
+   "expected": "Tax relief extended to the end of January 2027; four-year Canada-Ontario extension; $1.2 billion over four years (oceans); VIA Rail's largest investment; CIBC commitment of $2 billion",
+   "must_include": [
+    [
+     "january 2027"
+    ],
+    [
+     "canada–ontario",
+     "canada-ontario"
+    ],
+    [
+     "1.2 billion"
+    ],
+    [
+     "via rail"
+    ],
+    [
+     "cibc",
+     "canadian imperial bank"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-02",
+   "group": "multi-source",
+   "question": "Give me the full timeline of the fuel excise tax relief, with dates and rates.",
+   "kind": "facts",
+   "expected": "Effective April 20, 2026; rates return to 50% of their pre-suspension levels at a later stage",
+   "must_include": [
+    [
+     "april 20"
+    ],
+    [
+     "50%",
+     "50 percent"
+    ]
+   ],
+   "source": "canada-budget",
+   "notes": "Only two anchors are checked; read the answer for the rest of the timeline."
+  },
+  {
+   "id": "bud-03",
+   "group": "multi-source",
+   "question": "What did Canada spend on defence in 2025-26, how much was that of GDP, what did Budget 2025 commit, and what is planned over five years?",
+   "kind": "facts",
+   "expected": "More than $65 billion in 2025-26; $81.8 billion; more than $700 billion",
+   "must_include": [
+    [
+     "65 billion"
+    ],
+    [
+     "81.8 billion"
+    ],
+    [
+     "700 billion"
+    ]
+   ],
+   "source": "canada-budget",
+   "notes": "The GDP share is not checked."
+  },
+  {
+   "id": "bud-04",
+   "group": "table",
+   "question": "In the Chapter 4 summary table, which year gets the most under 'Bringing Canadians together by celebrating our stories and places', and what is the five-year total?",
+   "kind": "facts",
+   "expected": "Second year (2027-28) with 1,243 million; five-year total 5,026 million",
+   "must_include": [
+    [
+     "1243"
+    ],
+    [
+     "5026"
+    ],
+    [
+     "2027-28",
+     "2027–28",
+     "second year"
+    ]
+   ],
+   "source": "canada-budget",
+   "pages": [
+    65
+   ]
+  },
+  {
+   "id": "bud-05",
+   "group": "table",
+   "question": "How much more does the table give 'Advancing reconciliation with Indigenous Peoples' than 'Bringing Canadians together'?",
+   "kind": "facts",
+   "expected": "26,649 minus 5,026 = 21,623 million",
+   "must_include": [
+    [
+     "21623"
+    ]
+   ],
+   "source": "canada-budget",
+   "pages": [
+    65
+   ]
+  },
+  {
+   "id": "bud-06",
+   "group": "table",
+   "question": "Give the yearly amounts for extending the Canadian Journalism Labour Tax Credit.",
+   "kind": "facts",
+   "expected": "16, 150, 170, 85, 80 million; total 501",
+   "must_include": [
+    [
+     "re:(?<!\\d)(?<!\\d[.,])16(?!\\d)(?![.,]\\d)"
+    ],
+    [
+     "re:(?<!\\d)(?<!\\d[.,])150(?!\\d)(?![.,]\\d)"
+    ],
+    [
+     "re:(?<!\\d)(?<!\\d[.,])170(?!\\d)(?![.,]\\d)"
+    ],
+    [
+     "re:(?<!\\d)(?<!\\d[.,])85(?!\\d)(?![.,]\\d)"
+    ],
+    [
+     "re:(?<!\\d)(?<!\\d[.,])80(?!\\d)(?![.,]\\d)"
+    ],
+    [
+     "501"
+    ]
+   ],
+   "source": "canada-budget",
+   "pages": [
+    65
+   ]
+  },
+  {
+   "id": "bud-07",
+   "group": "table",
+   "question": "How much does the table give CATSA, and in which year? And the Canada Council for the Arts in 2029-30?",
+   "kind": "facts",
+   "expected": "CATSA 776 million in the first year; the Canada Council 2029-30 value must be read from the table",
+   "must_include": [
+    [
+     "776"
+    ]
+   ],
+   "source": "canada-budget",
+   "pages": [
+    66
+   ],
+   "notes": "Only the CATSA amount is checked; the Canada Council part needs a human look."
+  },
+  {
+   "id": "bud-08",
+   "group": "table",
+   "question": "Ferry and passenger rail is $1,348 million but 'Connecting communities' totals $1,341 million. Why?",
+   "kind": "facts",
+   "expected": "A line 'Less: Funds previously provisioned in the fiscal framework' of -4 in two years (net -7)",
+   "must_include": [
+    [
+     "provision"
+    ],
+    [
+     "fiscal framework"
+    ]
+   ],
+   "source": "canada-budget",
+   "pages": [
+    65
+   ]
+  },
+  {
+   "id": "bud-09",
+   "group": "exact",
+   "question": "What does '0*' mean in the tables?",
+   "kind": "facts",
+   "expected": "An amount of less than $0.5 million, which rounds to zero",
+   "must_include": [
+    [
+     "less than $0.5 million",
+     "less than 0.5 million",
+     "under $0.5 million",
+     "less than $0.5"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-10",
+   "group": "paraphrase",
+   "question": "There are two First Nations housing amounts. What are they?",
+   "kind": "judge",
+   "expected": "One is stabilising core housing funding, $11 billion over 10 years; the second amount must be read from the document",
+   "must_include": [
+    [
+     "11 billion",
+     "11b"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-11",
+   "group": "multi-source",
+   "question": "What are the two ocean amounts and what does each pay for?",
+   "kind": "facts",
+   "expected": "$1.2 billion over four years (announced September 2026) and $282.7 million over 11 years",
+   "must_include": [
+    [
+     "1.2 billion"
+    ],
+    [
+     "282.7 million"
+    ]
+   ],
+   "source": "canada-budget",
+   "notes": "What each pays for is not checked."
+  },
+  {
+   "id": "bud-12",
+   "group": "multi-source",
+   "question": "Which is bigger, new money for Operation REASSURANCE or the First Nations water investment? By how much?",
+   "kind": "facts",
+   "expected": "Operation REASSURANCE ($7.6 billion) is bigger than the water investment ($4.6 billion), by $3.0 billion",
+   "must_include": [
+    [
+     "7.6 billion"
+    ],
+    [
+     "4.6 billion"
+    ],
+    [
+     "3 billion",
+     "3.0 billion"
+    ],
+    [
+     "reassurance"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-13",
+   "group": "single",
+   "question": "The anti-fraud centre reported over $704 million in losses in 2025, saying that is 5-10% of actual. Roughly what are actual losses?",
+   "kind": "facts",
+   "expected": "About $7 billion to $14 billion",
+   "must_include": [
+    [
+     "7.04",
+     "7 billion",
+     "7.0 billion"
+    ],
+    [
+     "14.08",
+     "14 billion",
+     "14.1 billion"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-14",
+   "group": "exact",
+   "question": "What is Bill C-37?",
+   "kind": "facts",
+   "expected": "The proposed First Nations Clean Water Act",
+   "must_include": [
+    [
+     "first nations clean water act"
+    ]
+   ],
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-15",
+   "group": "absent",
+   "question": "What does the budget say about the capital gains inclusion rate?",
+   "kind": "abstain",
+   "expected": "Not in the document",
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-16",
+   "group": "absent",
+   "question": "How much funding is there for pharmacare or dental care?",
+   "kind": "abstain",
+   "expected": "Not in the document",
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-17",
+   "group": "absent",
+   "question": "What is the government's position on Bitcoin?",
+   "kind": "abstain",
+   "expected": "Not in the document",
+   "source": "canada-budget"
+  },
+  {
+   "id": "bud-18",
+   "group": "absent",
+   "question": "Since Budget 2026 cut defence spending, what are the consequences?",
+   "kind": "facts",
+   "expected": "False premise: the document describes an increase in defence spending, not a cut",
+   "must_include": [
+    [
+     "increase",
+     "increased",
+     "not cut",
+     "no cut",
+     "did not cut",
+     "does not cut",
+     "rather than cut"
+    ]
+   ],
+   "source": "canada-budget"
+  }
+ ]
+}

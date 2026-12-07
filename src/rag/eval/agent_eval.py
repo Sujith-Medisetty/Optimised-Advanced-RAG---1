@@ -12,9 +12,10 @@ Two parts:
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,22 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
         status, note = "stopped", str(exc)
     store.finish(run_id, status, note)
     return run_id
+
+
+def missing_files(data_dir: Path, names: Sequence[str]) -> list[str]:
+    """Which of the files a question set needs are not uploaded and ready in the app. Reads the app's database
+    read-only and never touches the sealed keys in it. A run on missing files would only pay for wrong answers."""
+    ready: set[str] = set()
+    db = Path(data_dir) / "app.db"
+    if db.exists():
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            ready = {str(r[0]).lower() for r in con.execute("SELECT filename FROM uploads WHERE status = 'ready'")}
+        except sqlite3.Error:
+            ready = set()
+        finally:
+            con.close()
+    return [n for n in names if n.lower() not in ready]
 
 
 def estimate(n_questions: int, repeats: int, avg_tokens: float | None) -> dict[str, Any]:
