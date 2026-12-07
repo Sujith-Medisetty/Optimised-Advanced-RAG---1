@@ -1,9 +1,9 @@
-import { AlertTriangle, Check, Eye, EyeOff, FolderPlus, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, FolderPlus, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "../api";
 import type { Me, SettingItem, SettingsView } from "../types";
-import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, ease, useToast } from "../ui";
+import { Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
@@ -14,7 +14,6 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const toast = useToast();
   const isAdmin = me.user.role === "admin";
   const [view, setView] = useState<SettingsView | null>(null);
-  const [scope, setScope] = useState<Scope>("user");
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [shown, setShown] = useState<Record<string, string>>({}); // secrets the person chose to reveal (plaintext, only in memory)
   const [saving, setSaving] = useState(false);
@@ -24,25 +23,51 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
 
   const load = useCallback(() => api<SettingsView>("/api/settings").then(setView).catch((e) => toast("bad", e.message)), [toast]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setDraft({}); setShown({}); }, [scope]);
 
-  const items = scope === "user" ? view?.user : view?.workspace;
+  const scopeOf = useMemo(() => {
+    const m: Record<string, Scope> = {};
+    for (const i of view?.user ?? []) m[i.key] = "user";
+    for (const i of view?.workspace ?? []) m[i.key] = "workspace";
+    return m;
+  }, [view]);
   const get = (i: SettingItem) => (i.key in draft ? draft[i.key] : i.value ?? i.default ?? "");
   const providerItem = view?.user.find((i) => i.key === "model_provider");
   const provider = String(providerItem ? get(providerItem) : "anthropic");
   const dirty = Object.keys(draft).length > 0;
-  const groups = useMemo(() => {
-    const out: [string, SettingItem[]][] = [];
-    for (const i of items ?? []) { const g = out.find(([n]) => n === i.group); if (g) g[1].push(i); else out.push([i.group, [i]]); }
-    return out;
-  }, [items]);
+  const sections = useMemo(() => {
+    type Sec = { id: string; title: string; hint: string; scope: Scope; open: boolean; rows: SettingItem[] };
+    const defs: { id: string; title: string; hint: string; scope: Scope; open: boolean; has: (i: SettingItem) => boolean }[] = [
+      { id: "model", title: "Your model", hint: "The model that answers your questions, and what it costs per million tokens.", scope: "user", open: true, has: (i) => ["Your model", "Cost display"].includes(i.group) && i.key !== "compaction_model" },
+      { id: "answers", title: "Answers", hint: "How the assistant answers.", scope: "user", open: true, has: (i) => i.group === "Preferences" },
+      { id: "keys", title: "Service keys", hint: "Used only for your own files and questions.", scope: "user", open: true, has: (i) => i.group === "Your service keys" },
+      { id: "more", title: "More for me", hint: "A cheaper model for summarising long chats, and the judge model for tests.", scope: "user", open: false, has: () => true },
+      { id: "search", title: "Search and reranking", hint: "How the workspace finds and orders passages.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
+      { id: "files", title: "Files and indexing", hint: "Embeddings, parsing and how files are split.", scope: "workspace", open: false, has: (i) => ["Embeddings", "Parsing", "Indexing and safety"].includes(i.group) },
+      { id: "people", title: "People and code", hint: "Sign-ups, storage and code folders.", scope: "workspace", open: false, has: () => true },
+    ];
+    const secs: Sec[] = defs.map((d) => ({ id: d.id, title: d.title, hint: d.hint, scope: d.scope, open: d.open, rows: [] }));
+    for (const i of [...(view?.user ?? []), ...(view?.workspace ?? [])]) {
+      const sc = scopeOf[i.key];
+      const k = defs.findIndex((d) => d.scope === sc && d.has(i) && d.id !== "more" && d.id !== "people");
+      const at = k >= 0 ? k : defs.findIndex((d) => d.scope === sc && (sc === "user" ? d.id === "more" : d.id === "people"));
+      secs[at].rows.push(i);
+    }
+    return secs.filter((x) => x.rows.length > 0).map((x) => ({ ...x, open: x.open || x.rows.some((r) => r.needed_for && !r.set) }));
+  }, [view, scopeOf]);
 
   async function save(confirmReindex = false) {
     setSaving(true);
     try {
-      const r = await api<{ settings: SettingsView; reindexed: number }>(`/api/settings/${scope}`, { method: "PUT", json: { values: draft, confirm_reindex: confirmReindex } });
-      setView(r.settings); setDraft({}); setShown({}); setConfirm(null);
-      toast("ok", r.reindexed ? `Saved. Embedding ${r.reindexed} file${r.reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved"); onSaved();
+      let reindexed = 0;
+      for (const sc of ["user", "workspace"] as Scope[]) {
+        const values = Object.fromEntries(Object.entries(draft).filter(([k]) => scopeOf[k] === sc));
+        if (Object.keys(values).length === 0) continue;
+        const r = await api<{ settings: SettingsView; reindexed: number }>(`/api/settings/${sc}`, { method: "PUT", json: { values, confirm_reindex: confirmReindex } });
+        setView(r.settings); reindexed += r.reindexed;
+        setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in values))));  // saved: keep only what is still unsaved
+      }
+      setShown({}); setConfirm(null);
+      toast("ok", reindexed ? `Saved. Embedding ${reindexed} file${reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved"); onSaved();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConfirm(e.message);
       else toast("bad", e instanceof Error ? e.message : "Could not save");
@@ -54,14 +79,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   }
   async function reveal(i: SettingItem) {
     if (i.key in shown) { setShown(({ [i.key]: _, ...rest }) => rest); return; }
-    try { const r = await api<{ value: string }>("/api/settings/reveal", { method: "POST", json: { scope, key: i.key } }); setShown((s) => ({ ...s, [i.key]: r.value })); }
+    try { const r = await api<{ value: string }>("/api/settings/reveal", { method: "POST", json: { scope: scopeOf[i.key], key: i.key } }); setShown((s) => ({ ...s, [i.key]: r.value })); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not show it"); }
   }
   async function loadModels() {
     setLoadingModels(true);
     try {
       const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: { provider, api_key: typeof draft.api_key === "string" ? draft.api_key : undefined, base_url: draft.base_url as string | undefined } });
-      setModels((m) => ({ ...m, [scope]: r.models })); toast("ok", `${r.models.length} models available`);
+      setModels((m) => ({ ...m, user: r.models })); toast("ok", `${r.models.length} models available`);
     } catch (e) { toast("bad", e instanceof Error ? e.message : "Could not load models"); }
     finally { setLoadingModels(false); }
   }
@@ -103,11 +128,11 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
       const isModel = i.key === modelKey;
-      const list = `models-${scope}`;
+      const list = "models-list";
       control = (
         <div className="flex items-center gap-2 w-full">
           <input className={field} list={isModel ? list : undefined} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? (provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5") : i.key === "base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
-          {isModel && <><datalist id={list}>{(models[scope] ?? []).map((m) => <option key={m} value={m} />)}</datalist>
+          {isModel && <><datalist id={list}>{(models.user ?? []).map((m) => <option key={m} value={m} />)}</datalist>
             <Button size="sm" onClick={() => void loadModels()} disabled={loadingModels}>{loadingModels ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} Load models</Button></>}
         </div>);
     }
@@ -126,26 +151,41 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     return <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-6 py-3.5">{label}<div className="flex-1 min-w-0">{control}</div></div>;
   }
 
+  const sectionCard = (sec: (typeof sections)[number], gi: number) => (
+    <motion.div key={sec.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: gi * 0.03 }}>
+      {sec.open ? (
+        <>
+          <h2 className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 px-1">{sec.title}</h2>
+          <Card className="px-4 sm:px-5 divide-y divide-line">{sec.rows.map((i) => <Fragment key={i.key}>{renderRow(i)}</Fragment>)}</Card>
+        </>
+      ) : (
+        <Card className="px-4 sm:px-5">
+          <details className="group" open={sec.rows.some((r) => r.key in draft)}>
+            <summary className="flex items-center gap-3 py-3.5 cursor-pointer list-none"><span className="flex-1 min-w-0"><span className="text-sm font-medium">{sec.title}</span><span className="block text-xs text-muted">{sec.hint}</span></span><span className="text-xs text-muted">{sec.rows.length} setting{sec.rows.length > 1 ? "s" : ""}</span><ChevronDown className="size-4 text-muted transition-transform group-open:rotate-180" /></summary>
+            <div className="divide-y divide-line border-t border-line">{sec.rows.map((i) => <Fragment key={i.key}>{renderRow(i)}</Fragment>)}</div>
+          </details>
+        </Card>
+      )}
+    </motion.div>
+  );
+  const mine = sections.filter((x) => x.scope === "user");
+  const shared = sections.filter((x) => x.scope === "workspace");
+
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8 pb-28">
-        <PageHeader title="Settings" subtitle={scope === "user" ? "Everyone brings their own keys: yours are encrypted, used only for your own questions and files, and nobody else (admins included) can see them." : "The rules for this workspace. Keys are never shared: each person adds their own under Mine."}
-          actions={isAdmin ? <Segmented label="Settings group" value={scope} onChange={setScope} items={[{ id: "user", label: "Mine" }, { id: "workspace", label: "Workspace" }]} /> : undefined} />
+        <PageHeader title="Settings" subtitle="Your keys are encrypted and used only for your own questions and files; nobody else, admins included, can see them." />
         {!view ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-32" />)}</div> : (
           <div className="space-y-5">
-            {scope === "user" && <Card className="p-4 flex items-start gap-3 text-sm"><span className="size-8 rounded-lg bg-accentsoft text-accent grid place-items-center shrink-0"><KeyRound className="size-4" /></span>
+            <Card className="p-4 flex items-start gap-3 text-sm"><span className="size-8 rounded-lg bg-accentsoft text-accent grid place-items-center shrink-0"><KeyRound className="size-4" /></span>
               <div><div className="font-medium">{me.llm ? <>Chat is using <span className="font-mono">{me.model}</span> (your own key)</> : "No model yet"}</div>
-                <div className="text-muted text-xs mt-0.5">{me.llm ? "Change the key or model below at any time." : me.model_hint}</div></div></Card>}
-            {scope === "user" && me.missing_keys.length > 0 && <Card className="p-4 flex items-start gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0 mt-0.5" />
+                <div className="text-muted text-xs mt-0.5">{me.llm ? "Change the key or model below at any time." : me.model_hint}</div></div></Card>
+            {me.missing_keys.length > 0 && <Card className="p-4 flex items-start gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0 mt-0.5" />
               <div><div className="font-medium">This workspace needs {me.missing_keys.length === 1 ? "a key" : "keys"} from you</div>
                 <div className="text-xs text-muted mt-0.5">{me.missing_keys.map((k) => `${k.label} (${k.why})`).join(" · ")}. They are used only for your own files and questions, and billed to you.</div></div></Card>}
-            {scope === "workspace" && view.reindex_pending && <Card className="p-4 flex flex-wrap items-center gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0" /><div className="flex-1 min-w-60"><div className="font-medium">Files need to be embedded again</div><div className="text-xs text-muted mt-0.5">The embedding setup changed, so search finds nothing until files are processed with the new one. This uses your embedding provider.</div></div><Button variant="primary" onClick={() => void reindexNow()}>Re-index everything</Button></Card>}
-            {scope === "workspace" && groups.length > 1 && <div className="flex flex-wrap gap-1.5">{groups.map(([name]) => <button key={name} onClick={() => document.getElementById(`grp-${name}`)?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-7 px-2.5 rounded-full border border-line text-xs text-muted hover:text-fg hover:border-linestrong cursor-pointer transition-colors">{name}</button>)}</div>}
-            {groups.map(([name, rows], gi) => (
-              <motion.div key={`${scope}-${name}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...ease, delay: gi * 0.04 }}>
-                <h2 id={`grp-${name}`} className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 px-1 scroll-mt-4">{name}</h2>
-                <Card className="px-4 sm:px-5 divide-y divide-line">{rows.map((i) => <Fragment key={i.key}>{renderRow(i)}</Fragment>)}</Card>
-              </motion.div>))}
+            {isAdmin && view.reindex_pending && <Card className="p-4 flex flex-wrap items-center gap-3 text-sm border-warn/50"><AlertTriangle className="size-5 text-warn shrink-0" /><div className="flex-1 min-w-60"><div className="font-medium">Files need to be embedded again</div><div className="text-xs text-muted mt-0.5">The embedding setup changed, so search finds nothing until files are processed with the new one. This uses your embedding provider.</div></div><Button variant="primary" onClick={() => void reindexNow()}>Re-index everything</Button></Card>}
+            {mine.map((x, gi) => sectionCard(x, gi))}
+            {isAdmin && shared.length > 0 && <div className="pt-3"><h2 className="text-base font-semibold">Workspace</h2><p className="text-sm text-muted mt-0.5 mb-3">Rules for everyone. Only admins see these; changes apply at once. Keys are never shared.</p><div className="space-y-3">{shared.map((x, gi) => sectionCard(x, gi))}</div></div>}
           </div>)}
       </div>
       <Dialog open={confirm !== null} onClose={() => setConfirm(null)} title="Embed every file again?">

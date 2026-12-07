@@ -35,11 +35,10 @@ Two promises the app keeps:
 | **Chat** | everyone | Ask questions, see the answer with references, open the activity view to see what the assistant did. |
 | **Sources** | everyone | Add, replace, re-read, retry and delete files. Search inside your files by name or by what they say, without the assistant. |
 | **Pipeline** | everyone | A picture of how a file gets in and how a question gets answered, with live runs and timings per step. |
-| **Usage** | everyone (admins see all) | Questions asked, tokens used and, if prices are set, the estimated cost (your model plus Voyage search). |
 | **Memory** | everyone | Short notes the assistant keeps about you, such as how you like answers. Only you can see them. |
 | **Evals** | admins | Start, watch and compare test runs of the assistant (accuracy, speed, tokens, cost), manage question sets and setups, check the judge, and set a tested setup as the default. Uses your keys only with your permission. |
 | **People** | admins | Add and remove people, approve sign-up requests, reset passwords, change roles. |
-| **Settings** | everyone (admins see more) | Your model and keys. Admins also tune search, embeddings, parsing, safety and sign-up. |
+| **Settings** | everyone (admins see more) | One page. Your model, answer style and service keys are open; a folded "More for me" holds the summary model and the judge model. Admins also get a **Workspace** part (folded sections for search and reranking, files and indexing, people and code). |
 | **Profile** | everyone | Your name, email, password, and "sign out everywhere". Click your name at the bottom left. |
 | **Guide** | everyone | This page. |
 
@@ -142,9 +141,9 @@ Everyone brings their **own** keys. They are stored encrypted, and only you can 
 
 Your keys are used **only for your own work**: your questions use your keys, and a file is read and embedded with the keys of the person who added it. Nobody else's key is ever used for you.
 
-## 1.7 Usage and Memory
+## 1.7 Chat meter and Memory
 
-**Usage** shows the questions you asked, the typical answer time (and lookups per answer), the tokens used (and how many came from the cheaper cache), and the estimated cost. The cost is your model's price (set by you in Settings) plus Voyage's price for search (set once by an admin under Reranking); each is added only when its prices are known. Admins can switch between **Mine** and **Everyone**.
+There is no separate Usage page. The top of every chat shows **the tokens used in that chat so far** and a **Context bar**: how full the conversation is against the context limit you set under Settings (Answers, Context budget). Hover it for the cost so far. Past 100%, older messages are summarised automatically so the assistant keeps going.
 
 **Memory** is a list of short notes the assistant uses to fit its answers to you (for example "prefers answers as tables", "works on CSDR rules").
 - Add, edit or delete notes yourself, or press **Save** when the assistant suggests one in chat. **Delete all** clears the list.

@@ -133,7 +133,9 @@ def replace(c: TestClient, ctx: Any, doc_id: str, name: str, text: str) -> Any:
 # ------------------------------------------------------------------------------------------- auth
 def test_login_sets_a_http_only_session_and_me_works(stack: Any) -> None:
     c = as_user(stack, "alice")
-    assert c.get("/api/me").json()["user"]["email"] == "alice@x.test"
+    me = c.get("/api/me").json()
+    assert me["user"]["email"] == "alice@x.test"
+    assert me["context_budget"] > 0, "the chat's context bar needs the person's context limit"
     cookie = c.cookies.jar._cookies["testserver.local"]["/"]["rag_session"]  # type: ignore[attr-defined]
     assert cookie.has_nonstandard_attr("HttpOnly")
     assert c.post("/api/auth/logout").status_code == 200

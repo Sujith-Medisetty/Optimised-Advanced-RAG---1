@@ -499,7 +499,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 "model_hint": None if forced or setup else c.prefs.model_hint(user),
                 "missing_keys": c.prefs.missing_keys(user),
                 "pending_requests": (c.db.pending_requests() + c.db.reset_requests()) if user.is_admin else 0,
-                "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb}
+                "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb,
+                "context_budget": setup.context_budget if setup else 24000}
 
     @api.patch("/api/me")
     def update_me(body: ProfileBody, request: Request, user: User = Depends(current_user),

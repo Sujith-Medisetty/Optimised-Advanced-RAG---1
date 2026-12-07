@@ -3,12 +3,28 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
 import type { ChatMsg, Me, Overview, Source } from "../types";
-import { Badge, Button, cx, ease, fmtBytes, spring, useToast } from "../ui";
+import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
 
 let seq = 0;
 const uid = () => `m${Date.now()}-${seq++}`;
+
+/** Tokens used so far in this chat, and how full the conversation is against the context limit (older messages are summarised past 100%). */
+function SessionMeter({ msgs, budget }: { msgs: ChatMsg[]; budget: number }) {
+  const used = msgs.reduce((n, m) => n + (m.usage ? (m.usage.input_tokens ?? 0) + (m.usage.output_tokens ?? 0) : 0), 0);
+  const cost = msgs.reduce((n, m) => n + (m.usage?.cost_usd ?? 0), 0);
+  const history = Math.round(msgs.reduce((n, m) => n + (m.text?.length ?? 0), 0) / 4);
+  const pct = budget > 0 ? Math.min(100, Math.round((history / budget) * 100)) : 0;
+  if (msgs.length === 0) return null;
+  const tip = `Used in this chat: ${fmtNum(used)} tokens${cost ? ` (about ${fmtCost(cost) ?? ""})` : ""}. The conversation fills about ${pct}% of the ${fmtNum(budget)}-token context you set. Past 100%, older messages are summarised so the assistant keeps going.`;
+  return (
+    <div className="hidden sm:flex items-center gap-2.5 mr-2 text-xs text-muted tabular cursor-default" title={tip} aria-label={tip}>
+      <span>{fmtNum(used)} tokens</span>
+      <span className="flex items-center gap-1.5">Context {pct}%<span className="inline-block h-1.5 w-16 rounded-full bg-surface2 overflow-hidden"><span className={cx("block h-full rounded-full", pct >= 90 ? "bg-bad" : pct >= 70 ? "bg-warn" : "bg-accent")} style={{ width: `${pct}%` }} /></span></span>
+    </div>
+  );
+}
 
 export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNaming, onTitle, onNew, onDelete, go }: { me: Me; overview: Overview | null; convId: string | null; title: string | null; onConv: (id: string | null) => void; onConvsChanged: () => void; onNaming: (id: string) => void; onTitle: (id: string, title: string | null) => void; onNew: () => void; onDelete: () => void; go: (view: "sources" | "settings") => void }) {
   const toast = useToast();
@@ -158,6 +174,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
               <div className="h-12 px-4 sm:px-6 flex items-center justify-between gap-3">
                 <span className="text-sm text-muted truncate">{title ?? "New chat"}</span>
                 <div className="flex items-center gap-1 shrink-0">
+                  <SessionMeter msgs={msgs} budget={me.context_budget} />
                   <Button size="sm" variant="ghost" onClick={() => { abort.current?.abort(); onNew(); }}><Plus className="size-4" /> New chat</Button>
                   {convId && <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => { abort.current?.abort(); onDelete(); }} aria-label="Delete this chat"><Trash2 className="size-4" /> Delete chat</Button>}
                 </div>

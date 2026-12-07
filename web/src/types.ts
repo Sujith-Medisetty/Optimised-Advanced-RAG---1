@@ -3,7 +3,7 @@ export type SignupMode = "closed" | "approval" | "open";
 export type MissingKey = { key: string; label: string; why: string };
 export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
 export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
-export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number };
+export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number; context_budget: number };
 export type Health = { ok: boolean; embedder: string; reranker: string; code: boolean };
 
 export type Doc = {
