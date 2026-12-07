@@ -1,7 +1,7 @@
 # The future to-do list (master)
 
 One place for everything still to do. Status: `[ ]` not started, `[~]` partly, `[x]` done.
-Last updated: 2026-12-06. Owner decisions are marked **Decided**.
+Last updated: 2026-12-07. Owner decisions are marked **Decided**.
 
 Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md`; this file points to it.
 
@@ -107,8 +107,20 @@ Steps (marked K = needs keys):
   - **Your own tests:** add questions with a right answer or a must-include phrase, paste real questions, or draft questions from your own documents (a person approves them before they count). Warn when a set is too small to trust ("fewer than about 30 questions: the number can swing").
   - **Suggestions:** rule-based, from stored results only ("4.6 searches per answer: try the stop-when-nothing-new option", "this setup is 18% cheaper at the same accuracy", "no test on tables yet: run the CSV set"). It recommends; a person applies. Always shows the evidence and the confidence range.
   - Runs with different worker counts are labelled; speed is compared only between equal worker counts, and a final choice gets a one-worker timing run.
+- [x] 8c. **Built 2026-12-07 (branch `eval-runner`):** judge (`rag eval-judge`, rubric points + mistakes, pass/fail decided in code, majority over repeats, stored beside answers, `rag eval-labels export/import/check` for the blind human-grading page and agreement score); per-answer Voyage rerank/embedding tokens and optional prices (`--price-in/--price-out/--voyage-*-price`); read-only **Evals page** (admin): run list, run detail with judge reasons, before/after comparison with verdict. Still to do on the dashboard: run-from-page (estimate, confirm, progress, stop), custom questions, rule-based suggestions, export CSV/JSON, filters by model/setup/date, trend and accuracy-vs-cost chart.
+  - The judge is **not trusted until a person has graded about 30 answers** and agreement is at least 90% with at most one wrong pass; reports say "not validated" until then.
+  - Unseen question sets and files still to upload once: budget (xlsx), CSV (orders, customers, fx_rates), `aldermoor_handbook.md`, `ramayana_variant.md`.
+- [ ] 8d. **Experiment 2 (combined performance run), after the judge is validated:** skip-seen passages, system-does-first-search, prompt v5 (wide first search, stop rule), rerank 40 to 25, answer follow-ups from history when nothing changed. Screen ideas on the dev split with 2 repeats, then ONE release-candidate run against the baseline; judge re-scores baseline and experiment 1 first.
 - [ ] 9. Grow the question sets to 150-200 (Aldermoor, Ramayana, Bundesbank, IMF); fewer questions make scores noisy (one wrong answer moves 50 questions by 2 points).
 Estimates to check with the smoke run: a full baseline is millions of model tokens and tens of millions of rerank tokens, since each search reranks 40 passages; the runner caches query embeddings during a run to save Voyage calls.
+
+## 1c. Stale-chat protection and memory (built 2026-12-07)
+- [x] **Stale answers.** Each upload has `content_at` (bumped only when new text is really indexed). Each assistant answer carries a tag (files used, or "found nothing", when it read them). When a later turn comes after a file was replaced, ONE notice is appended to the next user message (append-only, so the prompt cache prefix is never touched): which answers may be out of date and to search again. The person sees a divider and an "older version" banner. A false alarm costs one extra search; a missed warning costs a wrong answer, so when in doubt it warns. Answers drawn from earlier answers inherit their tag.
+- [x] **Memory notes (per person).** Page "Memory"; the assistant suggests a note and the person presses Save (or says "remember ..." and it is saved at once and shown). Sealed text in `app.db` table `user_notes`, owner-only (not even admins; no admin page), capped at 25 notes / 200 characters each / 3,000 in all (about 750 tokens), secrets refused, removed with the account. Notes are about the person, never facts from documents; the instructions say documents win and a note is never cited.
+- [ ] Version history of uploads (list of earlier versions, restore) - later, not needed for the stale-answer fix.
+- [ ] Context compaction already exists (24,000-token budget, last 4 messages kept, summary saved per conversation); tune after experiment 2.
+
+---
 
 ## 2. Sign-in and production standards (see `docs/TODO-before-deploy.md`)
 **Decided:** email + password is fine for local/trial use only.
