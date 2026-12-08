@@ -255,3 +255,14 @@ What drops from our own build list: trace storage and viewer (O6), cost dashboar
 - Scores on a small question set carry a wide confidence range; a one-question difference is noise.
 - Industry numbers (chunk sizes, model rankings) are guides; we decide on our own documents.
 - A check that scores by phrase matching can quietly decide an experiment (found and fixed on 2026-12-08; see the log). Failing answers are read by a person before a verdict is trusted.
+
+## 18. What "production-ready" needs beyond this catalogue (found 2026-12-08 on reading the whole plan)
+Passing evals is necessary, not sufficient. Gaps to close:
+1. **Targets set before the final run.** A metric with no target cannot pass or fail. Each headline number gets a go/no-go threshold, written down and dated before the release run (for example: accuracy at least X with the lower end of the range above Y; refusal false-answer rate at most Z; zero permission leaks; slowest 5% under N seconds). Owner decides the numbers.
+2. **More than one document.** Most evidence so far is the EBA regulation text. Results must hold on the other sets (budget, CSV, handbook, Ramayana, Bundesbank, IMF) and on documents the team has never tuned on. Held-out test split reported separately.
+3. **Real users.** A pilot with real questions from the target people (user acceptance test), then sampled live scoring and feedback through Langfuse. Our questions are not their questions.
+4. **Known bugs closed or accepted in writing** (master plan section 4): dropped-reference numbering, `get_chunk_context` pages, LlamaParse margin text lost, slow model call looking like a hang, over-searching, heading nesting.
+5. **Evals for capabilities not yet in the catalogue:** code search (master plan Phase 8, items 34-40), live web search (section 4b, when built: source quality, fetch failures, grounding), and the MCP door (own auth, per-person permissions, rate limits, audit).
+6. **Non-eval production work** (master plan sections 2 and 3): HTTPS, sign-in, sessions, audit log, backups and restore, health checks, VM sizing, update and rollback. These are checklists, not scores, but management will ask.
+7. **Judge validated** (25+ human grades) and **question sets of 150-200** so a one-question change is not a 2-point swing.
+8. **A written statement of limits** (section 17) shown with every number.
