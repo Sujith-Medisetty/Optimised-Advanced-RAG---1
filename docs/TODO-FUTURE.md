@@ -93,7 +93,7 @@ Needs from the owner: review of the golden questions (1), 30 hand labels (7), OK
 
 ### Phase 9: Evals for capabilities outside the document pipeline (added 2026-12-08)
 Metric ids (Cs, W, M) are in `docs/EVAL-COVERAGE.md` section 14b.
-- [ ] 41. **Code search** (items 34-40 above are the plan): finding, correctness, no invented paths, efficiency, safety, freshness, scale. Build the 40-question set on this repo first.
+- [ ] 41. **Code search** (items 34-40 above are the plan): finding, correctness, no invented paths, efficiency, safety, freshness, scale. Build the 40-question set on this repo first. Added 2026-12-08 from current code-retrieval research: ranked localization at file and function level (Acc@K, Recall@K, MRR), multi-file flow questions, a slice of a public benchmark (SWE-QA-Bench or CoIR) for comparability, grep-only vs a semantic code index, and failure-mode tags (catalogue Cs8-Cs12).
 - [ ] 42. **Live web search** (section 4b; evaluate when the feature is built): sub-query quality, source quality and dedupe, fetch safety (timeouts, size caps, robots.txt, no private-network fetches), answer grounded in the fetched text with URL citations, freshness, injection from web pages, time and cost of deep mode, and **no private document text sent to the search provider**.
 - [ ] 43. **MCP door** (`src/rag/mcp_server.py`, see `docs/TODO-before-deploy.md` section 3): no call without a valid token, the same per-person file permissions as the web app (matrix test), rate limits, audit entries, token revocation, injection and leak tests through the tools, answers carry the same citations.
 
