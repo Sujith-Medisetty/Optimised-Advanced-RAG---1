@@ -16,9 +16,11 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 
 ## 1. Evaluation plan (Phases 1-6)
 
+**Current catalogue and status (2026-12-08):** `docs/EVAL-COVERAGE.md` lists 108 metrics across every stage (38 built, 19 partial, 51 to build), the coverage matrix, which tool fills which cell, and build-or-adopt decisions. `docs/EXPERIMENT-LOG.md` holds the evidence (run ids) for every change tried. Decisions so far: skip-seen kept; system-run first search is the candidate (about half the median time) pending the release-candidate run; prompt v5, low effort not adopted; rerank 25 is a cost-only choice; the "not in the document" scorer was fixed (scorer v2). **Build order:** (1) stage scorecard with evidence trace and failure waterfall (also explains `eba-E2`); (2) retrieval metrics incl. the assistant's own queries; (3) RAGAS scorers and the judge check against 25 human grades; (4) Langfuse trial and wiring; (5) ablations (chunk size, hybrid, embedding models) with decision records; (6) operations (regression gate, load, failure drills); (7) tables, parser tests, robustness sets.
+
 Goal: measure every layer, know the numbers, block changes that make them worse. Do not call it "production ready" until Phase 5 and sections 2-3 are done.
 
-Tools: **RAGAS** (draft test questions; score answers), **DeepEval** (score answers; the build gate), **Phoenix** (trace real questions), **Promptfoo** (red-team), plus our own checks (retrieval metrics, citations, permissions, diff).
+Tools: **RAGAS** (draft test questions; score answers), **DeepEval** (score answers; the build gate), **Langfuse** (trace and monitor real requests; decided 2026-12-08, Phoenix only as fallback), **Promptfoo** (red-team), plus our own checks (retrieval metrics, citations, permissions, diff).
 Judges send document passages to a model: decide the judge (own key + hosted model, or local) before running.
 
 ### Phase 1: Retrieval (the foundation)
@@ -54,7 +56,7 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 
 ### Phase 6: Make it permanent
 - [ ] 22. Regression gate: one command re-runs Phases 1, 2 and 4 on every change (DeepEval + our own tests) and fails if a score drops past a threshold.
-- [ ] 23. **Phoenix** tracing for real questions; thumbs up/down in the app; sample traces scored.
+- [ ] 23. **Langfuse** tracing and monitoring for real requests (Cloud for public test documents with masking, self-hosted before any private document; one-day trial first); thumbs up/down in the app; sample traces scored; cost by person and day. See `docs/EVAL-COVERAGE.md` 15c.
 - [ ] 24. One-page scorecard with the latest numbers and the date.
 
 ### Phase 7: Gaps found when comparing with what production teams usually evaluate
@@ -159,7 +161,7 @@ Nothing here is built yet. Do it in this order.
 
 **Operations**
 - [ ] Health checks (`/api/health`), uptime monitoring, error alerts, disk/RAM alerts.
-- [ ] Phoenix (or similar) tracing and cost/usage dashboards (eval item 23).
+- [ ] Langfuse tracing and cost/usage dashboards (eval item 23; Phoenix is the fallback).
 - [ ] Update procedure: pull, test, build, restart, check health; rollback steps written down.
 - [ ] **Tests never run against the production Qdrant.** The test suite creates `pytest_*` collections and only deletes them when it finishes; a killed run left 282 of them (45 GB). Use a separate Qdrant instance or port for tests and make cleanup survive interrupts.
 - [ ] Test runs can exhaust file handles (Qdrant holds thousands of open files): run the suite in batches or raise limits.
