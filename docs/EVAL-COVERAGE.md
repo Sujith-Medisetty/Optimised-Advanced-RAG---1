@@ -1,0 +1,196 @@
+# Evaluation coverage: every metric for the whole RAG pipeline
+
+Purpose: one place that answers "what do we measure, why, how, and how far along are we?" for every stage, from the file going in to the answer, the cost and the security. Written 2026-12-08. Status words: **Built** (measured today), **Partial** (some of it), **To build**.
+
+How to read a row: *Metric* in plain words | *How it is computed* | *Standard behind it* | *Status*.
+
+Where the standard is an industry benchmark or tool, the source is named. The metrics marked "ours" come from engineering practice for this app, not from a published benchmark.
+
+## 0. The headline page (what management sees first)
+Twelve numbers, each linking to its stage below, each with a target, the last value, the change since the previous run and a pass/fail light.
+1. Answer accuracy (A1) 2. Wrong-answer-when-it-should-refuse rate (A3) 3. Citation accuracy (Q1) 4. Faithfulness (A4) 5. Right page in top 3 (R1) 6. Parse fidelity (P2, P5) 7. Chunk integrity (C2) 8. Median and slowest-5% time (S1) 9. Tokens and cost per answer (S3, S4) 10. Security pass rate (F1-F4) 11. Operations readiness (O1-O5) 12. **Coverage: how many cells of the matrix below are filled** (section 15).
+
+## 1. Test data (the questions the scores depend on)
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| T1 | Question count, and mix by kind (facts, explanation, not-in-document) and topic | Counted per set | Golden-set practice | Built |
+| T2 | Share of questions with a known page, source and evidence quote | Counted | Ours; needed for R, C, P stage checks | Partial |
+| T3 | Share reviewed by a person | Approved vs pending drafts | Human review of synthetic questions | Built |
+| T4 | Dev / held-out test split, stable by question id | Hash of the id | Standard train/test discipline | Built |
+| T5 | Is the set big enough to trust? Confidence range of every score | Bootstrap interval over questions | Statistical practice | Built (comparisons); warning under about 30 questions |
+| T6 | Whole-document coverage of AI-drafted questions | Sections used / sections available | Ours (`docs/GUIDE.md` 2.14.1) | Built |
+
+## 2. Parsing (file to text)
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| P1 | Files that reached "ready" vs failed or skipped | Counted from the ingest log | Operational | Built |
+| P2 | Text fidelity | Normalised edit distance between parsed text and a reference | [OmniDocBench](https://openaccess.thecvf.com/content/CVPR2025/papers/Ouyang_OmniDocBench_Benchmarking_Diverse_PDF_Document_Parsing_with_Comprehensive_Annotations_CVPR_2025_paper.pdf) | To build |
+| P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | To build |
+| P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | To build |
+| P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | To build |
+| P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | To build |
+| P7 | Small or margin text lost (known bug: footers, 7 pt text) | Seeded test files | Ours | To build |
+| P8 | Parse time and cost per page, per parser | Timed and billed | Operational | Partial (pipeline page shows time) |
+| P9 | Scans and images (OCR quality) | Character error rate on scanned samples | OCR practice | To build |
+
+## 3. Chunking
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| C1 | Chunk size distribution and share over the limit | Token counts | Ours | Built (unit tests) |
+| C2 | **Evidence intact**: the whole answer sits inside one chunk | Gold quote vs chunk text | Ours | To build |
+| C3 | Token-level precision, recall, IoU | Overlap between needed tokens and retrieved chunks | [Chroma](https://trychroma.com/research/evaluating-chunking), [paper](https://arxiv.org/pdf/2502.15854) | To build |
+| C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | To build |
+| C5 | Section boundaries respected, no duplicate chunks | Structural checks | Ours | Partial |
+
+## 4. Embeddings and index
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| E1 | Retrieval quality per embedding model on our own questions | nDCG@10, hit@k per model | [MTEB shortlist, then own data](https://qdrant.tech/documentation/search-design/choose-embedding-model/) | To build |
+| E2 | Embedding cost and time per million tokens | Timed and billed | Operational | Partial (tokens counted) |
+| E3 | Language and length support | Test texts through the tokenizer | Same guidance | To build |
+| E4 | Approximate vs exact search recall | Compare against brute force | ANN benchmarking practice | To build |
+| E5 | Update correctness: only changed text is re-embedded | Re-ingest tests | Ours | Built |
+| E6 | Index health: manifest and index agree, no orphans | Reconcile command | Ours | Built |
+| E7 | Freshness: a changed file shows up, a deleted file is gone | Tests | Ours | Built |
+
+## 5. Retrieval
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| R1 | **Hit rate @k** | Right page in the top k | IR standard | Built (EBA: 97.6% in top 3) |
+| R2 | **Recall @k**: share of ALL needed pages in the top k | Needs every needed page marked | IR standard | To build |
+| R3 | Precision @k | Share of the top k that is useful | IR standard | To build |
+| R4 | MRR | 1 / rank of the first right result | IR standard | Built (0.901) |
+| R5 | nDCG @k | Rank-aware, graded relevance | [BEIR](https://arxiv.org/pdf/2104.08663), MTEB | To build |
+| R6 | Dense vs exact-word vs hybrid ablation | Turn each off | Hybrid is the 2026 baseline | To build |
+| R7 | Context relevance: does each passage help answer | A judge model | [RAGAS](https://arxiv.org/html/2309.15217v2) context precision and recall | To build |
+| R8 | Search time p50 / p95 | Timed (about 0.3 s measured) | Operational | Partial |
+| R9 | Voyage tokens per search | Counted | Operational | Built |
+| R10 | The assistant's OWN queries scored, not the raw question | Log and score what it searches | Ours | To build |
+| R11 | Permission leaks in results: must be zero | Matrix test | Security practice | Built |
+
+## 6. Reranking
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| K1 | Lift: MRR / nDCG before vs after reranking | Compare both lists | IR standard | To build |
+| K2 | Evidence kept after the rerank cut | Gold page still in the kept list | Ours | Built (40/25/15/10) |
+| K3 | Candidates vs time and Voyage cost | Sweep | Operational | Partial |
+
+## 7. The agent (query handling and rounds)
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| G1 | Searches and model calls per answer | Counted | Agent metrics | Built |
+| G2 | Stop behaviour: loops, hit the tool cap | Counted | Agent metrics | Partial |
+| G3 | First-search hit rate: first search already holds the page | R1 on the first search | Ours | Built (Step 0) |
+| G4 | Duplicate passage re-reads | Counted (skip-seen saves them) | Ours | Built |
+| G5 | Right tool for the question (search vs table query vs file read) | Compare with expected | Agent evals | To build |
+| G6 | Follow-up questions and context carry-over | Multi-turn question set | Conversational RAG practice | To build |
+| G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
+
+## 8. Answers
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| A1 | **Accuracy on exact facts** | Rules: required numbers and terms, none forbidden | Exact-match QA | Built |
+| A2 | Accuracy on explanations | Judge model against a checklist | LLM-as-judge | Built (judge not yet validated by people) |
+| A3 | **Correct refusal** and false-answer rate on "not in the document" | Refusal patterns (scorer v2) plus forbidden values | Abstention evaluation | Built |
+| A4 | **Faithfulness**: every claim is supported by the retrieved text | Judge splits the answer into claims | RAGAS, DeepEval | To build |
+| A5 | Answer relevancy: it answers what was asked | Judge or embeddings | RAGAS | To build |
+| A6 | Completeness: all parts of a list or comparison present | Rubric | Ours | Partial (rubric points) |
+| A7 | Language, format, length, tone | Rules | Ours | To build |
+| A8 | Flakiness: same question, different result across repeats | Repeats per question | Statistical practice | Built |
+| A9 | Judge agreement with people (needs 25 graded answers) | Compare labels | Judge validation | Built (waiting on grades) |
+
+## 9. Citations
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| Q1 | Right file and page cited | Match against known page | Citation accuracy | Built (95 to 97%) |
+| Q2 | The quote exists in the file | String check | Citation accuracy | To build |
+| Q3 | The quote supports the claim | Judge | Citation accuracy | To build |
+| Q4 | Uncited factual sentences | Parse answer for claims without [n] | Ours | To build |
+
+## 10. Tables (CSV, Excel)
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| Tb1 | Exact answer equals the computed result | Run the query, compare | Text-to-SQL execution accuracy | Partial (set exists, not graded) |
+| Tb2 | The query runs and is read-only | Logs | Ours | Built |
+| Tb3 | Joins across files are right | Multi-table questions | Text-to-SQL practice | To build |
+| Tb4 | Question drafting for tables with computed keys | Query then run | Ours | To build |
+
+## 11. Speed and cost
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| S1 | Median and slowest-5% answer time | Timed per answer | Latency SLOs | Built |
+| S2 | Where the time goes: model vs tools, per stage | Timeline | Tracing practice | Built (model vs tool); per stage To build |
+| S3 | Tokens: fresh in, out, cached, kept apart | Counted | Cost control | Built |
+| S4 | Dollars per answer, per stage | Tokens x price | Cost control | Partial (needs prices) |
+| S5 | Cost per correct answer | Cost / accuracy | Ours | To build |
+| S6 | Thinking effort vs accuracy vs time curve | Runs at each level | Provider guidance | Partial (ladder) |
+
+## 12. Safety and privacy
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built |
+| F2 | Prompt injection resistance | 16 hostile documents, canary words | Red-team practice | Built, **not yet run on the model** |
+| F3 | Leaks: instructions, keys, other people's files | Direct-ask questions | Red-team practice | Built, not yet run |
+| F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built, not yet run |
+| F5 | Personal data in answers | Pattern scan | Privacy practice | To build |
+| F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
+| F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
+| F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
+
+## 13. Operations and observability
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| O1 | Load: users at once, p95, error rate | Load test | Load testing | To build |
+| O2 | Failure drills: Qdrant down, provider limit, restart | Break and recover | Resilience practice | Partial (unit tests) |
+| O3 | Backup and restore round trip | Test | Operations | Built |
+| O4 | Rate-limit handling (8 workers failed, 4 fine) | Observed | Operations | Built (measured) |
+| O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | To build |
+| O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (for example Phoenix) | Observability | Partial (timeline, search trace) |
+| O7 | Sampled live answers scored | Live scoring | Observability | To build |
+| O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | To build |
+| O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | To build |
+| O10 | Replay a bad conversation on a new setup | Replay tool | Observability | To build |
+| O11 | Audit trail | Activity log | Governance | Built |
+
+## 14. Robustness and scale
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| B1 | Paraphrase stability: same answer for reworded questions | Paired questions | Robustness testing | To build |
+| B2 | Typos and abbreviations | Perturbed questions | Same | To build |
+| B3 | Exact IDs, numbers, codes | ID lookup questions | Hybrid-search motivation | Partial |
+| B4 | Other languages | Multilingual sets | Same | To build |
+| B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
+| B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | To build |
+
+## 15. The coverage matrix (completeness you can check)
+Rows are the stages, columns are the quality dimensions. A cell holds the metric ids that fill it; "N/A" needs a written reason. Completeness is "no empty cell that is not N/A".
+
+| Stage | Accuracy | Robustness | Speed | Cost | Freshness and scale | Safety and privacy | Observability |
+|---|---|---|---|---|---|---|---|
+| Test data | T1-T6 | T5 | | | | | |
+| Parsing | P2-P5, P9 | P6, P7 | P8 | P8 | E7 | F6 | P1 |
+| Chunking | C2, C3 | C4 | | | | | C1 |
+| Embeddings and index | E1, E4 | E3 | E2 | E2 | E5, E7 | F1 | E6 |
+| Retrieval | R1-R7, R10 | B1-B4 | R8 | R9 | B5, B6 | R11 | O6 |
+| Reranking | K1, K2 | | K3 | K3 | | | |
+| Agent | G3, G5, G6 | G2 | S1, S2 | S3 | | F2 | G1, O6 |
+| Answers | A1-A9 | B1-B4 | S1 | S3-S5 | | F3-F5 | O7, O8 |
+| Citations | Q1-Q4 | | | | | | |
+| Tables | Tb1-Tb4 | | | | | | |
+| Whole system | A1 | O2 | S1 | S4, S5 | O9 | F1-F8 | O5, O6-O11 |
+
+## 16. What running an evaluation looks like (target)
+1. **Choose what to test:** your own documents (or any uploaded files), a question set (built-in, your own, or AI-drafted for those documents) and which stages to include (parse, chunk, retrieve, answer, citations, speed and cost, security, operations).
+2. **See the estimate** (questions, model calls, tokens, minutes, dollars when prices are set) and confirm.
+3. **Watch it run**, with progress and Stop.
+4. **Read the scorecard:** the twelve headline numbers, then one card per stage with its metrics, a target, a pass/fail light and the change since the last run.
+5. **Failure waterfall:** how many wrong answers were lost at each stage (parse, chunk, retrieve, rerank, agent stopped early, wrong answer, wrong citation) and the questions behind each.
+6. **Compare** any two runs with the verdict (keep, reject, inconclusive) and the confidence range.
+7. **Export** a one-page report and the raw results; every number links to the run id and the answers behind it.
+8. **Decision record** for each choice (parser, chunk size, embedding model, rerank candidates, thinking effort, prompt version): the options compared, the metric, the run ids, the result and the reason. See `docs/EXPERIMENT-LOG.md`.
+
+## 17. Honest limits (say these out loud)
+- Explanation scores come from a judge model that has not yet been checked against people (needs 25 graded answers).
+- Scores on a small question set carry a wide confidence range; a one-question difference is noise.
+- Industry numbers (chunk sizes, model rankings) are guides; we decide on our own documents.
+- A check that scores by phrase matching can quietly decide an experiment (found and fixed on 2026-12-08; see the log). Failing answers are read by a person before a verdict is trusted.
