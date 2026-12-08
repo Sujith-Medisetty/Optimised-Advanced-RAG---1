@@ -108,12 +108,13 @@ function SetDetail({ name, back, changed, runSet }: { name: string; back: () => 
   );
 }
 
-export function Sets({ sets, reload, runSet, startNew, clearStartNew }: { sets: SetInfo[]; reload: () => void; runSet: (name: string) => void; startNew: string[] | null; clearStartNew: () => void }) {
+export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, clearOpen }: { sets: SetInfo[]; reload: () => void; runSet: (name: string) => void; startNew: string[] | null; clearStartNew: () => void; openName: string | null; clearOpen: () => void }) {
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
   const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch(() => ({ files: [] as DocFile[] })); setMake({ name: "", docs, files: o.files }); };
+  useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startNew) { begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };

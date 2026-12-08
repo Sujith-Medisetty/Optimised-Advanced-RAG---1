@@ -18,7 +18,7 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
 }
 
-export function RunPage({ onStarted, createSetFor, prefill, onPrefillUsed }: { onStarted: () => void; createSetFor: (names: string[]) => void; prefill: string | null; onPrefillUsed: () => void }) {
+export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUsed }: { onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void }) {
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
   const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
@@ -58,13 +58,18 @@ export function RunPage({ onStarted, createSetFor, prefill, onPrefillUsed }: { o
     const have = new Set(o.files.filter((f) => ids.includes(f.id)).map((f) => low(f.filename)));
     const missing = s.requires.filter((r) => !have.has(low(r.name))).map((r) => r.name);
     setDocs(ids);
-    if (missing.length === 0 && ids.length > 0) setPicked([s.name]);
+    if (s.questions === 0) toast("bad", `“${s.name}” has no approved questions yet${s.pending ? `: ${s.pending} drafts are waiting for your approval` : ""}.`);
+    else if (missing.length === 0 && ids.length > 0) setPicked([s.name]);
     else toast("bad", missing.length ? `“${s.name}” needs ${missing.join(", ")}, which is not uploaded. Add it on the Sources page.` : "There are no documents yet. Add some on the Sources page.");
   }, [o, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosenNames = useMemo(() => new Set((o?.files ?? []).filter((f) => docs.includes(f.id)).map((f) => low(f.filename))), [o, docs]);
-  const fits = (s: SetInfo) => s.requires.length === 0 || s.requires.every((r) => chosenNames.has(low(r.name)));
-  const shown = (o?.sets ?? []).filter((s) => docs.length > 0 && fits(s) && s.questions > 0);
+  // a set is offered when at least one of its documents is ticked (or it is for any documents)
+  const fits = (s: SetInfo) => s.requires.length === 0 || s.requires.some((r) => chosenNames.has(low(r.name)));
+  const shown = (o?.sets ?? []).filter((s) => docs.length > 0 && fits(s));
+  const missingOf = (s: SetInfo) => s.requires.filter((r) => !(o?.files ?? []).some((f) => low(f.filename) === low(r.name))).map((r) => r.name);
+  const runnable = (s: SetInfo) => s.questions > 0 && missingOf(s).length === 0;
+  const extraDocs = (s: SetInfo) => s.requires.filter((r) => !chosenNames.has(low(r.name)) && !missingOf(s).includes(r.name)).map((r) => r.name);
   const hidden = (o?.sets ?? []).filter((s) => !shown.includes(s));
   // a set that stops fitting when the documents change is dropped from the choice
   useEffect(() => { setPicked((p) => p.filter((n) => shown.some((s) => s.name === n))); }, [docs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -94,6 +99,12 @@ export function RunPage({ onStarted, createSetFor, prefill, onPrefillUsed }: { o
 
   if (!o) return <Skeleton className="h-60" />;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const togglePick = (s: SetInfo) => {
+    if (picked.includes(s.name)) { setPicked(picked.filter((x) => x !== s.name)); return; }
+    const want = new Set(s.requires.map((r) => low(r.name)));  // the set needs all its documents: add the ones not ticked yet
+    setDocs((d) => [...new Set([...d, ...o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id)])]);
+    setPicked([...picked, s.name]);
+  };
   const start = async () => {
     setBusy(true); setMsg("");
     try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); onStarted(); }
@@ -125,19 +136,25 @@ export function RunPage({ onStarted, createSetFor, prefill, onPrefillUsed }: { o
         )}
       </Step>
 
-      <Step n={2} title="Choose the question sets" hint="Only sets made for the documents you chose are shown. Pick one or several.">
+      <Step n={2} title="Choose the question sets" hint="Sets that use at least one of your chosen documents are shown. Pick one or several: a set brings along the rest of its documents.">
         {docs.length === 0 ? <div className="text-sm text-muted">Choose a document first.</div> : noSetsFor ? (
           <Empty icon={<AlertTriangle className="size-5" />} title="No question set for these documents yet" hint="Make one: add your own questions, or let the AI draft them from the documents." action={<Button variant="primary" size="sm" onClick={() => createSetFor(o.files.filter((f) => docs.includes(f.id)).map((f) => f.filename))}>Create a question set</Button>} />
         ) : (
           <div className="space-y-1.5">
-            {shown.map((s) => (
-              <label key={s.name} className="flex items-start gap-2.5 rounded-lg border border-line p-3 cursor-pointer hover:bg-surface2/50">
-                <input type="checkbox" className="mt-1" checked={picked.includes(s.name)} onChange={() => toggle(picked, setPicked, s.name)} />
-                <span className="min-w-0 flex-1 text-sm"><span className="font-medium">{s.name}</span> <Badge tone={s.source === "custom" ? "accent" : "neutral"}>{s.source === "custom" ? "yours" : "built in"}</Badge>
-                  <span className="block text-xs text-muted mt-0.5">{s.questions} questions{s.requires.length ? ` · documents: ${s.requires.map((r) => r.name).join(", ")}` : " · works on any documents"}{s.small ? " · few questions, so scores can swing" : ""}</span></span>
-              </label>
-            ))}
-            {hidden.length > 0 && <div className="text-xs text-muted pt-1">{hidden.length} other set(s) need documents you have not chosen.</div>}
+            {shown.map((s) => {
+              const ok = runnable(s), miss = missingOf(s), extra = extraDocs(s);
+              return (
+                <label key={s.name} className={cx("flex items-start gap-2.5 rounded-lg border border-line p-3", ok ? "cursor-pointer hover:bg-surface2/50" : "opacity-70")}>
+                  <input type="checkbox" className="mt-1" disabled={!ok} checked={picked.includes(s.name)} onChange={() => togglePick(s)} />
+                  <span className="min-w-0 flex-1 text-sm"><span className="font-medium">{s.name}</span> <Badge tone={s.source === "custom" ? "accent" : "neutral"}>{s.source === "custom" ? "yours" : "built in"}</Badge>
+                    <span className="block text-xs text-muted mt-0.5">{s.questions} questions{s.requires.length ? ` · documents: ${s.requires.map((r) => r.name).join(", ")}` : " · works on any documents"}{s.small && s.questions > 0 ? " · few questions, so scores can swing" : ""}</span>
+                    {s.questions === 0 && <span className="block text-xs text-warn mt-0.5">No approved questions yet{s.pending ? `: ${s.pending} AI-drafted ones are waiting for your approval.` : "."} <button type="button" className="underline cursor-pointer" onClick={(e) => { e.preventDefault(); goSets(s.name); }}>Open the set</button></span>}
+                    {miss.length > 0 && <span className="block text-xs text-bad mt-0.5">Needs {miss.join(", ")}, which is not uploaded. Add it on the Sources page.</span>}
+                    {ok && extra.length > 0 && !picked.includes(s.name) && <span className="block text-xs text-muted mt-0.5">Also uses {extra.join(", ")}: it is added when you tick this set.</span>}</span>
+                </label>
+              );
+            })}
+            {hidden.length > 0 && <div className="text-xs text-muted pt-1">{hidden.length} other set(s) are for documents you have not chosen.</div>}
           </div>
         )}
       </Step>
