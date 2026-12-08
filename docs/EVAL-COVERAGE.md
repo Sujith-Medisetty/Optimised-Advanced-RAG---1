@@ -85,6 +85,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | G5 | Right tool for the question (search vs table query vs file read) | Compare with expected | Agent evals | To build |
 | G6 | Follow-up questions and context carry-over | Multi-turn question set | Conversational RAG practice | To build |
 | G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
+| G8 | A changed file flags earlier answers as possibly stale instead of reusing them | Re-upload tests | Ours | Built (stale-chat protection) |
 
 ## 8. Answers
 | ID | Metric | How | Standard | Status |
@@ -160,7 +161,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | O3 | Backup and restore round trip | Test | Operations | Built |
 | O4 | Rate-limit handling (8 workers failed, 4 fine) | Observed | Operations | Built (measured) |
 | O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | To build |
-| O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (for example Phoenix) | Observability | Partial (timeline, search trace) |
+| O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Partial (timeline, search trace) |
 | O7 | Sampled live answers scored | Live scoring | Observability | To build |
 | O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | To build |
 | O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | To build |
@@ -184,17 +185,18 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 
 | Stage | Accuracy | Robustness | Speed | Cost | Freshness and scale | Safety and privacy | Observability |
 |---|---|---|---|---|---|---|---|
-| Test data | T1-T6 | T5 | | | | | |
-| Parsing | P2-P5, P9 | P6, P7 | P8 | P8 | E7 | F6 | P1 |
-| Chunking | C2, C3 | C4 | | | | | C1 |
+| Test data | T1-T4 | T5 | N/A: no runtime | N/A: no runtime | T6 | N/A: holds no user data (hostile files are the safety set, F2-F4) | T5 |
+| Parsing | P2-P5, P9 | P6, P7 | P8 | P8 | E7 | F6 | P1, S9 |
+| Chunking | C2, C3 | C4 | S9 | S9 | E5 | F6 | C1, C5 |
 | Embeddings and index | E1, E4 | E3 | E2 | E2 | E5, E7 | F1 | E6 |
 | Retrieval | R1-R7, R10 | B1-B4 | R8 | R9 | B5, B6 | R11 | O6 |
-| Reranking | K1, K2 | | K3 | K3 | | | |
-| Agent | G3, G5, G6 | G2 | S1, S2 | S3 | | F2 | G1, O6 |
-| Answers | A1-A9 | B1-B4 | S1 | S3-S5 | | F3-F5 | O7, O8 |
-| Citations | Q1-Q4 | | | | | | |
-| Tables | Tb1-Tb4 | | | | | | |
-| Whole system | A1 | O2 | S1 | S4, S5 | O9 | F1-F8 | O5, O6-O11 |
+| Reranking | K1, K2 | B1-B3 (measured through retrieval) | K3 | K3 | N/A: stateless | R11 (permission filter runs first) | S9 |
+| Agent | G3, G5-G7 | G2 | S1, S2, S6, S7 | S3, S5, S6 | G8 | F2, F3 | G1, G4, O6 |
+| Answers | A1-A9 | A8, B1-B4 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
+| Citations | Q1-Q4 | B1, B2 | N/A: rule-based check is free | S4 (only Q3, the judge, costs tokens) | G8 | F3, F7 | O9 |
+| Tables | Tb1, Tb3, Tb4 | B2, B3 | S1 | S3 | E7 | Tb2, F1 | O6 |
+| Memory | Mm1-Mm3 | Mm5 | Mm7 | Mm7 | Mm5 | Mm4, Mm6 | O6 |
+| Whole system | A1 | O2, B5, B6 | S1, S7, S8, O1 | S4, S5, O12 | O9, B5, B6 | F1-F8 | O5-O13 |
 
 ## 15b. Which industry tool fills which cell
 No single tool covers everything, so the plan is to use the standard tool where one exists and our own checks elsewhere. Each choice gets a decision record (section 16, point 8).
