@@ -50,5 +50,18 @@ Misses in A: `eba-E2` (the Refit regulation number, both repeats), `eba-F5` (sho
 | B skip-seen | `20261208-065346-2c90` | 98.6% | **98.6%** | 8.6 (+6%) | 10,000 (-22%) | **KEEP** vs A (accuracy held, tokens 22% lower). Slowest 5% doubled: to be checked against the repeat baseline |
 | C first search + prompt v5 | `20261208-070225-d9fc` | 88.9% | **94.4%** | 4.3 (-48%) | 10,500 (-19%) | inconclusive vs A (range -4.2 to +4.2); vs B -4 points (range -11 to 0) |
 | C1 first search only (on B) | `20261208-070718-a1b9` | 90.3% | **95.8%** | 4.5 (-45%) | 9,400 (-27%) | **KEEP** vs A (time 45% lower, tokens 27% lower); vs B inconclusive (range -6.9 to 0) |
-| C2, D1, E1, A2 | running | | | | | |
+| C2 prompt v5 only (on B) | `20261208-071237-c52b` | 93.1% | **97.2%** | 7.2 (-16% vs B) | 13,100 (+31% vs B) | inconclusive vs B (range -4.2 to 0); more tokens: not adopted |
+| D1 rerank 25 only (on B) | `20261208-071737-b15a` | 95.8% | **95.8%** | 9.1 (+6% vs B) | 9,900 (-1% vs B) | inconclusive vs B (range -6.9 to 0); no model saving, about 35% fewer Voyage rerank tokens |
+| E1 low effort (on B) | `20261208-072338-3701` | 91.7% | **95.8%** | 6.5 (-24% vs B) | 7,900 (-21% vs B) | inconclusive vs B (range -6.9 to 0); extra misses were all "not in the document" questions |
+| A2 baseline repeat (noise check) | `20261208-072738-f775` | 97.2% | **97.2%** | 9.4 | 12,900 | same settings as A: 94.4% then 97.2%, **noise is about 3 points** on this set |
 Reading so far: the **system-run first search** is the large speed win (about -45% median time, 2.6 searches and 2.7 model calls per answer instead of 3.2 and 3.4) with accuracy not clearly lower than the baseline. Whether it loses anything relative to B alone is not settled with 36 questions: it needs the repeat runs and the full-set release-candidate run. Remaining real misses in C1: `eba-E2` (both repeats) and `eba-E4` (one repeat), the same questions the baseline misses.
+
+### Reading of the whole ladder (2026-12-08)
+1. **Noise first.** Identical settings (A and A2) scored 94.4% and 97.2% (range of the difference -2.8 to +8.3). With 36 questions x 2 repeats, differences under about 3 points are noise, so no step above is proven worse or better on accuracy.
+2. **B skip-seen: keep.** Against the repeat baseline: accuracy 98.6% vs 97.2% (worst case 0), tokens -23%, time -9%. Verdict KEEP, and it matches the 2026-12-07 result (-33% tokens).
+3. **C1 system first search: the speed win, candidate.** Median time -52% and tokens -27% vs A2, model calls -24%; accuracy 95.8% vs 97.2% (range -5.6 to +2.8): inconclusive, not proven safe. Needs the release-candidate run (49 questions x 3 including held-out test split).
+4. **C2 prompt v5: not adopted.** +31% fresh tokens for -16% time, accuracy unproven.
+5. **D1 rerank 25: cost only.** Same retrieval hit rates (step 0), 35% fewer Voyage tokens, no model saving. Neutral on accuracy within noise; decide on cost alone after the release-candidate run.
+6. **E1 low effort: not now.** -24% time, -21% tokens, but accuracy 95.8% (worst case -6.9) with the extra misses on refusal questions. Medium stays.
+7. **Every step misses `eba-E2`** (the Refit regulation number, `2024/2845`) in both repeats whatever the effort: a parse, chunk or retrieval problem, not a model one. First target of the evidence trace.
+Next: release-candidate run, B + C1 (+ D1 as a separate cost decision) vs baseline, all 49 questions x 3, medium effort, 4 workers.
