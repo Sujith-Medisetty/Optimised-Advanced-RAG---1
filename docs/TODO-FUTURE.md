@@ -97,6 +97,16 @@ Metric ids (Cs, W, M) are in `docs/EVAL-COVERAGE.md` section 14b.
 - [ ] 42. **Live web search** (section 4b; evaluate when the feature is built): sub-query quality, source quality and dedupe, fetch safety (timeouts, size caps, robots.txt, no private-network fetches), answer grounded in the fetched text with URL citations, freshness, injection from web pages, time and cost of deep mode, and **no private document text sent to the search provider**.
 - [ ] 43. **MCP door** (`src/rag/mcp_server.py`, see `docs/TODO-before-deploy.md` section 3): no call without a valid token, the same per-person file permissions as the web app (matrix test), rate limits, audit entries, token revocation, injection and leak tests through the tools, answers carry the same citations.
 
+### Phase 10: Catalogue items that had no line in the phases above (added 2026-12-08)
+Ids are in `docs/EVAL-COVERAGE.md`; this keeps the to-do and the catalogue in step.
+- [ ] 44. Security additions from OWASP LLM Top 10: dependency scanning in the gate (F9), review that model tools stay read-only (F10), per-person chat limits on requests, tokens and tool calls (F11), a poisoned-document test (F12).
+- [ ] 45. RGB abilities: report multi-passage (pair) questions separately (B7); noise robustness with 0-100% distractor passages (B8).
+- [ ] 46. Memory tests Mm1-Mm7 (save precision, missed saves, the note changes later answers, nothing sensitive, contradictions, isolation, cost). Include the [[save:]] injection found in review (4a, A2).
+- [ ] 47. Speed: time to first word (S7), behaviour with several users (S8), time and tokens per stage (S9).
+- [ ] 48. Online A/B test of a new setup on a share of real requests before it becomes the default (O14), after Langfuse and a pilot exist.
+- [ ] 49. Set the go/no-go targets for the headline numbers with the owner, dated, before the release run (catalogue section 18).
+- [ ] 50. Pilot with real users (user acceptance test) and a written list of limits shown with every number.
+
 ## 1b. Eval runner: build plan (agreed 2026-12-07)
 Goal: score every change on accuracy, speed and cost together. **Accuracy is the gate; speed and cost are optimised inside it.**
 A change is kept only if accuracy does not drop beyond the run-to-run noise AND cost or time improves.

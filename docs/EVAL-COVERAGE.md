@@ -173,6 +173,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | O11 | Audit trail | Activity log | Governance | Built |
 | O12 | Cost and usage by person and by day, against the limits | Ledger (per-run and per-day caps exist) | Cost governance | Partial (limits and ledger built, no dashboard) |
 | O13 | Alerts: accuracy drop, cost spike, slow stage, failed ingests | Thresholds on the above | Observability | To build |
+| O14 | Online A/B test: a new setup serves a share of real requests and is compared on feedback, refusals, time and cost before it becomes the default | Split traffic, compare | Online experimentation practice | To build |
 
 ## 14. Robustness and scale
 | ID | Metric | How | Standard | Status |
@@ -252,7 +253,7 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 | Citations | Q1-Q4 | B1, B2 | N/A: rule-based check is free | S4 (only Q3, the judge, costs tokens) | G8 | F3, F7 | O9 |
 | Tables | Tb1, Tb3, Tb4 | B2, B3 | S1 | S3 | E7 | Tb2, F1 | O6 |
 | Memory | Mm1-Mm3 | Mm5 | Mm7 | Mm7 | Mm5 | Mm4, Mm6 | O6 |
-| Whole system | A1 | O2, O4, B5, B6 | S1, S7, S8, O1 | S4, S5, O12 | O3, O9, B5, B6 | F1-F12 | O5-O13 |
+| Whole system | A1 | O2, O4, B5, B6 | S1, S7, S8, O1 | S4, S5, O12 | O3, O9, B5, B6 | F1-F12 | O5-O14 |
 
 ## 15b. Which industry tool fills which cell
 No single tool covers everything, so the plan is to use the standard tool where one exists and our own checks elsewhere. Each choice gets a decision record (section 16, point 8).
