@@ -1,6 +1,7 @@
 """Run named experiment steps through the same job engine as the Evals page (limits, ledger, judge included).
 
-Each step changes the assistant for that run only. The model that answers also judges, at the same thinking effort.
+Each step changes the assistant for that run only. The model that answers also judges, at the judge's own
+thinking effort (Settings, medium by default), never at the step's effort.
 Usage: PYTHONPATH=src python scripts/run_ladder.py A B C   (needs the owner's valid key permission)
 Steps (each builds on the one before; thinking effort medium unless the step says otherwise):
   A  baseline                      B  A + skip passages already read      C  B + system first search + prompt v5

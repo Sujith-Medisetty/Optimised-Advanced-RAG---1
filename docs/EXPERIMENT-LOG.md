@@ -65,3 +65,43 @@ Reading so far: the **system-run first search** is the large speed win (about -4
 6. **E1 low effort: not now.** -24% time, -21% tokens, but accuracy 95.8% (worst case -6.9) with the extra misses on refusal questions. Medium stays.
 7. **Every step misses `eba-E2`** (the Refit regulation number, `2024/2845`) in both repeats whatever the effort: a parse, chunk or retrieval problem, not a model one. First target of the evidence trace.
 Next: release-candidate run, B + C1 (+ D1 as a separate cost decision) vs baseline, all 49 questions x 3, medium effort, 4 workers.
+
+## Scorer v3 and review fixes (2026-12-08)
+**What changed** (code review items E1-E12, `docs/TODO-FUTURE.md` section 4a; commit `d78ec8f`). Stored runs are not edited; every number below is recomputed in memory by `scripts/rescore.py`.
+- **Abstain questions (scorer v3).** An answer to a "the document does not say" question now passes only if its **first sentence** says so (a leading label such as "Short answer:" is skipped) and it gives none of the invented values the question lists in `must_not_include` (EBA F1/F4: any euro amount; F3: a calendar date after "enters into force"; F7: the SEC rule; similar values for the budget, CSV and unseen sets). v2 passed an answer if a refusal phrase appeared anywhere, so "It enters into force on 1 January 2027, although the date is not set" passed. F6 ("which requirements does Article 29a list?") also accepts its own way of saying so ("a single paragraph").
+- **Numbers.** A number never matches inside a longer one ("5%" is not in "15%", "15" not in "2015"); "5 per cent" matches "5%". No stored EBA answer changed because of this.
+- **Verdict.** KEEP needs accuracy within the 2-point rule AND at least one of tokens, time or cost down 5% or more AND none of them up more than 5%. A different question set or version, scorer, judge or split, or an unfinished run, makes it INCONCLUSIVE. Comparisons use only questions both runs answered; errored answers are left out of time and tokens.
+- **Judge.** It now thinks at its own effort (Settings, medium by default), never the run's; its id names the effort. **Every ladder run was judged by the answering model itself (MiniMax M3.1 Flash): not independent.** E1's judge ran at E1's low effort (the old behaviour), so E1's explanation scores were graded by a low-effort judge.
+- **Citations.** The old "citation accuracy" is renamed **cited page overlap** (any cited range touches an expected page). The new strict **citation accuracy** counts a question when, in most of its repeats, a cited source of at most 3 pages includes an expected page. The csv-stress, safety and unseen sets have no expected pages, so they have no citation figure.
+
+**Re-scored ladder** (dev split, 36 questions x 2 repeats; same judgments in every column):
+| Step | Run | As scored then | v2 | **v3** | Citation accuracy (strict) | Cited page overlap |
+|---|---|---|---|---|---|---|
+| A baseline | `20261208-064804-3864` | 93.1% | 94.4% | **91.7%** | 90.3% | 95.2% |
+| B skip-seen | `20261208-065346-2c90` | 98.6% | 98.6% | **98.6%** | 93.5% | 95.2% |
+| C first search + prompt v5 | `20261208-070225-d9fc` | 88.9% | 94.4% | **94.4%** | 96.8% | 96.8% |
+| C1 first search (on B) | `20261208-070718-a1b9` | 90.3% | 95.8% | **95.8%** | 96.8% | 96.8% |
+| C2 prompt v5 (on B) | `20261208-071237-c52b` | 93.1% | 97.2% | **97.2%** | 96.8% | 96.8% |
+| D1 rerank 25 (on B) | `20261208-071737-b15a` | 95.8% | 95.8% | **95.8%** | 90.3% | 93.5% |
+| E1 low effort (on B) | `20261208-072338-3701` | 91.7% | 95.8% | **94.4%** | 90.3% | 95.2% |
+| A2 baseline repeat | `20261208-072738-f775` | 97.2% | 97.2% | **98.6%** | 96.8% | 96.8% |
+
+**Every answer whose verdict changed from v2 to v3 was read:**
+- Now FAIL, correctly: A `eba-F6#1` and E1 `eba-F6#1` claim Article 29a has a longer (cut off or lettered) list that could not be found; the right answer is that it has one paragraph and no list.
+- Now FAIL by the rule, though the content is right: A, D1 and E1 `eba-F2#2` first confirm "six responses were received" and only say "the names are not given" in the second sentence. The owner's rule is that the refusal must lead, so these count as wrong; they are the cost of the strict rule (3 of 288 answers).
+- Now PASS, correctly: D1 `eba-F3#2` ("does not have a fixed calendar date"), E1 `eba-F6#2` ("does not enumerate ... a single-paragraph provision") and A2 `eba-F6#2` ("short — a single paragraph").
+- No v2 pass turned into a fail because of an invented value: none of the stored answers invented one.
+
+**Comparisons with the new verdict rule** (both runs rescored with v3, same judge id, both finished, both dev):
+| Comparison | Accuracy | Range of the change | Median time | Tokens (in + cache writes + out) | Verdict |
+|---|---|---|---|---|---|
+| A2 -> B (skip-seen) | 98.6% -> 98.6% | 0 to 0 | -9% | -23% | **KEEP** (time and tokens down, nothing up) |
+| A2 -> C1 (first search) | 98.6% -> 95.8% | -6.9 to 0 | -52% | -27% | **INCONCLUSIVE**: accuracy could be up to 6.9 points lower |
+| B -> C1 | 98.6% -> 95.8% | -6.9 to 0 | -48% | -6% | **INCONCLUSIVE**: accuracy could be up to 6.9 points lower |
+
+**What changes in the conclusions** (honestly):
+1. **B skip-seen: still KEEP** against the repeat baseline A2. Against the first baseline A the new rule says inconclusive, because median time rose 6% (8.1 to 8.6 s); the old rule called it KEEP on tokens alone. Tokens -22/-23% hold against both.
+2. **C1 first search: unchanged, still not proven safe.** The gap to B and A2 is now 2.8 points (it was 1.4 against A2) and the worst case is -6.9 points. Against A (now 91.7%) the new rule says KEEP (time -45%, tokens -27%), but A is the lower of two identical baselines; the fair reference is the noise between A and A2.
+3. **Noise is larger than the log said.** Identical settings now score 91.7% (A) and 98.6% (A2), a 6.9-point gap, against "about 3 points" before. The bootstrap range for A -> A2 (+1.4 to +12.5) does not include 0, so the interval over 36 questions understates run-to-run variation. No ladder step should be adopted on accuracy differences under about 7 points from these runs alone; the release-candidate run (49 questions x 3, dev and test reported apart) is needed.
+4. **E1 low effort: weaker than reported** (94.4%, worst case -8.3 points against B), and its explanation answers were graded by a low-effort judge. Medium stays.
+5. **Judge independence.** All verdicts on explanation answers come from the model that wrote them. Until a different judge (or the planned ~25 human grades) confirms them, explanation scores are provisional.
