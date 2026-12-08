@@ -49,6 +49,9 @@ def _mark_pages(document: Any) -> None:
         holder = item if isinstance(getattr(item, "text", None), str) else (cells[0] if cells else None)
         if holder is None:
             continue
+        if holder is not item:
+            current = _mark_table(cells, provs, current)
+            continue
         text: str = holder.text
         inserts: list[tuple[int, int]] = []
         floor = 0
@@ -66,6 +69,26 @@ def _mark_pages(document: Any) -> None:
             text = f"{text[:position]}\ue000{page}\ue001{text[position:]}"
         if inserts:
             holder.text = text
+
+
+def _mark_table(cells: Any, provs: Any, current: int) -> int:
+    """A table is cited from the page it starts on: its first page goes before the table, and the later pages
+    before its last row (Docling does not say which row is on which page), so the table reaches its last page
+    without moving its first rows there. Returns the last page seen."""
+    pages: list[int] = sorted({int(p.page_no) for p in provs if p.page_no > current})
+    if not pages:
+        return current
+    def row(cell: Any) -> int:
+        return getattr(cell, "start_row_offset_idx", 0) or 0
+
+    first = cells[0]
+    first.text = f"\ue000{pages[0]}\ue001{first.text}"
+    last_row = max(row(c) for c in cells)
+    if len(pages) == 1 or last_row <= row(first):
+        return pages[0]  # a one-row table stays on its first page; the next item marks its own page
+    cell = min((c for c in cells if row(c) == last_row), key=lambda c: getattr(c, "start_col_offset_idx", 0) or 0)
+    cell.text = "".join(f"\ue000{p}\ue001" for p in pages[1:]) + cell.text
+    return pages[-1]
 
 
 def _page_comments(markdown: str) -> str:

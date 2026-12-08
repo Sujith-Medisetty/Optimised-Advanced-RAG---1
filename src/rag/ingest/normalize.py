@@ -42,6 +42,14 @@ class NormalizedDoc:
     pages: int  # number of pages seen (1 if the parser gave no page markers)
     # (first, last) 0-based line of the INPUT text behind each line of `text`, so citations point at the real file
     line_src: tuple[tuple[int, int], ...] = ()
+    # last page of each line of `text`: larger than line_pages[i] when a line was joined across a page break
+    line_page_ends: tuple[int, ...] = ()
+
+    def page_range(self, line: int) -> tuple[int, int]:
+        """(first, last) page of one line of `text`."""
+        first = self.line_pages[line]
+        last = self.line_page_ends[line] if line < len(self.line_page_ends) else first
+        return first, max(first, last)
 
 
 # ------------------------------------------------------------------------------------- patterns
@@ -82,6 +90,7 @@ class _Block:
     break_before: bool = False
     bridge: bool = False  # a header/footer was removed just before this block
     srcs: list[tuple[int, int]] = field(default_factory=list)  # (first, last) input line behind each of `lines`
+    pages: list[tuple[int, int]] = field(default_factory=list)  # (first, last) page of each of `lines`
 
 
 def _clean_line(line: str) -> str:
@@ -125,8 +134,11 @@ def _unmask(line: str, spans: list[str]) -> str:
 def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
     source = _front_matter(raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     pieces: list[tuple[int, str]] = []
+    padding: set[int] = set()  # blank pieces made only by cutting a line at a form feed
     for number, whole in enumerate(source):
         parts = whole.replace("\f", "\n\f\n").split("\n") if "\f" in whole else [whole]
+        if len(parts) > 1:
+            padding.update(len(pieces) + k for k, part in enumerate(parts) if not part)
         pieces.extend((number, part) for part in parts)
     last_comment_close = max((i for i, (_, t) in enumerate(pieces) if "-->" in t), default=-1)
     out: list[_Ln] = []
@@ -136,8 +148,26 @@ def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
     deep = False
     in_comment = False
     pending_break = False
+    closes_later: bool | None = None  # whether the open fence is closed somewhere after this point
     for index, (number, line) in enumerate(pieces):
         if open_fence is not None:
+            if index in padding:
+                continue  # not a blank line of the code
+            numbered = _PAGE_NUMBER.match(line)
+            if line == "\f" or numbered or _PAGE_BREAK.match(line):
+                # A page break inside a fence still counts pages and is never copied into the code. A fence that
+                # is never closed (a parser dropped the closing line) ends here, so the rest of the file is not
+                # swallowed as code with every later page reported as this one.
+                page = int(numbered.group(1)) if numbered else page + 1
+                pages_seen = max(pages_seen, page)
+                if closes_later is None:  # looked up once per fence
+                    closes_later = any(_fence_closes(t, open_fence) and (deep or _FENCE.match(t) is not None)
+                                       for _, t in pieces[index + 1:])
+                if not closes_later:
+                    out.append(_Ln(open_fence[0] * open_fence[1], out[-1].page, fence_id, src=out[-1].src))
+                    open_fence = None
+                    pending_break = True
+                continue
             closing = _fence_closes(line, open_fence) and (deep or _FENCE.match(line) is not None)
             out.append(_Ln(line.rstrip(), page, fence_id, src=number))
             if closing:
@@ -165,6 +195,7 @@ def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
                 m, deep = nested, True
         if m:
             fence_id += 1
+            closes_later = None
             open_fence = (m.group(1)[0], len(m.group(1)))
             out.append(_Ln(line.rstrip(), page, fence_id, break_before=pending_break, src=number))
             pending_break = False
@@ -243,9 +274,11 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
         nonlocal blank_pending
         if len(text_lines) == end - first:  # kept line for line (not necessarily adjacent in the input)
             srcs = [(x.src, x.src) for x in lines[first:end]]
+            pages = [(x.page, x.page) for x in lines[first:end]]
         else:  # joined into one line
             srcs = [(lines[first].src, lines[end - 1].src)]
-        blocks.append(_Block(k, text_lines, page, blank_pending, brk, srcs=srcs))
+            pages = [(lines[first].page, max(x.page for x in lines[first:end]))]
+        blocks.append(_Block(k, text_lines, page, blank_pending, brk, srcs=srcs, pages=pages))
         blank_pending = False
 
     while i < n:
@@ -404,6 +437,7 @@ def _merge_split_paragraphs(blocks: list[_Block], cfg: NormalizeConfig) -> list[
         ):
             prev.lines = [_concat(prev.lines[0], b.lines[0], cfg)]
             prev.srcs = [(prev.srcs[0][0], b.srcs[-1][1])]
+            prev.pages = [(prev.pages[0][0], max(prev.pages[0][1], b.pages[-1][1]))]
             continue
         merged.append(b)
     return merged
@@ -420,7 +454,8 @@ def normalize_markdown(raw: str, cfg: NormalizeConfig | None = None) -> Normaliz
             break
         doc = NormalizedDoc(
             again.text, tuple(doc.line_pages[first] for first, _ in again.line_src), doc.pages,
-            tuple((doc.line_src[first][0], doc.line_src[last][1]) for first, last in again.line_src))
+            tuple((doc.line_src[first][0], doc.line_src[last][1]) for first, last in again.line_src),
+            tuple(max(doc.line_page_ends[first:last + 1]) for first, last in again.line_src))
     return doc
 
 
@@ -434,6 +469,7 @@ def _normalize_once(raw: str, cfg: NormalizeConfig) -> NormalizedDoc:
 
     out_lines: list[str] = []
     out_pages: list[int] = []
+    out_ends: list[int] = []
     out_src: list[tuple[int, int]] = []
     prev: _Block | None = None
     for b in blocks:
@@ -441,11 +477,13 @@ def _normalize_once(raw: str, cfg: NormalizeConfig) -> NormalizedDoc:
             tight = prev.kind == "list_item" and b.kind == "list_item" and not b.blank_before
             if not tight:
                 out_lines.append("")
-                out_pages.append(prev.page)
+                out_pages.append(prev.pages[-1][1])
+                out_ends.append(prev.pages[-1][1])
                 out_src.append((prev.srcs[-1][1], prev.srcs[-1][1]))
-        for text, src in zip(b.lines, b.srcs, strict=True):
+        for text, src, (first, last) in zip(b.lines, b.srcs, b.pages, strict=True):
             out_lines.append(text)
-            out_pages.append(b.page)
+            out_pages.append(first)
+            out_ends.append(last)
             out_src.append(src)
         prev = b
-    return NormalizedDoc("\n".join(out_lines), tuple(out_pages), pages, tuple(out_src))
+    return NormalizedDoc("\n".join(out_lines), tuple(out_pages), pages, tuple(out_src), tuple(out_ends))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from rag.ingest.chunker import ChunkerConfig, split_sentences
+from rag.ingest.normalize import normalize_markdown
 from rag.ingest.pipeline import IngestConfig, chunk_markdown
 
 SMALL = ChunkerConfig(target_tokens=60, max_tokens=120, min_tokens=20)
@@ -159,3 +160,91 @@ def test_deleting_a_paragraph_changes_few_chunks() -> None:
     new = chunks("# T\n\n" + "\n\n".join(base[:100] + base[101:]))
     old_hashes = {c.content_hash for c in old}
     assert 1 <= len([c for c in new if c.content_hash not in old_hashes]) <= 4
+
+
+# ------------------------------------------------------------------ pages of split and cross-page units (P1, P5, P8)
+PAGES_CFG = ChunkerConfig(target_tokens=200, max_tokens=300, min_tokens=50)
+
+
+def _long_table_over_pages_3_to_6() -> str:
+    md = ["# Rates", "", "<!-- Page 3 -->", "| name | value |", "| --- | --- |"]
+    for page in range(3, 7):
+        md += [f"| row {page}-{i} with some words in it | {i} |" for i in range(30)]
+        if page < 6:
+            md.append(f"<!-- Page {page + 1} -->")
+    return "\n".join(md)
+
+
+def test_a_table_split_over_pages_gives_each_piece_its_own_pages() -> None:
+    got = chunks(_long_table_over_pages_3_to_6(), PAGES_CFG)
+    assert len(got) >= 5
+    for c in got:
+        rows = re.findall(r"\| row (\d)-", c.text)
+        assert rows, c.text
+        assert (c.page_start, c.page_end) == (min(map(int, rows)) if c.ordinal else 1, max(map(int, rows)))
+    starts = [c.start_line for c in got]
+    assert starts == sorted(starts) and len(set(starts)) == len(starts)  # each piece has its own lines
+
+
+def test_a_list_split_over_pages_gives_each_piece_its_own_pages() -> None:
+    md = ["Intro line.", "", "<!-- Page 3 -->"]
+    for page in range(3, 7):
+        md += [f"- item {page}-{i} has a few words to weigh" for i in range(30)]
+        if page < 6:
+            md.append(f"<!-- Page {page + 1} -->")
+    got = [c for c in chunks("\n".join(md), PAGES_CFG) if "- item" in c.text]
+    assert len(got) >= 4
+    for c in got:
+        pages = [int(p) for p in re.findall(r"- item (\d)-", c.text)]
+        assert (c.page_start, c.page_end) == (min(pages) if c.page_start != 1 else 1, max(pages))
+    assert got[-1].page_end == 6 and any(c.page_start == 5 for c in got)
+
+
+def test_a_paragraph_joined_across_a_page_break_spans_both_pages() -> None:
+    md = "<!-- Page 4 -->\nThe payment is made once the invoice is\n<!-- Page 5 -->\nchecked by the finance team."
+    (c,) = chunks(md)
+    assert "invoice is checked" in c.text
+    assert (c.page_start, c.page_end) == (4, 5)
+
+
+def test_a_long_paragraph_joined_across_pages_is_split_within_its_pages() -> None:
+    first = " ".join(f"Sentence {i} about the rules has several more words in it." for i in range(30))
+    second = " ".join(f"sentence {i} about the rules has several more words in it." for i in range(30, 60))
+    got = chunks(f"{first} And so\n<!-- Page 8 -->\n{second}", PAGES_CFG)
+    assert len(got) > 1
+    assert got[0].page_start == 1 and got[-1].page_end == 8
+    assert all(1 <= c.page_start <= c.page_end <= 8 for c in got)
+
+
+def test_page_breaks_inside_an_unclosed_fence_still_count_pages() -> None:
+    md = "Start.\n\n```python\nx = 1\n\f\ny = 2\n<!-- Page 3 -->\n\nLater prose on page three."
+    doc = normalize_markdown(md)
+    assert "\f" not in doc.text and "<!-- Page" not in doc.text
+    later = doc.text.split("\n").index("Later prose on page three.")
+    assert doc.line_pages[later] == 3
+    assert normalize_markdown(doc.text).text == doc.text  # still idempotent
+
+
+def test_page_breaks_inside_a_closed_fence_are_dropped_and_counted() -> None:
+    doc = normalize_markdown("```\na\n\f\nb\n```\n\nAfter.")
+    assert doc.text == "```\na\nb\n```\n\nAfter."
+    assert doc.line_pages[2] == 2 and doc.line_pages[-1] == 2
+
+
+def test_a_docling_table_over_pages_is_cited_from_its_first_page() -> None:
+    from types import SimpleNamespace as NS
+
+    from rag.parsing.docling_parser import _mark_pages, _page_comments
+
+    cells = [NS(text=t, start_row_offset_idx=r, start_col_offset_idx=c)
+             for r in range(3) for c, t in enumerate((f"r{r}a", f"r{r}b"))]
+    intro = NS(text="Intro.", prov=[NS(page_no=1, charspan=(0, 6))])
+    table = NS(data=NS(table_cells=cells), prov=[NS(page_no=3), NS(page_no=4), NS(page_no=5)])
+    _mark_pages(NS(iterate_items=lambda: [(intro, 0), (table, 0)]))
+    rows = [f"| {cells[r * 2].text} | {cells[r * 2 + 1].text} |" for r in range(3)]
+    doc = normalize_markdown(_page_comments("\n".join(["Intro.", "", rows[0], "| --- | --- |", *rows[1:]])))
+    lines = doc.text.split("\n")
+    assert doc.line_pages[lines.index("| r0a | r0b |")] == 3  # not the last page
+    assert doc.line_pages[lines.index("| r2a | r2b |")] == 5
+    (chunk,) = chunks(_page_comments("\n".join(["# T", "", rows[0], "| --- | --- |", *rows[1:]])))
+    assert chunk.page_end == 5

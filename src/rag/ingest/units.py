@@ -8,7 +8,7 @@ and a safety net so that NO text is ever lost: any non-blank line the parser pro
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from markdown_it import MarkdownIt
 
@@ -30,6 +30,23 @@ class Unit:
     language: str | None = None
     overlap_before: str = ""  # only set on fragments of an oversized unit (never hashed)
     meta: dict[str, object] = field(default_factory=dict, compare=False, hash=False)
+    page_end: int | None = None  # last page the unit reaches (None: same as `page`)
+    # Per line of `text`: (first page, last page, first original line, end original line exclusive). Lets a piece
+    # of a split unit report its own pages and lines. Empty when unknown.
+    lines: tuple[tuple[int, int, int, int], ...] = field(default=(), compare=False, hash=False, repr=False)
+
+    @property
+    def last_page(self) -> int | None:
+        return self.page_end if self.page_end is not None else self.page
+
+    def piece(self, text: str, first: int, last: int, **changes: object) -> Unit:
+        """A part of this unit made of its text lines `first`..`last` (inclusive), with its own pages and lines."""
+        info = self.lines[first:last + 1] if self.lines else ()
+        if not info:
+            return replace(self, text=text, **changes)  # type: ignore[arg-type]
+        return replace(self, text=text, page=min(x[0] for x in info), page_end=max(x[1] for x in info),
+                       start_line=min(x[2] for x in info), end_line=max(x[3] for x in info), lines=info,
+                       **changes)  # type: ignore[arg-type]
 
 
 def _slice(lines: list[str], start: int, end: int) -> str:
@@ -90,25 +107,40 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
         if kind == "heading":
             name = clean_heading(heading_text)
             level = effective_level(name, int(extra[1]) if extra else 1, numbers)  # extra holds the tag, e.g. "h2"
+            repeated = bool(stack) and stack[-1] == (level, name)  # the same heading again at a page top
             while stack and stack[-1][0] >= level:
                 stack.pop()
             stack.append((level, name))
+            if not repeated:
+                header = None  # a new section: a headerless table below is not the old table continuing
         path = tuple(t for _, t in stack)
         text = _slice(lines, start, end)
         if not text.strip():
             continue
         language = extra if kind == "code" else None
-        page = doc.line_pages[start] if start < len(doc.line_pages) else None
         last = start + len(text.split("\n")) - 1
+        info: list[tuple[int, int, int, int]] = []
+        if last < len(doc.line_pages):
+            for ln in range(start, last + 1):
+                first_page, last_page = doc.page_range(ln)
+                src_first, src_last = doc.line_src[ln] if ln < len(doc.line_src) else (ln, ln)
+                info.append((first_page, last_page, src_first, src_last + 1))
+        page = doc.line_pages[start] if start < len(doc.line_pages) else None
+        page_end = max(x[1] for x in info) if info else page
         first_line, end_line = start, end
-        if doc.line_src and last < len(doc.line_src):  # report lines of the original text, not the cleaned one
-            first_line, end_line = doc.line_src[start][0], doc.line_src[last][1] + 1
+        if info and doc.line_src:  # report lines of the original text, not the cleaned one
+            first_line, end_line = info[0][2], info[-1][3]
         if kind == "table" and looks_like_table(text):
             table = to_pipe_table(text, header)  # rows on their own lines; a table cannot be cut mid-cell any more
             if table is not None:
                 text = table.text
             header = table.header if table is not None else None
         elif kind != "heading":
-            header = None
-        units.append(Unit(kind, text, path, page, first_line, end_line, language))
+            header = None  # text between two tables ends the carry
+        rows = len(text.split("\n"))
+        if info and rows != len(info):  # the text was rebuilt (an HTML table): every line gets the whole range
+            whole = (page or info[0][0], page_end or info[-1][1], first_line, end_line)
+            info = [whole] * rows
+        units.append(Unit(kind, text, path, page, first_line, end_line, language, page_end=page_end,
+                          lines=tuple(info)))
     return units

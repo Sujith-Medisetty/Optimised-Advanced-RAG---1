@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_right
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from rag.ingest.units import Unit
 
@@ -140,18 +141,35 @@ def _hard_split(text: str, limit_tokens: int, cfg: ChunkerConfig) -> list[str]:
     return parts
 
 
+def _line_of(text: str) -> Callable[[int], int]:
+    """Map a character offset of `text` to its 0-based line."""
+    starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+    return lambda offset: bisect_right(starts, offset) - 1
+
+
 def _split_paragraph(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
     sentences: list[str] = []
     for s in split_sentences(u.text):
         sentences.extend(_hard_split(s, cfg.max_tokens, cfg) if cfg.count(s) > cfg.max_tokens else [s])
-    groups: list[list[str]] = []
-    cur: list[str] = []
+    # where each sentence sits in the unit, so every piece can report its own lines and pages
+    line_of = _line_of(u.text)
+    spans: list[tuple[int, int]] = []
+    cursor = 0
     for s in sentences:
-        if cur and cfg.count(" ".join([*cur, s])) > cfg.target_tokens:
+        at = u.text.find(s, cursor)
+        if at < 0:  # rebuilt by the word splitter (never expected): fall back to the whole unit
+            spans.append((0, len(u.text.split("\n")) - 1))
+            continue
+        spans.append((line_of(at), line_of(at + max(0, len(s) - 1))))
+        cursor = at + len(s)
+    groups: list[list[int]] = []
+    cur: list[int] = []
+    for k, s in enumerate(sentences):
+        if cur and cfg.count(" ".join([*(sentences[x] for x in cur), s])) > cfg.target_tokens:
             groups.append(cur)
-            cur = [s]
+            cur = [k]
         else:
-            cur.append(s)
+            cur.append(k)
     if cur:
         groups.append(cur)
     overlap_budget = int(cfg.target_tokens * cfg.overlap_ratio)
@@ -160,67 +178,78 @@ def _split_paragraph(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
         overlap = ""
         if i > 0 and overlap_budget > 0:
             taken: list[str] = []
-            for s in reversed(groups[i - 1]):
-                if cfg.count(" ".join([s, *taken])) > overlap_budget:
+            for k in reversed(groups[i - 1]):
+                if cfg.count(" ".join([sentences[k], *taken])) > overlap_budget:
                     break
-                taken.insert(0, s)
+                taken.insert(0, sentences[k])
             overlap = " ".join(taken)
-        out.append(replace(u, text=" ".join(g), overlap_before=overlap))
+        first = min(spans[k][0] for k in g)
+        last = max(spans[k][1] for k in g)
+        out.append(u.piece(" ".join(sentences[k] for k in g), first, last, overlap_before=overlap))
     return out
 
 
 def _split_by_lines(
     lines: list[str], header: list[str], footer: list[str], cfg: ChunkerConfig
-) -> list[str]:
-    groups: list[list[str]] = []
+) -> list[tuple[str, int, int]]:
+    """Pack lines into pieces of about the target size. Each piece is (text, first line, last line)."""
+    groups: list[tuple[list[str], int, int]] = []
     cur: list[str] = []
+    cur_first = 0
     fixed = cfg.count("\n".join(header + footer)) if (header or footer) else 0
-    for ln in lines:
+    for index, ln in enumerate(lines):
         if fixed + cfg.count(ln) > cfg.max_tokens:  # one line alone is too big: it must be cut
             if cur:
-                groups.append(cur)
+                groups.append((cur, cur_first, index - 1))
                 cur = []
-            groups.extend([part] for part in _hard_split(ln, max(16, cfg.target_tokens - fixed), cfg))
+            groups.extend(([part], index, index) for part in _hard_split(ln, max(16, cfg.target_tokens - fixed), cfg))
             continue
         trial = "\n".join([*cur, ln])
         if cur and fixed + cfg.count(trial) > cfg.target_tokens:
-            groups.append(cur)
-            cur = [ln]
+            groups.append((cur, cur_first, index - 1))
+            cur, cur_first = [ln], index
         else:
+            if not cur:
+                cur_first = index
             cur.append(ln)
     if cur:
-        groups.append(cur)
-    return ["\n".join([*header, *g, *footer]) for g in groups]
+        groups.append((cur, cur_first, len(lines) - 1))
+    return [("\n".join([*header, *g, *footer]), first, last) for g, first, last in groups]
 
 
 def _split_table(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
     lines = u.text.split("\n")
     pipe = len(lines) > 2 and re.match(r"^\s*\|?\s*:?-{2,}", lines[1]) is not None
     header, rows = (lines[:2], lines[2:]) if pipe else ([], lines)
-    return [replace(u, text=t) for t in _split_by_lines(rows, header, [], cfg)]
+    skip = len(header)  # a piece is cited by its own rows, not by the header repeated from the first page
+    return [u.piece(t, skip + a, skip + b) for t, a, b in _split_by_lines(rows, header, [], cfg)]
 
 
 def _split_code(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
     lines = u.text.split("\n")
     fenced = len(lines) >= 2 and re.match(r"^\s{0,3}(`{3,}|~{3,})", lines[0]) is not None
     if not fenced:
-        return [replace(u, text=t) for t in _split_by_lines(lines, [], [], cfg)]
+        return [u.piece(t, a, b) for t, a, b in _split_by_lines(lines, [], [], cfg)]
     header, footer, body = [lines[0]], [lines[-1]], lines[1:-1]
-    return [replace(u, text=t) for t in _split_by_lines(body, header, footer, cfg)]
+    return [u.piece(t, 1 + a, 1 + b) for t, a, b in _split_by_lines(body, header, footer, cfg)]
 
 
 def _split_list(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
     items: list[str] = []
-    for ln in u.text.split("\n"):
+    spans: list[list[int]] = []  # first and last line of each item
+    for index, ln in enumerate(u.text.split("\n")):
         if re.match(r"^([-*+]|\d{1,9}[.)])\s+", ln) or not items:
             items.append(ln)
+            spans.append([index, index])
         else:
             items[-1] += "\n" + ln
-    return [replace(u, text=t) for t in _split_by_lines(items, [], [], cfg)]
+            spans[-1][1] = index
+    return [u.piece(t, spans[a][0], spans[b][1]) for t, a, b in _split_by_lines(items, [], [], cfg)]
 
 
 def explode(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
-    """Return the unit unchanged if it fits; otherwise split it into pieces that each fit."""
+    """Return the unit unchanged if it fits; otherwise split it into pieces that each fit. Every piece carries the
+    pages and original lines of its own text, so a citation points at the right page."""
     if cfg.count(u.text) <= cfg.max_tokens:
         return [u]
     if u.kind == "table":
@@ -231,10 +260,14 @@ def explode(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
         return _split_list(u, cfg)
     if u.kind in ("paragraph", "quote", "html", "heading"):
         if "\n\n" in u.text:
-            pieces = [p for p in u.text.split("\n\n") if p.strip()]
-            return [
-                x for p in pieces for x in explode(replace(u, text=p, overlap_before=""), cfg)
-            ]
+            out: list[Unit] = []
+            line = 0
+            for p in u.text.split("\n\n"):
+                height = p.count("\n") + 1
+                if p.strip():
+                    out.extend(explode(u.piece(p, line, line + height - 1, overlap_before=""), cfg))
+                line += height + 1  # the blank line between pieces
+            return out
         return _split_paragraph(u, cfg)
     return _split_paragraph(u, cfg)
 
@@ -301,6 +334,7 @@ def chunk_units(units: list[Unit], cfg: ChunkerConfig | None = None) -> list[Chu
         for group in _pack_section(pieces, cfg):
             text = "\n\n".join(u.text for u in group)
             pages = [u.page for u in group if u.page is not None]
+            last_pages = [p for u in group if (p := u.last_page) is not None]
             langs = {u.language for u in group if u.language}
             chunks.append(
                 Chunk(
@@ -311,7 +345,7 @@ def chunk_units(units: list[Unit], cfg: ChunkerConfig | None = None) -> list[Chu
                     content_hash=content_hash(text),
                     tokens=cfg.count(text),
                     page_start=min(pages) if pages else None,
-                    page_end=max(pages) if pages else None,
+                    page_end=max(last_pages) if last_pages else None,
                     start_line=min(u.start_line for u in group),
                     end_line=max(u.end_line for u in group),
                     language=next(iter(langs)) if len(langs) == 1 else None,

@@ -78,3 +78,17 @@ def test_no_text_is_lost_or_duplicated() -> None:
 
 def test_empty_document() -> None:
     assert units("") == [] and units("\n\n  \n") == []
+
+
+def test_a_headerless_table_in_a_new_section_does_not_take_the_old_header() -> None:
+    first = "<table><tr><th>Year</th><th>Total</th></tr><tr><td>2026</td><td>5</td></tr></table>"
+    other = "<table><tr><td>Alice</td><td>Paris</td></tr></table>"
+    got = [u for u in units(f"# Budget\n\n{first}\n\n# Staff\n\n{other}") if u.kind == "table"]
+    assert "Year" in got[0].text and "Year" not in got[1].text
+
+
+def test_a_table_continued_under_the_same_heading_repeated_keeps_its_header() -> None:
+    first = "<table><tr><th>Year</th><th>Total</th></tr><tr><td>2026</td><td>5</td></tr></table>"
+    more = "<table><tr><td>2027</td><td>9</td></tr></table>"
+    got = [u for u in units(f"# Budget\n\n{first}\n\n# Budget\n\n{more}") if u.kind == "table"]
+    assert "Year" in got[1].text
