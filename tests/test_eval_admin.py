@@ -604,3 +604,17 @@ def test_a_runs_spend_and_the_live_job_tell_in_cached_and_out_tokens_apart(
     est = c.post("/api/evals/estimate", json={"set_names": ["mine"], "workers": 1}, headers=H).json()
     assert set(est["split"]) == {"input", "output", "cached"} and est["split"]["output"] > 0
     assert abs(est["split"]["input"] + est["split"]["output"] - est["tokens"]["mid"]) <= 2
+
+
+def test_a_job_whose_worker_died_does_not_block_the_next_run(stack: Any) -> None:
+    import threading
+
+    from rag.eval.jobs import JobState
+
+    _, ctx = stack
+    jobs = ctx.evals
+    t = threading.Thread(target=lambda: None)
+    t.start()
+    t.join()
+    jobs._job, jobs._thread = JobState(id="j_x", kind="run", label="x", set_name="s", status="running"), t
+    assert jobs.active() is False and jobs._job.status == "failed"

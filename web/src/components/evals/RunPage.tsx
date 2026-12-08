@@ -18,7 +18,7 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
 }
 
-export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUsed }: { onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void }) {
+export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, prefill, onPrefillUsed }: { job: Job | null; refreshJob: () => void; onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void }) {
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
   const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
@@ -108,7 +108,7 @@ export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUse
   const start = async () => {
     setBusy(true); setMsg("");
     try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); onStarted(); }
-    catch (e) { const err = e as ApiError; setMsg(err.message); if (err.code === "confirm") setConfirmHigh(true); }
+    catch (e) { const err = e as ApiError; setMsg(err.message); if (err.code === "confirm") setConfirmHigh(true); if (err.code === "busy") refreshJob(); }  // your choices stay as they are
     finally { setBusy(false); }
   };
   const raiseLimit = async () => {
@@ -120,7 +120,7 @@ export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUse
     } catch (e) { toast("bad", (e as Error).message); }
   };
   const dollars = est?.usd;
-  const canStart = !!est && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !o.job?.active;
+  const canStart = !!est && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;
   const noSetsFor = docs.length > 0 && shown.length === 0;
 
   return (
@@ -227,7 +227,7 @@ export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUse
             <label className="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I understand this uses my keys and costs money{dollars ? ` (about ${usd(dollars.mid)})` : ""}.</label>
             {est?.needs_confirm && <label className="flex items-start gap-2 text-sm cursor-pointer text-bad"><input type="checkbox" className="mt-1" checked={confirmHigh} onChange={(e) => setConfirmHigh(e.target.checked)} /> This is above ${o.limits.values.confirm_over_usd}. I confirm that I want to spend it.</label>}
             {msg && <div className="text-sm text-bad">{msg}</div>}
-            {o.job?.active && <div className="text-sm text-warn">A test is already running. Wait for it or stop it first.</div>}
+            {job?.active && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
             <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
             {est && <div className="text-xs text-muted">{fmtNum(est.answers)} answers. You can stop it any time; answers already started are kept.</div>}
           </div>

@@ -250,7 +250,16 @@ class EvalJobs:
         return self._job.public() if self._job else None
 
     def active(self) -> bool:
-        return bool(self._job and self._job.public()["active"])
+        job = self._job
+        if job is None or not job.public()["active"]:
+            return False
+        t = self._thread
+        if t is not None and t.ident is not None and not t.is_alive():
+            # the worker ended without saying so (it should not happen): free the slot instead of blocking every run
+            job.status, job.message = "failed", job.message or "The job stopped unexpectedly."
+            job.finished = job.finished or time.time()
+            return False
+        return True
 
     def stop(self) -> bool:
         if self._job and self.active():
@@ -346,6 +355,7 @@ class EvalJobs:
                                                       "judge": req.judge.get("mode")})
             finally:
                 store.close()
+            self._thread = None  # the previous job's worker is not this job's
             self._job = state
             self._thread = threading.Thread(target=self._work, args=(state, req, plans, overrides, email, who),
                                             daemon=True, name=f"eval-{state.id}")
@@ -492,6 +502,7 @@ class EvalJobs:
                                                           "own instructions": bool(opts.instructions.strip())})
             finally:
                 store.close()
+            self._thread = None  # the previous job's worker is not this job's
             self._job = state
 
             def work() -> None:
@@ -571,6 +582,7 @@ class EvalJobs:
                 store.add_audit(who, "judge started", {"run": run_id, "answers": len(todo), "judge": judge})
             finally:
                 store.close()
+            self._thread = None  # the previous job's worker is not this job's
             self._job = state
 
             def work() -> None:
