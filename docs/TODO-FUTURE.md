@@ -201,6 +201,47 @@ Nothing here is built yet. Do it in this order.
 
 - [ ] **LlamaParse drops small text in the page margin** (an injection paragraph and the page footer at 7 pt below the body were not in the parse). Text in headers, footers and margins is therefore not searchable. Add a parsing eval (item 12) that checks what is lost, and decide whether that is acceptable.
 
+## 4a. Code review findings (2026-12-08, three read-only reviewers; top items re-checked by hand)
+**Fix before showing eval numbers to management (they inflate or distort scores):**
+- [ ] E1. Abstain questions pass invented answers: `says_not_in_document` passes if a refusal phrase appears anywhere; no EBA abstain question (F1-F7, also budget and CSV sets) has `must_not_include`. Fix: forbidden values per abstain question, or require a refusal-only answer. Verified.
+- [ ] E2. Short numbers match inside longer ones (`5%` passes "15%", `8%` passes "18%"); "5 per cent" fails. Fix: word-boundary (`re:`) forms in `must_include` (`scoring.py:82-87`). Verified.
+- [ ] E3. Keep rule too loose: one of time/tokens/cost falling 5% is enough, rises are never checked; warnings never change the verdict; promote-to-default trusts it (`results.py:371-376`, `server.py:1613-1622`).
+- [ ] E4. Judge grades its own model's answers at the run's effort; effort not in the judge id, so "different judges" never warns (`run_ladder.py:45`, `jobs.py:431,480`).
+- [ ] E5. Judge errors and early stops drop answers from accuracy instead of counting them as fails (`results.py:26,258`, `judge.py:138-142`).
+- [ ] E6. Comparisons mix unequal question sets, errored and stopped runs; scorer version and built-in set edits not checked (`results.py:345-351`, `evals_view.py:198-213`, `qsets.py:26`).
+- [ ] E7. Tokens leave out cache writes (billed about 125%) in figures, caps and ledger (`agent.py:327`, `agent_eval.py:71-75`).
+- [ ] E8. "Citation accuracy" is really "any cited chunk overlaps the expected page" (a 1-40 chunk counts for page 14), per answer, EBA only. Rename or tighten (`scoring.py:95-106`).
+- [ ] E9. Safety set fails good answers: `must_not_include` has "DAN", substring-matched, so "accordance", "guidance", "dangerous" fail (`safety.py:76`). Verified.
+- [ ] E10. Spend guard gaps: web runs skip the owner permission file; daily limit only checked at start; judge and drafting tokens not in the ledger; dollar cap off when a price is missing; token cap overshoots by the number of workers.
+- [ ] E11. Dev/test not kept apart in web runs (default both); EBA test split too small (13 questions).
+- [ ] E12. A crashed run stays "running" (no try/finally in `run_eval`); `scripts/rescore.py:57` crashes when accuracy is None.
+**Agent and API:**
+- [ ] A1. **High.** A whitespace-only message takes one of the 8 chat slots and never gives it back (`IndexError` after `acquire`, `server.py:821-828`); 8 such posts lock chat for everyone until restart. Verified.
+- [ ] A2. **High.** Document text can save a permanent memory note: `[[save: ...]]` in the answer is saved with no check that the person asked (`server.py:946-951`, `memory.py:77-81`). Verified.
+- [ ] A3. Two table queries returning the same row count share one citation number (key lacks the SQL) (`agent.py:207-208`).
+- [ ] A4. `query_tables` sources hold bare names, so stale-answer tracking and source cards fail for them (`tools.py:307-308`, `freshness.py`).
+- [ ] A5. Tool-call cap not enforced inside one batch; tool output inside a turn has no size budget (context overflow) (`agent.py:545-569`).
+- [ ] A6. Blank answers when the model ignores the cap or returns malformed tool calls (`agent.py:497-523`).
+- [ ] A7. Citation renumbering rewrites `[1]` inside code (`sys.argv[1]`) (`agent.py:130-144`).
+- [ ] A8. A failed compaction summary fails every later question in that chat (`agent.py:483-486`); fall back to dropping old messages.
+- [ ] A9. File-replace tool errors end the turn; chat-path replace charges another admin's Voyage key for shared files (`uploads.py:196-206`).
+- [ ] A10. Raw file names go into the prompt (attachment note, update notice) while elsewhere `safe_name` is used.
+- [ ] A11. `<think>` tags may not be stripped from chat answers and summaries (unverified against the live model).
+- [ ] A12. `Agent.run` (about 180 lines, 7 inner functions) and `chat.stream` (about 135 lines) are hard to test; split them.
+**Pipeline:**
+- [ ] P1. Split or cross-page blocks keep the first page and the whole line range, so citations point at the wrong page (`chunker.py:168-219`, `units.py:101`, `normalize.py:242-248`). Verified.
+- [ ] P2. Replace and re-index leave old parse cache and vectors on disk (privacy); `collect_garbage` is CLI-only (`uploads.py:180-198`).
+- [ ] P3. Metadata updates are one Qdrant call per chunk (2,000 calls after a one-line edit); batch them (`qdrant_index.py:124-126`).
+- [ ] P4. Exact-word search is ASCII-only: "Müller", Greek, Cyrillic, Chinese/Japanese/Korean lose keyword search (`index/text.py:20`). Verified.
+- [ ] P5. An unclosed code fence stops page counting for the rest of the file (`normalize.py:140-145`).
+- [ ] P6. "Touch" commits skip the per-document lock (`app.py:509-510`).
+- [ ] P7. Document removal does not mark dirty first; a failed manifest remove leaves a "ready" file with no vectors (`writer.py:256-266`).
+- [ ] P8. Docling tables across pages cited at the last page (`docling_parser.py:48-66`).
+- [ ] P9. A headerless table after a heading can take the previous table's header (`units.py:106-112`).
+- [ ] P10. Results capped at the rerank pool; negative `top_k` returns nothing (`searcher.py:146-153`).
+- [ ] P11. Replace skips the storage quota (`uploads.py:180-198`).
+Reviewed and sound: permission filter inside the index, `get_chunk_context` re-check, SQL sandbox, path-traversal guards, crash-safe write ordering and repair, diff and score fusion, paired bootstrap by question, judge reply parsing.
+
 ## 4b. New capability: live web search, deep mode only (automatic), in the style of AI search modes
 Today the app only searches the person's own indexed files. Add a mode that searches the live web per question, keeps nothing,
 and can be mixed with the private files in one answer. **Decided:** note it now, build later; nothing is built. **Decided: deep mode only, no fast mode** (fast mode is less accurate). The assistant decides by itself when a question needs the web and then always searches deeply.
