@@ -42,9 +42,31 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", _SPACE_PERCENT.sub("%", text)).strip()
 
 
+SCORER_VERSION = 2  # recorded with every run: 1 = the phrase list only; 2 = the phrase list plus the patterns below
+
+_NEG = r"(?:does not|do not|did not|is not|are not|was not|were not|has not|have not|cannot|can not|will not|" \
+       r"doesn't|don't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|can't|couldn't|could not|unable to)"
+_VERB = (r"(?:name|give|fix|state|say|specify|list|contain|provide|identify|mention|include|disclose|offer|show|set|"
+         r"publish|report|reveal|define|indicate|address|cover|record|supply|detail|determine|find|know|derive|"
+         r"calculate|compute|quantify|attribute|break down)")
+ABSTAIN_PATTERNS = (
+    re.compile(rf"\b{_NEG}\s+(?:\w+\s+){{0,3}}?{_VERB}\b"),  # "does not fix a calendar date", "do not contain a figure"
+    re.compile(r"\bno\s+(?:\w+\s+){0,4}?(?:is|are|was|were)\s+(?:given|stated|named|specified|provided|listed|"
+               r"identified|mentioned|disclosed|fixed|published|available|set)\b"),  # "no calendar date is given"
+    re.compile(r"\b(?:has|have|there is|there are|gives|give|is|are) no\s+(?:\w+\s+){0,3}?(?:date|dates|name|names|figure|"
+               r"number|amount|value|information|details?|list)\b"),  # "has no fixed calendar date", "gives no figure"
+    re.compile(r"\bnot\s+(?:yet\s+)?(?:given|stated|named|specified|provided|listed|identified|disclosed|published|"
+               r"fixed|available|determined|set)\b"),  # "the date is not yet fixed"
+)
+
+
 def says_not_in_document(answer: str) -> bool:
+    """The answer says the information is not there. A phrase list first (the first version of this check), then
+    patterns for the many ways a model words it ("does not fix", "no date is given", "could not identify"). It cannot
+    tell a refusal from a real answer that happens to contain a negation: an abstain question lists in
+    `must_not_include` the values that would be invented, which fails an answer that gives one."""
     text = norm(answer)
-    return any(p in text for p in ABSTAIN_PHRASES)
+    return any(p in text for p in ABSTAIN_PHRASES) or any(r.search(text) for r in ABSTAIN_PATTERNS)
 
 
 @dataclass(frozen=True)

@@ -480,3 +480,26 @@ def test_the_tokens_verdict_counts_what_the_model_wrote_not_only_what_it_read() 
     assert round(cmp["tokens_mean_change_pct"]) == -33 and "cache_read_tokens_mean_change_pct" in cmp
     kind, why = verdict({**cmp, "seconds_median_change_pct": 0, "cost_usd_mean_change_pct": None})
     assert kind == "keep" and "tokens 33% lower" in why
+
+
+def test_a_refusal_is_recognised_however_it_is_worded_but_a_real_answer_is_not() -> None:
+    from rag.eval.scoring import says_not_in_document
+
+    refusals = [
+        "The Regulation does not fix a calendar date: Article 2 says it enters into force on the twentieth day.",
+        "No calendar date is given. It enters into force on the twentieth day after publication.",
+        "The report doesn't name them. It only says six responses were received.",
+        "The available sources do not contain a euro figure for any named CSD.",
+        "I could not identify the six organisations.",
+        "The Regulation has no fixed calendar date yet; the signature date is not yet fixed.",
+        "Short answer: the sources I can reach don't name any specific banks.",
+        "The Regulation has no fixed calendar date yet: it is still a draft.",
+    ]
+    answers = [
+        "The surcharge is 12 million euros.",
+        "The Regulation enters into force on 5 May 2027.",
+        "Which service are you referring to? Could you tell me the document where it was mentioned?",
+        "Physical goods can be returned within 45 days of delivery.",
+    ]
+    assert all(says_not_in_document(x) for x in refusals), [x for x in refusals if not says_not_in_document(x)]
+    assert not any(says_not_in_document(x) for x in answers), [x for x in answers if says_not_in_document(x)]

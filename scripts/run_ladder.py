@@ -5,6 +5,7 @@ Usage: PYTHONPATH=src python scripts/run_ladder.py A B C   (needs the owner's va
 Steps (each builds on the one before; thinking effort medium unless the step says otherwise):
   A  baseline                      B  A + skip passages already read      C  B + system first search + prompt v5
   D  C + rerank 25 passages        E  D at low thinking effort            A2 baseline again (noise estimate)
+  C1 B + first search only         C2 B + prompt v5 only                  D1 B + rerank 25     E1 B at low effort
 """
 
 from __future__ import annotations
@@ -23,7 +24,14 @@ BASE: dict[str, Any] = {"thinking_effort": "medium"}
 B = {**BASE, "agent_skip_seen_passages": True}
 C = {**B, "agent_first_search": True, "prompt_version": "v5"}
 D = {**C, "search_rerank_candidates": 25}
-STEPS: dict[str, dict[str, Any]] = {"A": BASE, "A2": BASE, "B": B, "C": C, "D": D, "E": {**D, "thinking_effort": "low"}}
+# C changed two things at once and lost accuracy, so it is split: C1 = B + the system's first search only,
+# C2 = B + prompt v5 only. D1 and E1 then build on B (the kept step), not on the rejected C.
+C1 = {**B, "agent_first_search": True}
+C2 = {**B, "prompt_version": "v5"}
+D1 = {**B, "search_rerank_candidates": 25}
+STEPS: dict[str, dict[str, Any]] = {
+    "A": BASE, "A2": BASE, "B": B, "C": C, "D": D, "E": {**D, "thinking_effort": "low"},
+    "C1": C1, "C2": C2, "D1": D1, "E1": {**B, "thinking_effort": "low"}}
 
 
 def main(names: list[str]) -> int:

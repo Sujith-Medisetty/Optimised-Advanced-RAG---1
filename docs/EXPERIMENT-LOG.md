@@ -37,3 +37,18 @@ What this proves, and what it means:
 
 **What A already shows.** The same system that took a median of 19.5 s on 2026-12-07 (thinking effort at the provider's default, which is the maximum) takes **8.1 s at medium**, with 3.4 model calls instead of about 5 and 668 output tokens instead of about 1,740, at the same accuracy (93.1% vs 93.2%). The two runs used different question samples (dev split only, vs all 49), so this is strong but not yet a controlled comparison; step E (low) and the full-set release-candidate run will settle it.
 Misses in A: `eba-E2` (the Refit regulation number, both repeats), `eba-F5` (should say the document does not say), `eba-E4` (one repeat; also the one question retrieval misses in step 0). Time: model 13.4 s of work per answer, tools 1.1 s.
+
+## Finding: the scorer for "not in the document" questions was too strict (found 2026-12-08, fixed)
+**What happened.** Steps C and C1 looked less accurate (88.9% and 90.3%), almost entirely on the 5 "the document does not say" questions (60%). Reading every failed answer showed they were correct refusals in wording the scorer's phrase list did not know: "The report doesn't name them", "No calendar date is given", "The Regulation does not fix a calendar date", "do not contain a euro figure", "I could not identify...". Only one failure in all four runs was real (A's `eba-F5#1` asked a clarifying question instead of answering).
+**Fix.** `says_not_in_document` now uses the phrase list plus patterns for negation + verb ("does not fix"), "no X is given", "has no fixed date" and "not yet fixed" (`SCORER_VERSION = 2`, recorded in each run's fingerprint). Guard against false passes: an abstain question lists in `must_not_include` the values that would be invented; the unit test checks that real answers ("The surcharge is 12 million euros.", a clarifying question) do not pass. Stored runs are **not** edited. `scripts/rescore.py` recomputes any run with the current scorer so old and new runs compare fairly.
+**Lesson for the evidence.** A phrase-matching check can quietly decide an experiment. Every rejected or kept change from now on is read from the rescored numbers, and the failing answers are read by a person before a verdict is trusted. (Judge validation, plan item 7, matters for the same reason.)
+
+### Ladder, re-scored with the fixed scorer (dev split, 36 questions x 2 repeats)
+| Step | Run | Accuracy as scored then | Accuracy rescored | Median s | Fresh in + out per answer | Verdict (rescored) |
+|---|---|---|---|---|---|---|
+| A baseline | `20261208-064804-3864` | 93.1% | **94.4%** | 8.1 | 12,900 | reference |
+| B skip-seen | `20261208-065346-2c90` | 98.6% | **98.6%** | 8.6 (+6%) | 10,000 (-22%) | **KEEP** vs A (accuracy held, tokens 22% lower). Slowest 5% doubled: to be checked against the repeat baseline |
+| C first search + prompt v5 | `20261208-070225-d9fc` | 88.9% | **94.4%** | 4.3 (-48%) | 10,500 (-19%) | inconclusive vs A (range -4.2 to +4.2); vs B -4 points (range -11 to 0) |
+| C1 first search only (on B) | `20261208-070718-a1b9` | 90.3% | **95.8%** | 4.5 (-45%) | 9,400 (-27%) | **KEEP** vs A (time 45% lower, tokens 27% lower); vs B inconclusive (range -6.9 to 0) |
+| C2, D1, E1, A2 | running | | | | | |
+Reading so far: the **system-run first search** is the large speed win (about -45% median time, 2.6 searches and 2.7 model calls per answer instead of 3.2 and 3.4) with accuracy not clearly lower than the baseline. Whether it loses anything relative to B alone is not settled with 36 questions: it needs the repeat runs and the full-set release-candidate run. Remaining real misses in C1: `eba-E2` (both repeats) and `eba-E4` (one repeat), the same questions the baseline misses.

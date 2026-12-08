@@ -25,7 +25,7 @@ from rag.config import Settings
 from rag.eval import permission
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, ResultStore
-from rag.eval.scoring import score_answer
+from rag.eval.scoring import SCORER_VERSION, score_answer
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
 
@@ -186,7 +186,7 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,
         "search_candidates": settings.search_candidates, "skip_seen": settings.agent_skip_seen_passages,
-        "first_search": settings.agent_first_search,
+        "first_search": settings.agent_first_search, "scorer": SCORER_VERSION,
         "price_in": getattr(setup, "price_in", None), "price_out": getattr(setup, "price_out", None),
         "voyage_rerank_price": settings.voyage_rerank_price_per_mtok,
         "voyage_embed_price": settings.voyage_embed_price_per_mtok, "commit": commit}
