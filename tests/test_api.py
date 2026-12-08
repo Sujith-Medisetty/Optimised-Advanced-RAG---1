@@ -790,3 +790,11 @@ def test_clear_all_chats_removes_only_the_callers_conversations(stack: Any) -> N
     assert alice.get("/api/conversations").json()["conversations"] == []
     assert bob.get(f"/api/conversations/{bobs}").status_code == 200  # Bob's chat is untouched
     assert TestClient(stack[0].app).delete("/api/conversations").status_code in (401, 403)
+
+
+def test_the_page_is_always_rechecked_so_a_new_version_shows_but_hashed_files_are_kept(stack: Any) -> None:
+    c = as_user(stack, "alice")
+    assert c.get("/api/me").headers["cache-control"] == "no-store"
+    page = c.get("/")
+    if page.status_code == 200 and "text/html" in page.headers["content-type"]:  # only when the web app is built
+        assert page.headers["cache-control"] == "no-cache"

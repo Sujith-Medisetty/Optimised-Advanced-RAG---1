@@ -369,8 +369,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "same-origin"
-        if request.url.path.startswith("/api/"):
+        path = request.url.path
+        if path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
+        elif path.startswith("/assets/"):  # file names carry a hash of their content: safe to keep for a year
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif "text/html" in resp.headers.get("content-type", ""):  # the page itself: always check for a new version
+            resp.headers["Cache-Control"] = "no-cache"
         return resp
 
     # ----------------------------------------------------------------------------- health / auth
