@@ -204,8 +204,8 @@ No single tool covers everything, so the plan is to use the standard tool where 
 | [RAGAS](https://arxiv.org/html/2309.15217v2) | Scores answers and retrieved context with a judge model: faithfulness, answer relevancy, context precision and recall | A4, A5, R7 | To build (needs the owner's key) |
 | DeepEval | Similar metrics as a test framework, usable as a build gate | A4, A5, R7, O5 | To build |
 | TruLens | The "RAG triad": context relevance, groundedness, answer relevance | A4, R7 | To consider |
-| [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | **Adopt, self-hosted** (with Phoenix; split in 15c) |
-| Phoenix | Open source tracing and evaluation, with RAG evaluators | O6, R7, A4, S2, S9 (the debugging and retrieval view) | **Adopt, self-hosted** (with Langfuse; split in 15c) |
+| [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | **Adopt** (Cloud for public test documents, self-hosted for private; see 15c) |
+| Phoenix | Open source tracing and evaluation, with RAG evaluators | O6, R7, A4, S2, S9 | **Fallback only** (see 15c) |
 | Promptfoo | Red-team and prompt test runner | F2, F3, F8 | To build |
 | OmniDocBench-style checks | Parsing benchmark methods (edit distance, TEDS) | P2-P4 | To build |
 | MTEB and BEIR methods | Embedding and retrieval benchmarks, then our own data | E1, R5 | To build |
@@ -221,23 +221,24 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Build** | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
 | Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
-| Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt BOTH, self-hosted: Langfuse and Phoenix. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. The owner asked for both |
+| Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse only. Do not build our own trace store or dashboards. Phoenix is the fallback, not a second tool** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two |
 | Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
 | Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |
 | Parsing, chunk, embedding benchmarks | **Follow the published methods** (OmniDocBench, Chroma, MTEB) on our own documents | Methods, not products |
 
-### How the two tools split the work (so there is one source of truth per question)
-Instrument once with OpenTelemetry and send the same traces to both; neither tool is a dependency of the app (if one is down, answers still work, traces are dropped or queued).
-| Question | Answered in | Why this tool |
-|---|---|---|
-| What did this request do, stage by stage, with input, output, time and tokens? | Both show it; **Phoenix** is the debugging view | Trace tree, retrieval and embedding views |
-| Cost and tokens by person, by day, by prompt version; usage dashboards; alerts | **Langfuse** | Cost tracking, sessions and users, prompt versions linked to traces |
-| Is retrieval good on real traffic (context relevance, groundedness) | **Phoenix** (RAG evaluators) with RAGAS scorers | Retrieval-focused evaluation |
-| Live scoring of sampled real answers; user feedback scores | **Langfuse** (judge evaluators and scores on traces) | Scores attach to traces |
-| Datasets built from bad real conversations; replay on a new setup | **Langfuse** datasets and experiments, results copied into our run records | Dataset from production traces |
-| Keep or reject a change (the verdict) | **Our runner only** | The accuracy gate, confidence ranges and spend limits live here; neither tool decides |
-Risks of running both, accepted by the owner: two services to host and update, and two places to look. Mitigation: the table above says where each question is answered; the Evals page links each run id to its traces in both; a one-day trial per tool first confirms setup effort (Langfuse's self-hosted version needs several services; Phoenix is lighter; both to be confirmed in the trial). Rules: both self-hosted so no document text leaves our network; traces use the same permission rules as the app (a person sees only their own); keys never appear in traces; trace retention is set (for example 30 days) and deletes with the document.
-What drops from our own build list: trace storage and viewer (O6), cost dashboard (O12), alert engine (O13), replay (O10), most live-scoring plumbing (O7). What stays ours is everything that decides keep or reject.
+### How Langfuse is used (decided 2026-12-08)
+Langfuse is for **tracing and monitoring**, plus three extras. It is not the evaluation system.
+| Use | Notes |
+|---|---|
+| Tracing: each request, stage by stage, with input, output, time and tokens (O6, S2, S9) | Core |
+| Monitoring: cost and usage by person and day, dashboards, alerts, user feedback (O8, O12, O13) | Core |
+| Live scoring of a sample of real answers by a judge (O7) | Extra |
+| Datasets from bad real conversations, and replay on a new setup (O10) | Extra |
+| Prompt versions linked to cost and quality | Extra |
+Stays ours: the keep/reject verdict, scoring rules, refusal check, judge, evidence trace, retrieval/parse/chunk/embedding checks, safety and permission tests, memory and table checks. Langfuse shows what happened and what it cost; our runner decides whether a change is good.
+**Hosting.** Start on Langfuse Cloud with public test documents only (the EBA and safety sets), with masking on; move to self-hosted before any private document is traced. Traces contain document text, so a hosted service needs the owner's explicit yes per use, and a setting must send traces only for documents marked public or approved. Instrument with OpenTelemetry so switching between Cloud, self-hosted and Phoenix is a configuration change. Cloud details to confirm on langfuse.com/pricing: retention (about 90 days on Core), user limits, data regions, DPA and SOC 2 per plan.
+**Fallback.** Phoenix (single container, lighter to host, built-in retrieval evaluators; Elastic License 2.0) if the Langfuse trial fails on dashboards, per-person cost, alerts or permissions, or if self-hosting six services is too heavy.
+What drops from our own build list: trace storage and viewer (O6), cost dashboard (O12), alert engine (O13), replay (O10), most live-scoring plumbing (O7).
 
 ## 16. What running an evaluation looks like (target)
 1. **Choose what to test:** your own documents (or any uploaded files), a question set (built-in, your own, or AI-drafted for those documents) and which stages to include (parse, chunk, retrieve, answer, citations, speed and cost, security, operations).
