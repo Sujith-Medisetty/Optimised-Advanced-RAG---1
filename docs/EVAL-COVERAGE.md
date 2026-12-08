@@ -207,7 +207,6 @@ No single tool covers everything, so the plan is to use the standard tool where 
 | DeepEval | Similar metrics as a test framework, usable as a build gate | A4, A5, R7, O5 | To build |
 | TruLens | The "RAG triad": context relevance, groundedness, answer relevance | A4, R7 | To consider |
 | [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | **Adopt** (Cloud for public test documents, self-hosted for private; see 15c) |
-| Phoenix | Open source tracing and evaluation, with RAG evaluators | O6, R7, A4, S2, S9 | **Fallback only** (see 15c) |
 | Promptfoo | Red-team and prompt test runner | F2, F3, F8 | To build |
 | OmniDocBench-style checks | Parsing benchmark methods (edit distance, TEDS) | P2-P4 | To build |
 | MTEB and BEIR methods | Embedding and retrieval benchmarks, then our own data | E1, R5 | To build |
@@ -223,7 +222,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Build** | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
 | Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
-| Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse only. Do not build our own trace store or dashboards. Phoenix is the fallback, not a second tool** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two |
+| Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |
 | Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
 | Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |
 | Parsing, chunk, embedding benchmarks | **Follow the published methods** (OmniDocBench, Chroma, MTEB) on our own documents | Methods, not products |
@@ -238,8 +237,7 @@ Langfuse is for **tracing and monitoring**, plus three extras. It is not the eva
 | Datasets from bad real conversations, and replay on a new setup (O10) | Extra |
 | Prompt versions linked to cost and quality | Extra |
 Stays ours: the keep/reject verdict, scoring rules, refusal check, judge, evidence trace, retrieval/parse/chunk/embedding checks, safety and permission tests, memory and table checks. Langfuse shows what happened and what it cost; our runner decides whether a change is good.
-**Hosting.** Start on Langfuse Cloud with public test documents only (the EBA and safety sets), with masking on; move to self-hosted before any private document is traced. Traces contain document text, so a hosted service needs the owner's explicit yes per use, and a setting must send traces only for documents marked public or approved. Instrument with OpenTelemetry so switching between Cloud, self-hosted and Phoenix is a configuration change. Cloud details to confirm on langfuse.com/pricing: retention (about 90 days on Core), user limits, data regions, DPA and SOC 2 per plan.
-**Fallback.** Phoenix (single container, lighter to host, built-in retrieval evaluators; Elastic License 2.0) if the Langfuse trial fails on dashboards, per-person cost, alerts or permissions, or if self-hosting six services is too heavy.
+**Hosting.** Start on Langfuse Cloud with public test documents only (the EBA and safety sets), with masking on; move to self-hosted before any private document is traced. Traces contain document text, so a hosted service needs the owner's explicit yes per use, and a setting must send traces only for documents marked public or approved. Instrument with OpenTelemetry so switching between Cloud and self-hosted (or to another tool later) is a configuration change. Cloud details to confirm on langfuse.com/pricing: retention (about 90 days on Core), user limits, data regions, DPA and SOC 2 per plan.
 What drops from our own build list: trace storage and viewer (O6), cost dashboard (O12), alert engine (O13), replay (O10), most live-scoring plumbing (O7).
 
 ## 16. What running an evaluation looks like (target)
