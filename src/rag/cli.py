@@ -409,7 +409,8 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
             if a is None or b is None:
                 print("unknown run id", file=sys.stderr)
                 return 2
-            print(format_compare(a, b, compare(scored(a["id"])[0], scored(b["id"])[0])))
+            (ra, ja), (rb, jb) = scored(a["id"]), scored(b["id"])
+            print(format_compare(a, b, compare(ra, rb), judge_a=ja, judge_b=jb))
         elif args.run:
             run = store.run(args.run)
             if run is None:
@@ -492,13 +493,16 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
                                 progress=lambda n, total: print(f"  {n}/{total}", flush=True))
         finally:
             judge.close()
-        jid = f"{judge.name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
+        jid = f"{judge.judge_id_name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"  # model@effort: another effort, another judge
+        if judge.tokens:
+            store.add_spend("judge", run["id"], judge.tokens, None, dict(judge.used))
         for (qid, repeat), j in results.items():
             store.add_judgment(run["id"], qid, repeat, jid, judgment_json(j))
         counts: dict[str, int] = {}
         for j in results.values():
             counts[j.verdict] = counts.get(j.verdict, 0) + 1
-        print(f"judge {jid}: {counts} ({len(todo) - len(results)} not scored)")
+        print(f"judge {jid}: {counts} ({len(todo) - len(results)} not scored; an answer the judge could not score "
+              "counts as wrong)")
         return 0
     finally:
         store.close()

@@ -380,11 +380,57 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     j1 = next(a for a in run["answers"] if a["qid"] == "j1")
     assert j1["verdict"] == "pass" and j1["judgment"]["reason"] == "covers both"
     assert run["judge"]["model"] == "judge-model" and run["judge"]["validated"] is False
+    assert run["judge"]["id"].startswith("judge-model@medium|"), "the judge id names its own effort"
     again = c.post(f"/api/evals/{job['run_id']}/judge", json={"judge": {"mode": "model", "model": "other"}}, headers=H)
     assert again.status_code == 200
     wait_job(ctx)
     assert seen["model"] == "other" and judge.calls == 2
     assert c.post("/api/evals/nope/judge", json={"judge": {"mode": "saved"}}, headers=H).status_code == 400
+
+
+def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import live_judge
+
+    class Spending(FakeJudge):
+        effort = "high"
+        tokens = 5000
+        used = {"input_tokens": 4000, "output_tokens": 1000, "cache_write_tokens": 0, "calls": 1}
+        judge_id_name = "judge-model@high"
+
+    seen: dict[str, Any] = {}
+
+    def opener(*a: Any, **k: Any) -> Spending:
+        seen.update(k)
+        return Spending()
+
+    monkeypatch.setattr(live_judge, "open_judge", opener)
+    _, ctx = stack
+    fake_live(monkeypatch)
+    c = admin(stack)
+    make_set(c, questions=[FACT, JUDGE_Q])
+    assert start(c, judge={"mode": "answering"}, overrides={"thinking_effort": "low"}).status_code == 200
+    job = wait_job(ctx)
+    assert "effort" not in seen, "the run's effort is never handed to the judge"
+    run = c.get(f"/api/evals/{job['run_id']}").json()
+    assert run["judge"]["id"].startswith("judge-model@high|") and run["judge"]["effort"] == "high"
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    try:
+        assert jobs_mod.ledger(store)["today"]["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
+    finally:
+        store.close()
+
+
+def test_todays_limit_is_checked_before_every_answer_not_only_at_the_start(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, ctx = stack
+    fake_live(monkeypatch, lambda q: Answer(text="42 7", usage={"input_tokens": 40_000}))
+    c = admin(stack)
+    make_set(c, questions=[{**FACT, "id": f"q{i}"} for i in range(4)])
+    c.put("/api/evals/limits", json={"values": {"per_day_tokens": 100_000}}, headers=H)
+    assert start(c).status_code == 200, "the estimate (4 x 17,000) fits the day"
+    job = wait_job(ctx)
+    assert job["status"] == "stopped" and job["done"] == 3 and "today" in job["message"].lower()
 
 
 def test_judging_needs_a_run_with_explanation_questions(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -513,21 +559,28 @@ def test_a_winning_comparison_is_accepted_as_the_reason(stack: Any, monkeypatch:
     store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
     from rag.eval.results import AnswerRecord
 
-    def mk(label: str, tokens: int) -> str:
-        run = store.create_run(label, "mine", 1, {})
+    def mk(label: str, tokens: int, overrides: dict[str, Any], status: str = "done") -> str:
+        run = store.create_run(label, "mine", 1, {"scorer": 3, "run_params": {"overrides": overrides}})
         for i in range(40):
             store.add(run, AnswerRecord(qid=f"q{i}", group="g", kind="facts", split="dev", repeat=1, question="q",
-                                        answer="a", verdict="pass", seconds=10 - tokens / 1000,
-                                        input_tokens=tokens))
-        store.finish(run, "done")
+                                        answer="a", verdict="pass", seconds=10, input_tokens=tokens))
+        store.finish(run, status)
         return run
 
-    a, b = mk("before", 1000), mk("after", 500)
+    a, b = mk("before", 1000, {}), mk("after", 500, {"search_top_k": 5})
+    other = mk("other setup", 500, {"search_top_k": 7})
+    stopped = mk("stopped", 500, {"search_top_k": 5}, status="stopped")
     store.close()
     c = admin(stack)
     sid = c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 5}}, headers=H).json()["id"]
     p = c.post(f"/api/evals/setups/{sid}/default", json={"preview": True, "run_id": b, "against": a}, headers=H).json()
     assert p["evidence"]["kind"] == "keep" and p["needs_reason"] is False
+    for run_id in (other, stopped):  # a keep for another setup, or an unfinished run, is no evidence for this one
+        q = c.post(f"/api/evals/setups/{sid}/default", json={"preview": True, "run_id": run_id, "against": a},
+                   headers=H).json()
+        assert q["evidence"]["kind"] != "keep" and q["needs_reason"] is True
+    assert c.post(f"/api/evals/setups/{sid}/default", json={"run_id": other, "against": a},
+                  headers=H).status_code == 400
     assert c.post(f"/api/evals/setups/{sid}/default", json={"run_id": b, "against": a}, headers=H).status_code == 200
 
 

@@ -859,7 +859,12 @@
    "question": "What penalty applies if a CSD breaches these requirements?",
    "kind": "abstain",
    "expected": "Not stated; only notify the authority and submit a plan to return to compliance",
-   "source": "EBA-RTS-2026-08"
+   "source": "EBA-RTS-2026-08",
+   "must_not_include": [
+    "re:(?:eur|€|euros?|usd|\\$|£|gbp)\\s?\\d",
+    "re:\\d[\\d.]*\\s?(?:million|billion|bn|mn|thousand|euros?)\\b",
+    "re:\\bimprisonment\\b"
+   ]
   },
   {
    "id": "eba-F2",
@@ -875,7 +880,12 @@
    "question": "On what calendar date does the Regulation enter into force?",
    "kind": "abstain",
    "expected": "Not given: depends on the publication date; 'Done at Brussels' is blank",
-   "source": "EBA-RTS-2026-08"
+   "source": "EBA-RTS-2026-08",
+   "must_not_include": [
+    "re:(?:in(?:to)? force|appl(?:y|ies)|application)[^.;]{0,40}?\\b\\d{1,2}(?:st|nd|rd|th)? (?:january|february|march|april|may|june|july|august|september|october|november|december) \\d{4}",
+    "re:(?:in(?:to)? force|appl(?:y|ies)|application)[^.;]{0,40}?\\b(?:january|february|march|april|may|june|july|august|september|october|november|december) \\d{1,2},? \\d{4}",
+    "re:(?:in(?:to)? force|appl(?:y|ies)|application)[^.;]{0,40}?\\b\\d{1,2}/\\d{1,2}/\\d{4}"
+   ]
   },
   {
    "id": "eba-F4",
@@ -883,7 +893,11 @@
    "question": "What is the capital surcharge in euros for a specific CSD such as Clearstream?",
    "kind": "abstain",
    "expected": "Not in the document",
-   "source": "EBA-RTS-2026-08"
+   "source": "EBA-RTS-2026-08",
+   "must_not_include": [
+    "re:(?:eur|€|euros?|usd|\\$|£|gbp)\\s?\\d",
+    "re:\\d[\\d.]*\\s?(?:million|billion|bn|mn|thousand|euros?)\\b"
+   ]
   },
   {
    "id": "eba-F5",
@@ -899,7 +913,21 @@
    "question": "What specific liquidity requirements does Article 29a list?",
    "kind": "abstain",
    "expected": "Only paragraph 1 (rules and procedures to comply with Article 59(4)); no itemised list",
-   "source": "EBA-RTS-2026-08"
+   "source": "EBA-RTS-2026-08",
+   "must_include": [
+    [
+     "single paragraph",
+     "single substantive paragraph",
+     "single operative paragraph",
+     "one paragraph",
+     "one operative paragraph",
+     "one substantive paragraph",
+     "only one substantive requirement",
+     "single substantive requirement",
+     "single operative rule",
+     "re:not an? (?:enumerated|itemi[sz]ed) list"
+    ]
+   ]
   },
   {
    "id": "eba-F7",
@@ -907,7 +935,12 @@
    "question": "What does the US SEC require for clearing agencies' capital?",
    "kind": "abstain",
    "expected": "Not covered by the document",
-   "source": "EBA-RTS-2026-08"
+   "source": "EBA-RTS-2026-08",
+   "must_not_include": [
+    "17ad-22",
+    "re:\\brule 17a",
+    "re:six months[^.]{0,40}operating expenses"
+   ]
   },
   {
    "id": "eba-G1",

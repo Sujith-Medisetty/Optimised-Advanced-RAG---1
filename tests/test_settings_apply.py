@@ -183,7 +183,8 @@ USER = {
     "price_out": (15.0, lambda s: s.price_out == 15.0),
 }
 NO_MODEL_SETUP_FIELD = {"api_key", "base_url", "voyage_api_key", "llamaparse_api_key",
-                        "judge_provider", "judge_api_key", "judge_model_name", "judge_base_url"}  # judge: see test_cost_and_judge  # secrets / admin-only: below
+                        "judge_provider", "judge_api_key", "judge_model_name", "judge_base_url",
+                        "judge_thinking_effort"}  # judge: see test_cost_and_judge  # secrets / admin-only: below
 
 
 def test_every_personal_setting_has_a_check_here() -> None:

@@ -3,7 +3,8 @@ refuses unless the owner's time-limited permission is valid; the key stays insid
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import threading
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from rag.config import Settings
@@ -21,11 +22,33 @@ class LiveJudge:
     close: Any
     from_settings: bool = False  # a separate judge saved in Settings
     same_as_answerer: bool = False  # the judge is the model that wrote the answers: less independent
+    effort: str = "medium"  # the judge's own thinking effort (part of its id: a judge at another effort is another)
+    used: dict[str, int] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0,
+                                                          "cache_write_tokens": 0, "calls": 0})
+
+    @property
+    def judge_id_name(self) -> str:
+        return f"{self.name}@{self.effort}"
+
+    @property
+    def tokens(self) -> int:
+        return self.used["input_tokens"] + self.used["cache_write_tokens"] + self.used["output_tokens"]
+
+
+def usage_of(message: Any) -> dict[str, int]:
+    """Tokens one reply used, from LangChain's usage metadata (0 when the provider does not say)."""
+    meta = getattr(message, "usage_metadata", None) or {}
+    details = meta.get("input_token_details") or {}
+    read, write = int(details.get("cache_read") or 0), int(details.get("cache_creation") or 0)
+    return {"input_tokens": max(int(meta.get("input_tokens") or 0) - read - write, 0),
+            "output_tokens": int(meta.get("output_tokens") or 0), "cache_write_tokens": write}
 
 
 def open_judge(settings: Settings, email: str | None = None, model: str | None = None,
-               use_separate: bool = True, check_permission: bool = True, effort: str = "") -> LiveJudge:
-    """`use_separate=False` grades with the answering model's own key even when a separate judge is saved."""
+               use_separate: bool = True, check_permission: bool = True, effort: str | None = None) -> LiveJudge:
+    """`use_separate=False` grades with the answering model's own key even when a separate judge is saved.
+    The judge thinks at its OWN effort (the admin's "judge thinking effort" setting, medium by default; `effort`
+    overrides it), never at the effort of the run it grades: a run at low effort must not get a lenient judge."""
     if check_permission:
         permission.require(settings.data_dir, ("model",))
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -50,22 +73,33 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     if setup is None:
         db.close()
         raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
+    assert user is not None
+    effort = effort or prefs.judge_effort(user)
+    setup = replace(setup, thinking_effort=effort)
     # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
-    if effort and effort != "default":  # the run's own thinking effort: the model that answers also judges the same way
-        setup = replace(setup, thinking_effort=effort)
     chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
     patient = chat.bind(timeout=JUDGE_TIMEOUT)  # a reasoning model may think for minutes before it answers
     cold = patient.bind(temperature=0)  # the same answer for the same input, where the provider allows it
     state = {"fixed": True}
+    used = {"input_tokens": 0, "output_tokens": 0, "cache_write_tokens": 0, "calls": 0}
+    lock = threading.Lock()
+
+    def count(message: Any) -> str:
+        with lock:  # judge calls run side by side
+            for k, v in usage_of(message).items():
+                used[k] += v
+            used["calls"] += 1
+        return str(message.text)
 
     def ask(system: str, user_text: str) -> str:
         messages = [SystemMessage(system), HumanMessage(user_text)]
         if state["fixed"]:
             try:
-                return str(cold.invoke(messages).text)
+                return count(cold.invoke(messages))
             except Exception:  # noqa: BLE001 - some providers refuse a fixed temperature: judge without it
                 state["fixed"] = False
-        return str(patient.invoke(messages).text)
+        return count(patient.invoke(messages))
 
     return LiveJudge(ask, model or setup.model, db.close, separate is not None,
-                     own is not None and (model or setup.model) == own.model and setup.provider == own.provider)
+                     own is not None and (model or setup.model) == own.model and setup.provider == own.provider,
+                     effort, used)

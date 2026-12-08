@@ -6,7 +6,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from rag.eval.results import AnswerRecord, summarize, verdict
+from rag.eval.results import AnswerRecord, comparison_warnings, summarize, verdict
 
 
 def pct(x: float | None) -> str:
@@ -23,6 +23,11 @@ def voyage_cost_text(s: dict[str, Any]) -> str:
     return f", ${s['voyage_cost_usd_mean']:.5f}"
 
 
+def _judge_model(line: str) -> str:
+    """The model in a judge line ("judge: model@effort|r1|p1 (...)")."""
+    return line.removeprefix("judge: ").split("|")[0].split(" ")[0].partition("@")[0]
+
+
 def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_failures: int = 10,
                    judge: str = "") -> str:
     s = summarize(records)
@@ -34,15 +39,25 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"  set: {run['set']}  repeats: {run['repeats']}  model: {fp.get('model')}  prompt: {fp.get('prompt')}  "
              f"reranker: {fp.get('reranker')} x{fp.get('rerank_candidates')}  commit: {fp.get('commit')}",
              f"  accuracy: {pct(s['accuracy'])} on {s['scored_questions']} scored questions "
-             f"({s['unscored']} unscored need a judge, {s['errors']} errors, {s['flaky_questions']} flaky)",
-             f"  citation accuracy: {pct(s['citation_accuracy'])}",
+             f"({s['unscored']} unscored need a judge, {s['errors']} errors, {s['judge_failed']} the judge could not "
+             f"score (counted wrong), {s['flaky_questions']} flaky)",
+             "  by split: " + ", ".join(f"{k} {pct(v['accuracy'])} ({v['questions']} questions)"
+                                        for k, v in s["by_split"].items()),
+             f"  citation accuracy: {pct(s['citation_accuracy'])} of {s['citation_questions']} questions with expected "
+             f"pages (a cited source of at most 3 pages includes one)" if s["citation_questions"] else
+             "  citation accuracy: - (no question of this run has expected pages)",
+             f"  cited page overlap: {pct(s['cited_page_overlap'])} of answers (any cited range touches an expected "
+             "page; loose)",
              *([f"  {judge}"] if judge else []),
+             *(["  the judge is the same model that wrote these answers: NOT independent (it may favour its own "
+                "answers)"] if judge and _judge_model(judge) == str(fp.get("model", "")) else []),
              f"  time: median {s['seconds_median']:.1f}s  slowest 5%: {s['seconds_p95']:.1f}s",
              f"  where the time goes: model {s['model_seconds_mean']:.1f}s, tools {s['tool_seconds_mean']:.1f}s "
              "(per answer, on average; 0 for runs made before this was recorded)",
              f"  per answer: {s['model_calls_mean']:.1f} model calls, {s['searches_mean']:.1f} searches, "
              f"{s['rerank_passages_mean']:.0f} passages reranked, {s['input_tokens_mean']:.0f} in / "
-             f"{s['output_tokens_mean']:.0f} out tokens ({s['cache_read_tokens_mean']:.0f} read from cache)"
+             f"{s['output_tokens_mean']:.0f} out tokens ({s['cache_write_tokens_mean']:.0f} written to and "
+             f"{s['cache_read_tokens_mean']:.0f} read from cache; errored answers left out)"
              + (f", model ${s['cost_usd_mean']:.4f}" if s["cost_usd_mean"] is not None
                 else ", model cost: give --price-in / --price-out to see $"),
              f"  Voyage per answer: {s['rerank_tokens_mean']:.0f} rerank tokens, "
@@ -51,14 +66,16 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
         lines.append(f"    {g or '-':<14} {pct(v['accuracy']):>7}  ({v['questions']} questions)")
     bad = [r for r in records if r.verdict in ("fail", "error")][:show_failures]
     for r in bad:
-        why = r.error or (f"missing {r.missing}" if r.missing else "") or (f"forbidden {r.forbidden}" if r.forbidden
-                                                                            else "did not say it is absent")
+        why = r.error or (f"missing {r.missing}" if r.missing else "") or (
+            f"forbidden {r.forbidden}" if r.forbidden else "did not lead with saying it is absent")
         lines.append(f"  x {r.qid} (repeat {r.repeat}): {r.question[:70]}  -> {why}")
     return "\n".join(lines)
 
 
-def format_compare(before: dict[str, Any], after: dict[str, Any], cmp: dict[str, Any]) -> str:
-    kind, reason = verdict(cmp)
+def format_compare(before: dict[str, Any], after: dict[str, Any], cmp: dict[str, Any], *,
+                   judge_a: str | None = None, judge_b: str | None = None) -> str:
+    blockers, notes, time_ok = comparison_warnings(before, after, cmp, judge_a=judge_a, judge_b=judge_b)
+    kind, reason = verdict(cmp, blockers=blockers, time_comparable=time_ok)
     ci = cmp["accuracy_ci"]
     rows = [f"before: {before['id']} [{before['label']}]    after: {after['id']} [{after['label']}]",
             f"  questions compared: {cmp['questions_compared']}",
@@ -72,5 +89,8 @@ def format_compare(before: dict[str, Any], after: dict[str, Any], cmp: dict[str,
             f"   searches {change(cmp['searches_mean_change_pct'])}"
             f"   model calls {change(cmp['model_calls_mean_change_pct'])}   reranked passages "
             f"{change(cmp['rerank_passages_mean_change_pct'])}   cost {change(cmp['cost_usd_mean_change_pct'])}",
-            f"  verdict: {kind.upper()}: {reason}"]
+            *[f"  {sp}: {pct(v['before'])} -> {pct(v['after'])} ({v['questions']} questions)"
+              for sp, v in (cmp.get("by_split") or {}).items()],
+            f"  verdict: {kind.upper()}: {reason}",
+            *[f"  note: {n}" for n in notes]]
     return "\n".join(rows)

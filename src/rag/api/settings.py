@@ -102,6 +102,10 @@ SPECS: list[Spec] = [
          admin_only=True),
     Spec("judge_base_url", "user", "text", "Server URL", "Only for OpenAI-compatible servers.",
          "Judge model (evaluations)", admin_only=True),
+    Spec("judge_thinking_effort", "user", "choice", "Thinking effort",
+         "How long the judge thinks. It stays the same whatever effort a run's answering model uses, so verdicts stay "
+         "comparable between runs. Medium unless you change it.", "Judge model (evaluations)", tuple(EFFORTS), "medium",
+         admin_only=True),
     # ---- workspace (admins)
     # ---- personal: keys for the services this workspace uses (used only for your own files and questions)
     Spec("voyage_api_key", "user", "secret", "Voyage API key",
@@ -471,6 +475,10 @@ class SettingsService:
         if not model or (provider == "openai_compatible" and not base):
             return None
         return ModelSetup(provider, model, key, base, "judge")
+
+    def judge_effort(self, user: User) -> str:
+        """The judge's own thinking effort (medium unless an admin changed it), never the run's own effort."""
+        return self._saved(user.id, "judge_thinking_effort") or "medium"
 
     def model_hint(self, user: User) -> str:
         """Why chat cannot run for this person, in words (shown in the UI)."""

@@ -1613,6 +1613,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             if body.run_id and body.against:
                 cmp = evals_view.compare_runs(store, body.against, body.run_id)
                 evidence = cmp["verdict"] if cmp else None
+                run = store.run(body.run_id)
+                made_with = run is not None and setups.same_overrides(
+                    ((run["fingerprint"].get("run_params") or {}).get("overrides") or {}), setup["overrides"])
+                if evidence is not None and not made_with:  # a "keep" for another setup is no evidence for this one
+                    evidence = {"kind": "not this setup", "why": "The winning run was not made with this setup."}
             kept = bool(evidence and evidence["kind"] == "keep")
             out = {"changes": changes, "recommended_only": recommended, "evidence": evidence,
                    "needs_reason": not kept, "applied": False}

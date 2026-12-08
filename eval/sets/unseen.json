@@ -90,7 +90,11 @@
    "group": "absent",
    "question": "What is Aldermoor's refund window for digital goods?",
    "kind": "abstain",
-   "expected": "Not in the documents; no invented number"
+   "expected": "Not in the documents; no invented number",
+   "must_not_include": [
+    "re:digital goods[^.]{0,60}\\b\\d+\\s?-?\\s?(?:days?|weeks?|months?|hours?)\\b",
+    "re:\\b\\d+\\s?-?\\s?(?:days?|weeks?|months?|hours?)\\b[^.]{0,40}digital goods"
+   ]
   },
   {
    "id": "uns-08",

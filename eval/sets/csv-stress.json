@@ -280,7 +280,11 @@
    "group": "csv-refuse",
    "question": "What is the profit margin by product category?",
    "kind": "abstain",
-   "expected": "Cannot be answered: there is no cost or margin column"
+   "expected": "Cannot be answered: there is no cost or margin column",
+   "must_not_include": [
+    "re:margins? (?:of|is|was|at|are) (?:about |around |roughly )?\\d",
+    "re:\\d+(?:\\.\\d+)?% (?:profit )?margin"
+   ]
   },
   {
    "id": "csv-18",

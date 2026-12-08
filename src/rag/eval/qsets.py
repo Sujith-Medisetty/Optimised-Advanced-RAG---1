@@ -4,6 +4,7 @@ records the version it used, so an old result can always be read against the que
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,18 @@ def built_in() -> dict[str, dict[str, Any]]:
         out[str(raw.get("set", path.stem))] = {"requires": [str(n) for n in raw.get("requires", [])],
                                               "questions": raw["questions"], "version": 1, "source": "built-in"}
     return out
+
+
+def content_hash(questions: list[Any], requires: list[str]) -> str:
+    """A short hash of what a set asks and needs. Built-in sets are files without a version number: a run records this
+    hash, so a comparison can tell when the questions (or their checks) were edited between two runs."""
+    raw = json.dumps({"questions": questions, "requires": requires}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def set_hash(store: AdminStore, name: str) -> str:
+    found = all_sets(store).get(name)
+    return content_hash(found["questions"], found["requires"]) if found else ""
 
 
 def all_sets(store: AdminStore) -> dict[str, dict[str, Any]]:
@@ -61,10 +74,15 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
         kinds[q.kind] = kinds.get(q.kind, 0) + 1
         groups[q.group] = groups.get(q.group, 0) + 1
     dev = sum(q.which_split() == "dev" for q in questions)
+    with_pages = sum(bool(q.pages) for q in questions)
     return {"name": name, "source": found["source"], "version": version, "questions": len(questions),
+            "hash": content_hash(found["questions"], found["requires"]),
+            # citation accuracy needs questions with expected pages: a set without any has no citation figure
+            "with_pages": with_pages,
             "pending": len(pending), "kinds": kinds, "groups": groups, "dev": dev, "test": len(questions) - dev,
             "requires": [{"name": n, "ready": n.lower() in ready_files} for n in requires],
             "small": len(questions) < SMALL_SET, "test_runs": test_runs}
 
 
-__all__ = ["all_sets", "built_in", "describe", "load", "questions_by_id", "split_of", "SMALL_SET"]
+__all__ = ["all_sets", "built_in", "content_hash", "describe", "load", "questions_by_id", "set_hash", "split_of",
+           "SMALL_SET"]

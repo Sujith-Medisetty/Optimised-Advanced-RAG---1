@@ -66,6 +66,8 @@ def test_an_admin_can_save_a_separate_judge_model_and_members_cannot(stack: Any)
     judge = ctx.prefs.judge_model(me)
     assert judge is not None and (judge.provider, judge.model, judge.source) == ("anthropic", "claude-opus-5-5", "judge")
     assert put(alice, "user", judge_model_name="x").status_code == 400
+    assert ctx.prefs.judge_effort(me) == "medium", "the judge thinks at medium unless changed"
+    assert put(admin, "user", judge_thinking_effort="high").status_code == 200 and ctx.prefs.judge_effort(me) == "high"
     assert ctx.prefs.judge_model(ctx.db.user_by_email("alice@x.test")[0]) is None
     shown = {i["key"]: i for i in admin.get("/api/settings").json()["user"]}
     assert "FAKE-JUDGE" not in str(shown["judge_api_key"]), "a saved key is never sent back to the page"

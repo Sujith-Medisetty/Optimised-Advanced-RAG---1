@@ -20,7 +20,16 @@ from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import agreement
 from rag.eval.labels import pick_for_labelling
 from rag.eval.questions import EvalQuestion, question_dict
-from rag.eval.results import AdminStore, AnswerRecord, apply_judgments, compare, pass_rates, summarize, verdict
+from rag.eval.results import (
+    AdminStore,
+    AnswerRecord,
+    apply_judgments,
+    compare,
+    comparison_warnings,
+    pass_rates,
+    summarize,
+    verdict,
+)
 
 VALIDATED_AFTER = 25  # graded answers needed before a judge can be called validated
 VALIDATED_RATE = 0.9
@@ -65,9 +74,11 @@ def judge_status(store: AdminStore, judge_id: str | None) -> dict[str, Any] | No
     enough = ag["compared"] >= VALIDATED_AFTER and (ag["rate"] or 0) >= VALIDATED_RATE
     validated = bool(enough and ag["false_pass"] <= 1)
     name = judge_id.split("|")[0]
-    return {"id": judge_id, "model": name, "compared": ag["compared"], "agree": ag["agree"],
+    model, _, effort = name.partition("@")  # "model@effort" (ids made before the effort was recorded: just "model")
+    return {"id": judge_id, "model": model, "effort": effort or "as the run", "compared": ag["compared"],
+            "agree": ag["agree"],
             "rate": ag["rate"], "false_pass": ag["false_pass"], "false_fail": ag["false_fail"],
-            "validated": validated, "same_as_answerer": name in models, "answers_judged": len(verdicts),
+            "validated": validated, "same_as_answerer": model in models, "answers_judged": len(verdicts),
             "disagreements": [{"run": r, "qid": q, "repeat": n} for r, q, n in ag["disagreements"][:20]]}
 
 
@@ -80,7 +91,21 @@ def judges(store: AdminStore) -> list[dict[str, Any]]:
     return [j for j in out if j is not None]
 
 
+def judge_model_of(judge_id: str | None) -> str:
+    return (judge_id or "").split("|")[0].partition("@")[0]
+
+
+def independence(run: dict[str, Any], judge_id: str | None) -> str | None:
+    """A warning when the judge is the same model that wrote the run's answers: its verdicts are not independent."""
+    model = judge_model_of(judge_id)
+    if model and model == str(run["fingerprint"].get("model", "")):
+        return (f"The judge ({model}) is the same model that wrote these answers: its verdicts are not independent "
+                "(a model tends to favour its own answers).")
+    return None
+
+
 def scored(store: AdminStore, run_id: str, judge: str | None = None) -> tuple[list[AnswerRecord], str | None]:
+    """The run's answers with the judge's verdicts applied (an answer the judge could not score counts as wrong)."""
     records = store.answers(run_id)
     jid = judge or next(iter(store.judge_ids(run_id)), None)
     return (apply_judgments(records, store.judgments(run_id, jid), jid), jid) if jid else (records, None)
@@ -91,9 +116,11 @@ def questions_of(store: AdminStore, set_name: str) -> dict[str, EvalQuestion]:
 
 
 # ------------------------------------------------------------------------------------------------ runs
-SUMMARY_KEYS = ("answers", "questions", "scored_questions", "accuracy", "unscored", "errors", "seconds_median",
+SUMMARY_KEYS = ("answers", "questions", "scored_questions", "accuracy", "unscored", "errors", "judge_failed",
+                "by_split", "cited_page_overlap", "citation_accuracy", "citation_questions", "seconds_median",
                 "seconds_p95", "model_seconds_mean", "tool_seconds_mean", "input_tokens_mean", "output_tokens_mean",
-                "cache_read_tokens_mean", "tokens_mean", "searches_mean", "model_calls_mean", "cost_usd_mean",
+                "cache_read_tokens_mean", "cache_write_tokens_mean", "tokens_mean", "searches_mean", "model_calls_mean",
+                "cost_usd_mean",
                 "voyage_cost_usd_mean", "rerank_tokens_mean", "rerank_passages_mean", "flaky_questions")
 
 
@@ -129,7 +156,9 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "question": r.question, "answer": r.answer, "verdict": r.verdict, "judged_by": r.judged_by,
             "missing": r.missing, "forbidden": r.forbidden, "page_ok": r.page_ok, "seconds": round(r.seconds, 1),
             "model_calls": r.model_calls, "searches": r.searches, "input_tokens": r.input_tokens,
-            "output_tokens": r.output_tokens, "cache_read_tokens": r.cache_read_tokens, "cost_usd": r.cost_usd,
+            "output_tokens": r.output_tokens, "cache_read_tokens": r.cache_read_tokens,
+            "cache_write_tokens": r.cache_write_tokens, "cost_usd": r.cost_usd, "page_exact": r.page_exact,
+            "judge_failed": r.judge_failed,
             "rerank_tokens": r.rerank_tokens, "error": r.error,
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
@@ -152,6 +181,7 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     meta = store.meta(run_id)
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
+            "judge_warning": independence(run, jid),
             "spend": spend_of(records),
             "answers": [_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
                                      labels.get((run_id, r.qid, r.repeat))) for r in records]}
@@ -166,7 +196,8 @@ def export_run(store: AdminStore, run_id: str, fmt: str) -> tuple[str, str, str]
     if fmt == "json":
         return json.dumps(detail, indent=1, default=str), "application/json", f"{stem}.json"
     cols = ["qid", "group", "kind", "repeat", "split", "verdict", "judged_by", "seconds", "model_calls", "searches",
-            "input_tokens", "output_tokens", "cache_read_tokens", "cost_usd", "rerank_tokens", "error", "question",
+            "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "rerank_tokens",
+            "page_ok", "page_exact", "judge_failed", "error", "question",
             "answer"]
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
@@ -177,13 +208,21 @@ def export_run(store: AdminStore, run_id: str, fmt: str) -> tuple[str, str, str]
 
 
 def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] | None:
+    """Before/after over the questions both runs answered. Anything that makes the two runs measure different things
+    (another question set or version, scorer, judge or split, an unfinished run) is a blocking warning: the verdict
+    is then "inconclusive", so a default can never be promoted on such evidence."""
     a, b = store.run(before), store.run(after)
     if a is None or b is None:
         return None
     ra, ja = scored(store, before)
     rb, jb = scored(store, after)
     cmp = compare(ra, rb)
-    kind, why = verdict(cmp)
+    blockers, notes, time_ok = comparison_warnings(a, b, cmp, judge_a=ja, judge_b=jb, small=qsets.SMALL_SET)
+    for run, jid in ((a, ja), (b, jb)):
+        warn = independence(run, jid)
+        if warn and warn not in notes:
+            notes.append(warn)
+    kind, why = verdict(cmp, blockers=blockers, time_comparable=time_ok)
     pa, pb = pass_rates(ra), pass_rates(rb)
     text = {r.qid: r.question for r in (*ra, *rb)}
     changed = [{"qid": q, "question": text[q], "before": pa[q], "after": pb[q]}
@@ -195,20 +234,6 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
     groups = [{"group": g, "questions": len(v), "before": sum(x for x, _ in v) / len(v),
                "after": sum(y for _, y in v) / len(v)} for g, v in sorted(by_group.items())]
     pb_, pa_ = _params(b), _params(a)
-    warnings = []
-    if ja != jb:
-        warnings.append("The two runs were scored by different judges, so explanation questions are not directly "
-                        "comparable. Judge both with the same judge first.")
-    if pa_["workers"] != pb_["workers"]:
-        warnings.append(f"The runs used different numbers of answers at once ({pa_['workers']} and "
-                        f"{pb_['workers']}), so seconds are not comparable. Accuracy and tokens still are.")
-    if a["set"] != b["set"]:
-        warnings.append("The runs used different question sets: only questions both answered are compared.")
-    elif pa_["set_version"] != pb_["set_version"]:
-        warnings.append("The question set changed between the two runs.")
-    if cmp["questions_compared"] < qsets.SMALL_SET:
-        warnings.append(f"Only {cmp['questions_compared']} questions are compared: with fewer than about "
-                        f"{qsets.SMALL_SET} the score can swing a lot.")
     diff = {k: [pa_[k], pb_[k]] for k in ("model", "prompt", "reranker", "rerank_candidates", "skip_seen",
                                           "first_search", "thinking_effort", "files", "split") if pa_[k] != pb_[k]}
     return {"before": {"run": a, "summary": summarize(ra), "judge": judge_status(store, ja), "params": pa_,
@@ -216,7 +241,8 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
             "after": {"run": b, "summary": summarize(rb), "judge": judge_status(store, jb), "params": pb_,
                       "spend": spend_of(rb)},
             "comparison": cmp, "verdict": {"kind": kind, "why": why}, "changed": changed, "groups": groups,
-            "same_judge": ja == jb, "warnings": warnings, "setup_differences": diff}
+            "same_judge": ja == jb, "warnings": [*blockers, *notes], "blockers": blockers, "notes": notes,
+            "setup_differences": diff}
 
 
 # ------------------------------------------------------------------------------------------------ sets

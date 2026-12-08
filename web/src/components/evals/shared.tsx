@@ -3,13 +3,13 @@ import { api } from "../../api";
 import { Card, fmtCost, fmtNum, usePoll } from "../../ui";
 
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
-export type Judge = { id: string; model: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
+export type Judge = { id: string; model: string; effort?: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
 export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; thinking_effort?: string; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number };
-export type Spend = { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; rerank_tokens: number; usd: number | null; answers: number };
+export type Spend = { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; rerank_tokens: number; usd: number | null; answers: number };
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary };
-export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
+export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; judge_tokens?: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
 export type Limits = { values: Record<string, number>; defaults: Record<string, number>; labels: Record<string, string> };
-export type SetInfo = { name: string; source: string; version: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean }[]; small: boolean; test_runs: number };
+export type SetInfo = { name: string; source: string; version: number; hash?: string; with_pages?: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean }[]; small: boolean; test_runs: number };
 export type Field = { key: string; label: string; kind: "int" | "float" | "bool" | "choice" | "text"; help: string; lo: number | null; hi: number | null; choices: string[]; workspace: boolean; nullable: boolean };
 
 export const num = (v: unknown) => (typeof v === "number" ? v : null);
@@ -27,7 +27,7 @@ export function Stat({ label, value, note }: { label: string; value: string; not
 
 export function JudgeNote({ j }: { j: Judge }) {
   if (!j) return <span className="text-muted">Explanation answers are not scored yet (no judge has run).</span>;
-  return <span className={j.validated ? "text-ok" : "text-warn"}>Judge {j.model}: {j.validated ? "checked against a person" : "not yet trusted"}{j.compared ? ` (agrees on ${j.agree} of ${j.compared}; ${j.false_pass} wrongly passed, ${j.false_fail} wrongly failed)` : " (no answers graded by a person yet)"}{j.same_as_answerer ? " · same model that wrote the answers" : ""}</span>;
+  return <span className={j.validated ? "text-ok" : "text-warn"}>Judge {j.model}{j.effort ? ` (${j.effort} effort)` : ""}: {j.validated ? "checked against a person" : "not yet trusted"}{j.compared ? ` (agrees on ${j.agree} of ${j.compared}; ${j.false_pass} wrongly passed, ${j.false_fail} wrongly failed)` : " (no answers graded by a person yet)"}{j.same_as_answerer ? " · same model that wrote the answers" : ""}</span>;
 }
 
 /** The job that is running (or the last one), refreshed every two seconds while it is active. */

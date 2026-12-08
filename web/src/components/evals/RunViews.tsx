@@ -9,10 +9,11 @@ type Ans = {
   input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
 };
-type Detail = { run: RunRow & { note: string }; judge: Judge; judges: string[]; summary: Summary; spend: Spend; answers: Ans[] };
+type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; answers: Ans[] };
+type SplitRow = Record<string, { questions: number; accuracy?: number; before?: number; after?: number }>;
 type Compare = {
   before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; same_judge: boolean;
-  comparison: Record<string, number | [number, number] | null>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
+  comparison: Record<string, number | [number, number] | null | SplitRow>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
   changed: { qid: string; question: string; before: number; after: number }[]; groups: { group: string; questions: number; before: number; after: number }[];
 };
 
@@ -107,14 +108,15 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
       <div className="mb-1"><ParamLine p={d.run.params} /></div>
       {d.run.note && <div className="text-sm mt-1">{d.run.note}</div>}
       {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
-      <div className="text-[13px] my-4"><JudgeNote j={d.judge} /></div>
+      <div className="text-[13px] my-4"><JudgeNote j={d.judge} />{d.judge_warning && <div className="text-warn mt-1">⚠ {d.judge_warning}</div>}</div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors`} />
+        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not score (counted wrong)` : ""} · ${Object.entries((s.by_split ?? {}) as SplitRow).map(([k, v]) => `${k} ${pct(v.accuracy)} (${v.questions})`).join(", ")}`} />
         <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
-        <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} more re-read from cache`} />
+        <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_write_tokens_mean) ?? 0)} written to cache, ${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} re-read from cache`} />
         <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
-        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
+        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
+      <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
       <Answers answers={d.answers} />
@@ -166,10 +168,11 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
       <div className="grid md:grid-cols-2 gap-3">
         <Card className="p-4"><div className="text-[13px] text-muted mb-2">Accuracy</div>
           <div className="text-2xl font-semibold tabular">{pct(c.accuracy_before)} → {pct(c.accuracy_after)}</div>
+          {Object.entries((c.by_split ?? {}) as SplitRow).map(([k, v]) => <div key={k} className="text-xs text-muted mt-1">{k}: {pct(v.before)} → {pct(v.after)} ({v.questions} questions)</div>)}
           <div className="text-xs text-muted mt-1">{ci ? `Likely change between ${(ci[0] * 100).toFixed(1)}% and ${(ci[1] * 100).toFixed(1)}%` : "No questions in common"} · {String(c.questions_compared)} questions compared</div>
           <div className="text-xs text-muted mt-2">Cost of the run: {d.before.spend.usd == null ? "–" : usd(d.before.spend.usd)} → {d.after.spend.usd == null ? "–" : usd(d.after.spend.usd)}</div>
-          <div className="text-xs text-muted mt-1">Tokens, before: {tokenLine({ input: d.before.spend.input_tokens, cached: d.before.spend.cache_read_tokens, output: d.before.spend.output_tokens })}</div>
-          <div className="text-xs text-muted">Tokens, after: {tokenLine({ input: d.after.spend.input_tokens, cached: d.after.spend.cache_read_tokens, output: d.after.spend.output_tokens })}</div></Card>
+          <div className="text-xs text-muted mt-1">Tokens, before: {tokenLine({ input: d.before.spend.input_tokens, cached: d.before.spend.cache_read_tokens, written: d.before.spend.cache_write_tokens, output: d.before.spend.output_tokens })}</div>
+          <div className="text-xs text-muted">Tokens, after: {tokenLine({ input: d.after.spend.input_tokens, cached: d.after.spend.cache_read_tokens, written: d.after.spend.cache_write_tokens, output: d.after.spend.output_tokens })}</div></Card>
         <Card className="p-4 space-y-1.5"><div className="text-[13px] text-muted mb-1">Change (lower is better)</div>
           <Change label="Median time" pctChange={c.seconds_median_change_pct} /><Change label="Slowest 5% time" pctChange={c.seconds_p95_change_pct} /><Change label="Tokens in" pctChange={c.input_tokens_mean_change_pct} /><Change label="Tokens out" pctChange={c.output_tokens_mean_change_pct} /><Change label="Tokens cached" pctChange={c.cache_read_tokens_mean_change_pct} /><Change label="Searches" pctChange={c.searches_mean_change_pct} /><Change label="Model calls" pctChange={c.model_calls_mean_change_pct} /><Change label="Cost" pctChange={c.cost_usd_mean_change_pct} /></Card>
       </div>

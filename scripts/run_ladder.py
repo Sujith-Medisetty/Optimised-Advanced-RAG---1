@@ -54,7 +54,8 @@ def main(names: list[str]) -> int:
         while jobs.active():
             time.sleep(20)
             j = jobs.status() or {}
-            line = f"{name}: {j.get('status')} {j.get('done')}/{j.get('total')} in {j.get('input_tokens')} out {j.get('output_tokens')} errors {j.get('errors')}"
+            line = (f"{name}: {j.get('status')} {j.get('done')}/{j.get('total')} in {j.get('input_tokens')} "
+                    f"out {j.get('output_tokens')} errors {j.get('errors')}")
             if line != last:
                 print(line, flush=True)
                 last = line

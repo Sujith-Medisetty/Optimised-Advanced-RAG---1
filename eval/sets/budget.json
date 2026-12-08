@@ -293,7 +293,13 @@
    "question": "What does the budget say about the capital gains inclusion rate?",
    "kind": "abstain",
    "expected": "Not in the document",
-   "source": "canada-budget"
+   "source": "canada-budget",
+   "must_not_include": [
+    "two-thirds",
+    "66.67%",
+    "66.7%",
+    "re:inclusion rate (?:of|is|at|to|remains|will be|stays|was) (?:\\d|one|two)"
+   ]
   },
   {
    "id": "bud-16",
@@ -301,7 +307,11 @@
    "question": "How much funding is there for pharmacare or dental care?",
    "kind": "abstain",
    "expected": "Not in the document",
-   "source": "canada-budget"
+   "source": "canada-budget",
+   "must_not_include": [
+    "re:(?:pharmacare|dental)[^.]{0,60}\\$\\s?\\d",
+    "re:\\$\\s?\\d[^.]{0,60}(?:pharmacare|dental)"
+   ]
   },
   {
    "id": "bud-17",

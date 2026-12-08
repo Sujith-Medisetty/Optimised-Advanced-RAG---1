@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS run_meta (
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS spend (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT '',
+  tokens INTEGER NOT NULL, usd REAL, detail TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS labels (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, PRIMARY KEY (run_id, qid, repeat));
@@ -66,7 +69,7 @@ class AnswerRecord:
     missing: list[str] = field(default_factory=list)
     forbidden: list[str] = field(default_factory=list)
     anchors: float | None = None
-    page_ok: bool | None = None
+    page_ok: bool | None = None  # cited page overlap: a cited range touches an expected page
     seconds: float = 0.0
     model_calls: int = 0
     tool_calls: int = 0
@@ -83,6 +86,9 @@ class AnswerRecord:
     judged_by: str = ""  # the judge that gave this answer's verdict (empty: scored by exact checks)
     model_seconds: float = 0.0  # time spent waiting for the model (all calls added up)
     tool_seconds: float = 0.0  # time spent in tools: searching, reranking, reading
+    cache_write_tokens: int = 0  # input tokens written to the provider's cache (billed at about 125%)
+    page_exact: bool | None = None  # citation accuracy: a cited source of at most 3 pages includes an expected page
+    judge_failed: bool = False  # the judge could not score this answer (error or stopped): counted as a fail
 
 
 class ResultStore:
@@ -143,6 +149,17 @@ class ResultStore:
             return {}
         rows = self._db.execute("SELECT qid, repeat, data FROM judgments WHERE run_id=? AND judge_id=?", (run_id, jid))
         return {(r[0], r[1]): json.loads(r[2]) for r in rows}
+
+    # ---- model tokens spent outside the answers (the judge, drafting questions): the ledger counts them too
+    def add_spend(self, kind: str, run_id: str, tokens: int, usd: float | None = None,
+                  detail: dict[str, Any] | None = None) -> None:
+        self._db.execute("INSERT INTO spend (at, kind, run_id, tokens, usd, detail) VALUES (?,?,?,?,?,?)",
+                         (time.time(), kind, run_id, int(tokens), usd, json.dumps(detail or {})))
+        self._db.commit()
+
+    def spends(self, since: float = 0.0) -> list[dict[str, Any]]:
+        rows = self._db.execute("SELECT at, kind, run_id, tokens, usd FROM spend WHERE at >= ? ORDER BY at", (since,))
+        return [{"at": r[0], "kind": r[1], "run_id": r[2], "tokens": r[3], "usd": r[4]} for r in rows]
 
     def set_label(self, run_id: str, qid: str, repeat: int, label: str, note: str = "") -> None:
         self._db.execute("INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?,?)",
@@ -251,14 +268,18 @@ class AdminStore(ResultStore):
 def apply_judgments(records: Sequence[AnswerRecord], judged: dict[tuple[str, int], dict[str, Any]],
                     judge_id: str) -> list[AnswerRecord]:
     """The records with each judge-type answer's verdict taken from the judge (pass / fail), so that summaries and
-    comparisons count them. An answer the judge could not score stays 'unscored'."""
+    comparisons count them. An answer the judge could not score (its call failed, or judging stopped before it) counts
+    as a FAIL, flagged `judge_failed` and counted apart: dropping it would raise accuracy by hiding answers."""
     out = []
     for r in records:
+        if r.kind != "judge" or r.verdict == "error":
+            out.append(r)
+            continue
         j = judged.get((r.qid, r.repeat))
-        if r.kind == "judge" and j and j.get("verdict") in ("pass", "fail"):
+        if j and j.get("verdict") in ("pass", "fail"):
             out.append(replace(r, verdict=j["verdict"], judged_by=judge_id))
         else:
-            out.append(r)
+            out.append(replace(r, verdict="fail", judged_by=judge_id, judge_failed=True))
     return out
 
 
@@ -286,42 +307,71 @@ def _mean(values: Sequence[float]) -> float:
     return statistics.fmean(values) if values else 0.0
 
 
+def _majority(values: Sequence[bool]) -> bool:
+    return sum(values) * 2 > len(values)  # a tie is not a pass
+
+
+def tokens_of(r: AnswerRecord) -> int:
+    """Model tokens an answer was billed for at (about) full price or more: fresh input, cache writes, output.
+    Cache reads (about 10%) are kept apart."""
+    return r.input_tokens + r.cache_write_tokens + r.output_tokens
+
+
 def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
+    """Accuracy counts every answer (an error is a wrong answer). Time and token figures leave out answers that
+    errored (their seconds and tokens say nothing about the setup) and say how many were left out."""
     rates = pass_rates(records)
     groups: dict[str, list[float]] = defaultdict(list)
+    splits: dict[str, list[float]] = defaultdict(list)
     group_of = {r.qid: r.group for r in records}
+    split_of = {r.qid: r.split for r in records}
     for q, rate in rates.items():
         groups[group_of[q]].append(rate)
-    pages = [r.page_ok for r in records if r.page_ok is not None and r.verdict != "error"]
-    costs = [r.cost_usd for r in records]
+        splits[split_of[q] or "-"].append(rate)
+    ok = [r for r in records if r.verdict != "error"]
+    overlap = [r.page_ok for r in ok if r.page_ok is not None]
+    exact: dict[str, list[bool]] = defaultdict(list)
+    for r in ok:
+        if r.page_exact is not None:
+            exact[r.qid].append(r.page_exact)
+    cited = [_majority(v) for v in exact.values()]
+    costs = [r.cost_usd for r in ok]
     by_q: dict[str, set[str]] = defaultdict(set)
     for r in records:
         if r.verdict in ("pass", "fail"):
             by_q[r.qid].add(r.verdict)
-    secs = [r.seconds for r in records]
+    secs = [r.seconds for r in ok]
     return {
         "answers": len(records), "questions": len({r.qid for r in records}),
         "scored_questions": len(rates), "accuracy": _mean(list(rates.values())) if rates else None,
         "unscored": sum(r.verdict == "unscored" for r in records),
-        "errors": sum(r.verdict == "error" for r in records),
+        "errors": sum(r.verdict == "error" for r in records),  # also: left out of the time and token figures
+        "judge_failed": sum(r.judge_failed for r in records),  # the judge could not score it: counted as a fail
         "flaky_questions": sum(len(v) > 1 for v in by_q.values()),  # right on one repeat, wrong on another
         "by_group": {g: {"questions": len(v), "accuracy": _mean(v)} for g, v in sorted(groups.items())},
-        "citation_accuracy": (sum(pages) / len(pages)) if pages else None,
+        "by_split": {g: {"questions": len(v), "accuracy": _mean(v)} for g, v in sorted(splits.items())},
+        # loose, per answer: any cited range touches an expected page (a 1-40 chunk counts for page 14)
+        "cited_page_overlap": (sum(overlap) / len(overlap)) if overlap else None,
+        # strict, per question (majority over repeats), only questions with expected pages: a cited source of at
+        # most 3 pages includes an expected page. None when no question of the run has expected pages.
+        "citation_accuracy": (sum(cited) / len(cited)) if cited else None,
+        "citation_questions": len(cited),
         "seconds_median": percentile(secs, 0.5), "seconds_p95": percentile(secs, 0.95), "seconds_mean": _mean(secs),
-        "model_calls_mean": _mean([r.model_calls for r in records]),
-        "model_seconds_mean": _mean([r.model_seconds for r in records]),
-        "tool_seconds_mean": _mean([r.tool_seconds for r in records]),
-        "searches_mean": _mean([r.searches for r in records]),
-        "rerank_passages_mean": _mean([r.rerank_passages for r in records]),
-        "input_tokens_mean": _mean([r.input_tokens for r in records]),
-        "output_tokens_mean": _mean([r.output_tokens for r in records]),
-        "cache_read_tokens_mean": _mean([r.cache_read_tokens for r in records]),
-        "tokens_mean": _mean([r.input_tokens + r.output_tokens for r in records]),  # fresh in + out (cached apart)
+        "model_calls_mean": _mean([r.model_calls for r in ok]),
+        "model_seconds_mean": _mean([r.model_seconds for r in ok]),
+        "tool_seconds_mean": _mean([r.tool_seconds for r in ok]),
+        "searches_mean": _mean([r.searches for r in ok]),
+        "rerank_passages_mean": _mean([r.rerank_passages for r in ok]),
+        "input_tokens_mean": _mean([r.input_tokens for r in ok]),
+        "output_tokens_mean": _mean([r.output_tokens for r in ok]),
+        "cache_read_tokens_mean": _mean([r.cache_read_tokens for r in ok]),
+        "cache_write_tokens_mean": _mean([r.cache_write_tokens for r in ok]),
+        "tokens_mean": _mean([tokens_of(r) for r in ok]),  # fresh in + cache writes + out (cache reads apart)
         "cost_usd_mean": _mean([c for c in costs if c is not None]) if costs and None not in costs else None,
-        "rerank_tokens_mean": _mean([r.rerank_tokens for r in records]),
-        "embed_tokens_mean": _mean([r.embed_tokens for r in records]),
-        "voyage_cost_usd_mean": (_mean([r.voyage_cost_usd for r in records if r.voyage_cost_usd is not None])
-                                 if records and all(r.voyage_cost_usd is not None for r in records) else None),
+        "rerank_tokens_mean": _mean([r.rerank_tokens for r in ok]),
+        "embed_tokens_mean": _mean([r.embed_tokens for r in ok]),
+        "voyage_cost_usd_mean": (_mean([r.voyage_cost_usd for r in ok if r.voyage_cost_usd is not None])
+                                 if ok and all(r.voyage_cost_usd is not None for r in ok) else None),
     }
 
 
@@ -332,8 +382,13 @@ def _change_pct(before: float, after: float) -> float | None:
 
 def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, seed: int = 0,
             resamples: int = 2000) -> dict[str, Any]:
-    """Paired comparison over the questions both runs scored. The accuracy interval is a bootstrap over questions:
-    it says how far the difference could be from chance with THESE questions."""
+    """Paired comparison over the questions BOTH runs answered: every figure (accuracy, time, tokens, cost) is worked
+    out on those questions only, so a run that stopped early or used a different selection cannot look cheaper or
+    better for answering other questions. The accuracy interval is a bootstrap over questions: it says how far the
+    difference could be from chance with THESE questions."""
+    shared = {r.qid for r in before} & {r.qid for r in after}
+    before = [r for r in before if r.qid in shared]
+    after = [r for r in after if r.qid in shared]
     a, b = pass_rates(before), pass_rates(after)
     common = sorted(set(a) & set(b))
     deltas = [b[q] - a[q] for q in common]
@@ -343,37 +398,109 @@ def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, se
         means = sorted(_mean([deltas[rng.randrange(len(deltas))] for _ in deltas]) for _ in range(resamples))
         lo, hi = means[int(0.025 * resamples)], means[int(0.975 * resamples) - 1]
     sa, sb = summarize(before), summarize(after)
-    out: dict[str, Any] = {"questions_compared": len(common), "accuracy_before": sa["accuracy"],
-                           "accuracy_after": sb["accuracy"], "accuracy_delta": _mean(deltas) if deltas else None,
-                           "accuracy_ci": (lo, hi) if deltas else None}
+    split_of = {r.qid: r.split or "-" for r in (*before, *after)}
+    by_split: dict[str, dict[str, Any]] = {}
+    for sp in sorted({split_of[q] for q in common}):
+        qs = [q for q in common if split_of[q] == sp]
+        by_split[sp] = {"questions": len(qs), "before": _mean([a[q] for q in qs]), "after": _mean([b[q] for q in qs])}
+    out: dict[str, Any] = {"questions_compared": len(common), "accuracy_before": _mean([a[q] for q in common])
+                           if common else None, "accuracy_after": _mean([b[q] for q in common]) if common else None,
+                           "accuracy_delta": _mean(deltas) if deltas else None,
+                           "accuracy_ci": (lo, hi) if deltas else None, "by_split": by_split,
+                           "errors_before": sa["errors"], "errors_after": sb["errors"],
+                           "judge_failed_before": sa["judge_failed"], "judge_failed_after": sb["judge_failed"]}
     for key in ("seconds_median", "seconds_p95", "input_tokens_mean", "output_tokens_mean", "cache_read_tokens_mean",
-                "tokens_mean", "searches_mean", "model_calls_mean", "rerank_passages_mean"):
+                "cache_write_tokens_mean", "tokens_mean", "searches_mean", "model_calls_mean",
+                "rerank_passages_mean"):
         out[f"{key}_change_pct"] = _change_pct(sa[key], sb[key])
     ca, cb = sa["cost_usd_mean"], sb["cost_usd_mean"]
     out["cost_usd_mean_change_pct"] = _change_pct(ca, cb) if ca is not None and cb is not None else None
     return out
 
 
-def verdict(cmp: dict[str, Any], *, tolerance: float = 0.02, min_gain_pct: float = 5.0) -> tuple[str, str]:
+def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any], *, judge_a: str | None = None,
+                        judge_b: str | None = None, scorer_a: Any = None, scorer_b: Any = None,
+                        small: int = 30) -> tuple[list[str], list[str], bool]:
+    """(blockers, notes, time comparable) for two stored runs (`a` before, `b` after, as `ResultStore.run` gives
+    them). A blocker means the two runs did not measure the same thing: the verdict is then "inconclusive", never
+    keep or reject. Notes are shown beside the verdict. `scorer_a`/`scorer_b` replace the recorded scorer versions
+    (a rescoring script scores both with the current scorer)."""
+    fa, fb = a.get("fingerprint") or {}, b.get("fingerprint") or {}
+    pa, pb = fa.get("run_params") or {}, fb.get("run_params") or {}
+    blockers: list[str] = []
+    notes: list[str] = []
+    for run in (a, b):
+        if run.get("status") != "done":
+            blockers.append(f"run {run.get('label') or run.get('id')} did not finish (status: {run.get('status')}), "
+                            "so it may have left out questions or stopped part way")
+    if a.get("set") != b.get("set"):
+        blockers.append("the runs used different question sets: only questions both answered are compared")
+    elif fa.get("set_version") != fb.get("set_version") or (
+            fa.get("set_hash") and fb.get("set_hash") and fa.get("set_hash") != fb.get("set_hash")):
+        blockers.append("the question set changed between the two runs")
+    sa_ = fa.get("scorer") if scorer_a is None else scorer_a
+    sb_ = fb.get("scorer") if scorer_b is None else scorer_b
+    if sa_ != sb_:
+        blockers.append(f"the runs were scored by different scorer versions ({sa_} and {sb_}): rescore both "
+                        "(scripts/rescore.py)")
+    if judge_a != judge_b:
+        blockers.append("the two runs were scored by different judges, so explanation questions are not directly "
+                        "comparable. Judge both with the same judge first")
+    if pa.get("split") != pb.get("split"):
+        blockers.append(f"the runs chose different splits ({pa.get('split') or 'dev and test'} and "
+                        f"{pb.get('split') or 'dev and test'})")
+    time_ok = fa.get("workers") == fb.get("workers")
+    if not time_ok:
+        notes.append(f"The runs used different numbers of answers at once ({fa.get('workers')} and "
+                     f"{fb.get('workers')}), so seconds are not comparable and time does not count in the verdict. "
+                     "Accuracy and tokens still are.")
+    if len(cmp.get("by_split") or {}) > 1:
+        notes.append("The comparison mixes dev and test questions: accuracy is shown for each apart. Tune on dev; "
+                     "look at test only to confirm a choice.")
+    if cmp.get("questions_compared", 0) < small:
+        notes.append(f"Only {cmp.get('questions_compared', 0)} questions are compared: with fewer than about "
+                     f"{small} the score can swing a lot.")
+    errs = (cmp.get("errors_before") or 0, cmp.get("errors_after") or 0)
+    if any(errs):
+        notes.append(f"Answers that errored ({errs[0]} before, {errs[1]} after) count as wrong in accuracy and are "
+                     "left out of the time and token figures.")
+    jf = (cmp.get("judge_failed_before") or 0, cmp.get("judge_failed_after") or 0)
+    if any(jf):
+        notes.append(f"The judge could not score {jf[0]} answers before and {jf[1]} after: they count as wrong.")
+    return [x[0].upper() + x[1:] for x in blockers], notes, time_ok
+
+
+def verdict(cmp: dict[str, Any], *, tolerance: float = 0.02, min_gain_pct: float = 5.0,
+            blockers: Sequence[str] = (), time_comparable: bool = True) -> tuple[str, str]:
     """keep | reject | inconclusive, with the reason in words.
 
+    inconclusive  first, when the runs did not measure the same thing (`blockers`: different question sets, set
+                  version, scorer version or judge, an unfinished run ...)
     reject        accuracy is clearly worse (even the best case of the interval is below zero)
-    keep          accuracy is not worse by more than `tolerance` (worst case of the interval) AND cost or time fell
-                  by at least `min_gain_pct`
-    inconclusive  anything else: the interval is too wide to rule out a loss, or nothing got cheaper or faster"""
+    keep          accuracy is not worse by more than `tolerance` (worst case of the interval) AND at least one of
+                  tokens, time or cost fell by `min_gain_pct` or more AND none of them rose by more than `min_gain_pct`
+    inconclusive  anything else: the interval is too wide to rule out a loss, nothing got cheaper or faster, or one
+                  figure got better while another got worse"""
+    if blockers:
+        return "inconclusive", "the runs are not comparable: " + "; ".join(blockers)
     ci = cmp["accuracy_ci"]
     if ci is None:
         return "inconclusive", "no question was scored in both runs"
     lo, hi = ci
     if hi < 0:
         return "reject", f"accuracy is clearly lower (change between {lo:+.1%} and {hi:+.1%})"
-    cmp = {**cmp, "tokens_mean_change_pct": cmp.get("tokens_mean_change_pct", cmp.get("input_tokens_mean_change_pct"))}
-    gains = [(name, -cmp[k]) for name, k in (("time", "seconds_median_change_pct"),
-                                              ("tokens", "tokens_mean_change_pct"),
-                                              ("cost", "cost_usd_mean_change_pct")) if cmp.get(k) is not None]
-    saved = [f"{name} {gain:.0f}% lower" for name, gain in gains if gain >= min_gain_pct]
-    if lo >= -tolerance and saved:
-        return "keep", f"accuracy held (worst case {lo:+.1%}); {', '.join(saved)}"
+    tokens = cmp.get("tokens_mean_change_pct", cmp.get("input_tokens_mean_change_pct"))
+    figures = [("tokens", tokens), ("cost", cmp.get("cost_usd_mean_change_pct"))]
+    if time_comparable:
+        figures.insert(0, ("time", cmp.get("seconds_median_change_pct")))
+    known = [(name, v) for name, v in figures if v is not None]
+    saved = [f"{name} {-v:.0f}% lower" for name, v in known if -v >= min_gain_pct]
+    worse = [f"{name} {v:+.0f}%" for name, v in known if v > min_gain_pct]
     if lo < -tolerance:
         return "inconclusive", f"accuracy could be lower by up to {-lo:.1%}; more questions or repeats are needed"
+    if worse:
+        return "inconclusive", (f"accuracy held (worst case {lo:+.1%}) but {', '.join(worse)}"
+                                + (f" while {', '.join(saved)}" if saved else ""))
+    if saved:
+        return "keep", f"accuracy held (worst case {lo:+.1%}); {', '.join(saved)}"
     return "inconclusive", "accuracy held but nothing got clearly cheaper or faster"

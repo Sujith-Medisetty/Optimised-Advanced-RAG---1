@@ -176,7 +176,7 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
         <Card key={s.name} className="p-4">
           <div className="flex flex-wrap items-start gap-3">
             <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => setOpen(s.name)}>
-              <div className="font-medium">{s.name} <Badge tone={s.source === "custom" ? "accent" : "neutral"} className="ml-1">{s.source === "custom" ? "yours" : "built in"}</Badge> {s.small && <Badge tone="warn" className="ml-1">under 30 questions</Badge>}</div>
+              <div className="font-medium">{s.name} <Badge tone={s.source === "custom" ? "accent" : "neutral"} className="ml-1">{s.source === "custom" ? "yours" : "built in"}</Badge> {s.small && <Badge tone="warn" className="ml-1">under 30 questions</Badge>} {s.with_pages === 0 && <Badge tone="neutral" className="ml-1">no expected pages: no citation accuracy</Badge>}</div>
               <div className="text-sm text-muted mt-0.5">{s.questions} questions{s.pending ? ` · ${s.pending} drafts waiting for your approval` : ""}</div>
               <div className="text-xs text-muted mt-1">{s.requires.length ? <>Documents: {s.requires.map((r) => <span key={r.name} className={cx("mr-2", r.ready ? "text-ok" : "text-bad")}>{r.name}{r.ready ? "" : " (not uploaded)"}</span>)}</> : "Works on any documents"}</div></button>
             <div className="flex gap-1.5"><Button size="sm" variant="primary" onClick={() => runSet(s.name)}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>

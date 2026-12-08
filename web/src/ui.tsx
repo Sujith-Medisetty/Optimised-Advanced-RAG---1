@@ -16,7 +16,7 @@ export const fmtNum = (n: number) => n.toLocaleString("en-US");
 /** Compact token count: 950, 1.2k, 31k, 2.4M. */
 export const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
 /** Tokens told apart everywhere, never added together: what went in, what was re-read from cache, what came out. */
-export const tokenLine = (t: { input: number; cached?: number; output: number }) => `${fmtTok(t.input)} in · ${t.cached ? `${fmtTok(t.cached)} cached · ` : ""}${fmtTok(t.output)} out`;
+export const tokenLine = (t: { input: number; cached?: number; written?: number; output: number }) => `${fmtTok(t.input)} in · ${t.written ? `${fmtTok(t.written)} written to cache · ` : ""}${t.cached ? `${fmtTok(t.cached)} cached · ` : ""}${fmtTok(t.output)} out`;
 export function fmtAgo(ts: number) {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 10) return "just now";

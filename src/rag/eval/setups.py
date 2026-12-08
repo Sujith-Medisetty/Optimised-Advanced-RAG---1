@@ -117,3 +117,12 @@ def promotable(overrides: dict[str, Any]) -> dict[str, Any]:
 def fields() -> list[dict[str, Any]]:
     return [{"key": o.key, "label": o.label, "kind": o.kind, "help": o.help, "lo": o.lo, "hi": o.hi,
              "choices": list(o.choices), "workspace": o.workspace, "nullable": o.nullable} for o in OPTIONS]
+
+
+def same_overrides(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Were two runs (or a run and a named setup) made with the same changes? Compared as validated values, so 5 and
+    5.0 or a left-empty field do not count as a difference."""
+    try:
+        return validate(a) == validate(b)
+    except OverrideError:
+        return False

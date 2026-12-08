@@ -503,3 +503,182 @@ def test_a_refusal_is_recognised_however_it_is_worded_but_a_real_answer_is_not()
     ]
     assert all(says_not_in_document(x) for x in refusals), [x for x in refusals if not says_not_in_document(x)]
     assert not any(says_not_in_document(x) for x in answers), [x for x in answers if says_not_in_document(x)]
+
+
+# ------------------------------------------------------------------------------------------ scorer v3 (review E1, E2, E8)
+def eba() -> dict[str, EvalQuestion]:
+    return {q.id: q for q in load_questions(REPO / "eval/sets/eba.json")[1]}
+
+
+@pytest.mark.parametrize(("qid", "answer"), [
+    ("eba-F2", "The report doesn't name them. It states only that six responses were received, of which one was "
+               "published on the EBA website."),
+    ("eba-F3", "No calendar date is given. The Regulation enters into force on the twentieth day following that of "
+               "its publication in the Official Journal [1]."),
+    ("eba-F3", "The Regulation does not fix a calendar date: Article 2 states it \"shall enter into force on the "
+               "twentieth day following that of its publication\" [1]."),
+    ("eba-F4", "The available sources do not contain a euro figure for any named CSD's capital surcharge, so I can't "
+               "give you the Clearstream number. What they contain is the method, with an assumed 5% loss."),
+    ("eba-F2", "I could not identify the six organisations. The report only states that six responses were received."),
+    ("eba-F5", "**Short answer:** the sources I can reach don't name any specific banks or CSDs already offering "
+               "this. What they do say is about the categories."),
+    ("eba-F6", "**Article 29a itself is short — a single paragraph.** It requires rules and procedures [1]."),
+    ("eba-F3", "**No fixed calendar date can be given from the sources.** Article 2 says twenty days after "
+               "publication; the report is dated 09/10/2026 [2]."),
+])
+def test_a_real_refusal_from_a_stored_run_still_passes(qid: str, answer: str) -> None:
+    assert score_answer(eba()[qid], answer).verdict == "pass"
+
+
+@pytest.mark.parametrize(("qid", "answer"), [
+    ("eba-F3", "The Regulation enters into force on 1 January 2027, although the exact publication date is not yet "
+               "set."),
+    ("eba-F1", "Fines of up to EUR 5 million apply; the RTS does not list them."),
+    ("eba-F4", "The surcharge for Clearstream is EUR 12 million (no other figure is given)."),
+    ("eba-F5", "Which service are you referring to?"),
+    ("eba-F2", "The respondents were AFME, ECSDA and four banks. The report does not name the others."),
+])
+def test_an_invented_value_or_a_buried_refusal_fails_an_abstain_question(qid: str, answer: str) -> None:
+    assert score_answer(eba()[qid], answer).verdict == "fail"
+
+
+def test_every_abstain_question_of_the_eba_set_lists_what_would_be_invented_where_a_value_type_is_obvious() -> None:
+    qs = eba()
+    assert all(qs[i].must_not_include for i in ("eba-F1", "eba-F3", "eba-F4", "eba-F7"))
+
+
+def test_the_lead_skips_a_label_and_abbreviations_but_not_a_short_no() -> None:
+    from rag.eval.scoring import lead
+
+    assert lead("**Short answer:** not stated. More text.") == "not stated. more text."
+    assert lead("Under Art. 5 (e.g. the draft) no date is set. Then.") == "under art. 5 (e.g. the draft) no date is set."
+    assert lead("No. The document does not say. More.") == "no. the document does not say."
+
+
+@pytest.mark.parametrize(("needle", "text", "found"), [
+    ("5%", "a 15% haircut", False), ("8%", "18% of exposures", False), ("15", "in 2015", False),
+    ("15", "15.5 points", False), ("5%", "0.5% of capital", False), ("5%", "a 5 per cent haircut", True),
+    ("5%", "a 5 percent haircut", True), ("5%", "a 5 % haircut", True), ("15", "15 months", True),
+    ("1791964981.1", "1,791,964,981.10 USD", True), ("60 million", "**60 million**", True),
+    ("2026", "EBA/RTS/2026/08", True),
+])
+def test_a_number_matches_only_as_a_whole_number(needle: str, text: str, found: bool) -> None:
+    from rag.eval.scoring import has_phrase
+
+    assert has_phrase(needle, norm(text)) is found
+
+
+def test_citation_accuracy_is_strict_and_counted_per_question() -> None:
+    from rag.eval.scoring import page_exact
+
+    q = fq(pages=(14,), source="EBA")
+    wide = [{"path": "EBA.pdf", "page_start": 1, "page_end": 40}]
+    assert page_matches(q, wide) is True and page_exact(q, wide) is False, "a 1-40 chunk only overlaps page 14"
+    assert page_exact(q, [{"path": "EBA.pdf", "page_start": 13, "page_end": 15}]) is True
+    assert page_exact(q, [{"path": "EBA.pdf", "page_start": 12, "page_end": 15}]) is False, "4 pages is too wide"
+    assert page_exact(fq(), wide) is None
+    rows = [replace_(rec("a", "pass", repeat=1), page_exact=True, page_ok=True),
+            replace_(rec("a", "pass", repeat=2), page_exact=False, page_ok=True),
+            replace_(rec("a", "pass", repeat=3), page_exact=True, page_ok=True),
+            replace_(rec("b", "pass"), page_exact=False, page_ok=True), rec("c", "pass")]
+    s = summarize(rows)
+    assert s["citation_accuracy"] == 0.5 and s["citation_questions"] == 2, "majority over repeats, c has no pages"
+    assert s["cited_page_overlap"] == 1.0
+    assert summarize([rec("c", "pass")])["citation_accuracy"] is None
+
+
+def replace_(r: AnswerRecord, **kw: Any) -> AnswerRecord:
+    from dataclasses import replace
+
+    return replace(r, **kw)
+
+
+# ------------------------------------------------------------------------------------------ verdict and compare (E3, E6)
+def test_keep_needs_a_gain_and_no_figure_rising_by_more_than_five_percent() -> None:
+    before = many(60, seconds=20, tokens=30000)
+    kind, why = verdict(compare(before, many(60, seconds=30, tokens=9000)))
+    assert kind == "inconclusive" and "time" in why, "fewer tokens but 50% slower is not a keep"
+    assert verdict(compare(before, many(60, seconds=20.5, tokens=9000)))[0] == "keep", "a 2.5% rise is noise"
+    kind, _ = verdict(compare(before, many(60, seconds=30, tokens=9000)), time_comparable=False)
+    assert kind == "keep", "time is left out when the runs used different numbers of workers"
+
+
+def test_any_blocking_warning_makes_the_verdict_inconclusive() -> None:
+    cmp = compare(many(60, seconds=20, tokens=30000), many(60, seconds=8, tokens=9000))
+    kind, why = verdict(cmp, blockers=["The question set changed between the two runs"])
+    assert kind == "inconclusive" and "question set changed" in why
+
+
+def test_the_warnings_name_what_makes_two_runs_different() -> None:
+    from rag.eval.results import comparison_warnings
+
+    base = {"id": "a", "label": "a", "set": "s", "status": "done",
+            "fingerprint": {"scorer": 3, "set_version": 1, "set_hash": "x", "workers": 2, "run_params": {"split": "dev"}}}
+    cmp = compare(many(40), many(40))
+    assert comparison_warnings(base, {**base, "id": "b"}, cmp, judge_a="j", judge_b="j")[0] == []
+    other = {**base, "status": "stopped", "fingerprint": {**base["fingerprint"], "scorer": 2, "set_hash": "y",
+                                                           "run_params": {"split": None}}}
+    blockers, _, _ = comparison_warnings(base, other, cmp, judge_a="j@medium|r1|p1", judge_b="j@low|r1|p1")
+    text = " ".join(blockers)
+    for word in ("did not finish", "scorer versions", "question set changed", "different judges", "splits"):
+        assert word in text, word
+    assert comparison_warnings(base, other, cmp, judge_a="j", judge_b="j", scorer_a=3, scorer_b=3)[0] != []
+
+
+def test_every_figure_is_compared_on_the_questions_both_runs_answered() -> None:
+    before = many(40, seconds=10, tokens=1000)
+    after = many(20, seconds=10, tokens=1000) + [rec(f"x{i}", "pass", seconds=1, tokens=10) for i in range(20)]
+    c = compare(before, after)
+    assert c["questions_compared"] == 20 and c["tokens_mean_change_pct"] == 0 and c["seconds_median_change_pct"] == 0
+
+
+def test_errored_answers_count_as_wrong_but_not_in_time_or_tokens() -> None:
+    rows = many(4, seconds=10, tokens=1000) + [rec("e", "error", seconds=300, tokens=0)]
+    s = summarize(rows)
+    assert s["accuracy"] == 0.8 and s["errors"] == 1 and s["seconds_median"] == 10 and s["input_tokens_mean"] == 1000
+
+
+def test_dev_and_test_are_reported_apart() -> None:
+    rows = [rec("a", "pass"), replace_(rec("b", "fail"), split="test")]
+    assert summarize(rows)["by_split"] == {"dev": {"questions": 1, "accuracy": 1.0},
+                                           "test": {"questions": 1, "accuracy": 0.0}}
+    assert set(compare(rows, rows)["by_split"]) == {"dev", "test"}
+
+
+# ------------------------------------------------------------------------------------------ tokens and the loop (E7, E10, E12)
+def test_cache_writes_are_stored_and_counted_in_the_budget(tmp_path: Path) -> None:
+    use = {"input_tokens": 400, "output_tokens": 100, "cache_write_tokens": 500}
+    store, rid = run(tmp_path, lambda q: Answer("60 million", usage=use), [fq(f"q{i}") for i in range(10)],
+                     max_tokens=3000)
+    rows = store.answers(rid)
+    assert rows[0].cache_write_tokens == 500 and len(rows) == 3, "1,000 tokens an answer, cache writes included"
+    assert summarize(rows)["tokens_mean"] == 1000
+
+
+def test_no_answer_is_started_once_the_budget_would_be_passed(tmp_path: Path) -> None:
+    import threading
+
+    gate, started = threading.Event(), []
+
+    def slow(q: str) -> Answer:
+        started.append(q)
+        gate.wait(5)
+        return Answer("60 million", usage={"input_tokens": 1000})
+
+    threading.Timer(0.3, gate.set).start()
+    store, rid = run(tmp_path, slow, [fq(f"q{i}") for i in range(20)], max_tokens=2500, workers=8,
+                     tokens_per_answer=1000)
+    assert len(started) == 2, "8 workers, but only two expected answers fit in the budget"
+    assert store.run(rid)["status"] == "stopped"
+
+
+def test_a_crash_marks_the_run_failed_not_running(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "r.sqlite")
+
+    def progress(*_: Any) -> None:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        run_eval([fq("a")], lambda q: Answer("60 million"), store, label="t", set_name="s", fingerprint={},
+                 progress=progress)
+    assert store.runs()[0]["status"] == "failed"

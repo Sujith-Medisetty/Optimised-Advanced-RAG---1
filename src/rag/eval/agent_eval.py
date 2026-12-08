@@ -24,7 +24,7 @@ from typing import Any
 from rag.config import Settings
 from rag.eval import permission
 from rag.eval.questions import EvalQuestion
-from rag.eval.results import AnswerRecord, ResultStore
+from rag.eval.results import AnswerRecord, ResultStore, tokens_of
 from rag.eval.scoring import SCORER_VERSION, score_answer
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
@@ -67,6 +67,7 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question,
         answer=ans.text, sources=[keep_source(s) for s in ans.sources], verdict=score.verdict,
         missing=list(score.missing), forbidden=list(score.forbidden), anchors=score.anchors, page_ok=score.page_ok,
+        page_exact=score.page_exact, cache_write_tokens=int(u.get("cache_write_tokens", 0)),
         seconds=round(seconds, 2), model_calls=int(u.get("model_calls", 0)), tool_calls=int(u.get("tool_calls", 0)),
         searches=searches, rerank_passages=searches * rerank_candidates, input_tokens=int(u.get("input_tokens", 0)),
         output_tokens=int(u.get("output_tokens", 0)), cache_read_tokens=int(u.get("cache_read_tokens", 0)),
@@ -80,15 +81,33 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
              guard: Callable[[], object] | None = None,
              progress: Callable[[int, int, AnswerRecord], None] | None = None,
              rerank_candidates: int = 0, workers: int = 1,
-             on_start: Callable[[str], None] | None = None) -> str:
+             on_start: Callable[[str], None] | None = None, tokens_per_answer: float = 0.0) -> str:
     """Ask every question `repeats` times, `workers` at a time. Returns the run id. Stops early (and says why in the
     run's status) when the permission runs out (`guard` raises), the token budget is used up, or answers keep failing.
+
+    The token budget (fresh input + cache writes + output) is checked before each answer is SENT, counting the answers
+    still running at their expected size (`tokens_per_answer` until real answers give an average): no new answer is
+    started once the budget would be passed, so a run overshoots by at most what the answers in flight use beyond
+    their expected size. A crash marks the run "failed" (it is never left "running").
 
     Accuracy, tokens and searches do not depend on how many answers run at once, so a run may use several workers. The
     seconds of each answer then include some waiting caused by the others (the model provider's limits, the machine):
     compare seconds only between runs made with the same number of workers, and time a final choice with one worker.
     Only this thread stores results and checks the permission, so the stop rules work the same with any number."""
     run_id = store.create_run(label, set_name, repeats, {**fingerprint, "workers": workers})
+    try:
+        return _run(run_id, questions, answer, store, repeats=repeats, max_tokens=max_tokens, guard=guard,
+                    progress=progress, rerank_candidates=rerank_candidates, workers=workers, on_start=on_start,
+                    tokens_per_answer=tokens_per_answer)
+    except BaseException as exc:
+        store.finish(run_id, "failed", f"the run stopped unexpectedly ({type(exc).__name__})")
+        raise
+
+
+def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, repeats: int,
+         max_tokens: int | None, guard: Callable[[], object] | None,
+         progress: Callable[[int, int, AnswerRecord], None] | None, rerank_candidates: int, workers: int,
+         on_start: Callable[[str], None] | None, tokens_per_answer: float) -> str:
     if on_start is not None:
         on_start(run_id)
     jobs = [(repeat, q) for repeat in range(1, repeats + 1) for q in questions]
@@ -120,7 +139,8 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
                 except permission.EvalPermissionError as exc:
                     status, note, stop = "stopped", str(exc), "permission"
                     break
-                if max_tokens is not None and spent >= max_tokens:
+                per = spent / done if done else tokens_per_answer  # what one answer is expected to use
+                if max_tokens is not None and (spent >= max_tokens or spent + per * (len(pending) + 1) > max_tokens):
                     status, note, stop = "stopped", f"the token budget ({max_tokens:,}) was used up", "budget"
                     break
                 pending.add(pool.submit(work, *job))
@@ -134,7 +154,7 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
                     continue
                 store.add(run_id, rec)
                 done += 1
-                spent += rec.input_tokens + rec.output_tokens
+                spent += tokens_of(rec)
                 failures = failures + 1 if rec.verdict == "error" else 0
                 if progress is not None:
                     progress(done, total, rec)

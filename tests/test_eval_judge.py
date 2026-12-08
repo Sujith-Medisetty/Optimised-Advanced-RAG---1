@@ -126,9 +126,22 @@ def test_verdicts_live_beside_the_answers_and_count_in_the_summary(tmp_path: Pat
     assert store.judge_ids(run_id) == ["m|r1|p1"]
     scored = apply_judgments(store.answers(run_id), store.judgments(run_id), "m|r1|p1")
     sm = summarize(scored)
-    assert sm["scored_questions"] == 1 and sm["accuracy"] == 1.0 and sm["unscored"] == 1
-    assert [r.judged_by for r in scored] == ["m|r1|p1", ""]
+    # an answer the judge could not score counts as wrong (dropping it would hide it), and is counted apart
+    assert sm["scored_questions"] == 2 and sm["accuracy"] == 0.5 and sm["unscored"] == 0 and sm["judge_failed"] == 1
+    assert [r.judged_by for r in scored] == ["m|r1|p1", "m|r1|p1"] and [r.judge_failed for r in scored] == [False, True]
     assert store.answers(run_id)[0].verdict == "unscored", "the recorded answer is never rewritten"
+
+
+def test_an_answer_the_judge_never_reached_counts_as_wrong(tmp_path: Path) -> None:
+    store = ResultStore(tmp_path / "r.sqlite")
+    run_id = store.create_run("x", "s", 1, {})
+    for qid in ("j1", "j2", "j3"):
+        store.add(run_id, rec(qid))
+    store.add_judgment(run_id, "j1", 1, "m@medium|r1|p1", {"verdict": "pass"})  # judging stopped after one answer
+    sm = summarize(apply_judgments(store.answers(run_id), store.judgments(run_id), "m@medium|r1|p1"))
+    assert sm["accuracy"] == 1 / 3 and sm["judge_failed"] == 2
+    unjudged = summarize(store.answers(run_id))
+    assert unjudged["accuracy"] is None and unjudged["unscored"] == 3, "with no judge at all they stay unscored"
 
 
 def test_agreement_with_a_person_counts_both_directions_of_error() -> None:
