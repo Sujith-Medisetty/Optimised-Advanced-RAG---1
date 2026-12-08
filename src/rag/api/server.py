@@ -51,6 +51,11 @@ COOKIE = "rag_session"
 CSRF_HEADER = ("x-requested-with", "rag-ui")
 MAX_CHATS_AT_ONCE = 8
 SIGNUPS_PER_HOUR = 5  # per network address, so nobody can flood the approval list or fill the disk
+# The page loads nothing from anywhere else, so a hostile document cannot make the browser send data out through an
+# image, script, style or font address (the usual way a prompt injection leaks what it read).
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "font-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; "
+       "form-action 'self'; frame-ancestors 'none'")
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
 
@@ -374,6 +379,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "same-origin"
+        resp.headers["Content-Security-Policy"] = CSP
         path = request.url.path
         if path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
@@ -788,14 +794,14 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         """Clear all of the signed-in user's chats (never anyone else's)."""
         c = ctx_of(request)
         for cid in c.runs.running(user.id):
-            c.runs.drop(cid)
+            c.runs.drop(cid, user.id)
         return {"deleted": c.db.delete_all_conversations(user.id)}
 
     @api.delete("/api/conversations/{cid}")
     def delete_conversation(cid: str, request: Request, user: User = Depends(current_user),
                             _: None = Depends(csrf)) -> dict[str, bool]:
         c = ctx_of(request)
-        c.runs.drop(cid)  # an answer still being written for it stops
+        c.runs.drop(cid, user.id)  # an answer still being written for it stops (only the owner's)
         c.db.delete_conversation(cid, user.id)
         return {"ok": True}
 
@@ -1861,7 +1867,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(409, "Their files are still being processed. Try again in a moment.")
         stats = c.db.person_stats(uid)
         for cid in c.runs.running(uid):  # an answer still being written for them stops
-            c.runs.drop(cid)
+            c.runs.drop(cid, uid)
         keys: set[str] = set()
         for rec in [r for r in c.db.uploads() if r["owner_id"] == uid and r["space"] == "personal"]:
             keys |= c.uploads.remove(rec["id"], forget_vectors=False)

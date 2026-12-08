@@ -238,6 +238,8 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
           <div className="prose-answer">
             <Markdown remarkPlugins={[remarkGfm]} urlTransform={(u) => (u.startsWith("cite:") ? u : defaultUrlTransform(u))}
               components={{
+                // a remote picture in an answer would be fetched at once, with whatever a hostile document put in its address: show the description instead
+                img: ({ alt }) => <span className="text-muted">[image{alt ? `: ${alt}` : ""} not shown]</span>,
                 a: ({ href, children }) => {
                   if (href?.startsWith("cite:")) {
                     const n = Number(href.slice(5));

@@ -165,6 +165,8 @@ def test_runs_belong_to_their_person_and_one_at_a_time() -> None:
     assert runs.running("u1") == {"c1"} and runs.running("u2") == set()
     first.finish()
     assert runs.running("u1") == set() and runs.start("c1", "u1") is not None  # finished: a new question may start
-    runs.drop("c1")
+    runs.drop("c1", "u2")  # another person cannot stop it
+    assert runs.get("c1", "u1") is not None
+    runs.drop("c1", "u1")
     assert runs.get("c1", "u1") is None
 

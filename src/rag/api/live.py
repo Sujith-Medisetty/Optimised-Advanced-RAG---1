@@ -82,11 +82,14 @@ class LiveRuns:
         with self._lock:
             return {cid for cid, r in self._runs.items() if r.user_id == user_id and not r.finished}
 
-    def drop(self, cid: str) -> None:
+    def drop(self, cid: str, user_id: str) -> None:
+        """Stop and forget a conversation's run, but only for the person it belongs to."""
         with self._lock:
-            run = self._runs.pop(cid, None)
-        if run is not None:
-            run.cancel()
+            run = self._runs.get(cid)
+            if run is None or run.user_id != user_id:
+                return
+            del self._runs[cid]
+        run.cancel()
 
     def _forget_old(self) -> None:
         now = time.monotonic()
