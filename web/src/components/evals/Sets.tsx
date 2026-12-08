@@ -1,11 +1,13 @@
 import { AlertTriangle, ArrowLeft, Check, CheckCheck, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { Badge, Button, Card, Dialog, Skeleton, cx, useToast } from "../../ui";
+import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, useToast } from "../../ui";
 import { Field2, type SetInfo, inputCls } from "./shared";
 
 type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; status?: string; split?: string };
 type Detail = SetInfo & { editable: boolean; items: Q[] };
+type Draft = { files: { id: string; filename: string }[]; chosen: string[]; n: number; complexity: "easy" | "mixed" | "hard"; kinds: string[]; check: boolean; instructions: string; ack: boolean };
+type DraftEstimate = { calls: number; questions: number; sections: number; tokens: { low: number; mid: number; high: number }; minutes: { low: number; high: number }; notes: string[] };
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
 const blank = { id: "", group: "", question: "", kind: "facts", expected: "", must_include: "", must_not_include: "", rubric: "", mistakes: "", needed: "", source: "" };
@@ -51,26 +53,39 @@ export function DocPicker({ files, chosen, onChange }: { files: DocFile[]; chose
   return <div className="max-h-52 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{[...names, ...missing].map((n) => <label key={n} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={chosen.includes(n)} onChange={() => onChange(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> <span className="truncate">{n}</span>{missing.includes(n) && <span className="text-xs text-bad">not uploaded</span>}</label>)}</div>;
 }
 
-function SetDetail({ name, back, changed, runSet }: { name: string; back: () => void; changed: () => void; runSet: (name: string) => void }) {
+function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: string; back: () => void; changed: () => void; runSet: (name: string) => void; onDrafting: () => void; jobKey: string }) {
   const toast = useToast();
   const [d, setD] = useState<Detail | null>(null);
   const [form, setForm] = useState<{ q: Q | null } | null>(null);
   const [imp, setImp] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ files: { id: string; filename: string }[]; chosen: string[]; n: number } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [est, setEst] = useState<DraftEstimate | null>(null);
+  const [estErr, setEstErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [approveAll, setApproveAll] = useState(false);
   const load = () => api<Detail>(`/api/evals/sets/${encodeURIComponent(name)}`).then(setD).catch((e) => toast("bad", e.message));
-  useEffect(() => { load(); }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [name, jobKey]); // eslint-disable-line react-hooks/exhaustive-deps  (a drafting job writes batches while it runs)
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast("ok", ok); await load(); changed(); } catch (e) { toast("bad", (e as Error).message); } };
   const url = `/api/evals/sets/${encodeURIComponent(name)}`;
   const importJson = () => act(async () => { const arr = JSON.parse(imp ?? "[]"); const questions = Array.isArray(arr) ? arr : arr.questions; await api(`${url}/import`, { method: "POST", json: { questions } }); setImp(null); }, "Imported");
-  const openDraft = async () => { const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options"); setDraft({ files: o.files, chosen: [], n: 5 }); };
+  const openDraft = async () => {
+    const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options");
+    setEst(null); setEstErr(""); setDraft({ files: o.files, chosen: d?.requires.length ? o.files.filter((f) => d.requires.some((r) => r.name.toLowerCase() === f.filename.toLowerCase())).map((f) => f.id) : [], n: 20, complexity: "mixed", kinds: ["facts", "judge", "abstain"], check: true, instructions: "", ack: false });
+  };
   const [docs, setDocs] = useState<{ files: { id: string; filename: string }[]; chosen: string[] } | null>(null);
   const openDocs = async () => { const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options"); setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
   const saveDocs = () => act(async () => { await api(url, { method: "PATCH", json: { requires: docs?.chosen ?? [] } }); setDocs(null); }, "Documents saved");
+  const draftBody = (x: Draft) => ({ file_ids: x.chosen, n: x.n, complexity: x.complexity, kinds: x.kinds, check: x.check, instructions: x.instructions, acknowledged: x.ack });
+  const draftKey = draft ? JSON.stringify([draft.chosen, draft.n, draft.complexity, draft.kinds, draft.check]) : "";
+  useEffect(() => {
+    if (!draft || draft.chosen.length === 0 || draft.kinds.length === 0) { setEst(null); setEstErr(""); return; }
+    setEst(null); setEstErr("");
+    const t = setTimeout(() => { api<DraftEstimate>(`${url}/draft/estimate`, { method: "POST", json: draftBody(draft) }).then(setEst).catch((e) => setEstErr(e.message)); }, 350);
+    return () => clearTimeout(t);
+  }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const runDraft = async () => {
     if (!draft) return; setBusy(true);
-    try { const r = await api<{ drafted: unknown[] }>(`${url}/draft`, { method: "POST", json: { file_ids: draft.chosen, n: draft.n } }); toast("ok", `${r.drafted.length} questions drafted. Read each one before approving.`); setDraft(null); await load(); changed(); }
+    try { await api(`${url}/draft`, { method: "POST", json: draftBody(draft) }); toast("ok", "Drafting started. Follow it at the top of the page; drafts appear here as they are written."); setDraft(null); onDrafting(); }
     catch (e) { toast("bad", (e as Error).message); } finally { setBusy(false); }
   };
   if (!d) return <Skeleton className="h-40" />;
@@ -102,18 +117,38 @@ function SetDetail({ name, back, changed, runSet }: { name: string; back: () => 
           <div className="flex justify-end gap-2"><Button onClick={() => setDocs(null)}>Cancel</Button><Button variant="primary" onClick={saveDocs}>Save</Button></div></div>}
       </Dialog>
       <Dialog open={!!draft} onClose={() => setDraft(null)} title="Draft questions with AI" wide>
-        {draft && <div className="space-y-3 text-sm">
-          <p className="text-muted">The model reads passages of the files you tick and proposes questions with their answers. <b>This uses your saved model key and costs a little.</b> Drafts are marked pending: a model can write a wrong answer key, so read each one before you approve it.</p>
-          <div className="max-h-44 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{draft.files.map((f) => <label key={f.id} className="flex items-center gap-2"><input type="checkbox" checked={draft.chosen.includes(f.id)} onChange={() => setDraft({ ...draft, chosen: draft.chosen.includes(f.id) ? draft.chosen.filter((x) => x !== f.id) : [...draft.chosen, f.id] })} /> {f.filename}</label>)}</div>
-          <label className="flex items-center gap-2">How many <input type="number" min={1} max={10} className="h-8 w-16 rounded-lg border border-line bg-surface px-2" value={draft.n} onChange={(e) => setDraft({ ...draft, n: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })} /> (up to 10)</label>
-          <div className="flex justify-end gap-2"><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" disabled={busy || draft.chosen.length === 0} onClick={runDraft}>{busy ? "Drafting…" : "Draft questions"}</Button></div>
+        {draft && <div className="space-y-4 text-sm">
+          <p className="text-muted">The model reads the <b>real text</b> of the files you tick, section by section, so the whole document is covered. It never works from summaries. Every draft is checked against the text, and none counts until you approve it.</p>
+          <div><div className="font-medium mb-1.5">Documents</div><DocPicker files={draft.files} chosen={draft.chosen.map((id) => draft.files.find((f) => f.id === id)?.filename ?? "")} onChange={(names) => setDraft({ ...draft, chosen: draft.files.filter((f) => names.includes(f.filename)).map((f) => f.id) })} /></div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div><div className="font-medium mb-1.5">How many questions <span className="text-muted font-normal">(up to 50)</span></div>
+              <div className="flex flex-wrap items-center gap-1.5">{[10, 20, 30, 50].map((n) => <button key={n} onClick={() => setDraft({ ...draft, n })} className={cx("h-8 px-3 rounded-lg border text-sm cursor-pointer", draft.n === n ? "border-accent bg-accentsoft/40" : "border-line")}>{n}</button>)}
+                <input type="number" min={1} max={50} aria-label="Number of questions" className="h-8 w-16 rounded-lg border border-line bg-surface px-2" value={draft.n} onChange={(e) => setDraft({ ...draft, n: Math.max(1, Math.min(50, Number(e.target.value) || 1)) })} /></div></div>
+            <div><div className="font-medium mb-1.5">How hard</div>
+              <div className="flex gap-1.5">{([["easy", "Easy", "one fact, one place"], ["mixed", "Mixed", "some need a condition"], ["hard", "Hard", "combine parts, exceptions"]] as const).map(([id, label, hint]) => <button key={id} onClick={() => setDraft({ ...draft, complexity: id })} className={cx("flex-1 rounded-lg border px-2.5 py-1.5 text-left cursor-pointer", draft.complexity === id ? "border-accent bg-accentsoft/40" : "border-line")}><span className="block text-sm font-medium">{label}</span><span className="block text-[11px] text-muted">{hint}</span></button>)}</div></div>
+          </div>
+          <div><div className="font-medium mb-1.5">Kinds of question</div>
+            <div className="space-y-1">{([["facts", "Exact facts", "checked by rules: numbers, names, terms"], ["judge", "Explanations", "why / how / compare; a judge model scores them against a checklist"], ["abstain", "Not in the document", "checks that it says so instead of inventing an answer"]] as const).map(([id, label, hint]) => <label key={id} className="flex items-start gap-2 cursor-pointer"><input type="checkbox" className="mt-1" checked={draft.kinds.includes(id)} onChange={() => setDraft({ ...draft, kinds: draft.kinds.includes(id) ? draft.kinds.filter((k) => k !== id) : [...draft.kinds, id] })} /><span><span className="font-medium">{label}</span> <span className="text-muted">· {hint}</span></span></label>)}</div></div>
+          <label className="flex items-start gap-2 cursor-pointer"><input type="checkbox" className="mt-1" checked={draft.check} onChange={(e) => setDraft({ ...draft, check: e.target.checked })} /><span><span className="font-medium">Double-check every question</span> <span className="text-muted">· a second pass answers each question from the text alone and drops the ones whose answer does not match the key. Costs about twice as much; far fewer wrong keys. Recommended.</span></span></label>
+          <div><div className="font-medium mb-1">Your own instructions <span className="text-muted font-normal">(optional)</span></div>
+            <textarea className="w-full rounded-lg border border-line bg-surface p-2.5 text-sm" rows={3} maxLength={1000} placeholder="For example: focus on capital requirements; ask the way a compliance officer would; skip the consultation history." value={draft.instructions} onChange={(e) => setDraft({ ...draft, instructions: e.target.value })} aria-label="Your own instructions" />
+            <div className="text-xs text-muted mt-0.5">The rules above still apply: questions must come from the text.</div></div>
+          <div className="rounded-lg border border-line p-3 space-y-1.5">
+            {draft.chosen.length === 0 ? <div className="text-muted">Choose at least one document.</div> : draft.kinds.length === 0 ? <div className="text-muted">Choose at least one kind of question.</div> : estErr ? <div className="text-bad">{estErr}</div> : !est ? <Skeleton className="h-10" /> : (
+              <>
+                <div><b>{est.questions}</b> questions from <b>{est.sections}</b> sections · about <b>{est.calls}</b> model calls · roughly <b>{fmtTok(est.tokens.mid)}</b> tokens (up to {fmtTok(est.tokens.high)}) · {est.minutes.low}–{est.minutes.high} min</div>
+                {est.notes.map((n) => <div key={n} className="text-xs text-warn">{n}</div>)}
+              </>)}
+            <label className="flex items-start gap-2 cursor-pointer pt-1"><input type="checkbox" className="mt-1" checked={draft.ack} onChange={(e) => setDraft({ ...draft, ack: e.target.checked })} /> I understand this uses my saved model key and costs money.</label>
+          </div>
+          <div className="flex justify-end gap-2"><Button onClick={() => setDraft(null)}>Cancel</Button><Button variant="primary" disabled={busy || !draft.ack || !est || draft.chosen.length === 0 || draft.kinds.length === 0} onClick={runDraft}>{busy ? "Starting…" : "Draft questions"}</Button></div>
         </div>}
       </Dialog>
     </div>
   );
 }
 
-export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, clearOpen }: { sets: SetInfo[]; reload: () => void; runSet: (name: string) => void; startNew: string[] | null; clearStartNew: () => void; openName: string | null; clearOpen: () => void }) {
+export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, clearOpen, onDrafting, jobKey }: { sets: SetInfo[]; reload: () => void; runSet: (name: string) => void; startNew: string[] | null; clearStartNew: () => void; openName: string | null; clearOpen: () => void; onDrafting: () => void; jobKey: string }) {
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
@@ -123,7 +158,7 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   useEffect(() => { if (startNew) { begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
-  if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} />;
+  if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} onDrafting={onDrafting} jobKey={jobKey} />;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for, made for certain documents. Make one for your documents, add questions (or let the AI draft them), then run it.</p><Button variant="primary" size="sm" onClick={() => begin([])}><Plus className="size-4" /> New set</Button></div>

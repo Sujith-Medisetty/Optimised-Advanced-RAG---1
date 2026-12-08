@@ -82,8 +82,10 @@ ROUTES = {  # "METHOD path": what it does
     "POST /api/evals/sets/{name}/questions/{qid}/approve": "Approve a drafted question so it counts.",
     "POST /api/evals/sets/{name}/approve-all": "Approve every drafted question of a custom set at once.",
     "POST /api/evals/sets/{name}/import": "Add many questions to a custom set at once.",
-    "POST /api/evals/sets/{name}/draft": "Ask the model to draft questions from chosen files (needs permission); "
-                                         "drafts stay pending until approved.",
+    "POST /api/evals/sets/{name}/draft/estimate": "Size and cost of drafting questions, before anything is spent.",
+    "POST /api/evals/sets/{name}/draft": "Start drafting up to 50 questions from chosen files in the background "
+                                         "(count, difficulty, kinds, double-check, own instructions); drafts stay "
+                                         "pending until approved.",
     "GET /api/evals/setups": "Saved setups (named sets of overrides) and the history of defaults.",
     "POST /api/evals/setups": "Save a setup.",
     "DELETE /api/evals/setups/{sid}": "Delete a setup (not the current default).",

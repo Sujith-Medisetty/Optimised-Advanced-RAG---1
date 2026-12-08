@@ -126,7 +126,12 @@ class ImportBody(BaseModel):
 
 class DraftBody(BaseModel):
     file_ids: list[str] = Field(min_length=1, max_length=20)
-    n: int = Field(5, ge=1, le=10)
+    n: int = Field(10, ge=1, le=50)
+    complexity: str = Field("mixed", pattern="^(easy|mixed|hard)$")
+    kinds: list[str] = Field(default_factory=lambda: ["facts", "judge", "abstain"], min_length=1, max_length=3)
+    check: bool = True  # a second pass answers each question from the text alone and drops the ones that disagree
+    instructions: str = Field("", max_length=1000)  # the owner's own guidance for the question writer
+    acknowledged: bool = False
 
 
 class SetupBody(BaseModel):
@@ -1441,11 +1446,44 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
 
-    @api.post("/api/evals/sets/{name}/draft")
-    def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
-                    _: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval.draft import draft_questions
-        from rag.eval.live_judge import open_judge
+    def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str]]:
+        """The chosen files as units of real text cut along their section headings (see eval/draft.py)."""
+        from rag.eval.draft import Piece, build_units
+
+        notes: list[str] = []
+        files: dict[str, list[Piece]] = {}
+        records = {u["id"]: u for u in c.db.uploads()}
+        for fid in file_ids:
+            rec = records.get(fid)
+            if rec is None:
+                raise HTTPException(400, "One of the chosen files does not exist.")
+            if str(rec["filename"]).lower().endswith((".csv", ".tsv", ".xlsx", ".xls")):
+                notes.append(f"{rec['filename']} is a table: questions for tables are not drafted yet.")
+                continue
+            for doc_id in c.rag.manifest.doc_ids():
+                state = c.rag.manifest.get_doc(doc_id)
+                if state and f"/{fid}/" in state[0].source_path:
+                    files[str(rec["filename"])] = [
+                        Piece(ch.text, ch.page_start, ch.page_end, " > ".join(ch.section_path[:2]) or "(whole file)")
+                        for ch in c.rag.manifest.chunks(doc_id)]
+        units = build_units(files)
+        if not units:
+            raise HTTPException(400, " ".join(["None of the chosen files has readable text yet.", *notes]))
+        return units, notes
+
+    def draft_options(body: DraftBody, existing: int) -> Any:
+        from rag.eval.draft import KINDS, Options
+
+        kinds = tuple(k for k in body.kinds if k in KINDS)
+        if not kinds:
+            raise HTTPException(400, "Choose at least one kind of question.")
+        return Options(n=body.n, complexity=body.complexity, kinds=kinds, check=body.check,
+                       instructions=body.instructions, seed=existing)
+
+    @api.post("/api/evals/sets/{name}/draft/estimate")
+    def evals_draft_estimate(name: str, body: DraftBody, request: Request, _: User = Depends(admin_only),
+                             __: None = Depends(csrf)) -> dict[str, Any]:
+        from rag.eval import draft
 
         c = ctx_of(request)
         store = with_store(request)
@@ -1453,29 +1491,44 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
-            passages: list[str] = []
-            wanted = [f"/{fid}/" for fid in body.file_ids]
-            for doc_id in c.rag.manifest.doc_ids():
-                state = c.rag.manifest.get_doc(doc_id)
-                if state and any(w in state[0].source_path for w in wanted):
-                    chunks = c.rag.manifest.chunks(doc_id)
-                    step = max(1, len(chunks) // 8)
-                    passages += [ch.text for ch in chunks[::step][:8]]
-            if not passages:
-                raise HTTPException(400, "None of the chosen files is searchable yet.")
-            judge = open_judge(c.base_settings, user.email, None, use_separate=False, check_permission=False)
-            try:
-                taken = {q["id"] for q in cur["questions"]}
-                drafted = draft_questions(judge.ask, passages, max(1, min(body.n, 10)), taken)
-            except ValueError as exc:
-                raise bad(exc) from exc
-            finally:
-                judge.close()
-            store.put_qset(name, cur["requires"], [*cur["questions"], *drafted])
-            store.add_audit(user.name, "questions drafted", {"set": name, "count": len(drafted)})
-            return {"drafted": drafted}
+            units, notes = draft_units(c, body.file_ids)
+            opts = draft_options(body, len(cur["questions"]))
+            jobs, pnotes = draft.plan(units, opts)
+            est = draft.estimate(jobs, opts.check)
+            return {**est, "questions": sum(j.k for j in jobs), "sections": len(units), "notes": [*notes, *pnotes],
+                    "limits": evals_view.limits_view(store)["values"]}
         finally:
             store.close()
+
+    @api.post("/api/evals/sets/{name}/draft")
+    def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        from rag.eval import draft
+
+        c = ctx_of(request)
+        store = with_store(request)
+        try:
+            cur = store.qset(name)
+            if cur is None:
+                raise HTTPException(404, "No such custom set.")
+            if not body.acknowledged:
+                raise HTTPException(400, {"message": "Tick the box that says you understand this uses your model key "
+                                                     "and costs money.", "code": "invalid"})
+            units, _notes = draft_units(c, body.file_ids)
+            opts = draft_options(body, len(cur["questions"]))
+            jobs, _pnotes = draft.plan(units, opts)
+            est = draft.estimate(jobs, opts.check)
+            lim = evals_view.limits_view(store)["values"]
+            if est["tokens"]["mid"] > lim["per_run_tokens"]:
+                raise HTTPException(400, {"message": f"This would use about {est['tokens']['mid']:,} tokens, over your "
+                                                     f"per-run limit of {int(lim['per_run_tokens']):,}. Ask for fewer "
+                                                     "questions or raise the limit.", "code": "limit"})
+        finally:
+            store.close()
+        try:
+            return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"])
+        except JobError as exc:
+            raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 
     @api.get("/api/evals/setups")
     def evals_setups(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:

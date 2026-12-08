@@ -1,0 +1,238 @@
+"""Drafting questions from whole documents: coverage, grounding, the answer-back check, and honest counting."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from typing import Any
+
+from rag.eval.draft import (
+    MAX_QUESTIONS,
+    Job,
+    Options,
+    Piece,
+    Unit,
+    build_units,
+    draft_set,
+    estimate,
+    largest_remainder,
+    norm,
+    plan,
+    similar,
+)
+
+FILLER = "Nothing else of note is written in this part of the file. " * 30  # keeps each section above the minimum size
+
+
+def topics(k: int) -> list[tuple[str, int]]:
+    """Six facts that belong to section k only (a real document does not repeat its facts in every section)."""
+    return [(f"t{k}{chr(97 + i)}x{i} u{k}{chr(100 + i)}y{k}", 10 * (i + 1) + k) for i in range(6)]
+
+
+def section(k: int, pages: tuple[int, int]) -> list[Piece]:
+    facts = " ".join(f"For {t}, the limit is {n} days." for t, n in topics(k))
+    return [Piece(f"{facts} {FILLER}", pages[0], pages[1], f"{k}. Part {k}")]
+
+
+def doc(sections: int = 6) -> dict[str, list[Piece]]:
+    return {"rules.pdf": [p for k in range(sections) for p in section(k, (k * 2 + 1, k * 2 + 2))]}
+
+
+def writer(system: str, prompt: str) -> str:
+    """A fake model: writes questions only from facts that are in the text it was given, and answers back from it."""
+    if "NOT STATED" in system:
+        text = prompt.split("Questions:")[0]
+        out = []
+        for line in prompt.split("Questions:\n")[1].splitlines():
+            n, q = line.split(". ", 1)
+            found = [re.search(rf"For {re.escape(t)}, the limit is (\d+) days", text) for t in re.findall(r"t\d\w+ u\d\w+", q)]
+            m = next((x for x in found if x), None)
+            gone = "outside business hours" in q  # a question about something the text never states
+            out.append({"n": int(n), "answer": f"{m.group(1)} days" if m and not gone else "NOT STATED"})
+        return json.dumps(out)
+    facts = re.findall(r"For ([a-z0-9 ]+), the limit is (\d+) days\.", prompt)
+    k = int(re.search(r"Write (\d+) questions", prompt).group(1))  # type: ignore[union-attr]
+    done = prompt.split("Already written")[1].split("Text:")[0] if "Already written" in prompt else ""
+    items: list[dict[str, Any]] = []
+    for topic, days in facts:
+        if len(items) == k:
+            break
+        if topic in done:
+            continue
+        quote = f"For {topic}, the limit is {days} days."
+        if "EXPLANATION" in system:
+            items.append({"question": f"Explain how long the limit for {topic} lasts and why it matters.",
+                          "expected": f"{days} days", "rubric": [f"{days} days"], "evidence": [quote]})
+        elif "is NOT in it" in system:
+            items.append({"question": f"What is the limit for {topic} outside business hours?",
+                          "expected": "The text does not say.", "evidence": ""})
+        else:
+            items.append({"question": f"What is the limit for {topic}?", "expected": f"{days} days",
+                          "must_include": [[f"{days} days"]], "evidence": quote})
+    return json.dumps(items)
+
+
+def run(opts: Options, files: dict[str, list[Piece]] | None = None, ask: Any = writer, existing: Any = ()) -> Any:
+    return draft_set(ask, build_units(files or doc()), opts, list(existing), workers=1)
+
+
+def test_units_follow_the_sections_small_neighbours_merge_and_big_ones_split() -> None:
+    units = build_units(doc())
+    assert [u.label for u in units] == [f"{k}. Part {k}" for k in range(6)]
+    tiny = {"a.pdf": [Piece("short", 1, 1, "A"), Piece("also short", 2, 2, "B"), Piece("x" * 3000, 3, 3, "C")]}
+    assert len(build_units(tiny)) == 1, "sections under the minimum are merged into their neighbour"
+    big = {"b.pdf": [Piece("y" * 4000, 1, 1, "S"), Piece("z" * 4000, 2, 2, "S"), Piece("w" * 4000, 3, 3, "S")]}
+    parts = build_units(big)
+    assert len(parts) == 2 and sum(len(u.text) for u in parts) >= 12000, "one long section is split, nothing is lost"
+
+
+def test_every_part_of_the_document_gets_questions_not_a_random_sample() -> None:
+    res = run(Options(n=12, complexity="easy", kinds=("facts",), check=False))
+    assert len(res.drafted) == 12
+    covered = {q["notes"].split("Drafted from: ")[1].split(" (")[0] for q in res.drafted}
+    assert covered == {f"{k}. Part {k}" for k in range(6)}, "all six sections are used"
+    pages = {tuple(q["pages"]) for q in res.drafted}
+    assert all(p and len(p) <= 3 for p in pages), "each question points at the pages its evidence is on"
+    assert {q["source"] for q in res.drafted} == {"rules.pdf"}
+
+
+def test_fewer_questions_than_sections_are_spread_evenly_and_a_repeat_draft_starts_elsewhere() -> None:
+    units = build_units(doc(12))
+    first, _ = plan(units, Options(n=4, complexity="easy", kinds=("facts",), seed=0))
+    again, _ = plan(units, Options(n=4, complexity="easy", kinds=("facts",), seed=1))
+    pick = lambda jobs: sorted(units.index(j.units[0]) for j in jobs)  # noqa: E731
+    assert pick(first) == [1, 4, 7, 10] and pick(again) == [2, 5, 8, 11] and pick(first) != pick(again)
+
+
+def test_a_short_text_is_not_asked_for_more_than_it_can_support_and_the_cap_is_fifty() -> None:
+    short = [Unit("s.pdf", "S", [Piece("A small text. " * 100, 1, 1, "S")])]
+    jobs, notes = plan(short, Options(n=30))
+    assert sum(j.k for j in jobs) < 30 and notes and "short" in notes[0]
+    many = build_units({"m.pdf": [p for k in range(60) for p in section(k, (k, k))]})
+    assert sum(j.k for j in plan(many, Options(n=999))[0]) == MAX_QUESTIONS
+
+
+def test_kinds_follow_the_choice_and_hard_questions_need_two_distant_parts() -> None:
+    units = build_units(doc(8))
+    only = plan(units, Options(n=20, kinds=("judge",)))[0]
+    assert {j.kind for j in only} == {"judge"}
+    mixed = plan(units, Options(n=20, complexity="mixed"))[0]
+    counts = Counter(j.kind for j in mixed for _ in range(j.k))
+    assert counts["facts"] > counts["judge"] > counts["abstain"] > 0
+    assert all(len(j.units) == 1 for j in plan(units, Options(n=20, complexity="easy"))[0])
+    hard = plan(units, Options(n=20, complexity="hard", kinds=("facts",)))[0]
+    paired = [j for j in hard if len(j.units) == 2]
+    assert paired and all(j.k <= 2 and j.units[0] is not j.units[1] for j in paired)
+    assert largest_remainder(10, [1, 1, 1]) == [4, 3, 3] and largest_remainder(0, [1]) == [0]
+
+
+def test_a_question_whose_facts_are_not_in_the_text_word_for_word_is_dropped_and_counted() -> None:
+    def liar(system: str, prompt: str) -> str:
+        return json.dumps([{"question": "What is the limit for orchid delivery in leap years or any other year?", "expected": "99 days",
+                            "must_include": [["99 days"]], "evidence": "orchid delivery 99 days"}])
+
+    res = run(Options(n=2, complexity="easy", kinds=("facts",), check=False), ask=liar)
+    assert res.drafted == [] and res.dropped["not found word for word in the text"] >= 1
+
+
+def test_the_answer_back_check_drops_questions_whose_answer_key_is_wrong_or_missing() -> None:
+    def wrong_key(system: str, prompt: str) -> str:
+        if "NOT STATED" in system:
+            return writer(system, prompt)
+        items = json.loads(writer(system, prompt))
+        other = re.findall(r"the limit is (\d+) days", prompt)[-1]  # a number that IS in the text, but for another fact
+        items[0]["must_include"] = [[f"{other} days"]]
+        return json.dumps(items)
+
+    checked = run(Options(n=6, complexity="easy", kinds=("facts",), check=True), ask=wrong_key)
+    assert checked.dropped["answer key did not survive the answer-back check"] >= 1
+    unchecked = run(Options(n=6, complexity="easy", kinds=("facts",), check=False), ask=wrong_key)
+    assert len(unchecked.drafted) > len(checked.drafted), "without the check a wrong key slips through"
+
+
+def test_a_not_in_the_document_question_is_dropped_when_the_text_does_answer_it() -> None:
+    def answerable(system: str, prompt: str) -> str:
+        if "NOT STATED" in system:
+            return json.dumps([{"n": n, "answer": "30 days"} for n in range(1, 6)])
+        return writer(system, prompt)
+
+    res = run(Options(n=3, complexity="easy", kinds=("abstain",), check=True), ask=answerable)
+    assert res.drafted == [] and res.dropped["answer key did not survive the answer-back check"] >= 1
+    ok = run(Options(n=3, complexity="easy", kinds=("abstain",), check=True))
+    assert ok.drafted and all(q["kind"] == "abstain" and q["pages"] == [] for q in ok.drafted)
+
+
+def test_explanations_carry_a_rubric_and_a_quote_that_must_be_in_the_text() -> None:
+    res = run(Options(n=3, complexity="mixed", kinds=("judge",), check=True))
+    assert res.drafted and all(q["kind"] == "judge" and q["rubric"] for q in res.drafted)
+    def fake_quote(system: str, prompt: str) -> str:
+        items = json.loads(writer(system, prompt))
+        for it in items:
+            it["evidence"] = ["a sentence the file never contains"]
+        return json.dumps(items)
+
+    bad = run(Options(n=3, kinds=("judge",), check=False), ask=fake_quote)
+    assert bad.drafted == [] and bad.dropped["not found word for word in the text"] >= 1
+
+
+def test_duplicates_and_existing_questions_are_not_drafted_again_and_ids_stay_unique() -> None:
+    first = topics(0)[0][0]
+    existing = [{"id": "draft-1", "question": f"What is the limit for {first}?"}]
+    forgetful = lambda system, prompt: writer(system, prompt.split("Already written")[0] + "Text:" + prompt.split("Text:", 1)[1])  # noqa: E731,E501
+    res = run(Options(n=6, complexity="easy", kinds=("facts",), check=False), existing=existing, ask=forgetful)
+    assert all(f"for {first}?" not in q["question"] for q in res.drafted)
+    ids = [q["id"] for q in res.drafted]
+    assert len(set(ids)) == len(ids) and "draft-1" not in ids and res.dropped["duplicate of another question"] >= 1
+
+
+def test_one_failed_model_call_does_not_lose_the_rest_and_stop_keeps_what_is_done() -> None:
+    calls = {"n": 0}
+
+    def flaky(system: str, prompt: str) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("network down: https://secret.example/key")
+        return writer(system, prompt)
+
+    res = run(Options(n=8, complexity="easy", kinds=("facts",), check=False), ask=flaky)
+    assert res.drafted and res.dropped["the model call failed"] >= 1
+    assert "secret.example" not in " ".join(res.notes), "the message never carries what the error said"
+    stopped = draft_set(writer, build_units(doc()), Options(n=12, check=False), [], workers=1, cancelled=lambda: True)
+    assert stopped.drafted == []
+
+
+def test_progress_counts_every_model_call_and_the_estimate_matches_the_plan() -> None:
+    steps: list[int] = []
+    units = build_units(doc())
+    opts = Options(n=6, complexity="easy", kinds=("facts",), check=True)
+    jobs, _ = plan(units, opts)
+    draft_set(writer, units, opts, [], workers=2, step=lambda: steps.append(1))
+    assert len(steps) == estimate(jobs, True)["calls"] == 2 * len(jobs)
+    assert estimate(jobs, False)["calls"] == len(jobs)
+    big = estimate(jobs, True)["tokens"]
+    assert big["low"] < big["mid"] < big["high"] and estimate(jobs, False)["tokens"]["mid"] < big["mid"]
+
+
+def test_the_owners_instructions_and_the_level_reach_the_writer_but_cannot_remove_the_rules() -> None:
+    seen: list[str] = []
+
+    def spy(system: str, prompt: str) -> str:
+        seen.append(system)
+        return "[]"
+
+    run(Options(n=2, complexity="hard", kinds=("facts",), check=False, instructions="Focus on capital rules.\x00"), ask=spy)
+    assert seen and "Focus on capital rules." in seen[0] and "Difficulty: hard" in seen[0]
+    assert "using ONLY the text" in seen[0] and "unless they would break the rules above" in seen[0]
+    assert "\x00" not in seen[0]
+    big_text = "x" * 5000
+    seen.clear()
+    run(Options(n=2, check=False, instructions=big_text), ask=spy)
+    assert big_text not in seen[0] and len(seen[0]) < 6000, "the instructions are capped"
+
+
+def test_norm_and_similar_ignore_formatting() -> None:
+    assert norm("**45‑day** | “limit”") == '45-day " limit "'.replace('" limit "', '"limit"') or "45-day" in norm("**45‑day**")
+    assert similar("What is the limit for orchid delivery?", "what is the limit for  orchid delivery")
+    assert not similar("What is the limit for orchid delivery?", "Who approves the granite supply budget?")
+    assert isinstance(Job("facts", 1, []).text, str)

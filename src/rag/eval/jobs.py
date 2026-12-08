@@ -473,6 +473,74 @@ class EvalJobs:
         state.message = f"Judged {len(results)} answers with {lj.name}" + (f" ({errors} could not be scored)"
                                                                           if errors else "") + "."
 
+    def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int
+                       ) -> dict[str, Any]:
+        """Draft questions for a custom set in the background (it takes minutes): progress by model call, Stop keeps
+        what is already written, every draft is stored pending."""
+        from rag.eval import draft
+        from rag.eval.live_judge import open_judge
+
+        with self._lock:
+            if self.active():
+                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            state = JobState(id="j_" + str(int(time.time() * 1000)), kind="draft",
+                             label=f"Drafting questions for {name}", set_name=name, total=calls, workers=3)
+            store = self.store()
+            try:
+                store.add_audit(who, "drafting started", {"set": name, "questions": opts.n, "level": opts.complexity,
+                                                          "kinds": list(opts.kinds), "checked": opts.check,
+                                                          "own instructions": bool(opts.instructions.strip())})
+            finally:
+                store.close()
+            self._job = state
+
+            def work() -> None:
+                st = self.store()
+                try:
+                    try:
+                        lj = open_judge(self.settings, email, None, use_separate=False, check_permission=False)
+                    except (ValueError, permission.EvalPermissionError) as exc:
+                        state.status, state.message = "failed", f"The model could not start: {str(exc)[:200]}"
+                        return
+                    state.status = "running"
+                    cur = st.qset(name)
+                    existing = list(cur["questions"]) if cur else []
+
+                    def on_batch(batch: list[dict[str, Any]]) -> None:
+                        now = st.qset(name)
+                        if now is not None:
+                            st.put_qset(name, now["requires"], [*now["questions"], *batch])
+
+                    def step() -> None:
+                        state.done = min(state.total, state.done + 1)
+
+                    try:
+                        res = draft.draft_set(lj.ask, units, opts, existing, workers=3, step=step, on_batch=on_batch,
+                                              cancelled=state.cancel.is_set)
+                    finally:
+                        lj.close()
+                    dropped = sum(res.dropped.values())
+                    why = "; ".join(f"{n} {k}" for k, n in res.dropped.most_common())
+                    state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked"
+                                     + (f"; left out {dropped}: {why}" if dropped else "")
+                                     + (". " + " ".join(res.notes) if res.notes else "")
+                                     + ". They count only after you approve them.")
+                    if not res.drafted and res.dropped.get("the model call failed"):
+                        state.status = "failed"
+                    else:
+                        state.status = "stopped" if state.cancel.is_set() else "done"
+                    st.add_audit(who, f"drafting {state.status}", {"set": name, "drafted": len(res.drafted),
+                                                                 "left out": dropped})
+                except Exception as exc:  # noqa: BLE001
+                    state.status, state.message = "failed", f"drafting stopped unexpectedly ({type(exc).__name__})"
+                finally:
+                    state.finished = time.time()
+                    st.close()
+
+            self._thread = threading.Thread(target=work, daemon=True, name=f"draft-{state.id}")
+            self._thread.start()
+            return state.public()
+
     def start_judging(self, run_id: str, judge: dict[str, Any], email: str, who: str,
                       check_permission: bool = False) -> dict[str, Any]:
         """Judge an already stored run (again, or with another judge)."""

@@ -123,40 +123,47 @@ def test_questions_can_be_imported_in_bulk(stack: Any) -> None:
     assert bad.status_code == 400
 
 
-def test_drafting_questions_from_a_document_needs_no_separate_permission(
+def test_drafting_runs_in_the_background_stores_pending_questions_and_needs_the_tick(
         stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from rag.eval import live_judge
     from test_api import POLICY, upload
 
     _, ctx = stack
-    reply = json.dumps([{"question": "How many days to return physical goods?", "expected": "45 days",
-                         "must_include": [["45"]]}])
+    seen: list[str] = []
 
     class Writer(FakeJudge):
         def ask(self, system: str, prompt: str) -> str:
-            assert "45 days" in prompt, "the model was shown passages of the chosen file"
-            return reply
+            seen.append(system)
+            if "NOT STATED" in system:  # the answer-back call
+                return json.dumps([{"n": 1, "answer": "45 days"}])
+            assert "45 days" in prompt, "the model was shown the real text of the chosen file"
+            return json.dumps([{"question": "How many days do customers have to return physical goods?",
+                                "expected": "45 days", "must_include": [["45 days"]], "evidence": "45 days"}])
 
     monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Writer())
     c = admin(stack)
     doc = upload(c, ctx, "policy.md", POLICY)
     make_set(c, questions=[])
-    r = c.post("/api/evals/sets/mine/draft", json={"file_ids": [doc["id"]], "n": 3}, headers=H)
-    assert r.status_code == 200, r.text
+    body = {"file_ids": [doc["id"]], "n": 1, "complexity": "easy", "kinds": ["facts"],
+            "instructions": "Ask like a customer would."}
+    assert c.post("/api/evals/sets/mine/draft", json=body, headers=H).status_code == 400, "no tick, nothing spent"
+    est = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H).json()
+    assert est["calls"] == 2 and est["questions"] == 1 and est["tokens"]["mid"] > 0
+    r = c.post("/api/evals/sets/mine/draft", json={**body, "acknowledged": True}, headers=H)
+    assert r.status_code == 200 and r.json()["kind"] == "draft", r.text
+    job = wait_job(ctx)
+    assert job["status"] == "done" and job["done"] == 2 and "Drafted 1 of 1" in job["message"]
     d = c.get("/api/evals/sets/mine").json()
     assert d["pending"] == 1 and d["questions"] == 0, "drafts count for nothing until approved"
-    assert c.post("/api/evals/sets/mine/draft", json={"file_ids": ["nope"], "n": 3}, headers=H).status_code == 400
-
-
-def test_the_draft_parser_keeps_only_usable_questions() -> None:
-    from rag.eval.draft import draft_questions
-
-    reply = json.dumps([{"question": "What is the cap?", "expected": "7", "must_include": [["7", "seven"]]},
-                        {"question": "no answer given"}, "junk"])
-    out = draft_questions(lambda s, u: "<think>x</think>" + reply, ["text"], 5, set())
-    assert len(out) == 1 and out[0]["status"] == "pending" and out[0]["must_include"] == [["7", "seven"]]
-    with pytest.raises(ValueError, match="list"):
-        draft_questions(lambda s, u: "sorry", ["text"], 5, set())
+    assert any("Ask like a customer would." in x for x in seen), "the owner's own instructions reach the writer"
+    q = d["items"][0]
+    assert q["status"] == "pending" and q["source"] == "policy.md" and q["group"] == "drafted-facts"
+    assert c.post("/api/evals/sets/mine/draft", json={**body, "file_ids": ["nope"], "acknowledged": True},
+                  headers=H).status_code == 400
+    assert c.post("/api/evals/sets/mine/draft", json={**body, "n": 51, "acknowledged": True},
+                  headers=H).status_code == 422, "at most 50 at a time"
+    assert c.post("/api/evals/sets/mine/draft", json={**body, "complexity": "extreme", "acknowledged": True},
+                  headers=H).status_code == 422
 
 
 # ------------------------------------------------------------------------------------------------ limits, estimate

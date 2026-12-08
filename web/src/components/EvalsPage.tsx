@@ -18,7 +18,7 @@ function JobPanel({ job, stop, open }: { job: Job; stop: () => void; open: (id: 
     <Card className="p-4 mb-5 border-l-4 border-l-accent">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1"><div className="font-medium">{job.label} <Badge tone={job.active ? "accent" : failed ? "bad" : job.status === "stopped" ? "warn" : "ok"} className="ml-1">{label}</Badge></div>
-          <div className="text-xs text-muted mt-0.5">{job.done} of {job.total} {job.status === "judging" ? "judged" : "answers"} · {tokenLine({ input: job.input_tokens, cached: job.cache_read_tokens, output: job.output_tokens })}{job.cap_tokens ? ` (cap ${fmtTok(job.cap_tokens)} in + out)` : ""} · {job.usd == null ? "cost unknown" : `${usd(job.usd)}${job.cap_usd ? ` of ${usd(job.cap_usd)}` : ""}`}{job.errors ? ` · ${job.errors} error(s)` : ""}{job.eta_seconds != null ? ` · about ${hms(job.eta_seconds)} left` : ""}</div></div>
+          <div className="text-xs text-muted mt-0.5">{job.done} of {job.total} {job.kind === "draft" ? "model calls" : job.status === "judging" ? "judged" : "answers"}{job.kind === "draft" ? " · drafts appear in the set as they are written" : <> · {tokenLine({ input: job.input_tokens, cached: job.cache_read_tokens, output: job.output_tokens })}{job.cap_tokens ? ` (cap ${fmtTok(job.cap_tokens)} in + out)` : ""}</>} · {job.usd == null ? "cost unknown" : `${usd(job.usd)}${job.cap_usd ? ` of ${usd(job.cap_usd)}` : ""}`}{job.errors ? ` · ${job.errors} error(s)` : ""}{job.eta_seconds != null ? ` · about ${hms(job.eta_seconds)} left` : ""}</div></div>
         {job.active ? <Button size="sm" variant="danger" onClick={stop}><Square className="size-3.5" /> Stop</Button> : job.run_ids?.length === 1 ? <Button size="sm" onClick={() => open(job.run_ids[0])}>Open the result</Button> : job.run_ids?.length > 1 ? <Button size="sm" onClick={() => open("results")}>See the results</Button> : null}
       </div>
       {(job.active || job.total > 0) && <div className="mt-3"><Progress done={job.done} total={job.total} /></div>}
@@ -69,7 +69,7 @@ export function EvalsPage() {
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
           {tab === "run" && <RunPage goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} />}
           {tab === "results" && (runs ? <Results runs={runs} open={openRun} compare={(a, b) => setView({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />)}
-          {tab === "sets" && (sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} /> : <Skeleton className="h-40" />)}
+          {tab === "sets" && (sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />)}
         </>
       )}
     </div></div>
