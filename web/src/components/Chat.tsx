@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
 import type { ChatMsg, Me, Overview, Source } from "../types";
-import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, useToast } from "../ui";
+import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, tokenLine, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
 
@@ -12,15 +12,16 @@ const uid = () => `m${Date.now()}-${seq++}`;
 
 /** Tokens used so far in this chat, and how full the conversation is against the context limit (older messages are summarised past 100%). */
 function SessionMeter({ msgs, budget }: { msgs: ChatMsg[]; budget: number }) {
-  const used = msgs.reduce((n, m) => n + (m.usage ? (m.usage.input_tokens ?? 0) + (m.usage.output_tokens ?? 0) : 0), 0);
+  const sum = (f: (u: NonNullable<ChatMsg["usage"]>) => number) => msgs.reduce((n, m) => n + (m.usage ? f(m.usage) : 0), 0);
+  const tin = sum((u) => (u.input_tokens ?? 0) + (u.cache_write_tokens ?? 0)), cached = sum((u) => u.cache_read_tokens ?? 0), tout = sum((u) => u.output_tokens ?? 0);
   const cost = msgs.reduce((n, m) => n + (m.usage?.cost_usd ?? 0), 0);
   const history = Math.round(msgs.reduce((n, m) => n + (m.text?.length ?? 0), 0) / 4);
   const pct = budget > 0 ? Math.min(100, Math.round((history / budget) * 100)) : 0;
   if (msgs.length === 0) return null;
-  const tip = `Used in this chat: ${fmtNum(used)} tokens${cost ? ` (about ${fmtCost(cost) ?? ""})` : ""}. The conversation fills about ${pct}% of the ${fmtNum(budget)}-token context you set. Past 100%, older messages are summarised so the assistant keeps going.`;
+  const tip = `Used in this chat: ${fmtNum(tin)} tokens in, ${fmtNum(cached)} re-read from cache, ${fmtNum(tout)} out${cost ? ` (about ${fmtCost(cost) ?? ""})` : ""}. The conversation fills about ${pct}% of the ${fmtNum(budget)}-token context you set. Past 100%, older messages are summarised so the assistant keeps going.`;
   return (
     <div className="hidden sm:flex items-center gap-2.5 mr-2 text-xs text-muted tabular cursor-default" title={tip} aria-label={tip}>
-      <span>{fmtNum(used)} tokens</span>
+      <span>{tokenLine({ input: tin, cached, output: tout })}</span>
       <span className="flex items-center gap-1.5">Context {pct}%<span className="inline-block h-1.5 w-16 rounded-full bg-surface2 overflow-hidden"><span className={cx("block h-full rounded-full", pct >= 90 ? "bg-bad" : pct >= 70 ? "bg-warn" : "bg-accent")} style={{ width: `${pct}%` }} /></span></span>
     </div>
   );

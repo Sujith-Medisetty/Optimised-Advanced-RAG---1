@@ -143,6 +143,8 @@ Your keys are used **only for your own work**: your questions use your keys, and
 
 ## 1.7 Chat meter and Memory
 
+**Tokens are never added together on screen:** wherever they appear (the chat meter, each answer, a test's progress, estimate, results and comparison, and the command-line report) they are shown as **in** (new text read), **cached** (re-read from the prompt cache, cheaper) and **out** (written by the model, including its thinking). A comparison's "tokens" verdict counts in + out, so a lower thinking effort that cuts output counts as fewer tokens.
+
 **Sources panel.** A cited passage is shown readable: line numbers removed, one block per line, and tables (which the parser keeps as HTML) shown as real tables (`api/passage.py`). Code keeps its line numbers.
 
 There is no separate Usage page. The top of every chat shows **the tokens used in that chat so far** and a **Context bar**: how full the conversation is against the context limit you set under Settings (Answers, Context budget). Hover it for the cost so far. Past 100%, older messages are summarised automatically so the assistant keeps going.

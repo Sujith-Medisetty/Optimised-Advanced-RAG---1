@@ -1,6 +1,6 @@
 import { Archive, GitCompare } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card, Empty, fmtNum } from "../../ui";
+import { Badge, Button, Card, Empty, fmtNum, tokenLine } from "../../ui";
 import { type RunRow, pct, secs, usd } from "./shared";
 
 const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -23,6 +23,7 @@ export function Results({ runs, open, compare, showArchived, setShowArchived, go
           <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => open(r.id)}>
             <div className="font-medium truncate">{r.label} {r.status !== "done" && <Badge tone="warn" className="ml-1">{r.status}</Badge>}</div>
             <div className="text-xs text-muted mt-0.5">{when(r.created)} · {r.set} · {r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} answers · {usd(r.spend.usd)}</div>
+            <div className="text-xs text-muted">{tokenLine({ input: r.spend.input_tokens, cached: r.spend.cache_read_tokens, output: r.spend.output_tokens })}</div>
           </button>
           <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.summary.accuracy)}</div><div className="text-xs text-muted">correct · {secs(r.summary.seconds_median)} typical</div></div>
         </Card>

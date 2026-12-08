@@ -181,8 +181,8 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
         <Stat i={0} label="Time" value={fmtMs(total)} sub={u.model_ms !== undefined ? `model ${fmtMs(u.model_ms)} · tools ${fmtMs(u.tool_ms)}` : undefined} />
         {calls > 0 ? (
           <>
-            <Stat i={1} label="Read this turn" value={tok(fresh)} sub={cached ? `+ ${tok(cached)} re-read from cache` : "new tokens"} />
-            <Stat i={2} label="Written" value={tok(u.output_tokens)} sub="by the model" />
+            <Stat i={1} label="Tokens in" value={tok(fresh)} sub={cached ? `+ ${tok(cached)} re-read from cache` : "new tokens read"} />
+            <Stat i={2} label="Tokens out" value={tok(u.output_tokens)} sub="written by the model" />
             {models.length > 0 && <Stat i={3} label="Context" value={tok(peak)} sub={`started at ${tok(started)} (instructions + earlier chat)`} />}
           </>
         ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}

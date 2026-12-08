@@ -1,12 +1,12 @@
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtNum, useToast } from "../../ui";
+import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
-  input_tokens: number; output_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
 };
 type Detail = { run: RunRow & { note: string }; judge: Judge; judges: string[]; summary: Summary; spend: Spend; answers: Ans[] };
@@ -38,7 +38,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                 <button className="w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-surface2/60" onClick={() => setOpen(isOpen ? null : key)}>
                   {isOpen ? <ChevronDown className="size-4 mt-1 shrink-0" /> : <ChevronRight className="size-4 mt-1 shrink-0" />}
                   <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span></div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div></div>
-                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {fmtNum(a.input_tokens)} in</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
+                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
@@ -108,11 +108,12 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
       {d.run.note && <div className="text-sm mt-1">{d.run.note}</div>}
       {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
       <div className="text-[13px] my-4"><JudgeNote j={d.judge} /></div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors`} />
         <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
-        <Stat label="Tokens per answer" value={fmtNum(Math.round(num(s.input_tokens_mean) ?? 0))} note={`read · ${fmtNum(Math.round(num(s.output_tokens_mean) ?? 0))} written · ${fmtNum(Math.round(num(s.cache_read_tokens_mean) ?? 0))} cached`} />
-        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`${fmtNum(d.spend.tokens)} model tokens, ${fmtNum(d.spend.rerank_tokens)} rerank tokens${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
+        <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} more re-read from cache`} />
+        <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
+        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
@@ -166,9 +167,11 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
         <Card className="p-4"><div className="text-[13px] text-muted mb-2">Accuracy</div>
           <div className="text-2xl font-semibold tabular">{pct(c.accuracy_before)} → {pct(c.accuracy_after)}</div>
           <div className="text-xs text-muted mt-1">{ci ? `Likely change between ${(ci[0] * 100).toFixed(1)}% and ${(ci[1] * 100).toFixed(1)}%` : "No questions in common"} · {String(c.questions_compared)} questions compared</div>
-          <div className="text-xs text-muted mt-2">Cost of the run: {d.before.spend.usd == null ? "–" : usd(d.before.spend.usd)} → {d.after.spend.usd == null ? "–" : usd(d.after.spend.usd)}</div></Card>
+          <div className="text-xs text-muted mt-2">Cost of the run: {d.before.spend.usd == null ? "–" : usd(d.before.spend.usd)} → {d.after.spend.usd == null ? "–" : usd(d.after.spend.usd)}</div>
+          <div className="text-xs text-muted mt-1">Tokens, before: {tokenLine({ input: d.before.spend.input_tokens, cached: d.before.spend.cache_read_tokens, output: d.before.spend.output_tokens })}</div>
+          <div className="text-xs text-muted">Tokens, after: {tokenLine({ input: d.after.spend.input_tokens, cached: d.after.spend.cache_read_tokens, output: d.after.spend.output_tokens })}</div></Card>
         <Card className="p-4 space-y-1.5"><div className="text-[13px] text-muted mb-1">Change (lower is better)</div>
-          <Change label="Median time" pctChange={c.seconds_median_change_pct} /><Change label="Slowest 5% time" pctChange={c.seconds_p95_change_pct} /><Change label="Input tokens" pctChange={c.input_tokens_mean_change_pct} /><Change label="Output tokens" pctChange={c.output_tokens_mean_change_pct} /><Change label="Searches" pctChange={c.searches_mean_change_pct} /><Change label="Model calls" pctChange={c.model_calls_mean_change_pct} /><Change label="Cost" pctChange={c.cost_usd_mean_change_pct} /></Card>
+          <Change label="Median time" pctChange={c.seconds_median_change_pct} /><Change label="Slowest 5% time" pctChange={c.seconds_p95_change_pct} /><Change label="Tokens in" pctChange={c.input_tokens_mean_change_pct} /><Change label="Tokens out" pctChange={c.output_tokens_mean_change_pct} /><Change label="Tokens cached" pctChange={c.cache_read_tokens_mean_change_pct} /><Change label="Searches" pctChange={c.searches_mean_change_pct} /><Change label="Model calls" pctChange={c.model_calls_mean_change_pct} /><Change label="Cost" pctChange={c.cost_usd_mean_change_pct} /></Card>
       </div>
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">By kind of question</div>
         <div className="space-y-1.5">{d.groups.map((g) => <div key={g.group} className="flex justify-between text-sm"><span>{g.group} <span className="text-muted">({g.questions})</span></span><span className={cx("tabular", g.after < g.before && "text-bad", g.after > g.before && "text-ok")}>{pct(g.before)} → {pct(g.after)}</span></div>)}</div></Card>

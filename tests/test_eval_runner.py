@@ -466,3 +466,17 @@ def test_voyage_tokens_and_cost_reach_the_record_and_the_summary() -> None:
     assert summarize([rec])["rerank_tokens_mean"] == 9000 and summarize([rec])["voyage_cost_usd_mean"] == 0.00045
     plain = agent_eval.record_of(fq("q"), 1, agent_eval.Answer("x"), 5.0, 40)
     assert summarize([plain])["voyage_cost_usd_mean"] is None, "no price given: no invented cost"
+
+
+def test_the_tokens_verdict_counts_what_the_model_wrote_not_only_what_it_read() -> None:
+    """A lower thinking effort cuts output tokens, not input: that must count as fewer tokens."""
+    def answers(out: int) -> list[AnswerRecord]:
+        return [AnswerRecord(qid=f"q{i}", group="g", kind="facts", split="dev", repeat=1, question="q", answer="a",
+                             verdict="pass", seconds=10.0, input_tokens=5000, output_tokens=out, cache_read_tokens=0,
+                             searches=2, model_calls=3) for i in range(60)]
+
+    cmp = compare(answers(4000), answers(1000))
+    assert cmp["input_tokens_mean_change_pct"] == 0 and cmp["output_tokens_mean_change_pct"] == -75
+    assert round(cmp["tokens_mean_change_pct"]) == -33 and "cache_read_tokens_mean_change_pct" in cmp
+    kind, why = verdict({**cmp, "seconds_median_change_pct": 0, "cost_usd_mean_change_pct": None})
+    assert kind == "keep" and "tokens 33% lower" in why

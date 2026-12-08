@@ -579,3 +579,21 @@ def test_approve_all_turns_every_valid_draft_into_a_counted_question_in_one_new_
     built_in = next(s["name"] for s in c.get("/api/evals/sets").json()["sets"] if s["source"] == "built-in")
     assert c.post(f"/api/evals/sets/{built_in}/approve-all", headers=H).status_code == 404
     assert c.post("/api/evals/sets/nope/approve-all", headers=H).status_code == 404
+
+
+def test_a_runs_spend_and_the_live_job_tell_in_cached_and_out_tokens_apart(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, ctx = stack
+    fake_live(monkeypatch, lambda q: Answer(text="42 7", usage={"input_tokens": 900, "output_tokens": 120,
+                                                                "cache_read_tokens": 4000}))
+    c = admin(stack)
+    make_set(c)
+    assert start(c).status_code == 200
+    job = wait_job(ctx)
+    assert (job["input_tokens"], job["output_tokens"], job["cache_read_tokens"]) == (1800, 240, 8000)
+    assert job["tokens"] == 2040, "the total (limits use it) is in + out, cache apart"
+    spend = c.get("/api/evals").json()["runs"][0]["spend"]
+    assert (spend["input_tokens"], spend["output_tokens"], spend["cache_read_tokens"]) == (1800, 240, 8000)
+    est = c.post("/api/evals/estimate", json={"set_names": ["mine"], "workers": 1}, headers=H).json()
+    assert set(est["split"]) == {"input", "output", "cached"} and est["split"]["output"] > 0
+    assert abs(est["split"]["input"] + est["split"]["output"] - est["tokens"]["mid"]) <= 2

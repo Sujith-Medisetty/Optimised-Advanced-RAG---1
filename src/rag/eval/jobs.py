@@ -70,8 +70,10 @@ def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
     tokens = sum(r.input_tokens + r.output_tokens for r in records)
     priced = bool(records) and all(r.cost_usd is not None for r in records)
     usd = sum((r.cost_usd or 0) + (r.voyage_cost_usd or 0) for r in records) if priced else None
-    return {"tokens": tokens, "rerank_tokens": sum(r.rerank_tokens for r in records), "usd": usd,
-            "answers": len(records)}
+    return {"tokens": tokens, "input_tokens": sum(r.input_tokens for r in records),
+            "output_tokens": sum(r.output_tokens for r in records),
+            "cache_read_tokens": sum(r.cache_read_tokens for r in records),
+            "rerank_tokens": sum(r.rerank_tokens for r in records), "usd": usd, "answers": len(records)}
 
 
 def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
@@ -118,14 +120,18 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
         else ASSUMED_SECONDS_PER_ANSWER
     judged = sum(q.kind == "judge" for q in questions) * repeats * max(1, judge_repeats) if judge_repeats else 0
     tokens = answers * per_tokens + judged * JUDGE_TOKENS_PER_CALL
+    in_share = (statistics.fmean(r.input_tokens for r in base) / per_tokens) if base and per_tokens else 0.9
+    per_cached = statistics.fmean(r.cache_read_tokens for r in base) if base else 0.0
     out: dict[str, Any] = {"answers": answers, "judge_calls": judged, "assumed": assumed,
                            "tokens": {"low": int(tokens * 0.7), "mid": int(tokens), "high": int(tokens * 1.5)},
+                           # the same total told apart: in, out, and what is re-read from cache (not in the total)
+                           "split": {"input": int(tokens * in_share), "output": int(tokens * (1 - in_share)),
+                                     "cached": int(answers * per_cached)},
                            "rerank_tokens": int(answers * per_rerank)}
     minutes = answers * per_seconds / max(1, workers) / 60 + judged * 6 / 60 / 4
     out["minutes"] = {"low": round(minutes * 0.7, 1), "mid": round(minutes, 1), "high": round(minutes * 1.5, 1)}
     usd: float | None = None
     if price_in is not None and price_out is not None:
-        in_share = (statistics.fmean(r.input_tokens for r in base) / per_tokens) if base and per_tokens else 0.9
         model_usd = tokens * (in_share * price_in + (1 - in_share) * price_out) / 1_000_000
         usd = None  # without a Voyage price the figure would leave out a real cost: say nothing instead
         if voyage_rerank_price is not None:
@@ -195,6 +201,9 @@ class JobState:
     done: int = 0
     errors: int = 0
     tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
     usd: float | None = 0.0
     started: float = field(default_factory=time.time)
     finished: float = 0.0
@@ -210,7 +219,9 @@ class JobState:
         return {"id": self.id, "kind": self.kind, "label": self.label, "set": self.set_name, "status": self.status,
                 "run_id": self.run_id, "run_ids": self.run_ids, "total": self.total, "done": self.done,
                 "errors": self.errors,
-                "tokens": self.tokens, "usd": self.usd, "started": self.started, "finished": self.finished,
+                "tokens": self.tokens, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "cache_read_tokens": self.cache_read_tokens, "usd": self.usd, "started": self.started,
+                "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
                 "active": self.status in ("starting", "running", "judging")}
@@ -380,6 +391,9 @@ class EvalJobs:
                     state.done = base + done
                     state.errors += rec.verdict == "error"
                     state.tokens += rec.input_tokens + rec.output_tokens
+                    state.input_tokens += rec.input_tokens
+                    state.output_tokens += rec.output_tokens
+                    state.cache_read_tokens += rec.cache_read_tokens
                     if state.usd is not None:
                         state.usd = (None if rec.cost_usd is None
                                      else state.usd + rec.cost_usd + (rec.voyage_cost_usd or 0))

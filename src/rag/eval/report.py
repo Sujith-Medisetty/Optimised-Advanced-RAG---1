@@ -66,7 +66,9 @@ def format_compare(before: dict[str, Any], after: dict[str, Any], cmp: dict[str,
             + (f"  (change {cmp['accuracy_delta']:+.1%}, 95% range {ci[0]:+.1%} to {ci[1]:+.1%})" if ci else ""),
             f"  median time {change(cmp['seconds_median_change_pct'])}"
             f"   slowest 5% {change(cmp['seconds_p95_change_pct'])}",
-            f"  input tokens {change(cmp['input_tokens_mean_change_pct'])}"
+            f"  tokens in {change(cmp['input_tokens_mean_change_pct'])}"
+            f"   out {change(cmp['output_tokens_mean_change_pct'])}"
+            f"   cached {change(cmp['cache_read_tokens_mean_change_pct'])}"
             f"   searches {change(cmp['searches_mean_change_pct'])}"
             f"   model calls {change(cmp['model_calls_mean_change_pct'])}   reranked passages "
             f"{change(cmp['rerank_passages_mean_change_pct'])}   cost {change(cmp['cost_usd_mean_change_pct'])}",

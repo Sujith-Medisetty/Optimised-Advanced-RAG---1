@@ -316,6 +316,7 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "input_tokens_mean": _mean([r.input_tokens for r in records]),
         "output_tokens_mean": _mean([r.output_tokens for r in records]),
         "cache_read_tokens_mean": _mean([r.cache_read_tokens for r in records]),
+        "tokens_mean": _mean([r.input_tokens + r.output_tokens for r in records]),  # fresh in + out (cached apart)
         "cost_usd_mean": _mean([c for c in costs if c is not None]) if costs and None not in costs else None,
         "rerank_tokens_mean": _mean([r.rerank_tokens for r in records]),
         "embed_tokens_mean": _mean([r.embed_tokens for r in records]),
@@ -345,8 +346,8 @@ def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, se
     out: dict[str, Any] = {"questions_compared": len(common), "accuracy_before": sa["accuracy"],
                            "accuracy_after": sb["accuracy"], "accuracy_delta": _mean(deltas) if deltas else None,
                            "accuracy_ci": (lo, hi) if deltas else None}
-    for key in ("seconds_median", "seconds_p95", "input_tokens_mean", "output_tokens_mean", "searches_mean",
-                "model_calls_mean", "rerank_passages_mean"):
+    for key in ("seconds_median", "seconds_p95", "input_tokens_mean", "output_tokens_mean", "cache_read_tokens_mean",
+                "tokens_mean", "searches_mean", "model_calls_mean", "rerank_passages_mean"):
         out[f"{key}_change_pct"] = _change_pct(sa[key], sb[key])
     ca, cb = sa["cost_usd_mean"], sb["cost_usd_mean"]
     out["cost_usd_mean_change_pct"] = _change_pct(ca, cb) if ca is not None and cb is not None else None
@@ -366,8 +367,9 @@ def verdict(cmp: dict[str, Any], *, tolerance: float = 0.02, min_gain_pct: float
     lo, hi = ci
     if hi < 0:
         return "reject", f"accuracy is clearly lower (change between {lo:+.1%} and {hi:+.1%})"
+    cmp = {**cmp, "tokens_mean_change_pct": cmp.get("tokens_mean_change_pct", cmp.get("input_tokens_mean_change_pct"))}
     gains = [(name, -cmp[k]) for name, k in (("time", "seconds_median_change_pct"),
-                                              ("tokens", "input_tokens_mean_change_pct"),
+                                              ("tokens", "tokens_mean_change_pct"),
                                               ("cost", "cost_usd_mean_change_pct")) if cmp.get(k) is not None]
     saved = [f"{name} {gain:.0f}% lower" for name, gain in gains if gain >= min_gain_pct]
     if lo >= -tolerance and saved:

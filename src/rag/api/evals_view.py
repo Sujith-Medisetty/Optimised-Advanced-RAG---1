@@ -93,7 +93,7 @@ def questions_of(store: AdminStore, set_name: str) -> dict[str, EvalQuestion]:
 # ------------------------------------------------------------------------------------------------ runs
 SUMMARY_KEYS = ("answers", "questions", "scored_questions", "accuracy", "unscored", "errors", "seconds_median",
                 "seconds_p95", "model_seconds_mean", "tool_seconds_mean", "input_tokens_mean", "output_tokens_mean",
-                "cache_read_tokens_mean", "searches_mean", "model_calls_mean", "cost_usd_mean",
+                "cache_read_tokens_mean", "tokens_mean", "searches_mean", "model_calls_mean", "cost_usd_mean",
                 "voyage_cost_usd_mean", "rerank_tokens_mean", "rerank_passages_mean", "flaky_questions")
 
 

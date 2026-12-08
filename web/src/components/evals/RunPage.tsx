@@ -7,7 +7,7 @@ import { type Field, Field2, type JudgeChoice, type JudgeInfo, type Job, type Li
 type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
 type Estimate = {
-  answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; minutes: { low: number; mid: number; high: number };
+  answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; split: { input: number; output: number; cached: number }; minutes: { low: number; mid: number; high: number };
   usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>;
 };
 
@@ -216,7 +216,7 @@ export function RunPage({ onStarted, createSetFor, goSets, prefill, onPrefillUse
             {picked.length === 0 ? <div className="text-sm text-muted">Choose documents and at least one question set to see the estimate.</div> : estErr ? <div className="text-sm text-bad">{estErr}</div> : !est ? <Skeleton className="h-14" /> : (
               <div className="grid sm:grid-cols-4 gap-3 text-sm">
                 <div><div className="text-xs text-muted">Answers</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{est.questions} questions × {tries}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
-                <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.tokens.low)}–{tokens(est.tokens.high)}</div><div className="text-xs text-muted">about {tokens(est.tokens.mid)}</div></div>
+                <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{tokens(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${tokens(est.split.cached)} more re-read from cache · ` : ""}range {tokens(est.tokens.low)}–{tokens(est.tokens.high)} in + out</div></div>
                 <div><div className="text-xs text-muted">Cost</div><div className="text-lg font-semibold tabular">{dollars ? `${usd(dollars.low)}–${usd(dollars.high)}` : "unknown"}</div><div className="text-xs text-muted">{dollars ? `about ${usd(dollars.mid)}` : "add prices under More options"}</div></div>
                 <div><div className="text-xs text-muted">Time</div><div className="text-lg font-semibold tabular">{mins(est.minutes.low)}–{mins(est.minutes.high)}</div><div className="text-xs text-muted">{workers} at once</div></div>
               </div>
