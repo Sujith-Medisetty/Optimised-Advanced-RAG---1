@@ -27,7 +27,7 @@ from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.freshness import answer_tag, build_notice, stale_answers
 from rag.api.live import LiveRuns
-from rag.api.memory import MemoryError_, MemoryService, extract_markers
+from rag.api.memory import MemoryError_, MemoryService, extract_markers, style_suggestions
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.settings import SettingsError, SettingsService
@@ -917,6 +917,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
                 if final and c.memory:
+                    if not marks:  # the model forgot to propose a note for a stated preference: offer it ourselves
+                        marks = [("suggest", t) for t in style_suggestions(body.message)]
                     have = {n["text"].lower() for n in c.memory.notes(user.id)}
                     for kind, text in marks:
                         if text.lower() in have:

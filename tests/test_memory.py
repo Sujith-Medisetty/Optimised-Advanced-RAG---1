@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from rag.api.memory import MAX_NOTE_CHARS, MAX_NOTES, extract_markers
+from rag.api.memory import MAX_NOTE_CHARS, MAX_NOTES, extract_markers, style_suggestions
 from test_api import Scripted, as_user, events, says
 
 
@@ -135,3 +135,24 @@ def test_things_that_look_like_secrets_are_refused(stack: Any, text: str) -> Non
     if not scan(text):
         pytest.skip("not detected by the shared secret scanner")
     assert as_user(stack, "alice").post("/api/memory", json={"text": text}).status_code == 400
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("see this is good but keep the tings short pls for the questions and responses", ["Prefers short, precise answers."]),
+    ("please give me more detail from now on", ["Prefers detailed answers."]),
+    ("I always want tables", ["Prefers answers as tables."]),
+    ("give me a table of the fees", []),  # one-off: needs a lasting wording
+    ("what is the short-term liquidity rule in Article 4?", []),  # a question about the document, not a preference
+    ("always keep it short and use bullet points", ["Prefers short, precise answers.", "Prefers bullet points."]),
+])
+def test_a_stated_style_preference_becomes_a_suggestion_but_a_one_off_or_a_plain_question_does_not(
+        message: str, expected: list[str]) -> None:
+    assert style_suggestions(message) == expected
+
+
+def test_when_the_model_forgets_the_marker_the_preference_is_still_offered_and_not_saved(stack: Any) -> None:
+    alice = as_user(stack, "alice")
+    stack[1].agent.llm = Scripted([says("Short answer. (Style note: happy to keep this short.)")])
+    out = events(alice.post("/api/chat", json={"message": "keep the answers short pls"}))
+    assert any(e["type"] == "memory_suggestion" and e["text"] == "Prefers short, precise answers." for e in out)
+    assert alice.get("/api/memory").json()["notes"] == [], "offered, never saved without the person's Save"

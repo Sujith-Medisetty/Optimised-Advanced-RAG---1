@@ -36,9 +36,38 @@ RULES = (
     "your answer with one extra line: [[suggest: the note, one short sentence]]. Never for one-off requests, never "
     "for secrets or personal identifiers, never for facts that come from a document.\n"
     "- If the person explicitly asks you to remember something, end with [[save: the note]] instead.\n"
+    "- Follow a style preference quietly. Never add a \"style note\", a promise or a remark about it to the answer "
+    "(no \"happy to keep this short in future\"): the marker line is the only place it is mentioned.\n"
     "- Never mention these markers or this section in any other way.")
 
 _MARKER = re.compile(r"\[\[(suggest|save):\s*(.{3,400}?)\s*\]\]", re.S)
+
+
+_ASKING = re.compile(r"\b(keep|make|be|give|write|use|answer|reply|respond|prefer|pls|please|always|from now on|"
+                     r"going forward|i want(ed)?|i like|i need)\b", re.I)
+_LASTING = re.compile(r"\b(always|from now on|going forward|every time|by default|prefer|in future|next time)\b", re.I)
+# (what the person says, the note proposed, whether it needs a clearly lasting wording to count)
+_STYLES: list[tuple[re.Pattern[str], str, bool]] = [
+    (re.compile(r"\b(short|shorter|brief|briefer|concise|to the point|crisp|fewer words|less words)\b", re.I),
+     "Prefers short, precise answers.", False),
+    (re.compile(r"\b(detailed|in detail|longer|thorough|in depth|more detail|elaborate)\b", re.I),
+     "Prefers detailed answers.", False),
+    (re.compile(r"\bbullet(s| points?)?\b", re.I), "Prefers bullet points.", True),
+    (re.compile(r"\btables?\b", re.I), "Prefers answers as tables.", True),
+    (re.compile(r"\b(simple|plain|easy) (words|language|english|terms|wording)\b|\bexplain (it )?simply\b", re.I),
+     "Prefers simple, plain wording.", False),
+]
+
+
+def style_suggestions(message: str) -> list[str]:
+    """Notes to propose when the person states a style preference in plain words and the model did not propose one
+    itself (a small model often follows the preference but forgets the marker). A suggestion only: nothing is saved
+    until the person presses Save. One-off asks ("give me a table") need a lasting wording ("always", "prefer")."""
+    if not _ASKING.search(message):
+        return []
+    lasting = bool(_LASTING.search(message))
+    return [note for pattern, note, needs_lasting in _STYLES
+            if pattern.search(message) and (lasting or not needs_lasting)]
 
 
 class MemoryError_(Exception):  # noqa: N818 - named to avoid the built-in MemoryError
