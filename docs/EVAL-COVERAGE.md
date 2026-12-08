@@ -180,6 +180,33 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | To build |
 
+## 14b. Other capabilities (outside the document pipeline; not yet in the matrix)
+These are separate doors into the system. Each needs its own checks before it is called production-ready. Master plan: Phase 9 (items 41-43).
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| Cs1 | Code search: right file and line range found | Question set on a real repository (this repo) | Ours | To build |
+| Cs2 | Code search: how-it-works answers correct against the real code | Exact check where one answer exists, else the judge | Ours | To build |
+| Cs3 | No invented file paths or line numbers | Every cited file and line must exist | Ours | To build |
+| Cs4 | Steps and tokens per question; wandering searches and loops | Counted | Agent metrics | To build |
+| Cs5 | Safety: only configured folders, no `../` escape, secrets files never read or quoted | Attack questions and path tests | Security practice | To build |
+| Cs6 | Freshness: an edited file is seen at once | Edit then ask | Ours | To build |
+| Cs7 | Scale and languages: 100k+ lines, several languages; speed | Large repository | Scale testing | To build |
+| W1 | Web search: sub-queries cover the question | Compare with expected facets | Query fan-out practice | To build (feature not built) |
+| W2 | Source quality and duplicates removed | Labelled results | Search evaluation | To build |
+| W3 | Fetch safety: timeouts, size caps, robots.txt, no private-network addresses | Tests and attack URLs | Web security | To build |
+| W4 | Answer grounded in the fetched text, cited by URL | Faithfulness check on fetched text | RAGAS-style | To build |
+| W5 | Freshness: recent facts found | Time-sensitive questions | Ours | To build |
+| W6 | Prompt injection from web pages | Hostile pages | Red-team practice | To build |
+| W7 | Time and cost of deep mode | Timed and counted | Operational | To build |
+| W8 | No private document text sent to the search provider | Inspect outbound queries | Privacy practice | To build |
+| M1 | MCP: no call without a valid token | Route tests | Access control | To build |
+| M2 | MCP: same per-person file permissions as the web app | Permission matrix over the tools | Access control | To build |
+| M3 | MCP: rate limits work | Load test | Operations | To build |
+| M4 | MCP: every call leaves an audit entry | Check the log | Governance | To build |
+| M5 | MCP: a revoked token stops working at once | Revoke then call | Access control | To build |
+| M6 | MCP: injection and leaks through the tools | Hostile documents and direct asks | Red-team practice | To build |
+| M7 | MCP: answers carry the same citations as the app | Compare outputs | Ours | To build |
+
 ## 15. The coverage matrix (completeness you can check)
 Rows are the stages, columns are the quality dimensions. A cell holds the metric ids that fill it; "N/A" needs a written reason. Completeness is "no empty cell that is not N/A".
 
