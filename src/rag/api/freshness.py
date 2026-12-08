@@ -20,6 +20,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from rag.api.prompts import safe_name
+
 _UPLOAD_ID = re.compile(r"(?:^|/)(f_[0-9a-f]{12})(?:/|$)")
 QUESTION_CHARS = 70
 MAX_NAMED = 6
@@ -30,10 +32,10 @@ def used_files(sources: Mapping[int, dict[str, Any]] | Sequence[dict[str, Any]])
     items = sources.values() if isinstance(sources, Mapping) else sources
     out: list[dict[str, str]] = []
     for s in items:
-        path = str(s.get("path") or "")
-        m = _UPLOAD_ID.search(path)
-        if m and all(o["id"] != m.group(1) for o in out):
-            out.append({"id": m.group(1), "name": path.rsplit("/", 1)[-1]})
+        for path in [str(s.get("path") or ""), *map(str, s.get("paths") or [])]:  # a joined query names several files
+            m = _UPLOAD_ID.search(path)
+            if m and all(o["id"] != m.group(1) for o in out):
+                out.append({"id": m.group(1), "name": path.rsplit("/", 1)[-1]})
     return out
 
 
@@ -125,19 +127,23 @@ def build_notice(stale: Sequence[Stale], messages: Sequence[Mapping[str, Any]],
     changed = [f for s in stale for f in s.changed]
     removed = [f for s in stale for f in s.removed]
     added = [f for s in stale for f in s.added]
-    parts: list[str] = []
-    ui: list[str] = []
+    parts: list[str] = []  # for the model: names cleaned like everywhere else a file name reaches the prompt
+    ui: list[str] = []  # for the screen: the names as the person wrote them
+
+    def said(files: list[str]) -> str:
+        return f"{_names([safe_name(f) for f in files])} {'was' if len(set(files)) == 1 else 'were'}"
+
     if changed or removed:
-        said = []
+        both = []
         if changed:
-            said.append(f"{_names(changed)} {'was' if len(set(changed)) == 1 else 'were'} replaced")
+            both.append(f"{said(changed)} replaced")
             ui.append(f"{_names(changed)} was updated")
         if removed:
-            said.append(f"{_names(removed)} {'was' if len(set(removed)) == 1 else 'were'} removed")
+            both.append(f"{said(removed)} removed")
             ui.append(f"{_names(removed)} was removed")
-        parts.append(" and ".join(said))
+        parts.append(" and ".join(both))
     if added:
-        parts.append(f"{_names(added)} {'was' if len(set(added)) == 1 else 'were'} added or changed")
+        parts.append(f"{said(added)} added or changed")
         ui.append(f"{_names(added)} was added or changed")
     asked = [q for s in stale if (q := _question_before(messages, s.message_id))]
     listed = "; ".join(f'"{q}"' for q in asked[:MAX_NAMED])

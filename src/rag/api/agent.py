@@ -49,12 +49,19 @@ TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_
 CODE_TOOLS = {"glob_files", "grep_code", "read_code"}
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_TOOL_RESULT_CHARS = 14_000
+MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
 MAX_HISTORY_TURNS = 16
 SNIPPET_CHARS = 320
 
 KEEP_RECENT = 4  # messages kept word for word when a long chat is summarised
 LIMIT_NUDGE = ("You have used all the lookups you are allowed for this question. Do not call any more tools: answer "
                "now with what you already have, and say plainly what you could not find.")
+LIMIT_REACHED = "Not run: the limit of lookups for this question was reached. Answer with what you already have."
+BUDGET_SPENT = ("Not run: the results of earlier lookups already fill the space allowed for this question. Answer with "
+                "what you already have.")
+ANSWER_NUDGE = ("Answer the question now in plain text, from the conversation and the lookup results above. Do not "
+                "ask for tools. If they do not hold the answer, say so plainly.")
+EMPTY_ANSWER = "The model gave no answer. Try again, or ask the question in other words."
 STYLE_NOTES = {"concise": "\n\nAnswer style: be brief. Lead with the answer; skip preamble.",
                "balanced": "",
                "detailed": "\n\nAnswer style: be thorough. Explain the reasoning and give the supporting details."}
@@ -128,19 +135,43 @@ class Refs:
 
 
 _CITE = re.compile(r"\[(\d{1,3})\]")
+# a run of references like [2] or [1][4]. One glued to a name (argv[1], items[0]) or to a bracket (a Markdown link
+# label, matrix[0][1]) is code or a link, never a reference
+_CITE_RUN = re.compile(r"(?<![\w\]])(?:\[\d{1,3}\])+")
+# code the answer shows, where [n] is never a reference: fenced blocks (an unclosed fence runs to the end) and `inline`
+_CODE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t]*\1[ \t]*$|\Z)|\Z)|`[^`\n]+`", re.S | re.M)
+
+
+def _prose_parts(text: str) -> list[tuple[bool, str]]:
+    """The text cut into (is_code, piece) in order; joined again they give the text back unchanged."""
+    parts: list[tuple[bool, str]] = []
+    pos = 0
+    for m in _CODE.finditer(text):
+        parts += [(False, text[pos:m.start()]), (True, m.group(0))]
+        pos = m.end()
+    parts.append((False, text[pos:]))
+    return parts
 
 
 def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dict[str, Any]], dict[int, int]]:
     """Number the references the answer actually uses 1, 2, 3 in the order they first appear (the model's own numbers
-    follow search order and have gaps), drop numbers that match no source, and merge accidental repeats like [2][2]."""
+    follow search order and have gaps), drop numbers that match no source, and merge accidental repeats like [2][2].
+    Code in the answer (fenced, `inline`, or an index such as argv[1]) is left exactly as written."""
+    parts = _prose_parts(text)
     order: list[int] = []
-    for m in _CITE.finditer(text):
-        n = int(m.group(1))
-        if n in known and n not in order:
-            order.append(n)
+    for code, part in parts:
+        for run in ([] if code else _CITE_RUN.finditer(part)):
+            for m in _CITE.finditer(run.group(0)):
+                n = int(m.group(1))
+                if n in known and n not in order:
+                    order.append(n)
     mapping = {old: new for new, old in enumerate(order, start=1)}
-    text = _CITE.sub(lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "", text)
-    text = re.sub(r"(\[\d+\])(?:\1)+", r"\1", text)
+
+    def fix(run: re.Match[str]) -> str:
+        out = _CITE.sub(lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "", run.group(0))
+        return re.sub(r"(\[\d+\])(?:\1)+", r"\1", out)
+
+    text = "".join(part if code else _CITE_RUN.sub(fix, part) for code, part in parts)
     return text, [{**known[old], "n": new} for old, new in mapping.items()], mapping
 
 
@@ -149,7 +180,23 @@ def _snip(text: str | None) -> str:
     return t if len(t) <= SNIPPET_CHARS else t[:SNIPPET_CHARS].rstrip() + "…"
 
 
-def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = False) -> dict[str, Any]:
+def _table_text(result: dict[str, Any], sql: str) -> str:
+    """What a table result says, as the SQL then a Markdown table: the text a citation's evidence quote is taken from
+    (a quoted row then comes with its column names)."""
+    cols = [str(c.get("name") if isinstance(c, dict) else c) for c in result.get("columns") or []]
+    rows = result.get("rows")
+    rows = rows if isinstance(rows, list) else result.get("sample")
+    lines = [f"SQL: {sql}", ""] if sql else []
+    if cols:
+        lines += ["| " + " | ".join(cols) + " |", "|" + " --- |" * len(cols)]
+    for row in (rows if isinstance(rows, list) else [])[:50]:
+        cells = list(row) if isinstance(row, list | tuple) else [row]
+        lines.append("| " + " | ".join(str(v) for v in cells) + " |")
+    return "\n".join(lines)
+
+
+def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = False,
+             args: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Add "ref" numbers to the citable items of a tool result and register them as sources. Mutates `result`.
 
     `skip_seen`: a search passage the model has already read in this answer is replaced by a short "already shown"
@@ -157,7 +204,8 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
     and "nothing new" tells the model it can stop searching. The passage text stays in `refs` for citation checks.
     A passage counts as read only if (1) its text was really delivered (see `mark_shown`: a result that was cut short
     delivers nothing) and (2) the text now is exactly the text then, so a passage that was re-indexed with new words
-    during the answer is sent again in full."""
+    during the answer is sent again in full.
+    `args`: what the tool was asked (a table query's SQL and sheet tell two queries over one file apart)."""
     if "error" in result:
         return result
     if tool == "search_docs":
@@ -204,11 +252,14 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
         label = "tables" if tool == "query_tables" else "path"
         rows = result.get("rows")  # a list of result rows for a query; describe_table's is the row COUNT (an int)
         shown = rows if isinstance(rows, list) and rows else result.get("sample")
-        result["ref"] = refs.ref(("t", tool, json.dumps(result.get(label), sort_keys=True, default=str),
-                                  len(rows) if isinstance(rows, list) else rows), kind="table",
-                                 path=result.get("path") or ", ".join((result.get("tables") or {}).values()),
-                                 title=None, section=None,
-                                 snippet=_snip(json.dumps(shown, default=str)))
+        sql, sheet = str((args or {}).get("sql") or ""), (args or {}).get("sheet")
+        paths = [str(p) for p in result.pop("source_paths", None) or []]  # query_tables: the real files, not shown
+        names = ", ".join(str(v) for v in (result.get("tables") or {}).values())
+        result["ref"] = refs.ref(("t", tool, json.dumps(result.get(label), sort_keys=True, default=str), sql,
+                                  str(sheet or ""), len(rows) if isinstance(rows, list) else rows), kind="table",
+                                 path=result.get("path") or (paths[0] if paths else names),
+                                 **({"paths": paths} if paths else {}), title=None, section=None,
+                                 snippet=_snip(json.dumps(shown, default=str)), text=_table_text(result, sql))
     return result
 
 
@@ -302,9 +353,22 @@ class AgentConfig:
     first_search: bool = False  # the system makes the first search itself: one model round trip less
 
 
+_THINK = re.compile(r"<think(ing)?>.*?</think(ing)?>", re.S | re.I)
+_THINK_END = re.compile(r"</think(ing)?>", re.I)
+
+
+def strip_thinking(text: str) -> str:
+    """The text without a reasoning model's thinking: <think>...</think> blocks, and everything before a lone
+    closing tag (some servers drop the opening one). Text with no such tags is returned unchanged."""
+    out = _THINK.sub("", text)
+    if (end := _THINK_END.search(out)) is not None:
+        out = out[end.end():]
+    return out.lstrip() if out != text else text
+
+
 def tidy_title(raw: str) -> str:
     """A model's title cleaned up: one line, no quotes or label, no full stop, at most 60 characters."""
-    raw = re.sub(r"<think(ing)?>.*?</think(ing)?>", "", raw, flags=re.S | re.I)  # reasoning models show their thinking
+    raw = strip_thinking(raw)  # reasoning models show their thinking
     line = next((ln.strip() for ln in raw.strip().splitlines() if ln.strip()), "")
     line = re.sub(r"^(title|name)\s*:\s*", "", line, flags=re.I).strip(" \"'`*#“”‘’.")
     return line[:60].rstrip() if len(line) >= 2 else ""
@@ -343,6 +407,7 @@ class GraphState(TypedDict):
     summary: str  # running summary of what came before `keep_from`
     keep_from: int  # messages[keep_from:] are sent word for word
     calls_made: int
+    tool_chars: int  # size of all tool output sent in this turn (see MAX_TURN_TOOL_CHARS)
 
 
 @dataclass
@@ -379,8 +444,10 @@ class Agent:
             names += FILE_TOOLS if files.attachments else FILE_TOOLS[:1]
         return names
 
-    def _run_tool(self, tools: Tools, call: ToolCall, refs: Refs,
-                  files: FileTools | None = None) -> tuple[dict[str, Any], str]:
+    def _run_tool(self, tools: Tools, call: ToolCall, refs: Refs, files: FileTools | None = None,
+                  room: int = MAX_TOOL_RESULT_CHARS) -> tuple[dict[str, Any], str]:
+        """Run one call and return (result, the text the model is sent). `room`: how much tool output this answer
+        may still add; a result longer than that (or than MAX_TOOL_RESULT_CHARS) is cut, and says so."""
         if call.name not in self._names(files):
             return {"error": f"unknown tool {call.name!r}"}, ""
         fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
@@ -388,11 +455,17 @@ class Agent:
             result = fn(**call.input)
         except TypeError as exc:  # the model sent wrong arguments
             return {"error": f"bad arguments: {exc}"}, ""
+        except Exception as exc:  # a disk or database failure in a file tool: the answer goes on and says so
+            log.exception("tool %s failed", call.name)
+            return {"error": f"{call.name} failed ({type(exc).__name__}). Nothing more was changed."}, ""
         result = relativize(result, self.cfg.uploads_root) if self.cfg.uploads_root else result
-        annotate(call.name, result, refs, self.cfg.skip_seen_passages)
+        annotate(call.name, result, refs, self.cfg.skip_seen_passages, call.input)
         text = json.dumps(result, default=str, ensure_ascii=False)
-        if len(text) > MAX_TOOL_RESULT_CHARS:
-            text = text[:MAX_TOOL_RESULT_CHARS] + '… [result cut: narrow the request]'
+        limit = max(0, min(MAX_TOOL_RESULT_CHARS, room))
+        if len(text) > limit:
+            text = text[:limit] + ('… [result cut: narrow the request]' if limit == MAX_TOOL_RESULT_CHARS else
+                                   '… [result cut: the lookups for this question have filled the space allowed; '
+                                   'answer with what you have]')
         else:
             mark_shown(call.name, result, refs)  # a cut result may not have delivered everything: mark nothing
         return result, text
@@ -445,146 +518,14 @@ class Agent:
         if model is None or opts is None:
             yield from self._no_model(started)
             return
-        system_text, prompt_version = system_prompt(version=self.cfg.prompt_version)
-        system_text += STYLE_NOTES.get(opts.answer_style, "")
-        specs = [{"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}
-                 for t in tool_specs(self._names(files))]
-        bound = model.bind_tools(specs)
-        small = opts.compaction_model or model
-        cacheable = getattr(model, "_llm_type", "") == "anthropic-chat"
-        timeline: list[dict[str, Any]] = []
-        totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
-        outcome: dict[str, Any] = {"text": ""}
-
-        def record(step: dict[str, Any]) -> dict[str, Any]:
-            step["n"] = sum(1 for e in timeline if e["kind"] == "model") + 1
-            for k in totals:
-                totals[k] += step.get(k, 0)
-            timeline.append(step)
-            return {"type": "model_call", **step}
-
-        def system_message(extra: str) -> SystemMessage:
-            text = system_text + extra
-            if cacheable:  # the prompt is the same on every call of a conversation: let the provider cache it
-                return SystemMessage([{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}])
-            return SystemMessage(text)
-
-        # ---------------------------------------------------------------------------- nodes
-        def compact(state: GraphState) -> dict[str, Any]:
-            msgs, n_hist = state["messages"], state["history_len"]
-            live = msgs[state["keep_from"]:n_hist]
-            if estimate_tokens(live) + len(state["summary"]) // 4 <= opts.context_budget or len(live) <= KEEP_RECENT:
-                return {}
-            old, upto = live[:-KEEP_RECENT], n_hist - KEEP_RECENT
-            transcript = "\n".join(f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content}"
-                                   for m in old)
-            prior = f"Earlier summary:\n{state['summary']}\n\n" if state["summary"] else ""
-            t0 = time.monotonic()
-            try:
-                out = small.invoke([SystemMessage(SUMMARY_PROMPT), HumanMessage(prior + transcript)])
-            except Exception as exc:
-                raise LLMError(explain_error(exc, host)) from exc
-            usage = normalize_usage(out)
-            write = get_stream_writer()
-            write(record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **usage, "action": "summary",
-                          "tools": []}))
-            last_id = history[upto - 1].get("id") if 0 < upto <= len(history) else None
-            write({"type": "compacted", "summary": str(out.text), "upto": last_id, "folded": len(old)})
-            return {"summary": str(out.text), "keep_from": upto}
-
-        def call_model(state: GraphState) -> dict[str, Any]:
-            write = get_stream_writer()
-            allow = state["calls_made"] < opts.max_tool_calls
-            extra = f"\n\n{memory}" if memory else ""  # the person's own notes: the same on every call, so cacheable
-            extra += f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
-            prompt = [system_message(extra), *state["messages"][state["keep_from"]:]]
-            if not allow:
-                prompt.append(HumanMessage(LIMIT_NUDGE))
-            t0 = time.monotonic()
-            acc: AIMessageChunk | None = None
-            try:
-                for chunk in bound.stream(prompt):
-                    if piece := str(chunk.text):
-                        write({"type": "delta", "text": piece})
-                    acc = chunk if acc is None else acc + chunk  # type: ignore[assignment]
-            except Exception as exc:
-                raise LLMError(explain_error(exc, host)) from exc
-            if acc is None:
-                raise LLMError("The model returned nothing. Try again.")
-            wants = bool(acc.tool_calls) and allow
-            write(record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(acc),
-                          "action": "tools" if wants else "answer",
-                          "tools": [c["name"] for c in acc.tool_calls] if wants else []}))
-            if not wants:
-                outcome["text"] = str(acc.text)
-                if was_cut_off(acc):  # hidden reasoning also counts toward the limit
-                    outcome["text"] += (
-                        f"\n\n*The answer was cut off: it reached the limit of {opts.max_output_tokens} tokens. "
-                        "Raise “Longest answer” in Settings, or ask for a shorter answer.*")
-            return {"messages": [AIMessage(content=acc.content, tool_calls=acc.tool_calls, id=acc.id)]
-                    if wants else []}
-
-        def seed(state: GraphState) -> dict[str, Any]:
-            """The first search, made by the system instead of the model: it is almost always what the model would
-            ask for, so the model's first (tool-asking) round trip is saved. The model then sees the results as if it
-            had asked, and decides for itself whether it needs more."""
-            call = {"id": "call_first", "name": "search_docs", "args": {"query": question.strip()}, "type": "tool_call"}
-            return {"messages": [AIMessage(content="", tool_calls=[call])]}
-
-        def after_compact(state: GraphState) -> str:
-            fresh = state["history_len"] == 0 and not state["summary"]  # only the first message of a chat
-            ok = self.cfg.first_search and fresh and "search_docs" in self._names(files)
-            ask = len(question.split()) >= FIRST_MIN_WORDS and not SMALL_TALK.search(question)
-            return "seed" if ok and ask else "model"
-
-        def run_tools(state: GraphState) -> dict[str, Any]:
-            write = get_stream_writer()
-            last = state["messages"][-1]
-            out: list[BaseMessage] = []
-            made = state["calls_made"]
-            for tc in getattr(last, "tool_calls", []):
-                made += 1
-                call = ToolCall(tc["id"] or f"call_{made}", tc["name"], dict(tc["args"]))
-                write({"type": "tool", "id": call.id, "name": call.name, "input": call.input})
-                t0 = time.monotonic()
-                with credentials.using(creds or {}):
-                    result, payload = self._run_tool(tools, call, refs, files)
-                ms = int((time.monotonic() - t0) * 1000)
-                ok = "error" not in result
-                timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
-                event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
-                         "summary": summarize_result(call.name, result)}
-                if call.name == "search_docs" and ok:
-                    trace = search_trace(getattr(tools, "last_search", None))
-                    if trace:
-                        event["trace"] = trace
-                write(event)
-                out.append(ToolMessage(payload or json.dumps(result), tool_call_id=call.id,
-                                       status="success" if ok else "error"))
-            return {"messages": out, "calls_made": made}
-
-        def after_model(state: GraphState) -> str:
-            last = state["messages"][-1]
-            asks = isinstance(last, AIMessage) and bool(last.tool_calls)
-            return "tools" if asks and state["calls_made"] < opts.max_tool_calls else END
-
-        graph = StateGraph(GraphState)
-        graph.add_node("compact", compact)
-        graph.add_node("model", call_model)
-        graph.add_node("seed", seed)
-        graph.add_node("tools", run_tools)
-        graph.add_edge(START, "compact")
-        graph.add_conditional_edges("compact", after_compact, {"seed": "seed", "model": "model"})
-        graph.add_edge("seed", "tools")
-        graph.add_conditional_edges("model", after_model, {"tools": "tools", END: END})
-        graph.add_edge("tools", "model")
-        app = graph.compile()
-
+        turn = Turn(self, model, opts, host, question=question, history=history, tools=tools, refs=refs, files=files,
+                    creds=creds, memory=memory)
         past = [to_message(m) for m in history if m.get("text")]
         initial: GraphState = {"messages": [*past, HumanMessage(question + note)], "history_len": len(past),
-                               "summary": summary, "keep_from": 0, "calls_made": 0}
+                               "summary": summary, "keep_from": 0, "calls_made": 0, "tool_chars": 0}
         try:
-            yield from app.stream(initial, {"recursion_limit": 2 * opts.max_tool_calls + 12}, stream_mode="custom")
+            yield from turn.graph().stream(initial, {"recursion_limit": 2 * opts.max_tool_calls + 12},
+                                           stream_mode="custom")
         except LLMError as exc:
             yield {"type": "error", "message": str(exc)}
             return
@@ -592,21 +533,7 @@ class Agent:
             log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the log
             yield {"type": "error", "message": explain_error(exc, host)}
             return
-        text = outcome["text"]
-        text, cited, mapping = renumber(text, refs.sources)
-        attach_evidence(text, cited, {new: refs.texts[old] for old, new in mapping.items() if old in refs.texts})
-        total_ms = int((time.monotonic() - started) * 1000)
-        model_total = sum(e["ms"] for e in timeline if e["kind"] == "model")
-        tool_total = sum(e["ms"] for e in timeline if e["kind"] == "tool")
-        calls_made = sum(1 for e in timeline if e["kind"] == "tool")
-        usage: dict[str, Any] = {**totals, "tool_calls": calls_made, "seconds": round(total_ms / 1000, 2),
-                                 "total_ms": total_ms, "model_ms": model_total, "tool_ms": tool_total,
-                                 "model_calls": sum(1 for e in timeline if e["kind"] == "model"), "timeline": timeline,
-                                 "model": getattr(model, "model_name", None) or getattr(model, "model", "?"),
-                                 "prompt": prompt_version}
-        usage["cost_usd"] = cost_usd(totals, opts.price_in, opts.price_out)
-        yield {"type": "final", "text": text, "sources": cited, "usage": usage,
-               "mode": "answer"}
+        yield turn.final_event(started)
 
     def _no_model(self, started: float) -> Iterator[dict[str, Any]]:
         """Without a language model there is no agent to decide anything, so nothing is searched or guessed."""
@@ -617,3 +544,247 @@ class Agent:
                          "tool_calls": 0, "seconds": round(total_ms / 1000, 2), "total_ms": total_ms, "model_ms": 0,
                          "tool_ms": 0, "model_calls": 0, "timeline": [], "model": None, "prompt": None,
                          "cost_usd": None}}
+
+
+def without_tools(model: BaseChatModel, specs: list[dict[str, Any]]) -> Any:
+    """The model with the tools still described (the conversation holds tool calls, which some providers refuse
+    without them) but forbidden to call one, where the provider can say so. Elsewhere the nudge has to do."""
+    kind = getattr(model, "_llm_type", "")
+    try:
+        if kind == "anthropic-chat":
+            return model.bind_tools(specs, tool_choice={"type": "none"})  # type: ignore[arg-type]
+        if kind == "openai-chat":  # OpenAI and every OpenAI-compatible server
+            return model.bind_tools(specs, tool_choice="none")
+    except Exception:
+        log.warning("could not forbid tool calls for %s", kind, exc_info=True)
+    return model.bind_tools(specs)
+
+
+def as_plain_text(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """The conversation with every tool call and result written out as ordinary text, so a model called with no tools
+    at all can still read what the lookups found."""
+    names: dict[str, str] = {}
+    out: list[BaseMessage] = []
+    for m in messages:
+        if isinstance(m, AIMessage) and m.tool_calls:
+            names.update({str(c.get("id")): c["name"] for c in m.tool_calls})
+            said = str(m.text).strip()
+            looked = "(looked up: " + ", ".join(c["name"] for c in m.tool_calls) + ")"
+            out.append(AIMessage(f"{said}\n{looked}" if said else looked))
+        elif isinstance(m, ToolMessage):
+            out.append(HumanMessage(f"[Result of {names.get(m.tool_call_id, 'a lookup')}]\n{m.content}"))
+        else:
+            out.append(m)
+    return out
+
+
+class Turn:
+    """One answer being written: the graph's nodes and the state they share (the timeline of calls, token totals, the
+    answer text). Made fresh for every question by `Agent.run`."""
+
+    def __init__(self, agent: Agent, model: BaseChatModel, opts: RunOptions, host: str, *, question: str,
+                 history: list[dict[str, Any]], tools: Tools, refs: Refs, files: FileTools | None,
+                 creds: Mapping[str, str] | None, memory: str) -> None:
+        self.agent, self.cfg, self.model, self.opts, self.host = agent, agent.cfg, model, opts, host
+        self.question, self.history, self.tools, self.refs, self.files = question, history, tools, refs, files
+        self.creds, self.memory = creds or {}, memory
+        self.system_text, self.prompt_version = system_prompt(version=self.cfg.prompt_version)
+        self.system_text += STYLE_NOTES.get(opts.answer_style, "")
+        self.names = agent._names(files)
+        specs = [{"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}
+                 for t in tool_specs(self.names)]
+        self.bound = model.bind_tools(specs)
+        self.no_tools = without_tools(model, specs)  # the last call, once the lookups are used up
+        self.small = opts.compaction_model or model
+        self.cacheable = getattr(model, "_llm_type", "") == "anthropic-chat"
+        self.timeline: list[dict[str, Any]] = []
+        self.totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+        self.text = ""
+
+    # ------------------------------------------------------------------------------ helpers
+    def record(self, step: dict[str, Any]) -> dict[str, Any]:
+        step["n"] = sum(1 for e in self.timeline if e["kind"] == "model") + 1
+        for k in self.totals:
+            self.totals[k] += step.get(k, 0)
+        self.timeline.append(step)
+        return {"type": "model_call", **step}
+
+    def system_message(self, extra: str) -> SystemMessage:
+        text = self.system_text + extra
+        if self.cacheable:  # the prompt is the same on every call of a conversation: let the provider cache it
+            return SystemMessage([{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}])
+        return SystemMessage(text)
+
+    def stream(self, runnable: Any, prompt: list[BaseMessage], write: Callable[[Any], None]) -> AIMessageChunk:
+        """One model call, its words passed on as they come."""
+        acc: AIMessageChunk | None = None
+        try:
+            for chunk in runnable.stream(prompt):
+                if piece := str(chunk.text):
+                    write({"type": "delta", "text": piece})
+                acc = chunk if acc is None else acc + chunk
+        except Exception as exc:
+            raise LLMError(explain_error(exc, self.host)) from exc
+        if acc is None:
+            raise LLMError("The model returned nothing. Try again.")
+        return acc
+
+    def drop_to_fit(self, state: GraphState) -> int:
+        """Where the words-for-word part must start when no summary could be made: the oldest messages are left out
+        until the rest fits the budget (the last KEEP_RECENT always stay), starting on a question."""
+        msgs, n_hist = state["messages"], state["history_len"]
+        budget = self.opts.context_budget - len(state["summary"]) // 4
+        cut = state["keep_from"]
+        while cut < n_hist - KEEP_RECENT and estimate_tokens(msgs[cut:n_hist]) > budget:
+            cut += 1
+        while 0 < cut < n_hist and not isinstance(msgs[cut], HumanMessage):
+            cut += 1
+        return cut
+
+    # -------------------------------------------------------------------------------- nodes
+    def compact(self, state: GraphState) -> dict[str, Any]:
+        msgs, n_hist = state["messages"], state["history_len"]
+        live = msgs[state["keep_from"]:n_hist]
+        if estimate_tokens(live) + len(state["summary"]) // 4 <= self.opts.context_budget or len(live) <= KEEP_RECENT:
+            return {}
+        old, upto = live[:-KEEP_RECENT], n_hist - KEEP_RECENT
+        transcript = "\n".join(f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content}"
+                               for m in old)
+        prior = f"Earlier summary:\n{state['summary']}\n\n" if state["summary"] else ""
+        t0 = time.monotonic()
+        try:
+            out = self.small.invoke([SystemMessage(SUMMARY_PROMPT), HumanMessage(prior + transcript)])
+            text = strip_thinking(str(out.text))
+        except Exception as exc:
+            out, text = None, ""
+            log.warning("the chat summary failed (%s): older messages are left out instead",
+                        explain_error(exc, self.host))
+        if out is None or not text:  # the question is still answered, from the recent part of the chat
+            if out is not None:
+                log.warning("the chat summary came back empty: older messages are left out instead")
+            return {"keep_from": self.drop_to_fit(state)}
+        write = get_stream_writer()
+        write(self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(out),
+                           "action": "summary", "tools": []}))
+        last_id = self.history[upto - 1].get("id") if 0 < upto <= len(self.history) else None
+        write({"type": "compacted", "summary": text, "upto": last_id, "folded": len(old)})
+        return {"summary": text, "keep_from": upto}
+
+    def call_model(self, state: GraphState) -> dict[str, Any]:
+        write = get_stream_writer()
+        allow = state["calls_made"] < self.opts.max_tool_calls
+        extra = f"\n\n{self.memory}" if self.memory else ""  # the person's own notes: the same on every call
+        extra += f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
+        prompt = [self.system_message(extra), *state["messages"][state["keep_from"]:]]
+        if not allow:
+            prompt.append(HumanMessage(LIMIT_NUDGE))
+        t0 = time.monotonic()
+        acc = self.stream(self.bound if allow else self.no_tools, prompt, write)
+        wants = bool(acc.tool_calls) and allow
+        write(self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(acc),
+                           "action": "tools" if wants else "answer",
+                           "tools": [c["name"] for c in acc.tool_calls] if wants else []}))
+        if wants:
+            return {"messages": [AIMessage(content=acc.content, tool_calls=acc.tool_calls, id=acc.id)]}
+        text = strip_thinking(str(acc.text))
+        if not text.strip() and not was_cut_off(acc):
+            # no words: the model asked for tools past the limit, sent tool calls that could not be read, or wrote
+            # nothing. Once more with no tools at all; an empty answer is never saved
+            plain = [prompt[0], *as_plain_text(prompt[1:]), HumanMessage(ANSWER_NUDGE)]
+            t0 = time.monotonic()
+            acc = self.stream(self.model, plain, write)
+            write(self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(acc),
+                               "action": "answer", "tools": []}))
+            text = strip_thinking(str(acc.text))
+            if not text.strip() and not was_cut_off(acc):
+                raise LLMError(EMPTY_ANSWER)
+        self.text = text
+        if was_cut_off(acc):  # hidden reasoning also counts toward the limit
+            self.text += (f"\n\n*The answer was cut off: it reached the limit of {self.opts.max_output_tokens} tokens. "
+                          "Raise “Longest answer” in Settings, or ask for a shorter answer.*")
+        return {"messages": []}
+
+    def seed(self, state: GraphState) -> dict[str, Any]:
+        """The first search, made by the system instead of the model: it is almost always what the model would
+        ask for, so the model's first (tool-asking) round trip is saved. The model then sees the results as if it
+        had asked, and decides for itself whether it needs more."""
+        call = {"id": "call_first", "name": "search_docs", "args": {"query": self.question.strip()},
+                "type": "tool_call"}
+        return {"messages": [AIMessage(content="", tool_calls=[call])]}
+
+    def after_compact(self, state: GraphState) -> str:
+        fresh = state["history_len"] == 0 and not state["summary"]  # only the first message of a chat
+        ok = self.cfg.first_search and fresh and "search_docs" in self.names
+        ask = len(self.question.split()) >= FIRST_MIN_WORDS and not SMALL_TALK.search(self.question)
+        return "seed" if ok and ask else "model"
+
+    def run_tools(self, state: GraphState) -> dict[str, Any]:
+        """Run the calls the model asked for, in order, within the turn's two limits: the number of lookups and the
+        total size of what they return. A call past either limit is not run; the model is told so."""
+        write = get_stream_writer()
+        made, used = state["calls_made"], state["tool_chars"]
+        out: list[BaseMessage] = []
+        for i, tc in enumerate(getattr(state["messages"][-1], "tool_calls", [])):
+            refused = (LIMIT_REACHED if made >= self.opts.max_tool_calls
+                       else BUDGET_SPENT if used >= MAX_TURN_TOOL_CHARS else "")
+            if refused:  # every call still needs a reply, or the provider refuses the next request
+                out.append(ToolMessage(json.dumps({"error": refused}), tool_call_id=tc["id"] or f"call_skip_{i}",
+                                       status="error"))
+                continue
+            made += 1
+            call = ToolCall(tc["id"] or f"call_{made}", tc["name"], dict(tc["args"]))
+            write({"type": "tool", "id": call.id, "name": call.name, "input": call.input})
+            t0 = time.monotonic()
+            with credentials.using(self.creds):
+                result, payload = self.agent._run_tool(self.tools, call, self.refs, self.files,
+                                                       room=MAX_TURN_TOOL_CHARS - used)
+            ms = int((time.monotonic() - t0) * 1000)
+            ok = "error" not in result
+            self.timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
+            event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
+                     "summary": summarize_result(call.name, result)}
+            if call.name == "search_docs" and ok:
+                trace = search_trace(getattr(self.tools, "last_search", None))
+                if trace:
+                    event["trace"] = trace
+            write(event)
+            content = payload or json.dumps(result)
+            used += len(content)
+            out.append(ToolMessage(content, tool_call_id=call.id, status="success" if ok else "error"))
+        return {"messages": out, "calls_made": made, "tool_chars": used}
+
+    def after_model(self, state: GraphState) -> str:
+        last = state["messages"][-1]
+        asks = isinstance(last, AIMessage) and bool(last.tool_calls)
+        return "tools" if asks and state["calls_made"] < self.opts.max_tool_calls else END
+
+    # -------------------------------------------------------------------------------- graph
+    def graph(self) -> Any:
+        graph = StateGraph(GraphState)
+        graph.add_node("compact", self.compact)
+        graph.add_node("model", self.call_model)
+        graph.add_node("seed", self.seed)
+        graph.add_node("tools", self.run_tools)
+        graph.add_edge(START, "compact")
+        graph.add_conditional_edges("compact", self.after_compact, {"seed": "seed", "model": "model"})
+        graph.add_edge("seed", "tools")
+        graph.add_conditional_edges("model", self.after_model, {"tools": "tools", END: END})
+        graph.add_edge("tools", "model")
+        return graph.compile()
+
+    def final_event(self, started: float) -> dict[str, Any]:
+        """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost."""
+        text, cited, mapping = renumber(self.text, self.refs.sources)
+        attach_evidence(text, cited,
+                        {new: self.refs.texts[old] for old, new in mapping.items() if old in self.refs.texts})
+        timeline = self.timeline
+        total_ms = int((time.monotonic() - started) * 1000)
+        usage: dict[str, Any] = {**self.totals, "tool_calls": sum(1 for e in timeline if e["kind"] == "tool"),
+                                 "seconds": round(total_ms / 1000, 2), "total_ms": total_ms,
+                                 "model_ms": sum(e["ms"] for e in timeline if e["kind"] == "model"),
+                                 "tool_ms": sum(e["ms"] for e in timeline if e["kind"] == "tool"),
+                                 "model_calls": sum(1 for e in timeline if e["kind"] == "model"), "timeline": timeline,
+                                 "model": getattr(self.model, "model_name", None) or getattr(self.model, "model", "?"),
+                                 "prompt": self.prompt_version}
+        usage["cost_usd"] = cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
+        return {"type": "final", "text": text, "sources": cited, "usage": usage, "mode": "answer"}

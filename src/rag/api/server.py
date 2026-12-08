@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from rag import credentials, usage
 from rag.api import auth, evals_view, prompts
@@ -27,10 +27,11 @@ from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.freshness import answer_tag, build_notice, stale_answers
 from rag.api.live import LiveRuns
-from rag.api.memory import MemoryError_, MemoryService, extract_markers, style_suggestions
+from rag.api.memory import MemoryError_, MemoryService, extract_markers, honour_saves, style_suggestions
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
 from rag.api.passage import readable
+from rag.api.prompts import safe_name
 from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import UploadError, UploadManager
 from rag.api.vault import load_box
@@ -185,6 +186,13 @@ class ChatBody(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = None
     attachments: list[str] = Field(default_factory=list, max_length=5)  # ids of files uploaded for this message
+
+    @field_validator("message")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("The message is empty.")
+        return value
 
 
 class SettingsBody(BaseModel):
@@ -350,11 +358,6 @@ OWN_FILES_WAIT_S = 30.0  # ... and for the person's other files that are still b
 BUSY = ("queued", "indexing")
 
 
-def safe_name(name: str) -> str:
-    """A file name as shown to the model: short, one line, nothing that reads like an instruction."""
-    return re.sub(r"[^\w .,()+-]", "", name)[:60] or "file"
-
-
 def names(recs: list[dict[str, Any]], limit: int = 6) -> str:
     shown = ", ".join(safe_name(r["filename"]) for r in recs[:limit])
     return shown + (f" and {len(recs) - limit} more" if len(recs) > limit else "")
@@ -368,7 +371,130 @@ def attachment_note(attached: list[dict[str, Any]]) -> str:
     """What the model is told about files attached to a message (it never sees server paths)."""
     if not attached:
         return ""
-    return "\n\n[Attached: " + ", ".join(f"{a['filename']} (id {a['id']})" for a in attached) + "]"
+    return "\n\n[Attached: " + ", ".join(f"{safe_name(a['filename'])} (id {a['id']})" for a in attached) + "]"
+
+
+def key_gap_message(c: Ctx, user: User, filename: str) -> str:
+    """Why this person cannot have `filename` read and embedded now (a key of theirs is missing), or ""."""
+    if gap := c.prefs.missing_keys(user, blocking_only=True, filename=filename):
+        return (f"Add your {gap[0]['label']} in Settings first: this workspace uses it to read and embed your files, "
+                "and it is charged to you, not to anyone else.")
+    return ""
+
+
+# ------------------------------------------------------------------------------------- one chat answer
+def chat_history(prior: list[dict[str, Any]], upto: int) -> list[dict[str, Any]]:
+    """The earlier messages the model is sent word for word (those after the summary), with their notes."""
+    return [{"id": m["id"], "role": m["role"],
+             "text": m["text"] + attachment_note(m.get("attachments", [])) + m.get("notice", "")}
+            for m in prior if m.get("text") and not m.get("error") and m["id"] > upto]
+
+
+def file_states(c: Ctx, ids: Any) -> list[dict[str, Any]]:
+    return [{"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in (c.db.upload(i) for i in ids)
+            if r]
+
+
+def wait_for_files(c: Ctx, user: User, attachments: list[str]) -> Iterator[str]:
+    """Wait (a while) for the files this answer may depend on that are still being read: the attached ones, and for a
+    short while the person's own other files (they probably just added them). Progress goes to the browser."""
+    waited = 0.0
+    attached_ids = set(attachments)
+
+    def busy_now() -> list[dict[str, Any]]:
+        out = [r for r in (c.db.upload(i) for i in attached_ids) if r and r["status"] in BUSY]
+        if waited < OWN_FILES_WAIT_S:
+            out += [r for r in c.db.uploads() if r["owner_id"] == user.id and r["status"] in BUSY
+                    and r["id"] not in attached_ids]
+        return out
+
+    while (waiting := busy_now()) and waited < ATTACHMENT_WAIT_S:
+        if recs := file_states(c, attached_ids):
+            yield sse({"type": "attachments", "files": recs})
+        yield sse({"type": "processing", "waiting": True, "files": [
+            {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in waiting]})
+        time.sleep(0.4)
+        waited += 0.4
+    if attachments:  # the final state of the attached files (ready, failed, or still not done)
+        yield sse({"type": "attachments", "files": file_states(c, attachments)})
+
+
+def unready_files_note(c: Ctx, user: User, attachments: list[str], attached: list[dict[str, Any]],
+                       notice: Any) -> tuple[list[str], str]:
+    """(events for the browser, the note added to the question) about attached files and files that are not
+    searchable right now. File names reach the model only through `safe_name`."""
+    problems = [f"{safe_name(r['filename'])} could not be read ({r['note'] or r['status']})"
+                for r in (c.db.upload(i) for i in attachments) if r and r["status"] != "ready"]
+    still = [r for r in c.db.uploads() if r["status"] in BUSY and can_see(r, user)]
+    broken = [r for r in c.db.uploads() if r["status"] == "failed" and can_see(r, user)
+              and (r["id"] in attachments or r["owner_id"] == user.id)]
+    events: list[str] = []
+    if still or broken:  # tell the person, and the model, what is not searchable right now
+        events.append(sse({"type": "processing", "waiting": False, "files": [
+            {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in still]}))
+        events.append(sse({"type": "failed_files", "files": [
+            {"id": r["id"], "filename": r["filename"], "note": r["note"],
+             "can_retry": can_change(r, user)} for r in broken[:8]]}))
+    note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
+    note += notice.text if notice else ""
+    if still:
+        note += (f"\n[Still being processed and NOT searchable yet: {names(still)}. If the question could depend on "
+                 "them, answer from what is available, say plainly that those files are not ready, and suggest asking "
+                 "again when they finish.]")
+    if broken:
+        note += (f"\n[Failed to process and NOT searchable: {names(broken)}. Mention it if relevant; the person can "
+                 "press Retry on them.]")
+    return events, note
+
+
+@dataclass
+class AnswerEvents:
+    """What the agent's events leave behind for saving: the tool trace, the final answer or the failure, and the
+    memory markers taken out of the answer."""
+
+    trace: dict[str, dict[str, Any]] = field(default_factory=dict)
+    final: dict[str, Any] | None = None
+    failure: str = ""
+    marks: list[tuple[str, str]] = field(default_factory=list)
+
+    def take(self, ev: dict[str, Any], c: Ctx, conv: str, spent: Any) -> dict[str, Any]:
+        """Note one agent event and return what the browser is sent for it."""
+        if ev["type"] == "compacted":  # older messages were folded into a summary: keep it
+            if ev["upto"] is not None:
+                c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
+            return {"type": "compacted", "folded": ev["folded"]}
+        if ev["type"] == "tool":
+            self.trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
+        elif ev["type"] == "tool_result":
+            self.trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
+                                        **({"trace": ev["trace"]} if ev.get("trace") else {}))
+        elif ev["type"] == "final":
+            clean, self.marks = extract_markers(ev["text"])  # proposed memory notes leave the text
+            pol = c.prefs.policy
+            ev = {**ev, "text": clean, "usage": {**ev["usage"], **voyage_fields(
+                spent, pol.voyage_rerank_price_per_mtok, pol.voyage_embed_price_per_mtok)}}
+            self.final = ev
+        elif ev["type"] == "error":
+            self.failure = ev["message"]
+        return ev
+
+
+def memory_events(c: Ctx, user: User, message: str, marks: list[tuple[str, str]]) -> Iterator[str]:
+    """Save the notes the person asked for in their own words; offer the others (nothing is saved until they press
+    Save). `marks` must already have passed `honour_saves`."""
+    if c.memory is None:
+        return
+    have = {n["text"].lower() for n in c.memory.notes(user.id)}
+    for kind, text in marks:
+        if text.lower() in have:
+            continue
+        if kind == "save":  # the person asked for it in words: saved at once, and said so
+            try:
+                yield sse({"type": "memory_saved", **c.memory.add(user.id, text, "you asked")})
+            except MemoryError_ as exc:
+                yield sse({"type": "memory_refused", "text": text, "why": str(exc)})
+        else:
+            yield sse({"type": "memory_suggestion", "text": text})
 
 
 # ------------------------------------------------------------------------------------------ routes
@@ -597,9 +723,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return {"document": upload_json(rec)}
 
     def key_gap(c: Ctx, user: User, filename: str) -> None:
-        if gap := c.prefs.missing_keys(user, blocking_only=True, filename=filename):
-            raise HTTPException(400, f"Add your {gap[0]['label']} in Settings first: this workspace uses it to read "
-                                     "and embed your files, and it is charged to you, not to anyone else.")
+        if gap := key_gap_message(c, user, filename):
+            raise HTTPException(400, gap)
 
     @api.post("/api/documents/retry-failed")
     def retry_failed(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
@@ -818,16 +943,36 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 raise HTTPException(400, "An attached file was not found. Upload it again.")
         if cid and (running := c.runs.get(cid, user.id)) is not None and not running.finished:
             raise HTTPException(409, "This chat is still answering. Wait for it, or press Stop.")
+        first_line = body.message.strip().splitlines()[0]  # never empty: blank messages are refused by ChatBody
+        # the slot is taken last, and every way out before the answer thread owns it gives it back
         if not c.chat_slots.acquire(blocking=False):
             raise HTTPException(429, "The assistant is busy. Try again in a few seconds.")
-        first_line = body.message.strip().splitlines()[0]
-        conv = cid or c.db.new_conversation(user.id, first_line)  # made now, so a refresh at once still finds the chat
-        live = c.runs.start(conv, user.id)
+        try:
+            conv = cid or c.db.new_conversation(user.id, first_line)  # made now: a refresh at once finds the chat
+            live = c.runs.start(conv, user.id)
+        except BaseException:
+            c.chat_slots.release()
+            raise
         if live is None:
             c.chat_slots.release()
             raise HTTPException(409, "This chat is still answering. Wait for it, or press Stop.")
 
         namer: list[threading.Thread] = []  # the thread writing this chat's name, if it needs one
+
+        def start_naming(prior: list[dict[str, Any]]) -> Iterator[str]:
+            """A chat still called by its first line (new, or from before names were written) gets its name NOW,
+            alongside the answer, from the first question (and the first answer if there already is one)."""
+            asked = next((m["text"] for m in prior if m["role"] == "user" and m.get("text")), body.message)
+            placeholder = (asked.strip().splitlines() or [""])[0][:80]
+            row = c.db.conversation(conv, user.id)
+            name_setup = c.prefs.user_model(user)
+            if (c.agent.cfg.auto_title and (name_setup is not None or c.agent.llm is not None)
+                    and row is not None and row["title"] == placeholder):
+                first_answer = next((m["text"] for m in prior if m["role"] == "assistant" and m.get("text")), "")
+                yield sse({"type": "naming", "id": conv})
+                namer.append(threading.Thread(target=name_chat, name=f"naming-{conv}", daemon=True,
+                                              args=(asked, first_answer, placeholder, name_setup)))
+                namer[0].start()
 
         def stream() -> Iterator[str]:
             try:
@@ -835,9 +980,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 summary, upto = c.db.conversation_summary(conv)
                 prior = c.db.messages(conv)
                 refs = Refs(next_n=1 + max([s["n"] for m in prior for s in m.get("sources", [])] or [0]))
-                history = [{"id": m["id"], "role": m["role"],
-                            "text": m["text"] + attachment_note(m.get("attachments", [])) + m.get("notice", "")}
-                           for m in prior if m.get("text") and not m.get("error") and m["id"] > upto]
+                history = chat_history(prior, upto)
                 attached = [{"id": r["id"], "filename": r["filename"]}
                             for r in (c.db.upload(i) for i in body.attachments) if r]
                 # earlier answers built on files that changed since: ONE notice, saved with this question so it stays in
@@ -850,117 +993,37 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     **({"notice": notice.text, "notice_ui": notice.ui, "notice_for": notice.message_ids,
                         "notice_at": started} if notice else {})})
                 yield sse({"type": "conversation", "id": conv})
-                asked = next((m["text"] for m in prior if m["role"] == "user" and m.get("text")), body.message)
-                placeholder = (asked.strip().splitlines() or [""])[0][:80]
-                row = c.db.conversation(conv, user.id)
-                name_setup = c.prefs.user_model(user)
-                if (c.agent.cfg.auto_title and (name_setup is not None or c.agent.llm is not None)
-                        and row is not None and row["title"] == placeholder):
-                    # still called by its first line (new, or from before names were written): write its name NOW,
-                    # alongside the answer, from the first question (and the first answer if there already is one)
-                    first_answer = next((m["text"] for m in prior if m["role"] == "assistant" and m.get("text")), "")
-                    yield sse({"type": "naming", "id": conv})
-                    namer.append(threading.Thread(target=name_chat, name=f"naming-{conv}", daemon=True,
-                                                  args=(asked, first_answer, placeholder, name_setup)))
-                    namer[0].start()
-                waited = 0.0
-                attached_ids = set(body.attachments)
-
-                def busy_now() -> list[dict[str, Any]]:
-                    """Files this answer may depend on that are still being read: the attached ones, and for a short
-                    while the person's own other files (they probably just added them)."""
-                    out = [r for r in (c.db.upload(i) for i in attached_ids) if r and r["status"] in BUSY]
-                    if waited < OWN_FILES_WAIT_S:
-                        out += [r for r in c.db.uploads() if r["owner_id"] == user.id and r["status"] in BUSY
-                                and r["id"] not in attached_ids]
-                    return out
-
-                while (waiting := busy_now()) and waited < ATTACHMENT_WAIT_S:
-                    recs = [r for r in (c.db.upload(i) for i in attached_ids) if r]
-                    if recs:
-                        yield sse({"type": "attachments", "files": [{"id": r["id"], "filename": r["filename"],
-                                                                     "status": r["status"]} for r in recs]})
-                    yield sse({"type": "processing", "waiting": True, "files": [
-                        {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in waiting]})
-                    time.sleep(0.4)
-                    waited += 0.4
-                if body.attachments:  # the final state of the attached files (ready, failed, or still not done)
-                    yield sse({"type": "attachments", "files": [
-                        {"id": r["id"], "filename": r["filename"], "status": r["status"]}
-                        for r in (c.db.upload(i) for i in body.attachments) if r]})
-                problems = [f"{r['filename']} could not be read ({r['note'] or r['status']})"
-                            for r in (c.db.upload(i) for i in body.attachments) if r and r["status"] != "ready"]
-                still = [r for r in c.db.uploads() if r["status"] in BUSY and can_see(r, user)]
-                broken = [r for r in c.db.uploads() if r["status"] == "failed" and can_see(r, user)
-                          and (r["id"] in attached_ids or r["owner_id"] == user.id)]
-                if still or broken:  # tell the person, and the model, what is not searchable right now
-                    yield sse({"type": "processing", "waiting": False, "files": [
-                        {"id": r["id"], "filename": r["filename"], "status": r["status"]} for r in still]})
-                    yield sse({"type": "failed_files", "files": [
-                        {"id": r["id"], "filename": r["filename"], "note": r["note"],
-                         "can_retry": can_change(r, user)} for r in broken[:8]]})
-                note = attachment_note(attached) + (f"\n[Problem: {'; '.join(problems)}]" if problems else "")
-                note += notice.text if notice else ""
-                if still:
-                    note += (f"\n[Still being processed and NOT searchable yet: {names(still)}. If the question could "
-                             "depend on them, answer from what is available, say plainly that those files are not "
-                             "ready, and suggest asking again when they finish.]")
-                if broken:
-                    note += (f"\n[Failed to process and NOT searchable: {names(broken)}. Mention it if relevant; the "
-                             "person can press Retry on them.]")
-                files = FileTools(c.db, c.uploads, user, [a["id"] for a in attached])
-                trace: dict[str, dict[str, Any]] = {}
-                final: dict[str, Any] | None = None
-                failure = ""
+                yield from start_naming(prior)
+                yield from wait_for_files(c, user, body.attachments)
+                events, note = unready_files_note(c, user, body.attachments, attached, notice)
+                yield from events
+                files = FileTools(c.db, c.uploads, user, [a["id"] for a in attached],
+                                  key_gap=lambda filename: key_gap_message(c, user, filename))
+                got = AnswerEvents()
                 setup = c.prefs.user_model(user)
-                marks: list[tuple[str, str]] = []
                 memory = c.memory.prompt_block(user.id) if c.memory else ""
                 with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
                     for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
                                           summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
-                        if ev["type"] == "compacted":  # older messages were folded into a summary: keep it
-                            if ev["upto"] is not None:
-                                c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
-                            yield sse({"type": "compacted", "folded": ev["folded"]})
-                            continue
-                        if ev["type"] == "tool":
-                            trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
-                        elif ev["type"] == "tool_result":
-                            trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
-                                                   **({"trace": ev["trace"]} if ev.get("trace") else {}))
-                        elif ev["type"] == "final":
-                            clean, marks = extract_markers(ev["text"])  # proposed memory notes leave the text
-                            pol = c.prefs.policy
-                            ev = {**ev, "text": clean, "usage": {**ev["usage"], **voyage_fields(
-                                spent, pol.voyage_rerank_price_per_mtok, pol.voyage_embed_price_per_mtok)}}
-                            final = ev
-                        elif ev["type"] == "error":
-                            failure = ev["message"]
-                        yield sse(ev)
+                        yield sse(got.take(ev, c, conv, spent))
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
+                final, marks = got.final, got.marks
                 if final and c.memory:
-                    if not marks:  # the model forgot to propose a note for a stated preference: offer it ourselves
-                        marks = [("suggest", t) for t in style_suggestions(body.message)]
-                    have = {n["text"].lower() for n in c.memory.notes(user.id)}
-                    for kind, text in marks:
-                        if text.lower() in have:
-                            continue
-                        if kind == "save":  # the person asked for it in words: saved at once, and said so
-                            try:
-                                yield sse({"type": "memory_saved", **c.memory.add(user.id, text, "you asked")})
-                            except MemoryError_ as exc:
-                                yield sse({"type": "memory_refused", "text": text, "why": str(exc)})
-                        else:  # a suggestion: nothing is saved until the person presses Save
-                            yield sse({"type": "memory_suggestion", "text": text})
+                    # a save marker counts only when the person's own words asked to remember (document text the model
+                    # read could hold one); without any marker, a stated style preference is offered
+                    marks = (honour_saves(marks, body.message)
+                             or [("suggest", t) for t in style_suggestions(body.message)])
+                    yield from memory_events(c, user, body.message, marks)
                 if final:
                     c.db.add_message(conv, "assistant", {
-                        "text": final["text"], "sources": final["sources"], "tools": list(trace.values()),
+                        "text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
                         "usage": final["usage"], "mode": final["mode"],
                         **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
                         "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)})
-                elif failure:
-                    c.db.add_message(conv, "assistant", {"text": "", "error": failure, "tools": list(trace.values())})
+                elif got.failure:
+                    c.db.add_message(conv, "assistant", {"text": "", "error": got.failure,
+                                                         "tools": list(got.trace.values())})
                 yield sse({"type": "done"})
             except Exception as exc:  # never leave the browser hanging on a broken stream
                 yield sse({"type": "error", "message": f"Something went wrong ({type(exc).__name__})."})
@@ -999,7 +1062,12 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 log.warning("could not name chat %s", conv, exc_info=True)
             live.push(sse({"type": "title", "id": conv, "title": name or None}))
 
-        threading.Thread(target=work, name=f"answer-{conv}", daemon=True).start()
+        try:
+            threading.Thread(target=work, name=f"answer-{conv}", daemon=True).start()
+        except BaseException:  # the answer never started: nothing else would give the slot back
+            c.chat_slots.release()
+            live.finish()
+            raise
         return StreamingResponse(live.follow(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 

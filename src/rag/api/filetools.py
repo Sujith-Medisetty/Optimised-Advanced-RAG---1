@@ -8,11 +8,16 @@ prompt tells the assistant to ask; the checks below make sure it cannot do harm 
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 import time
+from collections.abc import Callable
 from typing import Any
 
 from rag.api.db import AppDB, User
 from rag.api.uploads import UploadError, UploadManager
+
+log = logging.getLogger(__name__)
 
 MAX_FOUND = 25
 
@@ -35,8 +40,12 @@ def describe(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 class FileTools:
-    def __init__(self, db: AppDB, uploads: UploadManager, user: User, attachments: list[str]) -> None:
+    def __init__(self, db: AppDB, uploads: UploadManager, user: User, attachments: list[str],
+                 key_gap: Callable[[str], str] | None = None) -> None:
+        """`key_gap(filename)`: why this person cannot have the file read and embedded now (a missing key of theirs),
+        or "" when nothing is missing: the same check the file pages make before a replace."""
         self.db, self.uploads, self.user, self.attachments = db, uploads, user, attachments
+        self.key_gap = key_gap
 
     def find_uploaded_files(self, name_contains: str = "") -> dict[str, Any]:
         """List the uploaded files the user can see whose NAME contains the given text (all of them when empty), with
@@ -63,8 +72,13 @@ class FileTools:
             return {"error": "The attached file is not available."}
         if source["status"] in ("queued", "indexing"):
             return {"error": "The attached file is still being read. Try again in a moment."}
-        try:
-            rec = self.uploads.replace_from(file_id, with_attachment_id)
+        if self.key_gap is not None and (gap := self.key_gap(str(target["filename"]))):
+            return {"error": f"{gap} Nothing was changed."}
+        try:  # the person replacing pays for the re-embedding, not the file's owner or the admin who added it
+            rec = self.uploads.replace_from(file_id, with_attachment_id, user_id=self.user.id)
         except UploadError as exc:
             return {"error": str(exc)}
+        except (OSError, sqlite3.Error) as exc:  # a disk or database failure: the turn goes on and says so
+            log.exception("replacing %s failed", file_id)
+            return {"error": f"The file could not be replaced ({type(exc).__name__}). Nothing more was changed."}
         return {"replaced": describe(rec), "note": "Re-indexing now: only passages that changed are processed."}

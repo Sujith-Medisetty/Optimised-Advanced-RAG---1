@@ -3,6 +3,8 @@ records which version produced it, so a change in behaviour can be traced to a c
 
 from __future__ import annotations
 
+import re
+
 PROMPTS: dict[str, dict[str, str]] = {
     "answer": {
         "v1": """You are the assistant of a private knowledge workspace. You answer questions about the user's \
@@ -277,3 +279,8 @@ def system_prompt(name: str = "answer", version: str = "") -> tuple[str, str]:
     if version not in PROMPTS[name]:
         raise ValueError(f"no prompt version {version!r}")
     return PROMPTS[name][version], f"{name}.{version}"
+
+
+def safe_name(name: str) -> str:
+    """A file name as shown to the model: short, one line, nothing that reads like an instruction."""
+    return re.sub(r"[^\w .,()+-]", "", name)[:60] or "file"

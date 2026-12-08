@@ -59,6 +59,24 @@ _STYLES: list[tuple[re.Pattern[str], str, bool]] = [
 ]
 
 
+_REMEMBER = re.compile(r"\b(remember|memori[sz]e|from now on|going forward|always|note that|make a note|take note|"
+                       r"keep in mind|bear in mind|don'?t forget|do not forget|save (this|that|it)( as a note)?)\b",
+                       re.I)
+
+
+def asked_to_remember(message: str) -> bool:
+    """True when the person's OWN words ask for something to be kept. Only then may the model's [[save: ...]] marker
+    save a note at once; any other save marker (it may come from document text the model read) is only offered."""
+    return bool(_REMEMBER.search(message))
+
+
+def honour_saves(marks: list[tuple[str, str]], message: str) -> list[tuple[str, str]]:
+    """The model's markers with every "save" the person did not ask for turned into a "suggest" (press Save)."""
+    if asked_to_remember(message):
+        return marks
+    return [("suggest" if kind == "save" else kind, text) for kind, text in marks]
+
+
 def style_suggestions(message: str) -> list[str]:
     """Notes to propose when the person states a style preference in plain words and the model did not propose one
     itself (a small model often follows the preference but forgets the marker). A suggestion only: nothing is saved
@@ -75,7 +93,8 @@ class MemoryError_(Exception):  # noqa: N818 - named to avoid the built-in Memor
 
 
 def extract_markers(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """(the answer without the marker lines, [(kind, note)]). Markers are the model's way of proposing a note."""
+    """(the answer without the marker lines, [(kind, note)]). Markers are the model's way of proposing a note. A save
+    marker is only a claim by the model: see `honour_saves`."""
     found = [(m.group(1), " ".join(m.group(2).split())) for m in _MARKER.finditer(text)]
     clean = _MARKER.sub("", text).rstrip()
     return clean, found

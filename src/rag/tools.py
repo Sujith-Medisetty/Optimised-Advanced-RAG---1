@@ -304,8 +304,11 @@ class Tools:
             scrub = self.app.settings.secrets_action != "off"
             result = tables.query_many(refs, sql, scrub=scrub, cache_dir=self.app.settings.data_dir / "tables")
             names = result["tables"]
+            # `tables` names each file for the model; `source_paths` keeps the real paths, so the answer's sources point
+            # at the very files (stale-answer checks and source cards need them; the agent does not show them)
             return _untrusted({**result, "tables": {n: r.path.name + (f"#{r.sheet}" if r.sheet else "")
-                                                    for n, r in zip(names, refs, strict=True)}})
+                                                    for n, r in zip(names, refs, strict=True)},
+                               "source_paths": list(dict.fromkeys(str(r.path) for r in refs))})
         except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
