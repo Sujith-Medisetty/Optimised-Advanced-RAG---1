@@ -205,6 +205,11 @@ def test_changing_the_embedding_setup_uses_a_new_index_and_asks_for_a_re_index(t
     app.close()
     other = build_app(settings(tmp_path, hashing_dimension=256))  # the old vectors are not reused or corrupted
     assert other.collection != old_collection and other.reindex_pending
+    # the old collection held a copy of every file and can never be searched again: it is deleted
+    from qdrant_client import QdrantClient
+    client = QdrantClient(url=str(settings(tmp_path).qdrant_url))
+    assert not client.collection_exists(old_collection)
+    client.close()
     assert other.manifest.doc_ids() == []  # nothing is claimed to be indexed in the new, empty index
     other.close()
     again = build_app(settings(tmp_path, hashing_dimension=256))  # the same setup again is not "pending"

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -87,6 +88,24 @@ def resolve_collection(s: Settings, identity: str) -> tuple[str, bool]:
     if saved.get("identity") == identity:
         return str(saved.get("collection") or s.qdrant_collection), False
     return f"{s.qdrant_collection}_{hashlib.sha1(identity.encode()).hexdigest()[:8]}", True
+
+
+def drop_old_collection(s: Settings, old: str, current: str) -> None:
+    """The embedding setup changed: the old collection's vectors can never be searched again, but its passages are a
+    full copy of every file (deleted ones included). Delete it. Best effort: a failure is logged, not raised."""
+    if s.index_backend != "qdrant" or not s.qdrant_url or not old or old == current:
+        return
+    try:
+        from qdrant_client import QdrantClient
+
+        client = QdrantClient(url=s.qdrant_url, api_key=s.qdrant_api_key or None, timeout=30)
+        try:
+            if client.collection_exists(old):
+                client.delete_collection(old)
+        finally:
+            client.close()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("could not delete the old collection %s", old)
 
 
 def _remember_embedding(s: Settings, identity: str, collection: str) -> None:
@@ -210,6 +229,12 @@ class App:
             self.identity, self.collection, self.reindex_pending = ident, collection, True
             if not ephemeral:
                 _remember_embedding(s, ident, collection)
+            drop = getattr(old, "drop", None)  # the old collection holds a copy of every file: do not keep it
+            if callable(drop) and not ephemeral:
+                try:
+                    drop()
+                except Exception:  # noqa: BLE001
+                    logging.getLogger(__name__).exception("could not delete the old collection")
             close = getattr(old, "close", None)
             if callable(close):
                 close()
@@ -270,6 +295,12 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s), locks)  # type: ignore[arg-type]
     if pending:  # the data was indexed with a different embedding setup: start clean, files need re-embedding
         writer.forget_all()  # also the old model's cached vectors, which nothing can use any more
+        if not ephemeral:
+            try:
+                previous = str(json.loads(_record_file(s).read_text()).get("collection") or "")
+            except (OSError, ValueError):
+                previous = ""
+            drop_old_collection(s, previous, collection)
     if not ephemeral:
         _remember_embedding(s, identity, collection)
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None

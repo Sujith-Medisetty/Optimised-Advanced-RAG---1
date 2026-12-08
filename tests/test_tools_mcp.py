@@ -206,7 +206,10 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
            "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": require_server(),
            "QDRANT_COLLECTION": str(settings_for(tmp_path)["qdrant_collection"]), "TOOL_ACL_GROUPS": "", "TOOL_TRUSTED": "false",
            "CODE_ROOTS": str(root), "CODE_ACL_GROUPS": "*",
-           "QDRANT_BIN": "", "QDRANT_CONFIG": ""}  # a developer .env must not leak into the subprocess
+           "QDRANT_BIN": "", "QDRANT_CONFIG": "",  # a developer .env must not leak into the subprocess
+           # pytest finds `rag` through `pythonpath = ["src"]`; a subprocess does not inherit that, so pass it on
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1] / "src"),
+                                                       os.environ.get("PYTHONPATH", "")]))}
     app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=64,
                              reranker="lexical", **settings_for(tmp_path)))
     index_paths(app, [root])

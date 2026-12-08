@@ -203,5 +203,11 @@ class QdrantIndex:
     def count(self) -> int:
         return int(self._c.count(self._collection, exact=True).count)
 
+    def drop(self) -> None:
+        """Delete this whole collection: every passage and vector in it. Used when the embedding setup changed and
+        the collection can never be searched again; it holds a full copy of every file's text."""
+        if self._c.collection_exists(self._collection):
+            self._c.delete_collection(self._collection)
+
     def close(self) -> None:
         self._c.close()
