@@ -228,9 +228,11 @@ def _v5(v4: str) -> str:
          "- Do not add caveats such as \"I could not confirm...\" about details the question did not ask for.\n"
          "- If the results are weak, empty,"),
         ("- If a request is too vague to search well",
-         "- If this is a follow-up and the earlier answers in this conversation already contain what is asked, and no "
-         "note says files changed, answer from them without searching. Do not reuse their reference numbers: say it "
-         "comes from the earlier answer. Search again when anything is missing or the files changed.\n"
+         "- If this is a follow-up and the earlier answers in this conversation already contain what is asked, answer "
+         "from them without searching. Do not reuse their reference numbers: say it comes from the earlier answer. "
+         "An [Update: ...] note lists the earlier questions whose answers may be out of date: never answer from "
+         "those, search again. Answers given AFTER that note read the new files and can be used. Search again when "
+         "anything is missing.\n"
          "- If a request is too vague to search well"),
         ("Style: direct and concise.",
          "Style: direct and concise. Start with the answer: no preamble, no restating the question, no closing "
