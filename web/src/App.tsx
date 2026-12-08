@@ -1,19 +1,21 @@
 import { BookMarked, BookOpen, FlaskConical, FolderOpen, LogOut, Menu, MessageSquare, Moon, Pencil, Plus, Sparkles, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, setUnauthorizedHandler } from "./api";
 import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
-import { PeoplePage } from "./components/PeoplePage";
 import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
-import { EvalsPage } from "./components/EvalsPage";
-import { MemoryPage } from "./components/MemoryPage";
-import { SettingsPage } from "./components/SettingsPage";
-import { PipelinePage } from "./components/PipelinePage";
-import { SourcesPage } from "./components/SourcesPage";
-import { GuidePage } from "./components/GuidePage";
 import type { Conversation, Me, Overview } from "./types";
 import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
+
+// Pages other than the chat load only when opened, so the first screen arrives sooner.
+const PeoplePage = lazy(() => import("./components/PeoplePage").then((m) => ({ default: m.PeoplePage })));
+const EvalsPage = lazy(() => import("./components/EvalsPage").then((m) => ({ default: m.EvalsPage })));
+const MemoryPage = lazy(() => import("./components/MemoryPage").then((m) => ({ default: m.MemoryPage })));
+const SettingsPage = lazy(() => import("./components/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const PipelinePage = lazy(() => import("./components/PipelinePage").then((m) => ({ default: m.PipelinePage })));
+const SourcesPage = lazy(() => import("./components/SourcesPage").then((m) => ({ default: m.SourcesPage })));
+const GuidePage = lazy(() => import("./components/GuidePage").then((m) => ({ default: m.GuidePage })));
 
 type View = "chat" | "sources" | "pipeline" | "memory" | "evals" | "people" | "settings" | "profile" | "guide";
 const VIEWS: View[] = ["chat", "sources", "pipeline", "memory", "evals", "people", "settings", "profile", "guide"];
@@ -125,7 +127,7 @@ export default function App() {
             <button key={n.id} onClick={() => go(n.id)} aria-current={active ? "page" : undefined} className={cx("relative w-full h-9 px-2.5 rounded-lg text-sm inline-flex items-center gap-2.5 cursor-pointer transition-colors duration-150", active ? "text-accent font-medium" : "text-muted hover:text-fg hover:bg-surface2")}>
               {active && <motion.span layoutId="nav-pill" className="absolute inset-0 rounded-lg bg-accentsoft" transition={spring} />}
               <span className="relative">{n.icon}</span><span className="relative">{n.label}</span>
-              {n.badge ? <span className="relative ml-auto text-[10.5px] font-semibold bg-warnsoft text-warn rounded-full px-1.5 py-px tabular">{n.badge}</span> : null}
+              {n.badge ? <span className="relative ml-auto text-[11px] font-semibold bg-warnsoft text-warn rounded-full px-1.5 py-px tabular">{n.badge}</span> : null}
             </button>
           );
         })}
@@ -150,7 +152,7 @@ export default function App() {
         </AnimatePresence>
       </div>
       <div className="border-t border-line p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-muted" title={me.llm ? `Answers are written by ${me.model} (your own key)` : "No language model yet: add your API key in Settings"}>
+        <div className="flex items-center gap-1.5 px-1 text-xs text-muted" title={me.llm ? `Answers are written by ${me.model} (your own key)` : "No language model yet: add your API key in Settings"}>
           <span className={cx("size-1.5 rounded-full", me.llm ? "bg-ok" : "bg-warn")} />{me.llm ? me.model : <button onClick={() => go("settings")} className="hover:text-fg underline-offset-2 hover:underline cursor-pointer">Add your API key</button>}
         </div>
         <div className="flex items-center gap-2.5">
@@ -187,6 +189,7 @@ export default function App() {
           <div className="flex-1 min-h-0 relative">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
+                <Suspense fallback={<div className="h-full grid place-items-center"><Spinner /></div>}>
                 {route.view === "chat" && <Chat me={me} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} onNaming={startNaming} onTitle={gotTitle} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
@@ -196,6 +199,7 @@ export default function App() {
                 {route.view === "people" && isAdmin && <PeoplePage me={me} onChanged={() => void loadMe()} />}
                 {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={() => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; }} />}
                 {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </div>

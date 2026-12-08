@@ -96,7 +96,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   function renderRow(i: SettingItem) {
     if (i.key === "base_url") { if (provider !== "openai_compatible") return null; }
     const v = get(i);
-    const label = <div className="sm:w-56 shrink-0"><div className="text-sm font-medium">{i.label}{i.needed_for && !i.set && <span className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[10px]">needed</Badge></span>}{i.reindex && <span title="Changing this embeds every file again" className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[10px]">re-embeds files</Badge></span>}</div>{i.help && <div className="text-xs text-muted mt-0.5 leading-snug">{i.help}</div>}</div>;
+    const label = <div className="sm:w-56 shrink-0"><div className="text-sm font-medium">{i.label}{i.needed_for && !i.set && <span className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[11px]">needed</Badge></span>}{i.reindex && <span title="Changing this embeds every file again" className="ml-1.5 align-middle inline-flex"><Badge tone="warn" className="!px-1.5 !py-0 text-[11px]">re-embeds files</Badge></span>}</div>{i.help && <div className="text-xs text-muted mt-0.5 leading-snug">{i.help}</div>}</div>;
     let control: React.ReactNode;
     if (i.kind === "secret") {
       const typed = typeof draft[i.key] === "string" ? (draft[i.key] as string) : null;
@@ -174,7 +174,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8 pb-28">
-        <PageHeader title="Settings" subtitle="Your keys are encrypted and used only for your own questions and files; nobody else, admins included, can see them." />
+        <PageHeader title="Settings" subtitle="Your keys are encrypted and private to you, even from admins." />
         {!view ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-32" />)}</div> : (
           <div className="space-y-5">
             <Card className="p-4 flex items-start gap-3 text-sm"><span className="size-8 rounded-lg bg-accentsoft text-accent grid place-items-center shrink-0"><KeyRound className="size-4" /></span>

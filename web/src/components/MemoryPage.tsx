@@ -30,8 +30,8 @@ export function MemoryPage() {
   const used = notes?.reduce((a, n) => a + n.text.length, 0) ?? 0;
 
   return (
-    <div className="h-full overflow-y-auto"><div className="max-w-3xl mx-auto px-6 py-8">
-      <PageHeader title="Memory" subtitle="Short notes the assistant keeps about you, such as how you like answers. Only you can see them: not other people, not administrators. They are never treated as facts about your documents." actions={notes && notes.length > 0 ? <Button variant="ghost" size="sm" onClick={clear}>Delete all</Button> : undefined} />
+    <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
+      <PageHeader title="Memory" subtitle="Notes on how you like answers. Private to you, and never used as facts." actions={notes && notes.length > 0 ? <Button variant="ghost" size="sm" onClick={clear}>Delete all</Button> : undefined} />
       <Card className="p-4 mb-5">
         <div className="flex gap-2">
           <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={limits?.note_chars} onKeyDown={(e) => { if (e.key === "Enter" && draft.trim()) void add(); }} placeholder="e.g. I prefer short answers with a table when comparing" className="flex-1 h-9 rounded-lg border border-line bg-surface px-3 text-sm outline-none focus:border-accent" />

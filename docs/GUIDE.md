@@ -680,6 +680,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | API key | `judge_api_key` | admin | none | Optional. The key for the judge, stored encrypted. Empty = the judge uses your answering model. |
 | Model | `judge_model_name` | admin | none | The exact model id of the judge. |
 | Server URL | `judge_base_url` | admin | none | Only for OpenAI-compatible servers. |
+| Thinking effort | `judge_thinking_effort` | admin | medium | How long the judge thinks. It stays the same whatever effort a run's answering model uses, so verdicts stay comparable between runs. Medium unless you change it. |
 | **Your service keys** (each person) | | | | |
 | Voyage API key | `voyage_api_key` | person | none | Embeds your files and questions, and reranks results, when the workspace uses Voyage. |
 | LlamaParse API key | `llamaparse_api_key` | person | none | Reads your PDF, Word, PowerPoint and HTML files. Cost is charged to your LlamaParse account. |

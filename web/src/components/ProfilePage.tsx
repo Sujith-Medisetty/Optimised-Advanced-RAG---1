@@ -86,7 +86,7 @@ export function ProfilePage({ me, onChanged, onSignedOut }: { me: Me; onChanged:
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl px-4 sm:px-8 py-8 space-y-6">
-        <PageHeader title="Your profile" subtitle="Who you are in this workspace, your password, and where you are signed in." />
+        <PageHeader title="Your profile" subtitle="Your account, password and sign-ins." />
 
         <Card className="p-5">
           <div className="flex items-center gap-3.5">

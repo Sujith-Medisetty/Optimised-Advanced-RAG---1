@@ -89,8 +89,8 @@ function StageGraph({ run, selected, onSelect }: { run: Run; selected: string; o
                 </div>
               )}
               <button onClick={() => onSelect(s.key)} aria-pressed={selected === s.key} className="group flex flex-col items-center w-[72px] shrink-0 cursor-pointer outline-none focus-visible:[&>span]:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]" title={s.label}>
-                <motion.span layout whileHover={{ scale: 1.08 }} transition={spring} className={cx("relative size-9 rounded-full border-2 grid place-items-center transition-shadow", prog ? "bg-accentsoft text-accent border-accent/20" : NODE_STYLE[s.status], selected === s.key && "shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_28%,transparent)]")}>{prog ? (<><ProgressRing pct={prog.pct} /><span className="relative text-[10px] font-semibold tabular leading-none">{Math.round(prog.pct * 100)}%</span></>) : <NodeIcon status={s.status} />}</motion.span>
-                <span className={cx("mt-2 text-[11.5px] leading-tight text-center font-medium", s.status === "pending" || s.status === "skipped" ? "text-muted" : "text-fg")}>{s.label}</span>
+                <motion.span layout whileHover={{ scale: 1.08 }} transition={spring} className={cx("relative size-9 rounded-full border-2 grid place-items-center transition-shadow", prog ? "bg-accentsoft text-accent border-accent/20" : NODE_STYLE[s.status], selected === s.key && "shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_28%,transparent)]")}>{prog ? (<><ProgressRing pct={prog.pct} /><span className="relative text-[11px] font-semibold tabular leading-none">{Math.round(prog.pct * 100)}%</span></>) : <NodeIcon status={s.status} />}</motion.span>
+                <span className={cx("mt-2 text-xs leading-tight text-center font-medium", s.status === "pending" || s.status === "skipped" ? "text-muted" : "text-fg")}>{s.label}</span>
                 <span className="text-[11px] text-muted tabular mt-0.5">{s.status === "skipped" ? "skipped" : s.status === "pending" ? "" : s.status === "running" ? (prog ? `${fmtNum(prog.done)} / ${fmtNum(prog.total)}` : "running…") : fmtMs(s.ms)}</span>
               </button>
             </li>
@@ -107,7 +107,7 @@ function Waterfall({ run }: { run: Run }) {
   if (!total || !done.length) return null;
   return (
     <div className="mt-4">
-      <div className="flex justify-between text-[11.5px] text-muted mb-1.5"><span>Where the time went</span><span className="tabular">{fmtMs(total)} total</span></div>
+      <div className="flex justify-between text-xs text-muted mb-1.5"><span>Where the time went</span><span className="tabular">{fmtMs(total)} total</span></div>
       <div className="flex h-2.5 rounded-full overflow-hidden bg-surface2 gap-px" role="img" aria-label="Time spent per step">
         {done.map((s, i) => <motion.div key={s.key} initial={{ flexGrow: 0 }} animate={{ flexGrow: Math.max(s.ms ?? 0, total * 0.015) }} transition={{ duration: 0.5, delay: i * 0.04 }} className="bg-accent min-w-[3px]" style={{ opacity: 0.35 + 0.65 * ((s.ms ?? 0) / total) }} title={`${s.label}: ${fmtMs(s.ms)}`} />)}
       </div>
@@ -239,7 +239,7 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
               <ol className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {lane.stages.map((s, i) => (
                   <li key={s.key} className="rounded-xl border border-line bg-surface2/40 p-3.5 relative">
-                    <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[10.5px] text-muted tabular">{i + 1}</span>{s.label}</div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[11px] text-muted tabular">{i + 1}</span>{s.label}</div>
                     <p className="text-xs text-muted leading-relaxed mt-2">{s.what}</p>
                   </li>
                 ))}
@@ -250,7 +250,7 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
                   <ol className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     {lane.ask.map((s, i) => (
                       <li key={s.key} className="rounded-xl border border-accent/30 bg-accentsoft/40 p-3.5">
-                        <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[10.5px] text-muted tabular">{i + 1}</span>{s.label}</div>
+                        <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-5 rounded-full bg-surface border border-line grid place-items-center text-[11px] text-muted tabular">{i + 1}</span>{s.label}</div>
                         <p className="text-xs text-muted leading-relaxed mt-2">{s.what}</p>
                       </li>
                     ))}
@@ -304,7 +304,7 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-        <PageHeader title="Pipeline" subtitle="Follow every file from upload to searchable, one step at a time, with the real time each step took. Click a step for what it did." actions={<Segmented label="View" value={tab} onChange={setTab} items={[{ id: "runs", label: "Runs" }, { id: "how", label: "How it works" }]} />} />
+        <PageHeader title="Pipeline" subtitle="Each file from upload to searchable, step by step." actions={<Segmented label="View" value={tab} onChange={setTab} items={[{ id: "runs", label: "Runs" }, { id: "how", label: "How it works" }]} />} />
         <AnimatePresence mode="wait" initial={false}>
           {tab === "how" ? (
             <motion.div key="how" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease}><Blueprint lanes={lanes} overview={overview} /></motion.div>

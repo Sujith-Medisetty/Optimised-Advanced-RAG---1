@@ -64,7 +64,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8 space-y-6">
-        <PageHeader title="People" subtitle="Everyone brings their own model and service keys, so nobody pays for anyone else. Here you decide who gets in and who stays." actions={<Button variant="primary" onClick={() => setAdding(true)}><Plus className="size-4" /> Add person</Button>} />
+        <PageHeader title="People" subtitle="Who can sign in, and their roles." actions={<Button variant="primary" onClick={() => setAdding(true)}><Plus className="size-4" /> Add person</Button>} />
 
         <section aria-label="Who can create an account">
           <h2 className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 px-1">Who can create an account</h2>

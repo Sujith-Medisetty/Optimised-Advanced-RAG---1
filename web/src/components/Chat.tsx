@@ -242,7 +242,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
                 </AnimatePresence>
               </div>
             </div>
-            <p className="text-[11.5px] text-muted text-center mt-2">Enter to send · Shift+Enter for a new line · Attached files are added to your own files · Answers use only files you can access</p>
+            <p className="text-xs text-muted text-center mt-2">Enter to send · Shift+Enter for a new line · Attached files are added to your own files · Answers use only files you can access</p>
           </div>
         </div>
       </section>

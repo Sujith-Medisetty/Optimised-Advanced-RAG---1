@@ -53,7 +53,7 @@ function Passage({ s, active, group }: { s: Source; active: boolean; group: Sour
       </div>
       {state === "loading" && <div className="mt-2 text-xs text-muted flex items-center gap-1.5"><Spinner className="size-3.5" /> Loading</div>}
       {view && (code
-        ? <pre className="mt-2.5 text-[12px] leading-5 font-mono bg-surface2 rounded-lg p-2.5 overflow-x-auto">{view.text.split("\n").map((line, i) => (
+        ? <pre className="mt-2.5 text-xs leading-5 font-mono bg-surface2 rounded-lg p-2.5 overflow-x-auto">{view.text.split("\n").map((line, i) => (
             <div key={i} className={cx("whitespace-pre", view.start_line + i >= view.highlight[0] && view.start_line + i <= view.highlight[1] && "bg-accentsoft -mx-2.5 px-2.5")}>{line}</div>))}</pre>
         : <div className="mt-2.5 prose-answer text-[13px] rounded-lg bg-surface2/70 p-3 max-h-72 overflow-y-auto"><Markdown remarkPlugins={[remarkGfm]} components={{ img: ({ alt }) => <span className="text-muted">[image{alt ? `: ${alt}` : ""} not shown]</span> }}>{hit}</Markdown></div>)}
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">

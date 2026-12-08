@@ -216,7 +216,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-        <PageHeader title="Sources" subtitle="Everything the assistant can answer from, in one place: your documents, tables and code. Search by file name or by what is inside."
+        <PageHeader title="Sources" subtitle="Documents, tables and code the assistant answers from."
           actions={<div className="flex gap-2">{failedCount > 0 && <Button onClick={() => void retryAll()}><RefreshCw className="size-4" /> Retry {failedCount} failed</Button>}<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button></div>} />
 
         <div className="relative">
@@ -304,7 +304,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
                 <motion.div key={r.name} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={ease}><Card className="p-4">
                   <div className="flex items-center gap-2.5"><div className="size-9 rounded-lg bg-surface2 text-muted grid place-items-center"><Code2 className="size-4" /></div><div className="min-w-0"><div className="font-medium text-sm truncate">{r.name}</div><div className="text-xs text-muted tabular">{fmtNum(r.files)}{r.truncated ? "+" : ""} files</div></div></div>
                   <div className="mt-3 flex h-1.5 rounded-full overflow-hidden bg-surface2" aria-hidden>{r.languages.map((l, i) => <div key={l.name} style={{ width: `${(l.files / Math.max(1, r.files)) * 100}%`, opacity: 1 - i * 0.14 }} className="bg-accent" />)}</div>
-                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted">{r.languages.slice(0, 4).map((l) => <span key={l.name}>{l.name} <span className="tabular">{fmtNum(l.files)}</span></span>)}</div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">{r.languages.slice(0, 4).map((l) => <span key={l.name}>{l.name} <span className="tabular">{fmtNum(l.files)}</span></span>)}</div>
                 </Card></motion.div>
               ))}
             </div>

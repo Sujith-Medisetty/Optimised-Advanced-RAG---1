@@ -64,14 +64,14 @@ export function GuidePage() {
             <ul className="space-y-0.5">
               {toc.map((h) => (
                 <li key={h.id}>
-                  <button onClick={() => jump(h.id)} className={cx("w-full text-left rounded-md px-2 py-1 cursor-pointer transition-colors", h.level === 1 ? "mt-3 text-[12.5px] font-semibold text-fg" : "text-[12.5px] text-muted hover:text-fg hover:bg-surface2", active === h.id && "bg-accentsoft !text-accent")}>{h.text}</button>
+                  <button onClick={() => jump(h.id)} className={cx("w-full text-left rounded-md px-2 py-1 cursor-pointer transition-colors", h.level === 1 ? "mt-3 text-[13px] font-semibold text-fg" : "text-[13px] text-muted hover:text-fg hover:bg-surface2", active === h.id && "bg-accentsoft !text-accent")}>{h.text}</button>
                 </li>
               ))}
             </ul>
           </div>
         </nav>
         <div className="min-w-0 flex-1 max-w-3xl">
-          <PageHeader title="Guide" subtitle="How to use the app, and how it works inside. Part 1 is for everyone; Part 2 is for people who build or run it." />
+          <PageHeader title="Guide" subtitle="How to use the app, and how it works inside." />
           {md === null ? <div className="mt-6 space-y-3"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
             : md === "" ? null
             : <Card className="mt-6 p-5 sm:p-8"><article className="prose-answer guide">

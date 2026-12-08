@@ -61,10 +61,10 @@ export function EvalsPage() {
   const showJob = job && (job.active || (job.run_ids?.length && seen !== job.id));
 
   return (
-    <div className="h-full overflow-y-auto"><div className="max-w-4xl mx-auto px-6 py-8">
+    <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
       {view.kind === "run" ? <RunView id={view.id} back={back} onChanged={reloadAll} /> : view.kind === "compare" ? <CompareView a={view.a} b={view.b} back={back} /> : (
         <>
-          <PageHeader title="Evaluations" subtitle="Check how well the assistant answers questions about your documents. Make a question set for your documents, then run it." />
+          <PageHeader title="Evaluations" subtitle="Measure answer quality on question sets for your documents." />
           {showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>}
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
           {tab === "run" && <RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} />}

@@ -47,7 +47,7 @@ const rank = (n?: number | null) => (n ? `#${n}` : "–");
 /** Where each passage ranked in the two searches that run side by side, and what the reranker made of it. */
 function SearchTraceView({ t }: { t: SearchTrace }) {
   return (
-    <div className="mt-1.5 ml-5.5 rounded-lg border border-line bg-surface2/50 p-2.5 text-[11.5px]">
+    <div className="mt-1.5 ml-5.5 rounded-lg border border-line bg-surface2/50 p-2.5 text-xs">
       <div className="text-muted leading-relaxed">
         <span className="text-fg">Keyword search</span> (BM25, exact words) found {t.keyword} · <span className="text-fg">Meaning search</span> (vector similarity) found {t.meaning} · merged into {t.merged} by rank · {t.reranked ? "reranked by a model that reads each passage with the question" : "not reranked"}
       </div>
@@ -81,10 +81,10 @@ function ToolRow({ info, ms, ok, meta }: { info?: Step; ms?: number; ok?: boolea
         {ok === undefined ? <Spinner className="size-3.5 text-muted" /> : ok ? <Check className="size-3.5 text-ok shrink-0" /> : <AlertTriangle className="size-3.5 text-warn shrink-0" />}
         {ms !== undefined && <span className="tabular text-muted text-xs ml-auto shrink-0">{fmtMs(ms)}</span>}</div>
       {info?.summary && <div className="text-xs text-muted mt-0.5 ml-5.5">{info.summary}</div>}
-      {info && <div className="mt-1 ml-5.5 font-mono text-[11.5px] text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre-wrap break-all">{callText(info)}</div>}
+      {info && <div className="mt-1 ml-5.5 font-mono text-xs text-muted bg-surface2 rounded-md px-2 py-1 overflow-x-auto whitespace-pre-wrap break-all">{callText(info)}</div>}
       {trace && (
         <>
-          <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="mt-1 ml-5.5 inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-fg cursor-pointer transition-colors">
+          <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="mt-1 ml-5.5 inline-flex items-center gap-1 text-xs text-muted hover:text-fg cursor-pointer transition-colors">
             <ChevronRight className={cx("size-3 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} how these passages were found
           </button>
           {open && <SearchTraceView t={trace} />}
@@ -123,7 +123,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                         <span className="size-5 rounded-md bg-accentsoft text-accent grid place-items-center shrink-0 mt-px"><Sparkles className="size-3" /></span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : t.action === "summary" ? "summarised the earlier chat" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
-                          <div className="text-[11.5px] text-muted tabular mt-0.5">
+                          <div className="text-xs text-muted tabular mt-0.5">
                             in view {tok(promptTokens(t))}{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} cached)` : ""} · new {tok(t.input_tokens + (t.cache_write_tokens ?? 0))} · wrote {tok(t.output_tokens)}
                           </div>
                         </div>
@@ -188,7 +188,7 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
         ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}
         {cost && <Stat i={4} label="Cost" value={cost} sub={costParts + (calls > 1 ? ` · ${calls} model calls` : "")} />}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         {steps > 0 && <button onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-fg cursor-pointer transition-colors"><ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} every step ({calls ? `${calls} model call${calls > 1 ? "s" : ""}, ` : ""}{u.tool_calls} tool call{u.tool_calls === 1 ? "" : "s"})</button>}
         {u.model && <span>{u.model}</span>}{u.prompt && <span>prompt {u.prompt}</span>}
       </div>
