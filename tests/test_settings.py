@@ -414,3 +414,19 @@ def test_cohere_is_not_offered_in_the_web_app(stack: Any) -> None:
     assert "cohere_api_key" not in items(view) and "cohere_rerank_model" not in items(view, "workspace")
     assert "cohere" not in items(view, "workspace")["reranker"]["choices"]
     assert put(admin, "workspace", reranker="cohere").status_code == 400
+
+
+def test_thinking_effort_is_sent_only_to_minimax_and_only_when_chosen() -> None:
+    from rag.api.models import build_chat_model, effort_body
+    from rag.api.settings import ModelSetup
+
+    mm = "https://api.minimax.io/v1"
+    low = ModelSetup("openai_compatible", "MiniMax-M3.1-Flash", "sk-test-key", mm, thinking_effort="low")
+    assert effort_body(low) == {"reasoning_effort": "low"}
+    assert effort_body(ModelSetup("openai_compatible", "m", "k", mm)) is None, "default: the model keeps its own"
+    other = ModelSetup("openai_compatible", "m", "k", "https://api.deepseek.com", thinking_effort="low")
+    assert effort_body(other) is None, "another server might refuse a field it does not know"
+    assert effort_body(ModelSetup("openai", "gpt", "k", "", thinking_effort="low")) is None
+    chat = build_chat_model(low)
+    assert chat.extra_body == {"reasoning_effort": "low"}  # type: ignore[attr-defined]
+    assert build_chat_model(ModelSetup("openai_compatible", "m", "k", mm)).extra_body is None  # type: ignore[attr-defined]

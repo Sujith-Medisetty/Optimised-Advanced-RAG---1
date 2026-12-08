@@ -31,6 +31,18 @@ def endpoint_host(provider: str, base_url: str = "") -> str:
     return _HOSTS.get(provider, "")
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def effort_body(setup: ModelSetup) -> dict[str, str] | None:
+    """The thinking-depth field, only for MiniMax (other servers may refuse a field they do not know). The default
+    sends nothing, so the model keeps its own (max). MiniMax-M3 ignores the field."""
+    host = endpoint_host(setup.provider, setup.base_url)
+    if setup.thinking_effort in EFFORTS and "minimax" in host:
+        return {"reasoning_effort": setup.thinking_effort}
+    return None
+
+
 def build_chat_model(setup: ModelSetup, model: str | None = None) -> BaseChatModel:
     name = model or setup.model
     provider = setup.provider
@@ -47,7 +59,7 @@ def build_chat_model(setup: ModelSetup, model: str | None = None) -> BaseChatMod
         url = setup.base_url if provider == "openai_compatible" and setup.base_url else None
         return ChatOpenAI(model=name, api_key=SecretStr(setup.api_key), base_url=url,
                           max_completion_tokens=setup.max_output_tokens, max_retries=2, timeout=90.0,
-                          stream_usage=True)
+                          stream_usage=True, extra_body=effort_body(setup))
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 

@@ -30,6 +30,7 @@ from rag.api.live import LiveRuns
 from rag.api.memory import MemoryError_, MemoryService, extract_markers, style_suggestions
 from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT, CodeOverview
+from rag.api.passage import readable
 from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import UploadError, UploadManager
 from rag.api.vault import load_box
@@ -712,8 +713,14 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         out = relativize(out, str(c.uploads.root) + "/")
         if "error" in out:
             raise HTTPException(404, str(out["error"]))
+        shown: str | None = None
+        if kind != "code":  # a document passage: readable text (no line numbers, real tables), only the cited lines
+            rows = str(out["text"]).split("\n")
+            first, last = start - int(out["start_line"]), (end or start) - int(out["start_line"])
+            shown = readable(rows[max(0, first):max(0, last) + 1])
         return {"path": out["path"], "start_line": out["start_line"], "end_line": out["end_line"],
-                "highlight": [start, end or start], "text": out["text"]}
+                "highlight": [start, end or start], "text": out["text"],
+                **({"passage": shown} if shown is not None else {})}
 
     # -------------------------------------------------------------------------------------- chat
     @api.get("/api/conversations")
@@ -1183,6 +1190,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             current.update(model_name=model.model if model else "",
                            max_tool_calls=model.max_tool_calls if model else 12,
                            answer_style=model.answer_style if model else "balanced",
+                           thinking_effort=model.thinking_effort if model else "default",
                            max_output_tokens=model.max_output_tokens if model else 4096,
                            context_budget=model.context_budget if model else 24000,
                            prompt_version=prompts.CURRENT["answer"])

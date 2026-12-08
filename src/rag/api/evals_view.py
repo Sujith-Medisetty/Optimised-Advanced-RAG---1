@@ -102,7 +102,7 @@ def _params(run: dict[str, Any]) -> dict[str, Any]:
     rp = fp.get("run_params") or {}
     return {"model": fp.get("model"), "prompt": fp.get("prompt"), "reranker": fp.get("reranker"),
             "rerank_candidates": fp.get("rerank_candidates"), "skip_seen": fp.get("skip_seen"),
-            "first_search": fp.get("first_search"),
+            "first_search": fp.get("first_search"), "thinking_effort": fp.get("thinking_effort", "default"),
             "workers": fp.get("workers"), "commit": fp.get("commit"), "set_version": fp.get("set_version"),
             "split": rp.get("split"), "setup": rp.get("setup", ""), "overrides": rp.get("overrides", {}),
             "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"]}
@@ -209,8 +209,8 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
     if cmp["questions_compared"] < qsets.SMALL_SET:
         warnings.append(f"Only {cmp['questions_compared']} questions are compared: with fewer than about "
                         f"{qsets.SMALL_SET} the score can swing a lot.")
-    diff = {k: [pa_[k], pb_[k]] for k in ("model", "prompt", "reranker", "rerank_candidates", "skip_seen", "files",
-                                          "split") if pa_[k] != pb_[k]}
+    diff = {k: [pa_[k], pb_[k]] for k in ("model", "prompt", "reranker", "rerank_candidates", "skip_seen",
+                                          "first_search", "thinking_effort", "files", "split") if pa_[k] != pb_[k]}
     return {"before": {"run": a, "summary": summarize(ra), "judge": judge_status(store, ja), "params": pa_,
                        "spend": spend_of(ra)},
             "after": {"run": b, "summary": summarize(rb), "judge": judge_status(store, jb), "params": pb_,

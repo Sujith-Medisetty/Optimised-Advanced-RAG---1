@@ -181,6 +181,7 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "model": getattr(setup, "model", ""), "provider": getattr(setup, "provider", ""),
         "answer_style": getattr(setup, "answer_style", ""), "max_tool_calls": getattr(setup, "max_tool_calls", None),
         "max_output_tokens": getattr(setup, "max_output_tokens", None),
+        "thinking_effort": getattr(setup, "thinking_effort", "default"),
         "context_budget": getattr(setup, "context_budget", None), "prompt": prompt_version,
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,

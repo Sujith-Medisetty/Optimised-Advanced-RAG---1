@@ -175,6 +175,7 @@ USER = {
     "model_name": ("my-model", lambda s: s.model == "my-model"),
     "compaction_model": ("small-model", lambda s: s.compaction_model == "small-model"),
     "answer_style": ("detailed", lambda s: s.answer_style == "detailed"),
+    "thinking_effort": ("low", lambda s: s.thinking_effort == "low"),
     "max_tool_calls": (5, lambda s: s.max_tool_calls == 5),
     "max_output_tokens": (2048, lambda s: s.max_output_tokens == 2048),
     "context_budget": (9000, lambda s: s.context_budget == 9000),

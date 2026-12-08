@@ -31,6 +31,7 @@ PROVIDER_LABELS = {"anthropic": "Anthropic (Claude)", "openai": "OpenAI", "googl
                    "openai_compatible": "OpenAI-compatible server (admins)"}
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
 STYLES = ["concise", "balanced", "detailed"]
+EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"]  # how hard the model thinks (MiniMax `reasoning_effort`)
 MAX_ROOTS = 20
 WORKSPACE = "workspace"
 
@@ -72,6 +73,12 @@ SPECS: list[Spec] = [
     # ---- personal: behaviour
     Spec("answer_style", "user", "choice", "Answer style", "How long answers should be.", "Preferences",
          tuple(STYLES), "balanced"),
+    Spec("thinking_effort", "user", "choice", "Thinking effort",
+         "How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. "
+         "Used with MiniMax models (MiniMax-M3 ignores it); other providers are not sent it.", "Preferences",
+         tuple(EFFORTS), "default", labels=(("default", "The model's own default (max)"), ("low", "Low: fastest"),
+                                            ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"),
+                                            ("max", "Max: slowest, most thorough"))),
     Spec("max_tool_calls", "user", "number", "Most lookups per question",
          "After this many searches or reads the assistant must answer.", "Preferences", default=12, lo=1, hi=30),
     Spec("max_output_tokens", "user", "number", "Longest answer (tokens)",
@@ -226,6 +233,7 @@ class ModelSetup:
     answer_style: str = "balanced"
     price_in: float | None = None
     price_out: float | None = None
+    thinking_effort: str = "default"
 
 
 def validate_code_root(raw: str, data_dir: Path | None = None) -> str:
@@ -437,6 +445,7 @@ class SettingsService:
             "max_output_tokens": int(self._saved(user.id, "max_output_tokens") or self.env.llm_max_tokens),
             "context_budget": int(self._saved(user.id, "context_budget") or 24000),
             "answer_style": self._saved(user.id, "answer_style") or "balanced",
+            "thinking_effort": self._saved(user.id, "thinking_effort") or "default",
         }
         for k in ("price_in", "price_out"):
             raw = self._saved(user.id, k)

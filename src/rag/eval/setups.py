@@ -47,6 +47,8 @@ OPTIONS: tuple[Option, ...] = (
     Option("model_name", "Answering model", "text", "A model name from the same provider and key as your own setup."),
     Option("max_tool_calls", "Most lookups per question", "int", "", 1, 30),
     Option("answer_style", "Answer style", "choice", "", choices=("concise", "balanced", "detailed")),
+    Option("thinking_effort", "Thinking effort", "choice", "How long the model thinks: lower is faster and cheaper.",
+           choices=("default", "low", "medium", "high", "xhigh", "max")),
     Option("max_output_tokens", "Longest answer (tokens)", "int", "", 256, 32000),
     Option("context_budget", "Shorten the chat after (tokens)", "int", "", 4000, 200000),
     Option("prompt_version", "Instructions version", "choice", "Which version of the assistant's instructions.",
@@ -54,7 +56,8 @@ OPTIONS: tuple[Option, ...] = (
 )
 BY_KEY = {o.key: o for o in OPTIONS}
 SETUP_FIELDS = {"model_name": "model", "max_tool_calls": "max_tool_calls", "answer_style": "answer_style",
-                "max_output_tokens": "max_output_tokens", "context_budget": "context_budget"}
+                "thinking_effort": "thinking_effort", "max_output_tokens": "max_output_tokens",
+                "context_budget": "context_budget"}
 
 
 class OverrideError(ValueError):

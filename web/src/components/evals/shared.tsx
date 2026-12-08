@@ -4,7 +4,7 @@ import { Card, fmtCost, fmtNum, usePoll } from "../../ui";
 
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
 export type Judge = { id: string; model: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
-export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number };
+export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; thinking_effort?: string; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number };
 export type Spend = { tokens: number; rerank_tokens: number; usd: number | null; answers: number };
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary };
 export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; tokens: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };

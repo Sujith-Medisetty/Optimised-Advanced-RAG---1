@@ -477,6 +477,8 @@ def test_citation_viewer_returns_the_exact_lines_as_the_user(stack: Any) -> None
     alice = as_user(stack, "alice")
     got = alice.get("/api/source", params={"path": where(pub), "start": 3, "end": 3})
     assert got.status_code == 200 and "45 days" in got.json()["text"]
+    passage = got.json()["passage"]
+    assert "45 days" in passage and not passage.lstrip().startswith("3 "), "readable, without the line number"
     assert alice.get("/api/source", params={"path": where(private)}).status_code == 404  # not hers
     assert bob.get("/api/source", params={"path": where(private)}).status_code == 200
 

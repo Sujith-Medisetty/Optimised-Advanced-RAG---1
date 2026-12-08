@@ -71,7 +71,8 @@ export type Stats = { documents: number; ready: number; chunks: number; mine: Us
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
 /** Section names from older chats can carry formatting from the parser (`<u>**1.2 Title**</u>`): show them as text. */
 export function tidy(text: string | null | undefined): string {
-  return (text ?? "").replace(/<\/?[a-z][^>]*>/gi, "").replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+  // table cells and rows become separators, so "<td>COPPER</td><td>81</td>" reads "COPPER | 81", not "COPPER81"
+  return (text ?? "").replace(/<\/t[dh]\s*>/gi, " | ").replace(/<\/?[a-z][^>]*>/gi, " ").replace(/\*+/g, "").replace(/\s+/g, " ").replace(/(\|\s*)+$/, "").replace(/\s+\|(\s*\|)+/g, " |").trim();
 }
 export function prettyPath(path: string) {
   const clean = path.replace(/\/f_[0-9a-f]{12}\//, "/").replace(/^personal\/u_[0-9a-f]+\//, "personal/");

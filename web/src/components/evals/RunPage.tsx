@@ -26,6 +26,7 @@ export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; cr
   const [size, setSize] = useState<"quick" | "all">("quick");
   const [tries, setTries] = useState(1);
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("default");  // "default" = use what Settings says, change nothing
   const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [more, setMore] = useState(false);
   const [prices, setPrices] = useState({ price_in: "", price_out: "", voyage_rerank: "", voyage_embed: "" });
@@ -56,8 +57,9 @@ export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; cr
   const overrides = useMemo(() => {
     const out = { ...over } as Record<string, unknown>;
     if (o && model.trim() && model.trim() !== String(o.current.model_name ?? "")) out.model_name = model.trim();
+    if (effort !== "default") out.thinking_effort = effort;
     return out;
-  }, [over, model, o]);
+  }, [over, model, o, effort]);
   const body = () => ({
     set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: tries, workers, overrides, setup_name: "", scope_files: docs,
     judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
@@ -136,6 +138,11 @@ export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; cr
               <option value="none">Nobody (explanations stay unscored)</option>
             </select>
             {judge.mode === "model" && <input className={cx(inputCls, "mt-2")} aria-label="Judge model name" placeholder="model name" value={judge.model} onChange={(e) => setJudge({ ...judge, model: e.target.value })} />}
+          </Field2>
+          <Field2 label="Thinking effort" hint="Lower = faster and fewer tokens, maybe less careful. Test it: run once at the default and once lower, then compare in Results.">
+            <select className={inputCls} aria-label="Thinking effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
+              {[["default", "Same as my Settings"], ["low", "Low (fastest)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
           </Field2>
           <Field2 label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
           <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>

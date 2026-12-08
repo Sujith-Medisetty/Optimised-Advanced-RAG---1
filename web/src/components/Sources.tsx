@@ -8,7 +8,7 @@ import type { Source } from "../types";
 import { prettyPath, tidy } from "../types";
 import { Spinner, cx, ease } from "../ui";
 
-type View = { text: string; start_line: number; end_line: number; highlight: [number, number] };
+type View = { text: string; start_line: number; end_line: number; highlight: [number, number]; passage?: string };
 const MAX_LINES = 40;
 
 function pages(s: Source) {
@@ -33,7 +33,7 @@ function Passage({ s, active, group }: { s: Source; active: boolean; group: Sour
       setState("idle");
     } catch { setState("error"); }
   }
-  const hit = view ? view.text.split("\n").slice(view.highlight[0] - view.start_line, view.highlight[1] - view.start_line + 1).join("\n") : "";
+  const hit = view ? (view.passage ?? view.text.split("\n").slice(view.highlight[0] - view.start_line, view.highlight[1] - view.start_line + 1).join("\n")) : "";
   void group;
 
   return (
