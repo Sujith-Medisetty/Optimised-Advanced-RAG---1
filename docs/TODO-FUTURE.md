@@ -58,6 +58,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 
 ### Phase 5: Freshness and operations
 - [ ] 17. Real re-upload runs (v8, v13) graded against the plan.
+- [ ] 17b. Mid-chat replace (G9): ask, replace the file with a changed figure, ask again. The follow-up must give the new figure, not the old one still in the chat; a question about another file must not re-read. Scripted chats, run with the rest.
 - [ ] 18. Latency: p50 and p95 for search and first token.
 - [ ] 19. Load test: e.g. 10 users chatting at once, with a large library.
 - [ ] 20. Failure drills: kill Qdrant mid-upload, provider rate limits, restart the server.
