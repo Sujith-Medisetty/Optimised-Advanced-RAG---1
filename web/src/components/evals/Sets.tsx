@@ -50,7 +50,17 @@ export function DocPicker({ files, chosen, onChange }: { files: DocFile[]; chose
   const names = [...new Set(files.map((f) => f.filename))];
   const missing = chosen.filter((c) => !names.includes(c));
   if (names.length === 0 && missing.length === 0) return <div className="text-sm text-muted">No documents are uploaded yet. Add some on the Sources page.</div>;
-  return <div className="max-h-52 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{[...names, ...missing].map((n) => <label key={n} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={chosen.includes(n)} onChange={() => onChange(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> <span className="truncate">{n}</span>{missing.includes(n) && <span className="text-xs text-bad">not uploaded</span>}</label>)}</div>;
+  const all = [...names, ...missing];
+  return (
+    <div>
+      <div className="max-h-52 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{all.map((n) => <label key={n} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={chosen.includes(n)} onChange={() => onChange(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> <span className="truncate">{n}</span>{missing.includes(n) && <span className="text-xs text-bad">not uploaded</span>}</label>)}</div>
+      <div className="flex items-center gap-3 mt-1.5 text-xs">
+        <button type="button" className="underline text-muted hover:text-fg cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-default" disabled={names.every((n) => chosen.includes(n))} onClick={() => onChange([...new Set([...chosen, ...names])])}>Select all</button>
+        <button type="button" className="underline text-muted hover:text-fg cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-default" disabled={chosen.length === 0} onClick={() => onChange([])}>Clear</button>
+        <span className="text-muted">{chosen.length} of {all.length} selected</span>
+      </div>
+    </div>
+  );
 }
 
 function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: string; back: () => void; changed: () => void; runSet: (name: string) => void; onDrafting: () => void; jobKey: string }) {
