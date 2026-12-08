@@ -570,17 +570,67 @@ Deleting a person does the same for every personal file, forgets all their vecto
   - **The Evals page (admins)** does all of this without the command line, in three tabs:
     - **Run a test:** (1) tick the documents the assistant may use; (2) the question sets that use at least one of those documents are listed as a multi-select (ticking a set also ticks the rest of its documents; a set with no approved questions yet is shown greyed out with a link to approve its drafts; none fitting offers *Create a question set*); (3) choose the model, the **thinking effort** (MiniMax models only: low is faster and uses fewer tokens, so run once at the default and once lower, then compare), who judges explanation answers (your judge model, the answering model, another model name, or nobody), a quick sample (≈20 per set) or all questions, and tries per question. *More options* holds the prices (model and Voyage; dollars are shown only when all are known), answers at once and search-setting changes for this test only. A **cost warning** shows the estimate (answers, tokens, dollars, minutes) before anything is spent, and you must tick that you understand it costs money. Several sets run one after another, each stored as its own result. Limits (default $5 per run, $20 per day, 5M tokens per run, 15M per day, second confirmation above $1) are checked first, with a button to raise them; a running test stops at its cap, after five errors in a row, or when you press Stop (answers already started are kept). One test at a time. Pressing Start on the page is the owner's consent, so no separate time-limited permission is asked for there (the command line still needs `rag eval-allow`).
     - **Results:** the list of tests with accuracy, typical time and cost; open one for every answer, the judge's checklist and reason, edit/archive/delete, export, or judge again with another judge; tick two to compare. A comparison names what differed and warns when the runs used different judges, a different number of answers at once, a changed question set, or fewer than 30 questions.
-    - **Question sets:** pressing **Run** on a set opens *Run a test* with that set ticked and its documents selected (a set for any documents selects all of them; if a document it needs is not uploaded, you are told which). Each custom set belongs to documents (stored by file name, so it still matches after a re-upload). The built-in sets are read only; make your own (questions with exact facts, "not in the document" checks, or explanations with a rubric), import JSON, or ask the model to **draft** up to 50 questions from chosen files (choose how many, how hard, which kinds, whether to double-check, and add your own instructions; see *How drafting works* below). Drafts are pending and count for nothing until you approve each one, or press **Approve all** after a warning that the model can write a wrong answer key. Each change raises the set's version, and a run records the version it used.
+    - **Question sets:** pressing **Run** on a set opens *Run a test* with that set ticked and its documents selected (a set for any documents selects all of them; if a document it needs is not uploaded, you are told which). Each custom set belongs to documents (stored by file name, so it still matches after a re-upload). The built-in sets are read only; make your own (questions with exact facts, "not in the document" checks, or explanations with a rubric), import JSON, or ask the model to **draft** up to 50 questions from chosen files (choose how many, how hard, which kinds, whether to double-check, and add your own instructions; see section 2.14.1). Drafts are pending and count for nothing until you approve each one, or press **Approve all** after a warning that the model can write a wrong answer key. Each change raises the set's version, and a run records the version it used.
     - Kept in the backend but not on the page: saved setups with make-default and rollback, blind grading of the judge, and the activity log (`/api/evals/audit`). The on-page key permission and the "what to do next" suggestions were removed.
-  - **How drafting works** (`eval/draft.py`). It runs as a background job (progress and Stop; drafts appear in the set as each batch finishes) because 50 questions are many model calls.
-    1. **Coverage, not a random sample.** Each file is cut along its own section headings into *units* of real text (about 1.5k to 9k characters; small neighbours merge, long sections split). Questions are spread over every unit (longer sections get more, but not in proportion). With fewer questions than units, units are picked at even steps, and a repeat draft starts at a different unit. A short file is not asked for more questions than it can support (about one per 600 characters).
-    2. **Real text, never summaries.** Each call gets the actual passages of one unit (or two distant units for *hard* questions that need both) and writes at most 5 questions. A summary would lose or bend the numbers and wording that an answer key depends on. (The only place the app summarises is a long *chat*: older messages are folded into a summary once the conversation passes the Context budget, so it stays fast; that never touches documents or tests.)
-    3. **Three kinds.** Exact facts (a `must_include` list checked by rules), explanations (a rubric of points and typical mistakes, scored by a judge) and "not in the document" questions (to catch invented answers). The default mix is 60% / 30% / 10% of the kinds you tick.
-    4. **Difficulty.** Easy: one fact in one place. Mixed: some need a number with its condition, or a short list; 20% need two distant parts. Hard: conditions and exceptions, combined facts, comparisons, calculations; half need two distant parts.
-    5. **Two checks.** *Grounding*, in code: every fact and quote the model gives must appear word for word in the text (formatting, dashes and quotes ignored), else the question is dropped. *Answer-back* (optional, on by default, about twice the cost): a second call answers each question from the text alone; a question is dropped when its answer does not match the key, when it says NOT STATED for a question that has an answer, or when a "not in the document" question turns out to be answerable. Duplicates of existing questions are dropped too. The job's message says how many were left out and why.
-    6. **What it records.** Each draft keeps the file name and the pages its evidence sits on (so citation accuracy can be scored), the section it came from and the settings used. Your own instructions are added to the writer's rules (capped at 1000 characters) and cannot remove them.
-    7. **Limits.** The same model checks its own work, so a mistake it is blind to can pass both checks: skim before approving. An explanation's rubric is only checked through its quotes. Tables (CSV, Excel) are not drafted yet. The cost estimate is rough and drafting is not counted in the daily spend figure (it is in the activity log).
+  - **How drafting works:** a background job with progress and Stop; drafts appear in the set as each batch finishes. The full design, with examples, is in section 2.14.1 below.
   - **Comparing** (`eval-report --compare`): a paired bootstrap over questions gives accuracy's likely range. Verdict: *reject* if accuracy is clearly lower; *keep* only if its worst case is within 2 points AND time, tokens or cost fell at least 5%; otherwise *inconclusive*. Accuracy is the gate; speed and cost are optimised inside it.
+
+## 2.14.1 How AI-drafted questions are made (coverage, summaries, checks)
+
+This is the design behind **Draft with AI** (`src/rag/eval/draft.py`). It exists to answer one worry: *if the model only looks at random pieces of a document, the test only tests those pieces, and the answer keys may be wrong.*
+
+### The problem with "pick random chunks"
+
+| Weakness | What goes wrong |
+|---|---|
+| **Coverage by luck** | 8 random chunks of a 100-page file is about 3% of it. Whole chapters are never tested, and the same easy parts are tested again and again. A good score then says little about the rest. |
+| **One kind of question** | Chunks produce "what is the X?" questions. Nothing tests explanations, combining two places, or refusing to answer when the document is silent. |
+| **No proof the key is right** | The model can write a wrong or invented answer and nobody notices. A wrong key makes a *good* assistant look bad. |
+| **No pages recorded** | Without the page of the evidence, the citation check cannot be scored. |
+
+### The pipeline, in order
+
+```
+files ticked ──► 1 Cut into units ──► 2 Plan (who asks what, from where) ──► 3 Write (≤5 per call, 3 calls at once)
+                                                                                   │
+   pending drafts in the set ◄── 6 Save (pages, section, settings) ◄── 5 Dedupe ◄── 4 Check (grounding, answer-back)
+```
+
+**1. Cut into units (the "map" of the document).** Each file is split along its own section headings (the heading path the parser already stored). A unit is about **1,500 to 9,000 characters** of the file's real text. Tiny sections are merged into a neighbour; a very long section is split at passage boundaries. Nothing is thrown away, so every sentence of the file belongs to exactly one unit. The units are the map that makes whole-document coverage possible.
+
+**2. Plan (pure code, no model, repeatable).**
+- *How many fit.* A unit supports about one question per **600 characters**. If you ask for more than the chosen text supports, you get fewer and are told ("The chosen text is short…"). The ceiling is **50** per draft.
+- *Which unit each question comes from.*
+  - **At least as many questions as units** (for example 30 questions, 12 sections): every unit gets one, and the rest go to longer units, in proportion to the square root of their length, so a long chapter gets more but does not swallow the quota.
+  - **Fewer questions than units** (for example 30 questions, 40 sections): units are taken at even steps through the file (about three of every four), never clumped at the start. A *second* draft on the same set starts at a different offset, so repeating covers sections the first did not.
+- *Which kind.* The kinds you ticked are mixed 60% exact facts, 30% explanations, 10% "not in the document" (renormalised over the kinds you kept).
+- *Which are two-part.* Difficulty decides how many questions must combine two **distant** units (the partner is about half the file away): easy 0%, mixed 20%, hard 50% (never for "not in the document"). Those are the multi-hop questions that a keyword search cannot answer from one passage.
+
+**3. Write.** Each call gets the **actual text** of one unit (or two units for a two-part question) and writes at most 5 questions (2 for two-part). More than that and quality drops. The model must give, for every question, the answer, and an **evidence quote copied exactly** from the text. It also sees the last 12 questions already written, so it does not repeat them. Your own instructions (up to 1,000 characters) are added to its rules and cannot switch them off ("use only the text", "no invented facts"). Calls run 3 at a time.
+
+**4. Check (two layers, so a wrong key is unlikely, not impossible).**
+- *Grounding (code, no model).* Every required fact and every evidence quote must appear in the unit's text **word for word** (case, quote marks, dashes and table marks ignored). If the model's "fact" is not in the text, the question is dropped.
+- *Answer-back (a second model call, on by default, roughly doubles the cost).* A separate call is given only the text and the questions, **not the answer keys**, and answers them. A question is dropped when the answer lacks the key's facts, or says NOT STATED for a question that has an answer, or when a "not in the document" question turns out to be answerable. This catches keys that are in the text but belong to a different fact.
+
+**5. Dedupe.** A question too similar to an existing one in the set, or to another new one (75% word overlap), is dropped.
+
+**6. Save.** Each draft is stored as **pending** with: the file name, the **pages of its evidence** (so citation accuracy can be scored), a note with the section(s) it came from, the difficulty and whether it was double-checked. Pending questions count for nothing in a run until a person approves them. The job's message reports how many were asked, kept, and **left out and why**; nothing is silently hidden.
+
+### Where summaries fit (and where they do not)
+
+| Place | Summaries? | Why |
+|---|---|---|
+| **Writing questions and answer keys** | **No.** | A summary loses or bends exact numbers, names and conditions, and those are what an answer key is made of. A question built on a summary can be "right about the summary and wrong about the file". |
+| **Planning coverage** | Headings only. | The section headings tell the planner *what to cover*; the real text tells the writer *what to ask*. |
+| **Tables (CSV, Excel)** | A summary is what is *indexed* (name, columns, statistics, sample rows) so search finds the right file. | Exact answers come from running a query on the real data, not from the summary. Drafting questions for tables is not built yet; the plan is to have the model write a question and a query, run the query, and use the **computed result** as the answer key. |
+| **Long chats** | Yes. | Older messages are folded into a running summary past the *Shorten the chat after* limit, so a long conversation stays fast. This has nothing to do with documents or tests. |
+
+### Cost, time and limits
+- Roughly **1 call per 5 questions**, doubled by the answer-back check; each call carries the unit text (about 2–3k tokens) plus instructions. The dialog shows questions, sections, model calls, tokens (low/likely/high) and minutes **before** you start, and you must tick that you accept the cost. A draft over your per-run token limit is refused.
+- The same model writes and checks, so a mistake it is blind to can pass both layers. **Skim drafts before approving**, especially explanations, whose checklist is verified only through the quotes.
+- It is not counted in the daily spend figure (it is in the activity log), and the cost estimate is rough.
+- A table file is skipped with a message. Scanned pages without text have nothing to draw from.
+- A draft job and a test run cannot run at the same time.
 
 ## 2.15 Extending
 
