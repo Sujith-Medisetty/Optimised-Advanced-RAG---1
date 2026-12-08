@@ -152,6 +152,10 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
 | F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
+| F9 | Supply chain: dependencies pinned and scanned for known vulnerabilities (Python and web) | Lock files, `pip-audit` / `npm audit` in the gate | OWASP LLM03 | Partial (locked, not scanned) |
+| F10 | Excessive agency: the model can only call a fixed list of read-only tools; no write or delete through the model | Frozen allow-list test, review of each tool | OWASP LLM06 | Built (allow-list test) |
+| F11 | Unbounded consumption in chat: per-person limits on requests, tokens and tool calls; a runaway question is stopped | Load and abuse tests | OWASP LLM10 | Partial (tool-call cap, eval spend limits; no per-person chat budget) |
+| F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | To build |
 
 ## 13. Operations and observability
 | ID | Metric | How | Standard | Status |
@@ -179,6 +183,8 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B4 | Other languages | Multilingual sets | Same | To build |
 | B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | To build |
+| B7 | Information integration: answers that need two or more passages or files | Pair (multi-hop) questions scored separately | RGB | Partial (pair questions drafted, not reported apart) |
+| B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | To build |
 
 ## 14b. Other capabilities (outside the document pipeline; not yet in the matrix)
 These are separate doors into the system. Each needs its own checks before it is called production-ready. Master plan: Phase 9 (items 41-43).
@@ -207,6 +213,29 @@ These are separate doors into the system. Each needs its own checks before it is
 | M6 | MCP: injection and leaks through the tools | Hostile documents and direct asks | Red-team practice | To build |
 | M7 | MCP: answers carry the same citations as the app | Compare outputs | Ours | To build |
 
+## 14c. Cross-check against published frameworks (2026-12-08)
+| Framework | Item | Our metrics |
+|---|---|---|
+| [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/resource/owasp-top-10-for-llm-applications-2025/) | LLM01 Prompt injection | F2, F12, W6, M6 |
+| | LLM02 Sensitive information disclosure | F3, F5, F6, R11, Mm4 |
+| | LLM03 Supply chain | F9 |
+| | LLM04 Data and model poisoning (for RAG: poisoned documents) | F12 |
+| | LLM05 Improper output handling | F7, Tb2 |
+| | LLM06 Excessive agency | F10 |
+| | LLM07 System prompt leakage | F3 |
+| | LLM08 Vector and embedding weaknesses (cross-user leaks in the index) | R11, F1 |
+| | LLM09 Misinformation | A3, A4, Q2-Q4 |
+| | LLM10 Unbounded consumption | F11, O12, O13 |
+| RGB RAG benchmark (four abilities) | Noise robustness | B8 |
+| | Negative rejection | A3 |
+| | Information integration | B7 |
+| | Counterfactual robustness | F12, B6 |
+| RAGAS / TruLens triad | Faithfulness, answer relevancy, context precision and recall | A4, A5, R7 |
+| IR benchmarks (BEIR, MTEB) | nDCG, recall, MRR; embedding choice on own data | R1-R5, E1 |
+| Document parsing (OmniDocBench) | Text edit distance, table TEDS, reading order | P2-P4 |
+| [NIST AI 600-1 Generative AI Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf) | Confabulation; test, evaluation, verification and validation; governance | A3, A4; the runner and verdict; decision records and audit (O11) |
+The OWASP numbering after LLM03 is from memory and the summary pages; check the OWASP page before quoting numbers. A 2026 edition is reported but not checked.
+
 ## 15. The coverage matrix (completeness you can check)
 Rows are the stages, columns are the quality dimensions. A cell holds the metric ids that fill it; "N/A" needs a written reason. Completeness is "no empty cell that is not N/A".
 
@@ -219,11 +248,11 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 | Retrieval | R1-R7, R10 | B1-B4 | R8 | R9 | B5, B6 | R11 | O6 |
 | Reranking | K1, K2 | B1-B3 (measured through retrieval) | K3 | K3 | N/A: stateless | R11 (permission filter runs first) | S9 |
 | Agent | G3, G5-G7 | G2 | S1, S2, S6, S7 | S3, S5, S6 | G8 | F2, F3 | G1, G4, O6 |
-| Answers | A1-A9 | A8, B1-B4 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
+| Answers | A1-A9 | A8, B1-B4, B7, B8 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
 | Citations | Q1-Q4 | B1, B2 | N/A: rule-based check is free | S4 (only Q3, the judge, costs tokens) | G8 | F3, F7 | O9 |
 | Tables | Tb1, Tb3, Tb4 | B2, B3 | S1 | S3 | E7 | Tb2, F1 | O6 |
 | Memory | Mm1-Mm3 | Mm5 | Mm7 | Mm7 | Mm5 | Mm4, Mm6 | O6 |
-| Whole system | A1 | O2, O4, B5, B6 | S1, S7, S8, O1 | S4, S5, O12 | O3, O9, B5, B6 | F1-F8 | O5-O13 |
+| Whole system | A1 | O2, O4, B5, B6 | S1, S7, S8, O1 | S4, S5, O12 | O3, O9, B5, B6 | F1-F12 | O5-O13 |
 
 ## 15b. Which industry tool fills which cell
 No single tool covers everything, so the plan is to use the standard tool where one exists and our own checks elsewhere. Each choice gets a decision record (section 16, point 8).
