@@ -10,6 +10,7 @@ export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
   created: number; updated: number;
+  stale?: boolean; // read by an older pipeline: reading it again applies later fixes
 };
 export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
 export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };

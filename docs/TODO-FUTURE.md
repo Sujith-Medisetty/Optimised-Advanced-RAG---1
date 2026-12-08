@@ -202,7 +202,7 @@ Nothing here is built yet. Do it in this order.
 - [ ] Section paths nest wrongly when a heading starts with a stray quote mark (Article 7, 8, 18a... appeared under "'Article 5"): normalise a leading quote or bullet in headings before building section paths.
 - [ ] Golden eval needs the owner's Voyage key (section 1).
 - [ ] Backend `stale` / `reread-stale` kept but unused by the UI.
-- [ ] `data/demo` folder left over; `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections in Qdrant: ask before removing.
+- [x] `data/demo` folder and the `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections removed (2026-12-08, with the owner's yes).
 - [ ] `.xls` (old Excel) is not supported.
 - [ ] Caption lines from LlamaParse (`icon: …`, `map: …`) are indexed as text and vary between parses; consider dropping standalone captions (not done because some are glued to real paragraphs).
 

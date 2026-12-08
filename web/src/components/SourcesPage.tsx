@@ -158,6 +158,11 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     try { await api(`/api/documents/${d.id}/reread`, { method: "POST" }); toast("ok", `Reading ${d.filename} again. It stays searchable meanwhile.`); void load(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read it again"); }
   }
+  const staleCount = (docs ?? []).filter((d) => d.stale && (d.space === "personal" || isAdmin) && (d.status === "ready" || d.status === "skipped")).length;
+  async function rereadStale() {
+    try { const r = await api<{ started: number }>("/api/documents/reread-stale", { method: "POST" }); toast("ok", `Reading ${r.started} file${r.started === 1 ? "" : "s"} again. They stay searchable meanwhile.`); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read them again"); }
+  }
   async function retryAll() {
     try { const r = await api<{ started: number }>("/api/documents/retry-failed", { method: "POST" }); toast("ok", `Trying ${r.started} file${r.started === 1 ? "" : "s"} again`); void load(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
@@ -229,7 +234,9 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
           <Segmented label="Type" value={tab} onChange={setTab} items={[{ id: "all", label: "All", count: nDocs + nTables + nRepos }, { id: "documents", label: "Documents", count: nDocs }, { id: "tables", label: "Tables", count: nTables }, ...(nRepos ? [{ id: "code" as const, label: "Code", count: nRepos }] : [])]} />
           {showFiles && <Segmented label="Space" value={space} onChange={setSpace} items={[{ id: "all", label: "All" }, { id: "company", label: "Everyone" }, { id: "personal", label: "Mine" }]} />}
         </div>
-        {!!overview?.problems && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => go("pipeline")} className="mt-3 inline-flex items-center gap-2 text-[13px] text-warn bg-warnsoft rounded-lg px-3 py-1.5 cursor-pointer"><AlertTriangle className="size-3.5" />{overview.problems} file{overview.problems > 1 ? "s are" : " is"} not searchable. See why on the Pipeline page.</motion.button>}
+        {!!overview?.problems && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => go("pipeline")} className="mt-3 mr-2 inline-flex items-center gap-2 text-[13px] text-warn bg-warnsoft rounded-lg px-3 py-1.5 cursor-pointer"><AlertTriangle className="size-3.5" />{overview.problems} file{overview.problems > 1 ? "s are" : " is"} not searchable. See why on the Pipeline page.</motion.button>}
+
+        {staleCount > 0 && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => void rereadStale()} className="mt-3 inline-flex items-center gap-2 text-[13px] text-accent bg-accentsoft rounded-lg px-3 py-1.5 cursor-pointer" title="Applies the latest fixes, such as page numbers. Uses the saved text and pays only for passages that changed."><RefreshCw className="size-3.5" />{staleCount} file{staleCount > 1 ? "s were" : " was"} read by an older version. Read again</motion.button>}
 
         {q.trim().length >= 3 && (
           <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={ease} className="mt-6" aria-label="Matches inside files">
