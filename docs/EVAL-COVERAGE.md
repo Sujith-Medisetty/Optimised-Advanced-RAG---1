@@ -213,6 +213,22 @@ No single tool covers everything, so the plan is to use the standard tool where 
 | [LangMem](https://blog.langchain.com/langmem-sdk-launch) | A memory library (not an evaluator) | Memory section above, as a candidate to compare with our own memory | To consider |
 Privacy rule for any hosted tool: traces contain document text and questions, so a hosted service needs the owner's explicit yes; the self-hosted options keep data in our network.
 
+## 15c. Build or adopt (proposed 2026-12-08, owner to confirm)
+Rule: adopt a tool where it already does the job and the standard name helps; build where nothing fits or where our rules (accuracy gate, permissions, privacy) must apply.
+| Area | Decision | Why |
+|---|---|---|
+| Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
+| Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Build** | No tool does this |
+| Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
+| Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
+| Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt one self-hosted tool (Langfuse or Phoenix); do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work |
+| Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
+| Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |
+| Parsing, chunk, embedding benchmarks | **Follow the published methods** (OmniDocBench, Chroma, MTEB) on our own documents | Methods, not products |
+
+Langfuse vs Phoenix is decided by a one-day trial on real traces: setup effort (Langfuse's self-hosted version needs several services; Phoenix is lighter; both to be confirmed during the trial), whether it takes OpenTelemetry traces so the choice stays reversible, and that no document text leaves our network.
+What would be dropped from the plan if a tool is adopted: custom trace storage and viewer (O6), cost dashboard (O12), alert engine (O13), replay (O10), most of live scoring plumbing (O7). What stays ours is everything that decides keep or reject.
+
 ## 16. What running an evaluation looks like (target)
 1. **Choose what to test:** your own documents (or any uploaded files), a question set (built-in, your own, or AI-drafted for those documents) and which stages to include (parse, chunk, retrieve, answer, citations, speed and cost, security, operations).
 2. **See the estimate** (questions, model calls, tokens, minutes, dollars when prices are set) and confirm.
