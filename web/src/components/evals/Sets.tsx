@@ -51,7 +51,7 @@ export function DocPicker({ files, chosen, onChange }: { files: DocFile[]; chose
   return <div className="max-h-52 overflow-y-auto rounded-lg border border-line p-2 space-y-1">{[...names, ...missing].map((n) => <label key={n} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={chosen.includes(n)} onChange={() => onChange(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> <span className="truncate">{n}</span>{missing.includes(n) && <span className="text-xs text-bad">not uploaded</span>}</label>)}</div>;
 }
 
-function SetDetail({ name, back, changed }: { name: string; back: () => void; changed: () => void }) {
+function SetDetail({ name, back, changed, runSet }: { name: string; back: () => void; changed: () => void; runSet: (name: string) => void }) {
   const toast = useToast();
   const [d, setD] = useState<Detail | null>(null);
   const [form, setForm] = useState<{ q: Q | null } | null>(null);
@@ -77,7 +77,7 @@ function SetDetail({ name, back, changed }: { name: string; back: () => void; ch
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All sets</Button>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3"><div><h2 className="text-xl font-semibold">{d.name}</h2><div className="text-sm text-muted">{d.source === "custom" ? "Your set" : "Built in (read only)"} · {d.questions} questions{d.pending ? ` · ${d.pending} waiting for approval` : ""}</div></div>
-        {d.editable && <div className="flex gap-2"><Button size="sm" onClick={() => setForm({ q: null })}><Plus className="size-4" /> Add a question</Button><Button size="sm" onClick={() => setImp("")}><Upload className="size-4" /> Import</Button><Button size="sm" onClick={openDraft}><Sparkles className="size-4" /> Draft with AI</Button></div>}</div>
+        <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" disabled={d.questions === 0} onClick={() => runSet(name)}>Run this set</Button>{d.editable && <><Button size="sm" onClick={() => setForm({ q: null })}><Plus className="size-4" /> Add a question</Button><Button size="sm" onClick={() => setImp("")}><Upload className="size-4" /> Import</Button><Button size="sm" onClick={openDraft}><Sparkles className="size-4" /> Draft with AI</Button></>}</div></div>
       {d.small && <div className="text-sm text-warn flex gap-1.5 mb-3"><AlertTriangle className="size-4 shrink-0 mt-0.5" /> Fewer than 30 questions: scores can swing a lot. Add more before trusting small differences.</div>}
       <div className="text-sm mb-3 flex flex-wrap items-center gap-1.5"><span className="text-muted">Documents:</span>{d.requires.length === 0 ? <span className="text-muted">none chosen (works on any documents)</span> : d.requires.map((r) => <Badge key={r.name} tone={r.ready ? "ok" : "bad"}>{r.name}{r.ready ? "" : " · not uploaded"}</Badge>)}{d.editable && <Button size="sm" variant="ghost" onClick={openDocs}><Pencil className="size-3.5" /> Change</Button>}</div>
       <div className="space-y-1.5">{d.items.map((q) => (
@@ -108,7 +108,7 @@ function SetDetail({ name, back, changed }: { name: string; back: () => void; ch
   );
 }
 
-export function Sets({ sets, reload, goRun, startNew, clearStartNew }: { sets: SetInfo[]; reload: () => void; goRun: () => void; startNew: string[] | null; clearStartNew: () => void }) {
+export function Sets({ sets, reload, runSet, startNew, clearStartNew }: { sets: SetInfo[]; reload: () => void; runSet: (name: string) => void; startNew: string[] | null; clearStartNew: () => void }) {
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
@@ -117,7 +117,7 @@ export function Sets({ sets, reload, goRun, startNew, clearStartNew }: { sets: S
   useEffect(() => { if (startNew) { begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
-  if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} />;
+  if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} />;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for, made for certain documents. Make one for your documents, add questions (or let the AI draft them), then run it.</p><Button variant="primary" size="sm" onClick={() => begin([])}><Plus className="size-4" /> New set</Button></div>
@@ -128,7 +128,7 @@ export function Sets({ sets, reload, goRun, startNew, clearStartNew }: { sets: S
               <div className="font-medium">{s.name} <Badge tone={s.source === "custom" ? "accent" : "neutral"} className="ml-1">{s.source === "custom" ? "yours" : "built in"}</Badge> {s.small && <Badge tone="warn" className="ml-1">under 30 questions</Badge>}</div>
               <div className="text-sm text-muted mt-0.5">{s.questions} questions{s.pending ? ` · ${s.pending} drafts waiting for your approval` : ""}</div>
               <div className="text-xs text-muted mt-1">{s.requires.length ? <>Documents: {s.requires.map((r) => <span key={r.name} className={cx("mr-2", r.ready ? "text-ok" : "text-bad")}>{r.name}{r.ready ? "" : " (not uploaded)"}</span>)}</> : "Works on any documents"}</div></button>
-            <div className="flex gap-1.5"><Button size="sm" onClick={goRun}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>
+            <div className="flex gap-1.5"><Button size="sm" variant="primary" onClick={() => runSet(s.name)}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>
           </div>
         </Card>))}
       <Dialog open={!!make} onClose={() => setMake(null)} title="New question set">{make && <div className="space-y-3">

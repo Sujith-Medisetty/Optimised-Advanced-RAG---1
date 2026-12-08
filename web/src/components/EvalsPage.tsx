@@ -37,6 +37,7 @@ export function EvalsPage() {
   const [archived, setArchived] = useState(false);
   const [sets, setSets] = useState<SetInfo[] | null>(null);
   const [startNew, setStartNew] = useState<string[] | null>(null);
+  const [prefill, setPrefill] = useState<string | null>(null);  // a set whose Run button was pressed: the Run tab opens with it filled in
 
   const loadRuns = useCallback(() => api<{ runs: RunRow[] }>(`/api/evals?archived=${archived}`).then((r) => setRuns(r.runs)).catch((e) => toast("bad", e.message)), [archived]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadSets = useCallback(() => api<{ sets: SetInfo[] }>("/api/evals/sets").then((r) => setSets(r.sets)).catch((e) => toast("bad", e.message)), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -65,9 +66,9 @@ export function EvalsPage() {
           <PageHeader title="Evaluations" subtitle="Check how well the assistant answers questions about your documents. Make a question set for your documents, then run it." />
           {showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>}
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
-          {tab === "run" && <RunPage onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} />}
+          {tab === "run" && <RunPage prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} />}
           {tab === "results" && (runs ? <Results runs={runs} open={openRun} compare={(a, b) => setView({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />)}
-          {tab === "sets" && (sets ? <Sets sets={sets} reload={loadSets} goRun={() => setTab("run")} startNew={startNew} clearStartNew={() => setStartNew(null)} /> : <Skeleton className="h-40" />)}
+          {tab === "sets" && (sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} /> : <Skeleton className="h-40" />)}
         </>
       )}
     </div></div>

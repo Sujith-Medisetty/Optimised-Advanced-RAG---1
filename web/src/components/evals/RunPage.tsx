@@ -18,7 +18,7 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
 }
 
-export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; createSetFor: (names: string[]) => void }) {
+export function RunPage({ onStarted, createSetFor, prefill, onPrefillUsed }: { onStarted: () => void; createSetFor: (names: string[]) => void; prefill: string | null; onPrefillUsed: () => void }) {
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
   const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
@@ -46,6 +46,21 @@ export function RunPage({ onStarted, createSetFor }: { onStarted: () => void; cr
       setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
     }).catch((e) => toast("bad", e.message));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Run" was pressed on a question set: tick that set and the documents it is made for (a set for any documents: all of them)
+  useEffect(() => {
+    if (!o || !prefill) return;
+    const s = o.sets.find((x) => x.name === prefill);
+    onPrefillUsed();
+    if (!s) return;
+    const want = new Set(s.requires.map((r) => low(r.name)));
+    const ids = s.requires.length ? o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id) : o.files.map((f) => f.id);
+    const have = new Set(o.files.filter((f) => ids.includes(f.id)).map((f) => low(f.filename)));
+    const missing = s.requires.filter((r) => !have.has(low(r.name))).map((r) => r.name);
+    setDocs(ids);
+    if (missing.length === 0 && ids.length > 0) setPicked([s.name]);
+    else toast("bad", missing.length ? `“${s.name}” needs ${missing.join(", ")}, which is not uploaded. Add it on the Sources page.` : "There are no documents yet. Add some on the Sources page.");
+  }, [o, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosenNames = useMemo(() => new Set((o?.files ?? []).filter((f) => docs.includes(f.id)).map((f) => low(f.filename))), [o, docs]);
   const fits = (s: SetInfo) => s.requires.length === 0 || s.requires.every((r) => chosenNames.has(low(r.name)));
