@@ -6,6 +6,7 @@ different implementation from the real engine, so only the server is tested and 
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -122,8 +123,16 @@ class QdrantIndex:
             self._c.upsert(self._collection, points[i:i + 256], wait=True)
 
     def update_payload(self, updates: Mapping[str, Mapping[str, Any]]) -> None:
+        """Batched: chunks that get the same change share one operation, and up to 256 operations go in one call
+        (a one-line edit near the top of a long file renumbers thousands of chunks)."""
+        same: dict[str, tuple[dict[str, Any], list[m.ExtendedPointId]]] = {}
         for cid, partial in updates.items():
-            self._c.set_payload(self._collection, dict(partial), points=[_pid(cid)], wait=True)
+            key = json.dumps(partial, sort_keys=True, default=str)
+            same.setdefault(key, (dict(partial), []))[1].append(_pid(cid))
+        ops = [m.SetPayloadOperation(set_payload=m.SetPayload(payload=payload, points=points))
+               for payload, points in same.values()]
+        for i in range(0, len(ops), 256):
+            self._c.batch_update_points(self._collection, ops[i:i + 256], wait=True)
 
     def set_doc_payload(self, doc_id: str, payload: Mapping[str, Any]) -> None:
         flt = m.Filter(must=[m.FieldCondition(key="doc_id", match=m.MatchValue(value=doc_id))])

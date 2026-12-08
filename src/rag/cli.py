@@ -586,6 +586,32 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rebuild_keywords(args: argparse.Namespace) -> int:
+    """Rewrite the keyword (sparse) vectors of every indexed document with the current tokenizer. Uses the stored
+    chunks and the cached vectors only: no parsing, no embedding, no API key."""
+    from rag.app import build_app
+
+    app = build_app(load_settings(), deferred=True)  # deferred: holds no key, so nothing can call a paid service
+    rewritten = unchanged = 0
+    skipped: list[str] = []
+    try:
+        for doc_id in app.manifest.doc_ids():
+            n = app.writer.rebuild_keywords(doc_id)
+            if n is None:
+                state = app.manifest.get_doc(doc_id)
+                skipped.append(state[0].source_path if state else doc_id)
+            elif n:
+                rewritten += 1
+            else:
+                unchanged += 1
+    finally:
+        app.close()
+    print(f"documents: {rewritten} rewritten, {unchanged} unchanged (plain ASCII text), {len(skipped)} skipped")
+    for path in skipped[:20]:
+        print(f"  skipped {path}: a vector is not cached or an update was interrupted; read the file again instead")
+    return 0
+
+
 def cmd_gc(args: argparse.Namespace) -> int:
     """Delete cached vectors that no indexed chunk uses any more."""
     from rag.app import build_app
@@ -855,6 +881,8 @@ def main(argv: list[str] | None = None) -> int:
     er.set_defaults(func=cmd_eval_report)
     status = sub.add_parser("status", help="show what is indexed")
     status.set_defaults(func=cmd_status)
+    rk = sub.add_parser("rebuild-keywords", help="rewrite keyword vectors with the current tokenizer (no API calls)")
+    rk.set_defaults(func=cmd_rebuild_keywords)
     gc = sub.add_parser("gc", help="delete cached vectors no chunk uses (do not run while indexing)")
     gc.set_defaults(func=cmd_gc)
     watch = sub.add_parser("watch", help="keep the index fresh by re-checking folders periodically")

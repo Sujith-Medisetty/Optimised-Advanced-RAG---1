@@ -143,12 +143,13 @@ def test_the_storage_limit_stops_a_member_who_is_over_it(stack: Any) -> None:
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     put(admin, "workspace", member_storage_mb=1)
     import io
-    for name in ("a.txt", "b.txt"):  # 0.6 MB each: she is under the 1 MB limit when each one starts, so both are allowed
-        upload(alice, ctx, name, (name[0] + " word ") * 100_000)
-    r = alice.post("/api/documents", files={"file": ("more.txt", io.BytesIO(b"hello"))}, data={"space": "personal"})
-    assert r.status_code == 413
-    put(admin, "workspace", member_storage_mb=0)  # 0 = no limit
+    big = ("b word " * 100_000).encode()  # 0.7 MB
+    upload(alice, ctx, "a.txt", "a word " * 100_000)
+    r = alice.post("/api/documents", files={"file": ("b.txt", io.BytesIO(big))}, data={"space": "personal"})
+    assert r.status_code == 413 and "does not fit" in r.json()["detail"]  # stopped before passing the limit
     assert alice.post("/api/documents", files={"file": ("more.txt", io.BytesIO(b"hello"))}, data={"space": "personal"}).status_code == 202
+    put(admin, "workspace", member_storage_mb=0)  # 0 = no limit
+    assert alice.post("/api/documents", files={"file": ("b.txt", io.BytesIO(big))}, data={"space": "personal"}).status_code == 202
 
 
 def test_the_signup_rule_decides_who_can_create_an_account(stack: Any) -> None:

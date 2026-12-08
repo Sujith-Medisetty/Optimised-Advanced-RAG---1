@@ -12,7 +12,7 @@ import hashlib
 import math
 from collections.abc import Sequence
 
-from rag.index.text import AnalyzerConfig, tokenize
+from rag.index.text import TOKENIZER_VERSION, AnalyzerConfig, tokenize
 
 
 class HashingEmbedder:
@@ -28,7 +28,7 @@ class HashingEmbedder:
         self._syn = {k.lower(): v.lower() for k, v in (synonyms or {}).items()}
         self._bigrams = bigrams
         self._cfg = analyzer or AnalyzerConfig(stemming=True, drop_stopwords=True)
-        self.version = f"d{dimension}|bi{int(bigrams)}|syn{len(self._syn)}"
+        self.version = f"d{dimension}|bi{int(bigrams)}|syn{len(self._syn)}|tok{TOKENIZER_VERSION}"
 
     def _features(self, text: str) -> list[str]:
         toks = [self._syn.get(t, t) for t in tokenize(text, self._cfg)]

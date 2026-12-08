@@ -26,6 +26,7 @@ from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
 from rag.ingest.trace import Plan, StageTrace
+from rag.store.manifest import DocMeta
 
 log = logging.getLogger(__name__)
 CHUNK = 1024 * 1024
@@ -127,8 +128,9 @@ class UploadManager:
         return run_id
 
     # ------------------------------------------------------------------------------------- save
-    def _write(self, dest: Path, filename: str, stream: Any) -> int:
-        """Stream the upload into `dest` (size-capped, atomically). Returns the size."""
+    def _write(self, dest: Path, filename: str, stream: Any, room: int | None = None) -> int:
+        """Stream the upload into `dest` (size-capped, atomically). Returns the size. `room`: bytes left of the
+        person's storage; the upload stops as soon as it would pass it, so the quota is never overshot."""
         tmp = self.root / ".incoming" / f"{threading.get_ident()}-{filename}"
         size = 0
         try:
@@ -138,6 +140,8 @@ class UploadManager:
                     if size > self.max_bytes:
                         raise UploadError(f"the file is larger than the {self.max_bytes // (1024 * 1024)} MB limit",
                                           413)
+                    if room is not None and size > room:
+                        raise UploadError(self._quota_message(room), 413)
                     out.write(block)
             if size == 0:
                 raise UploadError("the file is empty")
@@ -158,12 +162,28 @@ class UploadManager:
             raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "
                               "Markdown, text, HTML, CSV, TSV or Excel.", 415)
 
-    def save(self, filename: str, stream: Any, *, space: str, user_id: str) -> dict[str, Any]:
-        """Add a NEW file (never replaces another, whatever its name) and queue it for indexing."""
+    def _quota_message(self, room: int) -> str:
+        if room <= 0:
+            return f"You have used your {self.quota_mb} MB of storage. Delete a file first."
+        return (f"This file does not fit in your {self.quota_mb} MB of storage ({room / (1024 * 1024):.1f} MB left). "
+                "Delete a file first.")
+
+    def _room(self, owner_id: str, freed: int = 0, size: int | None = None) -> int | None:
+        """Bytes a personal file of `owner_id` may still take (None: no quota). `freed`: the size of a file the new
+        one replaces. Raises at once when nothing is left, or when the announced `size` cannot fit."""
+        if not self.quota_mb or not owner_id:
+            return None
+        room = self.quota_mb * 1024 * 1024 - self.db.personal_bytes(owner_id) + freed
+        if room <= 0 or (size is not None and size > room):
+            raise UploadError(self._quota_message(room), 413)
+        return room
+
+    def save(self, filename: str, stream: Any, *, space: str, user_id: str, size: int | None = None) -> dict[str, Any]:
+        """Add a NEW file (never replaces another, whatever its name) and queue it for indexing. `size`, when the
+        caller knows it (Content-Length), lets a file that cannot fit the quota be refused before it is read."""
         if space not in ("company", "personal"):
             raise UploadError("space must be company or personal")
-        if space == "personal" and self.quota_mb and self.db.personal_bytes(user_id) >= self.quota_mb * 1024 * 1024:
-            raise UploadError(f"You have used your {self.quota_mb} MB of storage. Delete a file first.", 413)
+        room = self._room(user_id, size=size) if space == "personal" else None
         began = time.perf_counter()
         name = safe_filename(filename)
         self._check_type(name)
@@ -172,12 +192,13 @@ class UploadManager:
         dest = (folder / name).resolve()
         if self.root not in dest.parents:
             raise UploadError("invalid file name")
-        size = self._write(dest, name, stream)
+        size = self._write(dest, name, stream, room)
         rec = self.db.add_upload(upload_id, name, str(dest), space, user_id if space == "personal" else "", size)
         self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000, user_id)
         return rec
 
-    def replace(self, upload_id: str, filename: str, stream: Any, user_id: str = "") -> dict[str, Any]:
+    def replace(self, upload_id: str, filename: str, stream: Any, user_id: str = "",
+                size: int | None = None) -> dict[str, Any]:
         """Put new content into an existing file. Only done on explicit request. The file keeps its identity and
         name; the index diffs the new text against the old and re-embeds only what changed."""
         rec = self.db.upload(upload_id)
@@ -190,8 +211,11 @@ class UploadManager:
                               " file. Add it as a new file instead.")
         if rec["status"] in ("queued", "indexing"):
             raise UploadError("That file is still being processed. Try again in a moment.", 409)
+        # the same storage limit as a new upload; the old content's size is given back
+        personal = rec["space"] == "personal"
+        room = self._room(rec["owner_id"], freed=int(rec["size"] or 0), size=size) if personal else None
         began = time.perf_counter()
-        size = self._write(Path(rec["stored_path"]), rec["filename"], stream)
+        size = self._write(Path(rec["stored_path"]), rec["filename"], stream, room)
         self.db.replace_upload(upload_id, size)
         self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000,
                       user_id or self._payer(rec))
@@ -295,16 +319,32 @@ class UploadManager:
         state = self.app.manifest.get_doc(doc_id)
         keys = self.app.writer.chunk_keys(doc_id)
         self.app.writer.remove(doc_id)
-        # the parsed text is a copy of the file, unless another file is identical
-        if state is not None and state[0].file_hash and not keep_parsed:
-            shared = any((o := self.app.manifest.get_doc(d)) is not None and o[0].file_hash == state[0].file_hash
-                         for d in self.app.manifest.doc_ids())
-            if not shared:
-                self.app.parse_cache.forget(state[0].file_hash, state[0].parser, state[0].parser_version)
+        if state is not None and not keep_parsed:
+            self._forget_parsed(state[0])
         if tables.supports(path):
             tables.forget(path, self.app.settings.data_dir / "tables")
         path.unlink(missing_ok=True)
         return keys
+
+    def _forget_parsed(self, old: DocMeta) -> None:
+        """The parsed text is a copy of the file: drop it, unless an indexed file still has this exact content."""
+        if not old.file_hash:
+            return
+        shared = any((o := self.app.manifest.get_doc(d)) is not None and o[0].file_hash == old.file_hash
+                     for d in self.app.manifest.doc_ids())
+        if not shared:
+            self.app.parse_cache.forget(old.file_hash, old.parser, old.parser_version)
+
+    def _forget_superseded(self, doc_id: str, before: DocMeta | None, old_keys: set[str]) -> None:
+        """After a file got new content (a replace) or was read again: the old version's parsed text and the cached
+        vectors no chunk uses any more are copies of content that is gone. Vectors still used by any document (an
+        unchanged passage, the same text in another file) are kept."""
+        state = self.app.manifest.get_doc(doc_id)
+        if before is not None and before.file_hash != (state[0].file_hash if state else None):
+            self._forget_parsed(before)
+        gone = old_keys - self.app.writer.chunk_keys(doc_id)
+        if gone:
+            self.app.writer.forget_vectors(gone)
 
     # ----------------------------------------------------------------------------------- worker
     def _work(self) -> None:
@@ -350,6 +390,9 @@ class UploadManager:
         began = time.perf_counter()
         force = upload_id in self._force
         self._force.discard(upload_id)
+        doc_id = doc_id_for(path)
+        before = self.app.manifest.get_doc(doc_id)
+        old_keys = self.app.writer.chunk_keys(doc_id) if before else set()
         try:
             with credentials.using(self._creds(row.get("user_id", ""))), progress.using(self._watch(trace, upload_id)):
                 irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace,
@@ -360,6 +403,11 @@ class UploadManager:
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
                                summary={"outcome": "failed", "error": tidy(f"{type(exc).__name__}: {exc}")[:300]})
             return
+        if not irun.failed:
+            try:
+                self._forget_superseded(doc_id, before[0] if before else None, old_keys)
+            except Exception:  # cleanup must never fail a file that is indexed; `rag gc` catches what is left
+                log.exception("could not forget the old version of %s", upload_id)
         summary = {"kept": irun.kept, "added": irun.added, "removed": irun.removed, "embedded": irun.embedded,
                    "cache_hits": irun.cache_hits, "secrets_redacted": irun.secrets_redacted,
                    "seconds": round(time.perf_counter() - began, 2)}

@@ -119,7 +119,7 @@ class Searcher:
 
     def _search(self, query: str, flt: SearchFilter | None, top_k: int | None, rerank: bool) -> SearchResponse:
         cfg = self.config
-        top_k = top_k or cfg.top_k
+        top_k = top_k if top_k is not None and top_k >= 1 else max(1, cfg.top_k)  # 0 or negative: the default
         query = query.strip()
         if not query:
             return SearchResponse(query, (), True, "empty query")
@@ -153,6 +153,13 @@ class Searcher:
                 ordered = [(pool[i], s, {"rerank": s}) for i, s in scored]
                 debug["reranked"] = [(pool[i].hit.chunk_id, s) for i, s in scored]
                 best = ordered[0][1] if ordered else 0.0
+                # asked for more than the reranker saw: the rest follow in fused order, scored just below the last
+                # reranked result so the order holds for anyone sorting by score
+                seen = {pool[i].hit.chunk_id for i, _ in scored}
+                floor = min((s for _, s in scored), default=0.0)
+                tail = [f for f in fused if f.hit.chunk_id not in seen]
+                ordered += [(f, floor - (n + 1) * 1e-6, {"rerank": None, "beyond_rerank_pool": True})
+                            for n, f in enumerate(tail)]
                 if cfg.min_rerank_score is not None and best < cfg.min_rerank_score:
                     debug["best_rerank_score"] = best
                     return SearchResponse(

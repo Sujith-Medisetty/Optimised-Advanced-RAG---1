@@ -187,3 +187,25 @@ def test_search_reflects_updates_immediately(stack) -> None:  # type: ignore[no-
     assert "20 minutes" in top and "15 minutes" not in top
     stack.writer.remove("stock")
     assert all("Reservations hold" not in r.text for r in s.search("how long are reservations held").results)
+
+
+def test_top_k_above_the_rerank_pool_is_filled_in_fused_order(stack) -> None:  # type: ignore[no-untyped-def]
+    q = "minutes days units provider refund"
+    s = stack.searcher(rerank_candidates=2, expand=0, group_duplicates=False)
+    fused = s.search(q, rerank=False).debug["fused"]
+    assert len(fused) > 3
+    resp = s.search(q, top_k=len(fused))
+    assert len(resp.results) == len(fused)  # not cut at the 2 the reranker saw
+    reranked = {cid for cid, _ in resp.debug["reranked"]}
+    head, tail = resp.results[:2], resp.results[2:]
+    assert {r.chunk_id for r in head} == reranked
+    assert [r.chunk_id for r in tail] == [c for c in fused if c not in reranked]  # the rest in fused order
+    scores = [r.score for r in resp.results]
+    assert scores == sorted(scores, reverse=True) and all(r.signals.get("beyond_rerank_pool") for r in tail)
+
+
+def test_zero_or_negative_top_k_means_the_default(stack) -> None:  # type: ignore[no-untyped-def]
+    s = stack.searcher(top_k=3)
+    for bad in (0, -1, -50):
+        assert len(s.search("minutes days units", top_k=bad).results) == 3
+    assert len(s.search("minutes days units", top_k=1).results) == 1

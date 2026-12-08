@@ -289,3 +289,80 @@ def test_persistence_across_restarts_with_sqlite_and_the_qdrant_server(tmp_path:
     assert 1 <= edited.added <= 3 and edited.kept > 0
     assert idx.chunk_ids("d1") == {c.chunk_id for c in store.manifest.chunks("d1")}
     assert path_prefixes("/data/d1.md")[0] == "/data"
+
+
+# ------------------------------------------------------------------------- review fixes P2, P4, P6, P7
+def test_a_failed_manifest_remove_leaves_a_mark_that_the_next_sync_repairs(backend: str) -> None:
+    s = make_stack(backend, flaky=True)
+    text = md([para(i) for i in range(12)])
+    s.ingest(text)
+    real_remove = s.manifest._inner.remove  # noqa: SLF001
+
+    def broken(doc_id: str) -> None:
+        raise RuntimeError("simulated crash in manifest.remove")
+
+    s.manifest._inner.remove = broken  # noqa: SLF001
+    with pytest.raises(RuntimeError):
+        s.writer.remove("d1")
+    s.manifest._inner.remove = real_remove  # noqa: SLF001
+    assert s.manifest.is_dirty("d1"), "the file looks finished although its passages are gone"
+    assert s.raw_index.chunk_ids("d1") == set()
+    s.ingest(text)  # the next sync repairs first
+    assert_consistent(s)
+    assert s.writer.remove("d1") and not s.manifest.chunks("d1") and not s.manifest.is_dirty("d1")
+
+
+def test_a_touch_does_not_overwrite_a_newer_version() -> None:
+    from dataclasses import replace
+
+    s = make_stack()
+    s.ingest(md([para(i) for i in range(6)]))
+    old_meta = s.manifest.get_doc("d1")[0]
+    stale = replace(old_meta, size=1, mtime_ns=1)
+    assert s.writer.touch(stale)
+    assert s.manifest.get_doc("d1")[0].size == 1
+    newer = replace(old_meta, file_hash="new")  # another sync stored new content meanwhile
+    s.writer.sync(newer, chunk_markdown(md([para(i) for i in range(7)]), CFG))
+    assert not s.writer.touch(stale)  # the touch was prepared for the old content: it changes nothing
+    assert s.manifest.get_doc("d1")[0].file_hash == "new" and len(s.manifest.chunks("d1")) >= 1
+
+
+def test_touch_holds_the_document_lock() -> None:
+    import threading
+
+    s = make_stack()
+    s.ingest(md([para(0)]))
+    held: list[str] = []
+
+    class Recording:
+        def __init__(self) -> None:
+            self._lock = threading.Lock()
+
+        def hold(self, doc_id: str):  # type: ignore[no-untyped-def]
+            held.append(doc_id)
+            return self._lock
+
+    s.writer.locks = Recording()
+    s.writer.touch(s.manifest.get_doc("d1")[0])
+    assert held == ["d1"]
+
+
+def test_forgetting_everything_drops_the_old_models_vectors() -> None:
+    s = make_stack()
+    s.ingest(md([para(i) for i in range(6)]))
+    assert s.cache.all_keys()
+    assert s.writer.forget_all() > 0
+    assert not s.manifest.doc_ids() and not s.cache.all_keys()
+
+
+def test_keyword_rebuild_rewrites_only_non_ascii_documents_without_embedding(backend: str) -> None:
+    s = make_stack(backend)
+    s.ingest("# Kunden\n\nHerr Müller zahlt die Rechnung über 400 Euro.", "de")
+    s.ingest(md([para(0)]), "en")
+    searcher = s.searcher(expand=0)
+    assert searcher.search("Müller", rerank=False).results  # found on the new tokens already
+    before = s.embedder.texts_embedded
+    assert s.writer.rebuild_keywords("de") == len(s.manifest.chunks("de"))
+    assert s.writer.rebuild_keywords("en") == 0  # ASCII: the tokens are the same in every version
+    assert s.embedder.texts_embedded == before
+    assert_consistent(s, "de")

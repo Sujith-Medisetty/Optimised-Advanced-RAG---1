@@ -174,3 +174,78 @@ def test_replacing_a_file_by_attaching_another_keeps_the_parsed_text_the_replace
     new = places(ctx, {**now, "hash": ctx.rag.manifest.get_doc(doc_id_for(Path(now["stored_path"])))[0].file_hash})
     assert new["manifest"] and new["vectors"] and new["parsed"]
     assert alice.get("/api/search?q=zebra stripes").json()["results"]
+
+
+def test_replacing_a_file_forgets_the_old_versions_parsed_text_and_unused_vectors(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    old_text = TEXT + "\n\n## Secret\n\nThe old budget was 4,000,000 EUR."
+    rec = upload(alice, ctx, "zebra.md", old_text)
+    before = places(ctx, rec)
+    assert before["parsed"] and before["vectors"]
+    from test_api import replace
+
+    assert replace(alice, ctx, rec["id"], "zebra.md", TEXT).status_code == 202
+    now = dict(ctx.db.upload(rec["id"]))
+    new_hash = ctx.rag.manifest.get_doc(doc_id_for(Path(now["stored_path"])))[0].file_hash
+    after = places(ctx, {**now, "hash": new_hash})
+    cached = set(ctx.rag.cache.all_keys())
+    assert not places(ctx, rec)["parsed"], "the old version's parsed text was left behind"
+    assert after["parsed"] and after["vectors"] == after["keys"], "the new version lost what it needs"
+    dropped = before["keys"] - after["keys"]
+    assert dropped and not dropped & cached, "vectors of passages that are gone were left behind"
+    assert before["keys"] & after["keys"] <= cached  # unchanged passages keep their (paid for) vectors
+
+
+def test_replacing_keeps_the_old_parsed_text_when_another_file_has_that_content(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    first = upload(alice, ctx, "zebra-a.md", TEXT)
+    upload(alice, ctx, "zebra-b.md", TEXT)  # the same bytes
+    from test_api import replace
+
+    assert replace(alice, ctx, first["id"], "zebra-a.md", "# Other\n\nSomething else entirely.").status_code == 202
+    assert places(ctx, first)["parsed"], "the other file's parsed text was deleted"
+
+
+def test_replace_counts_against_the_storage_quota_like_a_new_upload(stack: Any) -> None:
+    import io
+
+    import pytest
+
+    from rag.api.uploads import UploadError
+
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    rec = upload(alice, ctx, "zebra.md", TEXT)
+    ctx.uploads.quota_mb, ctx.uploads.max_bytes = 1, 10 * 1024 * 1024  # the quota, not the size limit, is hit
+    big = b"# Big\n\n" + b"word " * 300_000  # 1.5 MB
+    with pytest.raises(UploadError, match="does not fit"):
+        ctx.uploads.replace(rec["id"], "zebra.md", io.BytesIO(big))
+    assert Path(rec["stored_path"]).read_text() == TEXT  # the old content is untouched
+    small = (TEXT + " More.").encode()
+    ctx.uploads.replace(rec["id"], "zebra.md", io.BytesIO(small))  # the old size is given back: this fits
+    ctx.uploads.wait_idle()
+    assert Path(rec["stored_path"]).read_bytes() == small
+
+
+def test_an_upload_stops_before_it_passes_the_quota(stack: Any) -> None:
+    import io
+
+    import pytest
+
+    from rag.api.uploads import UploadError
+
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "zebra.md", TEXT)
+    ctx.uploads.quota_mb, ctx.uploads.max_bytes = 1, 10 * 1024 * 1024
+    alice_id = ctx.db.upload(upload(alice, ctx, "zebra2.md", TEXT)["id"])["owner_id"]
+    used = ctx.db.personal_bytes(alice_id)
+    big = b"# Big\n\n" + b"word " * 300_000
+    with pytest.raises(UploadError, match="does not fit"):
+        ctx.uploads.save("big.md", io.BytesIO(big), space="personal", user_id=alice_id)
+    assert ctx.db.personal_bytes(alice_id) == used  # nothing was added
+    with pytest.raises(UploadError, match="does not fit"):  # a known size is refused before reading anything
+        ctx.uploads.save("big.md", io.BytesIO(b""), space="personal", user_id=alice_id, size=len(big))
+    assert not list((ctx.uploads.root / "personal").rglob("big.md"))

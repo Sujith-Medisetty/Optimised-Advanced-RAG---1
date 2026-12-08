@@ -38,7 +38,7 @@ from rag.index.memory import InMemoryIndex
 from rag.index.qdrant_index import QdrantIndex
 from rag.index.qdrant_launcher import ensure_running as ensure_qdrant_running
 from rag.index.qdrant_launcher import stop as stop_qdrant
-from rag.index.text import SparseEncoder
+from rag.index.text import TOKENIZER_VERSION, SparseEncoder
 from rag.ingest.chunker import Chunk
 from rag.ingest.headings import clean_heading
 from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_parser, ingest_config
@@ -59,7 +59,10 @@ from rag.trace import JsonlTracer
 
 _DOC_NS = uuid.UUID("0b7a1c1e-6a52-4d3e-9a0e-2f1d7a4c9b01")
 MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop instead of failing everything
-PIPELINE_REVISION = "5"  # bump when cleanup or chunking CODE changes, so stored documents are processed again
+# bump when cleanup or chunking CODE changes, so stored documents are processed again
+# 6: each piece of a split block and each block joined across pages carries its own pages and lines; page breaks inside
+#    code fences are counted; a table header is not carried into a new section; Unicode keyword tokens
+PIPELINE_REVISION = "6"
 
 
 # ----------------------------------------------------------------------------------- builders
@@ -201,8 +204,8 @@ class App:
         router = build_router(s, self.deferred)
         if index is not None:
             old = self.index
-            for doc_id in self.manifest.doc_ids():  # nothing is indexed in the new collection yet
-                self.manifest.remove(doc_id)
+            # nothing is indexed in the new collection yet; the old model's cached vectors are of no further use
+            self.writer.forget_all()
             self.index = self.writer.index = self.searcher._index = index  # noqa: SLF001
             self.identity, self.collection, self.reindex_pending = ident, collection, True
             if not ephemeral:
@@ -262,14 +265,13 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
         manifest, cache = pg.manifest, pg.cache
     elif s.manifest_backend not in ("sqlite", "postgres"):
         raise ValueError(f"unknown MANIFEST_BACKEND {s.manifest_backend!r} (use 'sqlite' or 'postgres')")
-    if pending:  # the data was indexed with a different embedding setup: start clean, files need re-embedding
-        for doc_id in manifest.doc_ids():
-            manifest.remove(doc_id)
-    if not ephemeral:
-        _remember_embedding(s, identity, collection)
     encoder = SparseEncoder(avg_len=s.sparse_avg_len)
     locks = None if ephemeral else FileDocLocks(s.data_dir / "locks")
     writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s), locks)  # type: ignore[arg-type]
+    if pending:  # the data was indexed with a different embedding setup: start clean, files need re-embedding
+        writer.forget_all()  # also the old model's cached vectors, which nothing can use any more
+    if not ephemeral:
+        _remember_embedding(s, identity, collection)
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
@@ -326,7 +328,8 @@ def meta_rules_for(path: Path, rules: dict[str, dict[str, str]]) -> dict[str, st
 
 def pipeline_versions(app: App) -> dict[str, str]:
     base = "|".join([
-        f"rev={PIPELINE_REVISION}", f"bm25len={app.settings.sparse_avg_len:g}", app.ingest.chunker.fingerprint,
+        f"rev={PIPELINE_REVISION}", f"bm25len={app.settings.sparse_avg_len:g}", f"kw={TOKENIZER_VERSION}",
+        app.ingest.chunker.fingerprint,
         f"{app.embedder.model}:{app.embedder.version}",
     ])
     return {
@@ -507,7 +510,7 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         app.writer.update_meta(p.meta)
         run.meta_updated += 1
     elif p.outcome == "touch" and p.meta is not None:
-        app.manifest.commit(p.meta, app.manifest.chunks(p.doc_id))
+        app.writer.touch(p.meta)  # under the document's lock; skipped if a sync changed it meanwhile
         run.unchanged += 1
     elif p.outcome == "remove":
         app.writer.remove(p.doc_id)

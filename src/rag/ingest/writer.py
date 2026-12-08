@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from rag import progress
@@ -224,6 +224,23 @@ class IndexWriter:
         self.cache.delete(dead)
         return len(dead)
 
+    def rebuild_keywords(self, doc_id: str) -> int | None:
+        """Rewrite a document's keyword (sparse) vectors with the current tokenizer, from the stored chunks and the
+        cached dense vectors: no parsing and no embedding call. Returns the number of chunks rewritten (0 when the
+        tokens cannot have changed: all-ASCII text gives the same tokens in every tokenizer version), or None when a
+        vector is not cached (then nothing is written; read the file again instead)."""
+        with self.locks.hold(doc_id):
+            state = self.manifest.get_doc(doc_id)
+            if state is None or self.manifest.is_dirty(doc_id):
+                return None if state else 0
+            meta, chunks = state[0], self.manifest.chunks(doc_id)
+            if all(embedding_text(c, meta.title).isascii() for c in chunks):
+                return 0
+            if any(self.cache.get(c.embed_key) is None for c in chunks):
+                return None
+            self.index.upsert([self._record(meta, c) for c in chunks])
+            return len(chunks)
+
     def update_meta(self, meta: DocMeta) -> None:
         """A change to access, owner, product or version only: ONE bulk payload update, no parsing, no embedding.
         The index is changed first (marked dirty beforehand), so a revocation takes effect immediately."""
@@ -235,6 +252,18 @@ class IndexWriter:
             self.index.set_doc_payload(meta.doc_id, doc_payload(meta))
             self.manifest.commit(meta, chunks)
 
+    def touch(self, meta: DocMeta) -> bool:
+        """Record a new size and modification time for a document whose content is unchanged (no index change). Done
+        under the document's lock, and only if the stored version is still the one `meta` was read from (same file
+        hash, nothing interrupted): a sync that ran in between is never overwritten with stale chunks."""
+        with self.locks.hold(meta.doc_id):
+            state = self.manifest.get_doc(meta.doc_id)
+            if state is None or self.manifest.is_dirty(meta.doc_id) or state[0].file_hash != meta.file_hash:
+                return False
+            self.manifest.commit(replace(state[0], size=meta.size, mtime_ns=meta.mtime_ns),
+                                 self.manifest.chunks(meta.doc_id))
+            return True
+
     def remove(self, doc_id: str) -> int:
         with self.locks.hold(doc_id):
             return self._remove(doc_id)
@@ -242,6 +271,16 @@ class IndexWriter:
     def chunk_keys(self, doc_id: str) -> set[str]:
         """The cache keys of a document's vectors (take them before removing it, to forget them afterwards)."""
         return {c.embed_key for c in self.manifest.chunks(doc_id)}
+
+    def forget_all(self) -> int:
+        """Forget every document (manifest only) and the cached vectors they used: done when the embedding setup
+        changes, because vectors of another model can never be used again and must not stay behind as copies of the
+        content. Returns how many vectors were deleted."""
+        keys: set[str] = set()
+        for doc_id in self.manifest.doc_ids():
+            keys |= self.chunk_keys(doc_id)
+            self.manifest.remove(doc_id)
+        return self.forget_vectors(keys)
 
     def forget_vectors(self, keys: set[str]) -> int:
         """Delete these cached vectors unless a stored chunk still uses them (an identical passage in another file).
@@ -254,9 +293,13 @@ class IndexWriter:
         return len(dead)
 
     def _remove(self, doc_id: str) -> int:
-        """Delete a document everywhere. Index first, manifest last, so a crash can be retried."""
+        """Delete a document everywhere. Marked dirty first, then the index, then the manifest (which clears the mark):
+        if the manifest step fails, the next sync or reconcile sees the mark and repairs the index from the manifest,
+        so the file is never left "ready" with no passages behind it."""
         old = self.manifest.chunks(doc_id)
         ids = [c.chunk_id for c in old]
+        if ids or self.manifest.get_doc(doc_id) is not None:
+            self.manifest.mark_dirty(doc_id)
         if ids:
             self.index.delete(ids)
         stray = self.index.chunk_ids(doc_id)

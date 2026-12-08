@@ -254,3 +254,26 @@ def test_memory_and_qdrant_agree_on_rankings(docs: list[list[str]], query: list[
         # same scores in the same order (ties may be ordered differently, so compare scores, not ids)
         for x, y in zip(a, b, strict=True):
             assert x.score == pytest.approx(y.score, rel=1e-3, abs=1e-4)
+
+
+def test_many_payload_updates_are_applied_in_a_few_calls(index: VectorIndex) -> None:
+    extra = [record(f"k{i}", f"extra passage number {i}", doc="d2", ordinal=i) for i in range(600)]
+    index.upsert(extra)
+    calls: list[int] = []
+    client = getattr(index, "_c", None)
+    if client is not None:  # count the round trips to the server
+        real = client.batch_update_points
+
+        def counting(*a, **k):  # type: ignore[no-untyped-def]
+            calls.append(len(a[1]))
+            return real(*a, **k)
+
+        client.batch_update_points = counting
+    updates = {r.chunk_id: {"ordinal": 1000 + r.ordinal, "page_start": 3} for r in extra}
+    updates |= {r.chunk_id: {"page_end": 9} for r in corpus_records()}  # the same change for several chunks
+    index.update_payload(updates)
+    for r in extra[::97]:
+        assert index.get([r.chunk_id])[0].ordinal == 1000 + r.ordinal
+    assert all(h.payload["page_end"] == 9 for h in index.get([r.chunk_id for r in corpus_records()]))
+    if client is not None:
+        assert len(calls) <= 3 and sum(calls) == 601  # 600 different changes + 1 shared, not one call per chunk
