@@ -427,7 +427,8 @@ class EvalJobs:
                 state.message = str(run.get("note", ""))
                 if status == "done" and req.judge.get("mode", "none") != "none" and not state.cancel.is_set():
                     judged_before = state.done
-                    self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission)
+                    self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission,
+                                effort=str(overrides.get("thinking_effort") or ""))
                     state.done = judged_before
                     state.status = "running"
                 if status != "done":
@@ -449,7 +450,7 @@ class EvalJobs:
                 store.close()
 
     def _judge(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
-               set_name: str, check_permission: bool = False) -> None:
+               set_name: str, check_permission: bool = False, effort: str = "") -> None:
         from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
         from rag.eval.live_judge import open_judge
 
@@ -464,7 +465,7 @@ class EvalJobs:
         model = str(judge.get("model", "")).strip() or None if mode == "model" else None
         try:
             lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
-                            check_permission=check_permission)
+                            check_permission=check_permission, effort=effort)
         except (ValueError, permission.EvalPermissionError) as exc:
             state.message = f"The judge could not start: {str(exc)[:200]}"
             state.total, state.done = saved if state.kind == "run" else (state.total, state.done)

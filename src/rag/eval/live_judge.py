@@ -24,7 +24,7 @@ class LiveJudge:
 
 
 def open_judge(settings: Settings, email: str | None = None, model: str | None = None,
-               use_separate: bool = True, check_permission: bool = True) -> LiveJudge:
+               use_separate: bool = True, check_permission: bool = True, effort: str = "") -> LiveJudge:
     """`use_separate=False` grades with the answering model's own key even when a separate judge is saved."""
     if check_permission:
         permission.require(settings.data_dir, ("model",))
@@ -51,6 +51,8 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
         db.close()
         raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
     # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
+    if effort and effort != "default":  # the run's own thinking effort: the model that answers also judges the same way
+        setup = replace(setup, thinking_effort=effort)
     chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
     patient = chat.bind(timeout=JUDGE_TIMEOUT)  # a reasoning model may think for minutes before it answers
     cold = patient.bind(temperature=0)  # the same answer for the same input, where the provider allows it
