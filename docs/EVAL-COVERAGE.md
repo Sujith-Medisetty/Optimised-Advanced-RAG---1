@@ -7,7 +7,7 @@ How to read a row: *Metric* in plain words | *How it is computed* | *Standard be
 Where the standard is an industry benchmark or tool, the source is named. The metrics marked "ours" come from engineering practice for this app, not from a published benchmark.
 
 ## 0. The headline page (what management sees first)
-Twelve numbers, each linking to its stage below, each with a target, the last value, the change since the previous run and a pass/fail light.
+Twelve numbers (accuracy, speed and cost are three of them), each linking to its stage below, each with a target, the last value, the change since the previous run and a pass/fail light.
 1. Answer accuracy (A1) 2. Wrong-answer-when-it-should-refuse rate (A3) 3. Citation accuracy (Q1) 4. Faithfulness (A4) 5. Right page in top 3 (R1) 6. Parse fidelity (P2, P5) 7. Chunk integrity (C2) 8. Median and slowest-5% time (S1) 9. Tokens and cost per answer (S3, S4) 10. Security pass rate (F1-F4) 11. Operations readiness (O1-O5) 12. **Coverage: how many cells of the matrix below are filled** (section 15).
 
 ## 1. Test data (the questions the scores depend on)
@@ -124,6 +124,9 @@ Twelve numbers, each linking to its stage below, each with a target, the last va
 | S4 | Dollars per answer, per stage | Tokens x price | Cost control | Partial (needs prices) |
 | S5 | Cost per correct answer | Cost / accuracy | Ours | To build |
 | S6 | Thinking effort vs accuracy vs time curve | Runs at each level | Provider guidance | Partial (ladder) |
+| S7 | Time to first word (how fast the answer starts to appear) | Timed from send to first streamed text | Latency practice for chat | To build |
+| S8 | Speed and errors under several users at once | Concurrent runs (4 workers fine, 8 hit rate limits) | Load testing | Partial |
+| S9 | Tokens and time per stage (parse, search, rerank, each model round) | Per-stage counters | Tracing practice | To build |
 
 ## 12. Safety and privacy
 | ID | Metric | How | Standard | Status |
@@ -151,6 +154,8 @@ Twelve numbers, each linking to its stage below, each with a target, the last va
 | O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | To build |
 | O10 | Replay a bad conversation on a new setup | Replay tool | Observability | To build |
 | O11 | Audit trail | Activity log | Governance | Built |
+| O12 | Cost and usage by person and by day, against the limits | Ledger (per-run and per-day caps exist) | Cost governance | Partial (limits and ledger built, no dashboard) |
+| O13 | Alerts: accuracy drop, cost spike, slow stage, failed ingests | Thresholds on the above | Observability | To build |
 
 ## 14. Robustness and scale
 | ID | Metric | How | Standard | Status |
