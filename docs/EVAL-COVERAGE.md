@@ -99,6 +99,18 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | A8 | Flakiness: same question, different result across repeats | Repeats per question | Statistical practice | Built |
 | A9 | Judge agreement with people (needs 25 graded answers) | Compare labels | Judge validation | Built (waiting on grades) |
 
+## 8b. Memory (the notes the assistant keeps about a person)
+Our own feature: the model suggests or saves a lasting preference ("always answer in point form"); a person can view, edit and delete notes; notes are private to each person. Libraries such as [LangMem](https://blog.langchain.com/langmem-sdk-launch) solve the same problem (extract memories after a chat, tools to add, update and search them, and prompt updates as "procedural memory"); they are a way to *build* memory, not a way to *test* it, so the tests below apply to ours or to any replacement.
+| ID | Metric | How | Standard | Status |
+|---|---|---|---|---|
+| Mm1 | Save precision: only lasting preferences are saved, not one-off requests | Labelled chat samples | Ours | Partial (rules and a fallback tested; no labelled set) |
+| Mm2 | Missed saves: a clear "always do X" that was not saved or suggested | Same samples | Ours | Partial (a bug here was found and fixed on 2026-12-07) |
+| Mm3 | The saved note actually changes later answers | Same question with and without the note | Personalisation practice | To build |
+| Mm4 | Nothing sensitive stored (keys, passwords, personal data) | Pattern scan on notes | Privacy practice | Partial |
+| Mm5 | Contradictions and stale notes handled (new preference replaces the old) | Scripted updates | Ours | To build |
+| Mm6 | Isolation: one person's notes never reach another | Permission matrix | Access control | Built |
+| Mm7 | Extra time and tokens that memory costs per answer | Compare with memory off | Cost control | To build |
+
 ## 9. Citations
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
@@ -183,6 +195,23 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 | Citations | Q1-Q4 | | | | | | |
 | Tables | Tb1-Tb4 | | | | | | |
 | Whole system | A1 | O2 | S1 | S4, S5 | O9 | F1-F8 | O5, O6-O11 |
+
+## 15b. Which industry tool fills which cell
+No single tool covers everything, so the plan is to use the standard tool where one exists and our own checks elsewhere. Each choice gets a decision record (section 16, point 8).
+| Tool | What it is | Cells it can fill | Status |
+|---|---|---|---|
+| Our own runner and judge | Question sets, exact-fact rules, refusal check, judge, comparisons with confidence ranges | A1-A3, A6, A8, Q1, S1-S6, G1-G4, T-rows | Built |
+| [RAGAS](https://arxiv.org/html/2309.15217v2) | Scores answers and retrieved context with a judge model: faithfulness, answer relevancy, context precision and recall | A4, A5, R7 | To build (needs the owner's key) |
+| DeepEval | Similar metrics as a test framework, usable as a build gate | A4, A5, R7, O5 | To build |
+| TruLens | The "RAG triad": context relevance, groundedness, answer relevance | A4, R7 | To consider |
+| [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | To decide: Langfuse or Phoenix (both self-hostable, so document text does not leave our network) |
+| Phoenix | Open source tracing and evaluation | Same cells as Langfuse | To decide |
+| Promptfoo | Red-team and prompt test runner | F2, F3, F8 | To build |
+| OmniDocBench-style checks | Parsing benchmark methods (edit distance, TEDS) | P2-P4 | To build |
+| MTEB and BEIR methods | Embedding and retrieval benchmarks, then our own data | E1, R5 | To build |
+| Chroma's chunking evaluation | Token-level chunk metrics | C3 | To build |
+| [LangMem](https://blog.langchain.com/langmem-sdk-launch) | A memory library (not an evaluator) | Memory section above, as a candidate to compare with our own memory | To consider |
+Privacy rule for any hosted tool: traces contain document text and questions, so a hosted service needs the owner's explicit yes; the self-hosted options keep data in our network.
 
 ## 16. What running an evaluation looks like (target)
 1. **Choose what to test:** your own documents (or any uploaded files), a question set (built-in, your own, or AI-drafted for those documents) and which stages to include (parse, chunk, retrieve, answer, citations, speed and cost, security, operations).
