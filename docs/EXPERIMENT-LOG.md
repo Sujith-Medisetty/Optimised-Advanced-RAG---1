@@ -105,3 +105,17 @@ Next: release-candidate run, B + C1 (+ D1 as a separate cost decision) vs baseli
 3. **Noise is larger than the log said.** Identical settings now score 91.7% (A) and 98.6% (A2), a 6.9-point gap, against "about 3 points" before. The bootstrap range for A -> A2 (+1.4 to +12.5) does not include 0, so the interval over 36 questions understates run-to-run variation. No ladder step should be adopted on accuracy differences under about 7 points from these runs alone; the release-candidate run (49 questions x 3, dev and test reported apart) is needed.
 4. **E1 low effort: weaker than reported** (94.4%, worst case -8.3 points against B), and its explanation answers were graded by a low-effort judge. Medium stays.
 5. **Judge independence.** All verdicts on explanation answers come from the model that wrote them. Until a different judge (or the planned ~25 human grades) confirms them, explanation scores are provisional.
+
+### Scorer v4 (2026-12-08): refusal after one sentence of context
+v3 failed three correct F2 answers that first gave the context found ("six responses were received [1].") and then said "However, the names are not identified". v4 also accepts a refusal in the second sentence when it opens with a contrast word (however, but, unfortunately, yet, although, that said); an invented answer followed by a plain refusal ("The respondents were AFME, ECSDA and four banks. The report does not name the others.") still fails (unit test).
+| Run | v3 | **v4** | citation accuracy (strict) | cited page overlap |
+|---|---|---|---|---|
+| A | 91.7% | **93.1%** | 90.3% | 95.2% |
+| B | 98.6% | **98.6%** | 93.5% | 95.2% |
+| C | 94.4% | **94.4%** | 96.8% | 96.8% |
+| C1 | 95.8% | **95.8%** | 96.8% | 96.8% |
+| C2 | 97.2% | **97.2%** | 96.8% | 96.8% |
+| D1 | 95.8% | **97.2%** | 90.3% | 93.5% |
+| E1 | 94.4% | **95.8%** | 90.3% | 95.2% |
+| A2 | 98.6% | **98.6%** | 96.8% | 96.8% |
+Verdicts under v4 and the stricter keep rule: A2 -> B **KEEP** (tokens -23%, time -9%, accuracy held); A2 -> C1 and B -> C1 **inconclusive** (time about -50%, worst case -6.9 points). Noise: identical settings A and A2 now 93.1% vs 98.6% (5.5 points), so 36 questions x 2 cannot settle differences under about 5 points; the release-candidate run on all 49 questions x 3 is required before any default changes.

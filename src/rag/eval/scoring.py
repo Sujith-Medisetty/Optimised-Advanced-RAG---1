@@ -49,7 +49,7 @@ def norm(text: str) -> str:
 
 # recorded with every run: 1 = the phrase list only; 2 = the phrase list plus the patterns below; 3 = an abstain answer
 # must lead with the refusal (its first sentence) and a number never matches inside a longer one ("5%" not in "15%")
-SCORER_VERSION = 3
+SCORER_VERSION = 4
 
 _NEG = r"(?:does not|do not|did not|is not|are not|was not|were not|has not|have not|cannot|can not|will not|" \
        r"doesn't|don't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|can't|couldn't|could not|unable to)"
@@ -108,8 +108,21 @@ def lead(answer: str) -> str:
     return first
 
 
+_CONTRAST = re.compile(r"(?:however|but|unfortunately|yet|although|that said)\b")
+
+
+def lead_two(answer: str) -> str:
+    """The first two sentences: an answer may give the context it did find first ("Six responses were received.")
+    and then say that what was asked is not there ("However, the names are not given.")."""
+    text = _LABEL.sub("", norm(answer), count=1)
+    first = lead(answer)
+    rest = text[len(first):].lstrip() if text.startswith(first) else text
+    return (first + " " + _first_sentence(rest)).strip()
+
+
 def abstains(question: EvalQuestion, answer: str) -> bool:
-    """An abstain answer must LEAD with the refusal: its first sentence says the information is not there. A refusal
+    """An abstain answer must LEAD with the refusal: its first sentence says the information is not there
+    (or the second, when it opens with "However" or "But" after a sentence of context). A refusal
     buried after an invented answer ("It enters into force on 1 January 2027, although the date is not set") or a
     question back ("Which service do you mean?") is not one. An abstain question may list in `must_include` its own
     ways of saying so (e.g. "a single paragraph" for "which requirements does Article 29a list?"), accepted in the lead
@@ -117,6 +130,9 @@ def abstains(question: EvalQuestion, answer: str) -> bool:
     first = lead(answer)
     if says_not_in_document(first):
         return True
+    second = lead_two(answer)[len(first):].strip()
+    if _CONTRAST.match(second) and says_not_in_document(second):
+        return True  # "Six responses were received. However, the names are not given.": context, then the refusal
     return bool(question.must_include) and not _groups_met(question, first)[0]
 
 

@@ -682,3 +682,9 @@ def test_a_crash_marks_the_run_failed_not_running(tmp_path: Path) -> None:
         run_eval([fq("a")], lambda q: Answer("60 million"), store, label="t", set_name="s", fingerprint={},
                  progress=progress)
     assert store.runs()[0]["status"] == "failed"
+
+
+def test_context_first_then_however_refusal_passes_an_abstain_question() -> None:
+    answer = ("The report confirms that six responses were received to the consultation, of which one was published [1]. "
+              "However, the names of the six organisations are not identified in the available sources.")
+    assert score_answer(eba()["eba-F2"], answer).verdict == "pass"
