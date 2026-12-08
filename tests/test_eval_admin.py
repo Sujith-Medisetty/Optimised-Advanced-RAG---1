@@ -561,3 +561,21 @@ def test_a_custom_sets_documents_can_be_changed_but_a_built_in_sets_cannot(stack
     assert c.get("/api/evals/sets/mine").json()["questions"] == 2, "the questions are kept"
     built_in = next(s["name"] for s in c.get("/api/evals/sets").json()["sets"] if s["source"] == "built-in")
     assert c.patch(f"/api/evals/sets/{built_in}", json={"requires": []}, headers=H).status_code == 404
+
+
+def test_approve_all_turns_every_valid_draft_into_a_counted_question_in_one_new_version(stack: Any) -> None:
+    c = admin(stack)
+    make_set(c, questions=[FACT])
+    for qid in ("d1", "d2"):
+        q = {**FACT, "id": qid, "question": f"Drafted {qid}?"}
+        c.put("/api/evals/sets/mine/questions", json={"question": q, "approve": False}, headers=H)
+    before = c.get("/api/evals/sets/mine").json()
+    assert before["questions"] == 1 and before["pending"] == 2
+    r = c.post("/api/evals/sets/mine/approve-all", headers=H).json()
+    assert r == {"approved": 2, "skipped": []}
+    after = c.get("/api/evals/sets/mine").json()
+    assert after["questions"] == 3 and after["pending"] == 0 and after["version"] == before["version"] + 1
+    assert c.post("/api/evals/sets/mine/approve-all", headers=H).json() == {"approved": 0, "skipped": []}
+    built_in = next(s["name"] for s in c.get("/api/evals/sets").json()["sets"] if s["source"] == "built-in")
+    assert c.post(f"/api/evals/sets/{built_in}/approve-all", headers=H).status_code == 404
+    assert c.post("/api/evals/sets/nope/approve-all", headers=H).status_code == 404

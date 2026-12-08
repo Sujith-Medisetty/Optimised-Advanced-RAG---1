@@ -255,6 +255,33 @@ def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bo
     return item
 
 
+def approve_all(store: AdminStore, name: str) -> dict[str, Any]:
+    """Approve every drafted (pending) question of a custom set at once. A draft that is no longer valid is left
+    pending and named, so one bad draft never blocks the rest. One change to the set, so one new version."""
+    from rag.eval.questions import parse_question, parse_set
+
+    cur = store.qset(name)
+    if cur is None:
+        raise ValueError("no such custom set")
+    items: list[dict[str, Any]] = []
+    approved = 0
+    skipped: list[str] = []
+    for raw in cur["questions"]:
+        if isinstance(raw, dict) and raw.get("status", "approved") == "pending":
+            try:
+                items.append({**question_dict(parse_question({**raw, "status": "approved"})), "status": "approved"})
+                approved += 1
+            except (ValueError, KeyError, TypeError):
+                items.append(raw)
+                skipped.append(str(raw.get("id", "?")))
+        else:
+            items.append(raw)
+    if approved:
+        parse_set({"questions": items}, name)
+        store.put_qset(name, cur["requires"], items)
+    return {"approved": approved, "skipped": skipped}
+
+
 # ------------------------------------------------------------------------------------------------ grading
 def grading_batch(store: AdminStore, run_ids: list[str] | None, n: int) -> dict[str, Any]:
     """A blind batch of answers for a person to grade: no verdict, no judge reason, only what a grader needs."""

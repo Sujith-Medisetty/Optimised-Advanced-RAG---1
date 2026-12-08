@@ -80,6 +80,7 @@ ROUTES = {  # "METHOD path": what it does
     "PUT /api/evals/sets/{name}/questions": "Add or replace one question of a custom set (validated).",
     "DELETE /api/evals/sets/{name}/questions/{qid}": "Remove a question from a custom set.",
     "POST /api/evals/sets/{name}/questions/{qid}/approve": "Approve a drafted question so it counts.",
+    "POST /api/evals/sets/{name}/approve-all": "Approve every drafted question of a custom set at once.",
     "POST /api/evals/sets/{name}/import": "Add many questions to a custom set at once.",
     "POST /api/evals/sets/{name}/draft": "Ask the model to draft questions from chosen files (needs permission); "
                                          "drafts stay pending until approved.",

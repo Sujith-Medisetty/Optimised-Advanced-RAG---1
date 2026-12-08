@@ -1404,6 +1404,20 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
 
+    @api.post("/api/evals/sets/{name}/approve-all")
+    def evals_approve_all(name: str, request: Request, user: User = Depends(admin_only),
+                          _: None = Depends(csrf)) -> dict[str, Any]:
+        store = with_store(request)
+        try:
+            try:
+                result = evals_view.approve_all(store, name)
+            except ValueError as exc:
+                raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).") from exc
+            store.add_audit(user.name, "all drafted questions approved", {"set": name, **result})
+            return result
+        finally:
+            store.close()
+
     @api.post("/api/evals/sets/{name}/import")
     def evals_import(name: str, body: ImportBody, request: Request, user: User = Depends(admin_only),
                      _: None = Depends(csrf)) -> dict[str, Any]:

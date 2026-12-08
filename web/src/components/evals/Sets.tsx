@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CheckCheck, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, Skeleton, cx, useToast } from "../../ui";
@@ -58,6 +58,7 @@ function SetDetail({ name, back, changed, runSet }: { name: string; back: () => 
   const [imp, setImp] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ files: { id: string; filename: string }[]; chosen: string[]; n: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [approveAll, setApproveAll] = useState(false);
   const load = () => api<Detail>(`/api/evals/sets/${encodeURIComponent(name)}`).then(setD).catch((e) => toast("bad", e.message));
   useEffect(() => { load(); }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast("ok", ok); await load(); changed(); } catch (e) { toast("bad", (e as Error).message); } };
@@ -77,7 +78,7 @@ function SetDetail({ name, back, changed, runSet }: { name: string; back: () => 
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All sets</Button>
       <div className="flex flex-wrap items-start justify-between gap-3 mb-3"><div><h2 className="text-xl font-semibold">{d.name}</h2><div className="text-sm text-muted">{d.source === "custom" ? "Your set" : "Built in (read only)"} · {d.questions} questions{d.pending ? ` · ${d.pending} waiting for approval` : ""}</div></div>
-        <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" disabled={d.questions === 0} onClick={() => runSet(name)}>Run this set</Button>{d.editable && <><Button size="sm" onClick={() => setForm({ q: null })}><Plus className="size-4" /> Add a question</Button><Button size="sm" onClick={() => setImp("")}><Upload className="size-4" /> Import</Button><Button size="sm" onClick={openDraft}><Sparkles className="size-4" /> Draft with AI</Button></>}</div></div>
+        <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" disabled={d.questions === 0} onClick={() => runSet(name)}>Run this set</Button>{d.editable && d.pending > 0 && <Button size="sm" onClick={() => setApproveAll(true)}><CheckCheck className="size-4" /> Approve all {d.pending}</Button>}{d.editable && <><Button size="sm" onClick={() => setForm({ q: null })}><Plus className="size-4" /> Add a question</Button><Button size="sm" onClick={() => setImp("")}><Upload className="size-4" /> Import</Button><Button size="sm" onClick={openDraft}><Sparkles className="size-4" /> Draft with AI</Button></>}</div></div>
       {d.small && <div className="text-sm text-warn flex gap-1.5 mb-3"><AlertTriangle className="size-4 shrink-0 mt-0.5" /> Fewer than 30 questions: scores can swing a lot. Add more before trusting small differences.</div>}
       <div className="text-sm mb-3 flex flex-wrap items-center gap-1.5"><span className="text-muted">Documents:</span>{d.requires.length === 0 ? <span className="text-muted">none chosen (works on any documents)</span> : d.requires.map((r) => <Badge key={r.name} tone={r.ready ? "ok" : "bad"}>{r.name}{r.ready ? "" : " · not uploaded"}</Badge>)}{d.editable && <Button size="sm" variant="ghost" onClick={openDocs}><Pencil className="size-3.5" /> Change</Button>}</div>
       <div className="space-y-1.5">{d.items.map((q) => (
@@ -90,6 +91,10 @@ function SetDetail({ name, back, changed, runSet }: { name: string; back: () => 
         <p className="text-sm text-muted mb-2">Paste a JSON list of questions (or a file with a “questions” list), in the same format as the built-in sets. Each question is checked.</p>
         <textarea className="w-full rounded-lg border border-line bg-surface p-2.5 text-sm font-mono" rows={10} value={imp ?? ""} onChange={(e) => setImp(e.target.value)} aria-label="Questions as JSON" />
         <div className="flex justify-end gap-2 mt-3"><Button onClick={() => setImp(null)}>Cancel</Button><Button variant="primary" disabled={!imp?.trim()} onClick={importJson}>Import</Button></div>
+      </Dialog>
+      <Dialog open={approveAll} onClose={() => setApproveAll(false)} title={`Approve all ${d.pending} drafts?`}>
+        <p className="text-sm text-muted">The model wrote both the questions and their answers, and it can get an answer wrong. A wrong answer key makes a good answer look bad. Skim them first if you can. Approved questions count in every run from now on.</p>
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setApproveAll(false)}>Not yet</Button><Button variant="primary" onClick={() => act(async () => { const r = await api<{ approved: number; skipped: string[] }>(`${url}/approve-all`, { method: "POST" }); setApproveAll(false); if (r.skipped.length) toast("bad", `Left pending (not valid): ${r.skipped.join(", ")}`); }, "Approved")}>Approve all</Button></div>
       </Dialog>
       <Dialog open={!!docs} onClose={() => setDocs(null)} title="Documents for this set">
         {docs && <div className="space-y-3 text-sm"><p className="text-muted">This set is offered on the Run page when these documents are chosen.</p>
