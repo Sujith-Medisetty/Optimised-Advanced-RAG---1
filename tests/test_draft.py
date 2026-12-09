@@ -19,6 +19,7 @@ from rag.eval.draft import (
     largest_remainder,
     norm,
     plan,
+    process,
     similar,
 )
 
@@ -245,3 +246,21 @@ def test_norm_and_similar_ignore_formatting() -> None:
     assert similar("What is the limit for orchid delivery?", "what is the limit for  orchid delivery")
     assert not similar("What is the limit for orchid delivery?", "Who approves the granite supply budget?")
     assert isinstance(Job("facts", 1, []).text, str)
+
+
+def test_questions_are_asked_in_a_users_words_not_copied_from_the_text() -> None:
+    from rag.eval.draft import _RULES, COPIED_RUN, copied_run
+
+    text = "Member states shall ensure that the competent authority publishes the annual report by 30 June each year."
+    assert copied_run("When must the competent authority publishes the annual report by 30 June?", text) >= COPIED_RUN
+    assert copied_run("By when does the annual report have to come out?", text) < COPIED_RUN
+    assert "YOUR OWN words" in _RULES and "never copy a run of more than 5 words" in _RULES
+
+    def copier(system: str, prompt: str) -> str:
+        return json.dumps([{"question": "Member states shall ensure that the competent authority publishes what?",
+                            "expected": "The annual report.", "must_include": [["annual report"]],
+                            "evidence": "the competent authority publishes the annual report"}])
+
+    job = Job("facts", 1, [Unit("f.pdf", "S", [Piece(text, 1, 1, "S")])])
+    res = process(copier, job, Options(check=False), [], lambda: None)
+    assert res.drafted == [] and res.dropped["copies the document's wording"] == 1

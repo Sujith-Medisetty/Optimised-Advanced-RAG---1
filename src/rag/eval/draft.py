@@ -307,8 +307,15 @@ def estimate(jobs: Sequence[Job], check: bool) -> dict[str, Any]:
 _RULES = """You write test questions for a question-answering system, using ONLY the text you are given.
 Return a JSON array and nothing else.
 Rules for every question: answerable from the text alone; makes sense without it (name the topic, never say "the
-text", "the passage" or "the document above"); one clear answer; wording that differs from the sentence it comes from
-(do not copy the sentence as the question). Never invent anything the text does not say.
+text", "the passage" or "the document above"); one clear answer. Never invent anything the text does not say.
+Write each question the way a real person would type it into a chat box, in YOUR OWN words:
+- everyday words and a natural order, not the text's phrasing: never copy a run of more than 5 words from the text
+  (names, numbers, defined terms and titles may stay as written: a person would use them too);
+- the context a real person would know (the subject, organisation, programme, year), not section, table, figure or
+  page numbers unless a reader would naturally use them;
+- vary the form across the list: plain questions ("How much...", "When does...", "Can I..."), a short situation
+  followed by a question, some short and some longer;
+- still specific enough that it has ONE answer in these documents.
 Every item has "question" and "expected" (the right answer in one or two sentences) and "evidence": a short quote,
 copied EXACTLY, from the text that supports the answer (a list of quotes when the answer needs more than one place)."""
 
@@ -434,6 +441,25 @@ def _groups(item: dict[str, Any]) -> list[list[str]]:
     return out
 
 
+COPIED_RUN = 8  # a question with this many words in a row taken from the text copies it: search finds it too easily
+
+
+def copied_run(question: str, text: str) -> int:
+    """The longest run of consecutive words of the question that also appears, in the same order, in the text."""
+    q, t = words(question), words(text)
+    at: dict[str, list[int]] = {}
+    for i, w in enumerate(t):
+        at.setdefault(w, []).append(i)
+    best = 0
+    for i in range(len(q)):
+        for j in at.get(q[i], ()):
+            n = 0
+            while i + n < len(q) and j + n < len(t) and q[i + n] == t[j + n]:
+                n += 1
+            best = max(best, n)
+    return best
+
+
 def _grounded(item: dict[str, Any], kind: str, text_n: str) -> bool:
     """The model's own facts and quotes must be in the text word for word (after formatting is ignored)."""
     if kind == "abstain":
@@ -508,6 +534,8 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
             out.dropped["unusable"] += 1
         elif not _grounded(it, job.kind, text_n):
             out.dropped["not found word for word in the text"] += 1
+        elif copied_run(str(it["question"]), job.text) >= COPIED_RUN:
+            out.dropped["copies the document's wording"] += 1
         else:
             kept.append(it)
     kept = kept[: job.k]

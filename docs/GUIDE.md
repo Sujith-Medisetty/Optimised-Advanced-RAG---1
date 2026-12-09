@@ -1010,7 +1010,12 @@ may be wrong.*
    file in `page_refs`), its citation check needs a right page in each file, and the evidence trace looks for its
    quotes in all of them.
 3. **Write.** Each call gets the **actual text** (never a summary: summaries bend exact numbers and conditions) and
-   must give each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats. The
+   must give each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats.
+   Questions are asked **the way a user would type them**: in the model's own words, with the context a user would
+   know (subject, organisation, year) rather than section or table numbers, in varied forms. A question that copies
+   the text's wording makes retrieval look better than it is with real users, so code enforces it: a question with
+   8 or more words in a row taken from the text is dropped ("copies the document's wording") and replaced. Names,
+   numbers and defined terms may stay as written. The
    person's own instructions (≤1,000 characters) come after the rules, and the rules win.
 4. **Check.** *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
    unit's text word for word. *Answer-back* (a second call, on by default, about double the cost): a separate call
