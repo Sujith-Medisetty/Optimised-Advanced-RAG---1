@@ -75,6 +75,17 @@ def set_limits(store: AdminStore, values: dict[str, Any]) -> dict[str, float]:
 
 
 MAX_JUDGE_REPEATS = 5
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def judge_effort(judge: dict[str, Any]) -> str | None:
+    """The judge's thinking effort chosen for this run, or None for the one saved in Settings."""
+    raw = str(judge.get("effort") or "").strip()
+    if not raw or raw == "default":
+        return None
+    if raw not in EFFORTS:
+        raise JobError(f"Judge thinking effort: choose one of {', '.join(EFFORTS)}.")
+    return raw
 
 
 def judge_repeats(judge: dict[str, Any]) -> int:
@@ -201,6 +212,7 @@ class RunRequest:
     setup_name: str = ""
     scope_files: list[str] = field(default_factory=list)
     judge: dict[str, Any] = field(default_factory=lambda: {"mode": "none", "model": "", "repeats": 1})
+    answer_with: str = "chat"  # chat: the chat model in Settings; judge: the judge model saved in Settings
     price_in: float | None = None
     price_out: float | None = None
     voyage_rerank_price: float | None = None
@@ -381,6 +393,9 @@ class EvalJobs:
                                    "files")
                 lim = limits(store)
                 questions = [q for p in plans for q in p.questions]
+                judge_effort(req.judge)  # a wrong choice is refused before anything starts
+                if req.answer_with not in ("chat", "judge"):
+                    raise JobError("Model to test: choose the chat model or the judge model.")
                 est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
                                judge_repeats=(judge_repeats(req.judge)
                                               if req.judge.get("mode") != "none" else 0),
@@ -454,7 +469,8 @@ class EvalJobs:
         store = self.store()
         try:
             live = open_live(self.settings, email, req.price_in, req.price_out, overrides, req.scope_files or None,
-                             req.voyage_rerank_price, req.voyage_embed_price, check_permission=req.check_permission)
+                             req.voyage_rerank_price, req.voyage_embed_price, check_permission=req.check_permission,
+                             use_judge_model=req.answer_with == "judge")
         except (ValueError, permission.EvalPermissionError) as exc:
             state.status, state.message, state.finished = "failed", str(exc)[:300], time.time()
             store.close()
@@ -551,7 +567,7 @@ class EvalJobs:
         try:
             # the judge thinks at its own effort (Settings, medium by default), never at the run's
             lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
-                            check_permission=check_permission)
+                            check_permission=check_permission, effort=judge_effort(judge))
         except (ValueError, permission.EvalPermissionError) as exc:
             state.message = f"The judge could not start: {str(exc)[:200]}"
             state.total, state.done = saved if state.kind == "run" else (state.total, state.done)
@@ -623,7 +639,9 @@ class EvalJobs:
                 st = self.store()
                 try:
                     try:
-                        lj = open_judge(self.settings, email, None, use_separate=False, check_permission=False)
+                        # written and checked by the judge model when one is saved: the model being tested then
+                        # does not answer its own questions (it would find them easier); else the chat model
+                        lj = open_judge(self.settings, email, None, use_separate=True, check_permission=False)
                     except (ValueError, permission.EvalPermissionError) as exc:
                         state.status, state.message = "failed", f"The model could not start: {str(exc)[:200]}"
                         return
@@ -668,7 +686,8 @@ class EvalJobs:
                             st.add_spend("draft", "", spent, None, {"set": name, **(getattr(lj, "used", {}) or {})})
                     dropped = sum(res.dropped.values())
                     why = "; ".join(f"{n} {k}" for k, n in res.dropped.most_common())
-                    state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked"
+                    state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked (written and checked by "
+                                     f"{lj.name})"
                                      + (f"; left out {dropped}: {why}" if dropped else "")
                                      + (". " + " ".join(res.notes) if res.notes else "")
                                      + (f". Stopped early: {limit_hit[0]}" if limit_hit else "")
@@ -711,6 +730,7 @@ class EvalJobs:
                 if not todo:
                     raise JobError("This run has no explanation answers to judge.")
                 lim = limits(store)
+                judge_effort(judge)
                 tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
                 if over(lim["per_run_tokens"], tokens):
                     raise JobError("That is over the per-run token limit.", "limit")

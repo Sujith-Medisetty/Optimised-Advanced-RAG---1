@@ -63,14 +63,14 @@ export function Progress({ done, total }: { done: number; total: number }) {
   return <div className="h-2 rounded-full bg-surface2 overflow-hidden" role="progressbar" aria-valuenow={done} aria-valuemax={total}><div className="h-full bg-accent transition-all" style={{ width: `${w}%` }} /></div>;
 }
 
-export type JudgeChoice = { mode: "none" | "saved" | "answering" | "model"; model: string; repeats: number };
-export type JudgeInfo = { answering_model: string; saved_model: string; saved_provider: string };
+export type JudgeChoice = { mode: "none" | "saved" | "answering" | "model"; model: string; repeats: number; effort?: string };
+export type JudgeInfo = { answering_model: string; saved_model: string; saved_provider: string; effort?: string };
 
 export function JudgePicker({ value, onChange, info, allowNone }: { value: JudgeChoice; onChange: (v: JudgeChoice) => void; info: JudgeInfo; allowNone: boolean }) {
   const opts: { id: JudgeChoice["mode"]; label: string; hint: string; off?: boolean }[] = [
     ...(allowNone ? [{ id: "none" as const, label: "Do not judge now", hint: "Explanation answers stay unscored until you judge the run." }] : []),
     { id: "saved", label: info.saved_model ? `Your saved judge: ${info.saved_model}` : "Your saved judge", hint: info.saved_model ? "A separate model you chose in Settings. The most independent choice." : "None saved. Choose one under Settings, Judge model.", off: !info.saved_model },
-    { id: "answering", label: `The answering model: ${info.answering_model || "not set"}`, hint: "Cheapest, but a model tends to favour its own style of answer." },
+    { id: "answering", label: `Chat model: ${info.answering_model || "not set"}`, hint: "The chat model saved in Settings. Less independent when it also wrote the answers." },
   ];
   return (
     <div className="space-y-2">
@@ -80,6 +80,9 @@ export function JudgePicker({ value, onChange, info, allowNone }: { value: Judge
           <span><span className="font-medium">{o.label}</span><span className="block text-xs text-muted">{o.hint}</span></span>
         </label>
       ))}
+      {value.mode !== "none" && (
+        <label className="flex items-center gap-2 text-sm">Thinking effort of the judge <select aria-label="Thinking effort of the judge" value={value.effort || info.effort || "medium"} onChange={(e) => onChange({ ...value, effort: e.target.value })} className="h-8 rounded-lg border border-line bg-surface px-2">{[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      )}
       {value.mode !== "none" && (
         <label className="flex items-center gap-2 text-sm">Judge each answer <input type="number" min={1} max={5} value={value.repeats} onChange={(e) => onChange({ ...value, repeats: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })} className="h-8 w-14 rounded-lg border border-line bg-surface px-2 text-sm" /> time(s) <span className="text-xs text-muted">· more is steadier and costs more</span></label>
       )}

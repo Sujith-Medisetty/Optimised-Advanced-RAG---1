@@ -1038,7 +1038,15 @@ may be wrong.*
    account, or a provider still failing after the retries stops the drafting at once, keeps what is done, and says
    which of these it was (only the error's type and HTTP status are shown, never the provider's own message).
 
-The same model writes and checks, so a blind spot can pass both layers: skim drafts before approving. Table files are
+Drafts are written and checked by the **judge model** saved in Settings (the chat model when none is saved), so the
+model usually tested does not answer its own questions, which it would find easier; the job's result names the model.
+The same model writes and checks, so a blind spot can pass both layers: skim drafts before approving.
+
+**Choosing the models for a run.** *Model to test* is a choice of the two models saved in Settings: the chat model
+(default) or the judge model, each with its own provider and key; the run records which. Its thinking effort is
+chosen beside it. *Judge* is the judge model (default when saved), the chat model, or nothing (explanations stay
+unscored), with **its own thinking effort** (default: the judge effort in Settings), independent of the tested
+model's; the page warns when the judge is the model being tested. Table files are
 skipped (planned: the model writes a query, the query's result becomes the key). Drafting is checked against the
 per-run token limit before it starts, and its tokens count in the day's spend.
 

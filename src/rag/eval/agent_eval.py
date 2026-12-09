@@ -305,11 +305,13 @@ class LiveAgent:
 def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
               price_out: float | None = None, overrides: dict[str, Any] | None = None,
               scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
-              voyage_embed_price: float | None = None, check_permission: bool = True) -> LiveAgent:
+              voyage_embed_price: float | None = None, check_permission: bool = True,
+              use_judge_model: bool = False) -> LiveAgent:
     """Build the answering function from the app's saved settings. Needs the owner's valid permission.
     `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars.
     `overrides` (validated, see setups.py) change the assistant for this run only; `scope_files` (upload ids) limit
-    which files may be searched and read."""
+    which files may be searched and read. `use_judge_model` tests the judge model saved in Settings (its own provider
+    and key) instead of the chat model; everything else about the assistant stays the person's own."""
     if check_permission:  # the command line needs the owner's time-limited permission; the Evals page is the owner
         permission.require(settings.data_dir)
     from dataclasses import replace
@@ -345,6 +347,14 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     if setup is None:
         db.close()
         raise ValueError("that account has no chat model saved (Settings page)")
+    if use_judge_model:
+        other = prefs.judge_model(user)
+        if other is None:
+            db.close()
+            raise ValueError("no judge model is saved in Settings: choose the chat model to test, or save a judge")
+        # the judge's provider, model and key; its prices are not known (the run's own prices may be given)
+        setup = replace(setup, provider=other.provider, model=other.model, api_key=other.api_key,
+                        base_url=other.base_url, compaction_model="", price_in=None, price_out=None)
     if price_in is not None or price_out is not None:
         setup = replace(setup, price_in=price_in if price_in is not None else setup.price_in,
                         price_out=price_out if price_out is not None else setup.price_out)

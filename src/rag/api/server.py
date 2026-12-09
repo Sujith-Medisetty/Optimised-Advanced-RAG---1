@@ -93,6 +93,7 @@ class RunBody(BaseModel):
     setup_name: str = Field("", max_length=60)
     scope_files: list[str] = Field(default_factory=list, max_length=200)
     judge: dict[str, Any] = Field(default_factory=lambda: {"mode": "none"})
+    answer_with: str = Field("chat", pattern="^(chat|judge)$")
     price_in: float | None = Field(None, ge=0, le=100000)
     price_out: float | None = Field(None, ge=0, le=100000)
     voyage_rerank_price: float | None = Field(None, ge=0, le=100000)
@@ -1242,7 +1243,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return RunRequest(
             set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
             groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
-            overrides=body.overrides,
+            overrides=body.overrides, answer_with=body.answer_with,
             setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
@@ -1279,7 +1280,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 "fields": setups.fields(),
                 "current": current, "files": files,
                 "judge": {"answering_model": model.model if model else "", "saved_model": judge.model if judge else "",
-                          "saved_provider": judge.provider if judge else ""},
+                          "saved_provider": judge.provider if judge else "", "effort": c.prefs.judge_effort(user)},
                 "prices": {"price_in": model.price_in if model else None,
                            "price_out": model.price_out if model else None,
                            "voyage_rerank": c.settings.voyage_rerank_price_per_mtok,

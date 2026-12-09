@@ -365,8 +365,8 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     seen: dict[str, Any] = {}
 
     def opener(settings: Any, email: Any = None, model: Any = None, use_separate: bool = True,
-               check_permission: bool = True) -> FakeJudge:
-        seen.update(model=model, use_separate=use_separate, check_permission=check_permission)
+               check_permission: bool = True, effort: Any = None) -> FakeJudge:
+        seen.update(model=model, use_separate=use_separate, check_permission=check_permission, effort=effort)
         return judge
 
     monkeypatch.setattr(live_judge, "open_judge", opener)
@@ -411,7 +411,7 @@ def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
     make_set(c, questions=[FACT, JUDGE_Q])
     assert start(c, judge={"mode": "answering"}, overrides={"thinking_effort": "low"}).status_code == 200
     job = wait_job(ctx)
-    assert "effort" not in seen, "the run's effort is never handed to the judge"
+    assert seen.get("effort") is None, "the run's effort is never handed to the judge (none chosen: its own)"
     run = c.get(f"/api/evals/{job['run_id']}").json()
     assert run["judge"]["id"].startswith("judge-model@high|") and run["judge"]["effort"] == "high"
     store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
@@ -586,7 +586,7 @@ def test_a_winning_comparison_is_accepted_as_the_reason(stack: Any, monkeypatch:
 
 def test_the_options_list_gives_the_wizard_everything_it_offers(stack: Any) -> None:
     o = admin(stack).get("/api/evals/options").json()
-    assert o["files"] == [] and set(o["judge"]) == {"answering_model", "saved_model", "saved_provider"}
+    assert o["files"] == [] and set(o["judge"]) == {"answering_model", "saved_model", "saved_provider", "effort"}
     assert "presets" not in o and "permission" not in o
     assert any(f["key"] == "search_rerank_candidates" for f in o["fields"])
     assert o["current"]["search_top_k"] and o["limits"]["values"] and "price_in" in o["prices"]
@@ -671,3 +671,35 @@ def test_a_job_whose_worker_died_does_not_block_the_next_run(stack: Any) -> None
     t.join()
     jobs._job, jobs._thread = JobState(id="j_x", kind="run", label="x", set_name="s", status="running"), t
     assert jobs.active() is False and jobs._job.status == "failed"
+
+
+
+def test_the_model_to_test_and_the_judges_effort_are_chosen_per_run(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model to test: the chat model or the judge model saved in Settings. The judge thinks at the effort chosen for
+    this run (else its Settings effort); a wrong effort is refused before anything starts."""
+    from rag.eval import live_judge
+
+    _, ctx = stack
+    opened: dict[str, Any] = {}
+
+    def live(*a: Any, **k: Any) -> LiveAgent:
+        opened.update(k)
+        return LiveAgent(answer=lambda q: Answer(text="it is 42 and 7"), fingerprint={"model": "judge-model"},
+                         rerank_candidates=0, close=lambda: None)
+
+    monkeypatch.setattr(jobs_mod, "open_live", live)
+    seen: dict[str, Any] = {}
+
+    def opener(*a: Any, **k: Any) -> FakeJudge:
+        seen.update(k)
+        return FakeJudge()
+
+    monkeypatch.setattr(live_judge, "open_judge", opener)
+    c = admin(stack)
+    make_set(c, questions=[FACT, JUDGE_Q])
+    bad = start(c, judge={"mode": "saved", "effort": "extreme"}, answer_with="judge")
+    assert bad.status_code == 400 and "Judge thinking effort" in bad.text
+    assert start(c, judge={"mode": "saved", "effort": "high"}, answer_with="judge").status_code == 200
+    assert wait_job(ctx)["status"] == "done"
+    assert opened["use_judge_model"] is True and seen["effort"] == "high" and seen["use_separate"] is True
+    assert c.post("/api/evals/start", json=run_body(answer_with="other"), headers=H).status_code == 422

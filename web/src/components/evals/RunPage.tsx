@@ -18,6 +18,8 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
 }
 
+const EFFORTS = [["low", "Low (fastest)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]];
+
 export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, prefill, onPrefillUsed, active }: { job: Job | null; refreshJob: () => void; onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void; active: boolean }) {
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
@@ -25,7 +27,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [picked, setPicked] = useState<string[]>([]);      // chosen question sets
   const [size, setSize] = useState<"quick" | "all">("quick");
   const [tries, setTries] = useState(1);
-  const [model, setModel] = useState("");
+  const [answerWith, setAnswerWith] = useState<"chat" | "judge">("chat");  // which saved model answers the questions
   const [effort, setEffort] = useState("default");  // "default" = use what Settings says, change nothing
   const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [more, setMore] = useState(false);
@@ -47,8 +49,8 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     setO(r);
     if (!loaded.current) {  // the first time only: later reloads must not undo what you changed
       loaded.current = true;
-      setModel(String(r.current.model_name ?? ""));
-      setJudge((j) => ({ ...j, mode: "answering" }));  // the model that answers also checks explanations, unless you pick another
+      // by default the chat model is tested and the judge model (when one is saved) grades
+      setJudge((j) => ({ ...j, mode: r.judge.saved_model ? "saved" : "answering", effort: r.judge.effort || "medium" }));
       setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
     }
     return r;
@@ -96,16 +98,15 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
 
   const overrides = useMemo(() => {
     const out = { ...over } as Record<string, unknown>;
-    if (o && model.trim() && model.trim() !== String(o.current.model_name ?? "")) out.model_name = model.trim();
     if (effort !== "default") out.thinking_effort = effort;
     return out;
-  }, [over, model, o, effort]);
+  }, [over, effort]);
   const body = () => ({
-    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: tries, workers, overrides, setup_name: "", scope_files: docs,
+    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: tries, workers, overrides, answer_with: answerWith, setup_name: "", scope_files: docs,
     judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, docs, judge, prices]);
+  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
@@ -187,17 +188,33 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
 
       <Step n={3} title="How to run it">
         <div className="grid sm:grid-cols-2 gap-4">
-          <Field2 label="Model to test" hint="Uses your saved key. Another model name from the same provider works too."><input className={inputCls} value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model to test" /></Field2>
-          <Field2 label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
-            <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
-              {o.judge.saved_model && <option value="saved">My judge model: {o.judge.saved_model}</option>}
-              <option value="answering">The same model that answers</option>
-              <option value="none">Nobody (explanations stay unscored)</option>
+          <Field2 label="Model to test" hint="The model that answers the questions. Both are the ones saved in Settings, with their own keys.">
+            <select className={inputCls} aria-label="Model to test" value={answerWith} onChange={(e) => {
+              const v = e.target.value as "chat" | "judge";
+              setAnswerWith(v);
+              // the saved prices belong to the chat model: another model's are not known
+              setPrices((p) => ({ ...p, price_in: v === "chat" ? o.prices.price_in?.toString() ?? "" : "", price_out: v === "chat" ? o.prices.price_out?.toString() ?? "" : "" }));
+            }}>
+              <option value="chat">Chat model: {o.judge.answering_model || "not set"}</option>
+              {o.judge.saved_model && <option value="judge">Judge model: {o.judge.saved_model}</option>}
             </select>
           </Field2>
-          <Field2 label="Thinking effort" hint="Lower = faster and fewer tokens, maybe less careful. Test it: run once at the default and once lower, then compare in Results.">
-            <select className={inputCls} aria-label="Thinking effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
-              {[["default", "Same as my Settings"], ["low", "Low (fastest)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          <Field2 label="Thinking effort of the model to test" hint="Lower = faster and fewer tokens, maybe less careful. Run once at each and compare in Results.">
+            <select className={inputCls} aria-label="Thinking effort of the model to test" value={effort} onChange={(e) => setEffort(e.target.value)}>
+              {[["default", "Same as my Settings"], ...EFFORTS].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </Field2>
+          <Field2 label="Judge" hint="Short factual answers are checked by exact rules; explanations are graded by a judge model.">
+            <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
+              {o.judge.saved_model && <option value="saved">Judge model: {o.judge.saved_model}</option>}
+              <option value="answering">Chat model: {o.judge.answering_model || "not set"}</option>
+              <option value="none">Nothing (explanations stay unscored)</option>
+            </select>
+            {judge.mode !== "none" && ((judge.mode === "saved" && answerWith === "judge") || (judge.mode === "answering" && answerWith === "chat")) && <span className="block text-xs text-warn mt-1">The judge is the model being tested: it tends to favour its own answers.</span>}
+          </Field2>
+          <Field2 label="Thinking effort of the judge" hint="The judge's own effort, whatever the tested model uses. Medium is a good balance.">
+            <select className={inputCls} aria-label="Thinking effort of the judge" disabled={judge.mode === "none"} value={judge.effort || "medium"} onChange={(e) => setJudge({ ...judge, effort: e.target.value })}>
+              {EFFORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
           <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
