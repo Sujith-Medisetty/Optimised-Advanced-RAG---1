@@ -18,7 +18,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | T3 | Share reviewed by a person | Approved vs pending drafts | Human review of synthetic questions | Built |
 | T4 | Dev / held-out test split, stable by question id | Hash of the id | Standard train/test discipline | Built |
 | T5 | Is the set big enough to trust? Confidence range of every score | Bootstrap interval over questions | Statistical practice | Built (comparisons); warning under about 30 questions |
-| T6 | Whole-document coverage of AI-drafted questions | Sections used / sections available | Ours (`docs/GUIDE.md` 2.14.1) | Built |
+| T6 | Whole-document coverage of AI-drafted questions | Sections used / sections available | Ours (`docs/GUIDE.md` 13.3) | Built |
 
 ## 2. Parsing (file to text)
 | ID | Metric | How | Standard | Status |

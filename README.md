@@ -3,8 +3,9 @@
 Local-first, production-standard RAG: git-style incremental sync, hybrid retrieval,
 code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
 
-**New here? Read the [Guide](docs/GUIDE.md)** (also the *Guide* page inside the app): Part 1 explains every page for users
-and admins, Part 2 explains how it works inside, with every setting and web route listed in the appendices.
+**New here? Read the [Guide](docs/GUIDE.md)** (also the *Guide* page inside the app): the technical reference for developers, covering
+ingestion, parsing, chunking, the diff, retrieval, the agent, freshness, the server, security and evaluation, with flow
+diagrams, the design decisions, and every setting and web route in the appendices.
 
 ## Status
 - [x] Phase 0: corpus discovery scanner (`rag scan`)
@@ -27,7 +28,7 @@ and admins, Part 2 explains how it works inside, with every setting and web rout
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
       effort); prompts v5, v6 and v7 exist for evaluation only, v4 is live
-- [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
+- [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML), a real Postgres server, a real
       Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
       in one chat (`scripts/live_freshness_check.py`)
@@ -233,7 +234,7 @@ Changing a password or resetting it signs out every other device.
 - `src/rag/interfaces.py`: Parser and Embedder contracts (VectorIndex in `index/base.py`, Reranker in `search/rerank.py`)
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
 - `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Docling and Azure for command-line tools; plain text), router, cache
-- `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see `docs/PIPELINE.md`)
+- `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see the Guide, section 4)
   - Tables from PDF parsers (HTML, often one long line) become pipe tables, one row per line (`htmltable.py`): spans are expanded, a table that continues on the next page keeps its column header, and a long table splits between rows with the header repeated, so a number is never separated from its columns.
 - `src/rag/index/`: code-aware, every-script tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher

@@ -54,6 +54,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
     });
   };
 
+  const [shown, setShown] = useState(0);  // bumped each time a chat's saved messages are loaded
   useEffect(() => {
     setPanel(null);
     if (!convId) { setMsgs([]); return; }
@@ -64,6 +65,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       .then((r) => {
         let loaded: ChatMsg[] = r.messages.map((m) => ({ ...m, id: String(m.id) }));
         stick.current = true;
+        setShown((n) => n + 1);  // another chat's messages: ease them in instead of swapping in place
         if (!r.running) { setMsgs(loaded); return; }
         // an answer is still being written (the page was refreshed, or the chat was opened elsewhere): show the
         // question it belongs to, then join the answer from its start and follow it live
@@ -200,7 +202,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
               </motion.div>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={(f) => void retryFile(m.id, f.id)} />)}</div>
+            <div key={shown} className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8 fade-in">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={(f) => void retryFile(m.id, f.id)} />)}</div>
           )}
         </div>
 

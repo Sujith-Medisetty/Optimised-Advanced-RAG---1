@@ -141,7 +141,12 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
 .ring-pulse { animation: ring 1.4s ease-out infinite; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-.skeleton { background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; border-radius: 8px; }
+/* Loading placeholders appear only when a load is slow (after 0.2 s), so a fast load never flashes one. */
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+.skeleton { background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%); background-size: 200% 100%; animation: appear 0.2s ease-out 0.2s both, shimmer 1.6s linear infinite; border-radius: 8px; }
+.appear-late { animation: appear 0.2s ease-out 0.25s both; }
+/* New content (a tab, a result) eases in instead of popping. */
+.fade-in { animation: appear 0.16s ease-out both; }
 @keyframes flow { to { background-position: 24px 0; } }
 .flow-line { background-image: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 12px); background-size: 24px 2px; animation: flow 0.8s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .dot, .spin, .ring-pulse, .skeleton, .flow-line { animation: none; } .scroll-smooth { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .dot, .spin, .ring-pulse, .skeleton, .flow-line, .fade-in, .appear-late { animation: none; } .scroll-smooth { scroll-behavior: auto; } }

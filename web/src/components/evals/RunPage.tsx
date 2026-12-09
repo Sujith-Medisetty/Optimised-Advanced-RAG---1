@@ -35,6 +35,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [ack, setAck] = useState(false);
   const [confirmHigh, setConfirmHigh] = useState(false);
   const [est, setEst] = useState<Estimate | null>(null);
+  const [estStale, setEstStale] = useState(false);  // options changed: the shown estimate is being recomputed
   const [estErr, setEstErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -88,11 +89,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const key = JSON.stringify([picked, size, tries, workers, overrides, docs, judge, prices]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
-    setEst(null); setEstErr("");
-    if (picked.length === 0) return;
+    setEstStale(true); setEstErr("");
+    if (picked.length === 0) { setEst(null); return; }
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }).then((r) => { setEst(r); setEstErr(""); }).catch((e) => setEstErr(e.message));
+      api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }).then((r) => { setEst(r); setEstStale(false); setEstErr(""); }).catch((e) => setEstErr(e.message));
     }, 350);
     return () => clearTimeout(timer.current);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -116,11 +117,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     const lim = est.limits, needTok = Math.ceil(est.tokens.mid * 1.5), needUsd = est.usd ? Math.ceil(est.usd.mid * 1.5 * 100) / 100 : lim.per_run_usd;
     try {
       await api("/api/evals/limits", { method: "PUT", json: { values: { per_run_tokens: Math.max(lim.per_run_tokens, needTok), per_day_tokens: Math.max(lim.per_day_tokens, needTok * 3), per_run_usd: Math.max(lim.per_run_usd, needUsd), per_day_usd: Math.max(lim.per_day_usd, needUsd * 3) } } });
-      setEst(null); const r = await api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }); setEst(r);
+      setEstStale(true); const r = await api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }); setEst(r); setEstStale(false);
     } catch (e) { toast("bad", (e as Error).message); }
   };
   const dollars = est?.usd;
-  const canStart = !!est && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;
+  const canStart = !!est && !estStale && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;
   const noSetsFor = docs.length > 0 && shown.length === 0;
 
   return (
@@ -214,7 +215,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
           <div className="min-w-0 flex-1 space-y-3">
             <div><h3 className="font-semibold">This costs real money</h3><p className="text-sm text-muted mt-0.5">Every question is a normal paid request with <b>your saved keys</b>: to the model{judge.mode !== "none" ? " (and the judge)" : ""} and to Voyage for searching. Check the estimate, then start.</p></div>
             {picked.length === 0 ? <div className="text-sm text-muted">Choose documents and at least one question set to see the estimate.</div> : estErr ? <div className="text-sm text-bad">{estErr}</div> : !est ? <Skeleton className="h-14" /> : (
-              <div className="grid sm:grid-cols-4 gap-3 text-sm">
+              <div className={cx("grid sm:grid-cols-4 gap-3 text-sm transition-opacity duration-200", estStale && "opacity-50")} aria-busy={estStale}>
                 <div><div className="text-xs text-muted">Answers</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{est.questions} questions × {tries}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
                 <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{tokens(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${tokens(est.split.cached)} more re-read from cache · ` : ""}range {tokens(est.tokens.low)}–{tokens(est.tokens.high)} in + out</div></div>
                 <div><div className="text-xs text-muted">Cost</div><div className="text-lg font-semibold tabular">{dollars ? `${usd(dollars.low)}–${usd(dollars.high)}` : "unknown"}</div><div className="text-xs text-muted">{dollars ? `about ${usd(dollars.mid)}` : "add prices under More options"}</div></div>

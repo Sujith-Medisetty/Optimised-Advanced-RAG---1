@@ -1,5 +1,7 @@
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
@@ -43,7 +45,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
-                    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div><div className="whitespace-pre-wrap">{a.answer || a.error || "(empty)"}</div></div>
+                    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
                     {a.missing.length > 0 && <div className="text-bad">Missing: {a.missing.join(", ")}</div>}
                     {a.forbidden.length > 0 && <div className="text-bad">Must not say, but did: {a.forbidden.join(", ")}</div>}

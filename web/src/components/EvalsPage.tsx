@@ -39,6 +39,8 @@ export function EvalsPage() {
   const [startNew, setStartNew] = useState<string[] | null>(null);
   const [openSet, setOpenSet] = useState<string | null>(null);  // open this set's page when the Question sets tab shows
   const [prefill, setPrefill] = useState<string | null>(null);  // a set whose Run button was pressed: the Run tab opens with it filled in
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["run"]));  // a tab stays mounted once shown, so switching back is instant
+  useEffect(() => { setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab))); }, [tab]);
 
   const loadRuns = useCallback(() => api<{ runs: RunRow[] }>(`/api/evals?archived=${archived}`).then((r) => setRuns(r.runs)).catch((e) => toast("bad", e.message)), [archived]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadSets = useCallback(() => api<{ sets: SetInfo[] }>("/api/evals/sets").then((r) => setSets(r.sets)).catch((e) => toast("bad", e.message)), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,23 +57,31 @@ export function EvalsPage() {
   }, [job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = async () => { try { await api("/api/evals/job/stop", { method: "POST" }); refresh(); } catch (e) { toast("bad", (e as Error).message); } };
-  const openRun = (id: string) => { if (id === "results") { setView({ kind: "tabs" }); setTab("results"); } else setView({ kind: "run", id }); };
-  const back = () => setView({ kind: "tabs" });
+  // Opening a result starts at its top; going back returns to where the list was.
+  const scroller = useRef<HTMLDivElement>(null);
+  const listTop = useRef(0);
+  const show = (next: typeof view) => {
+    if (view.kind === "tabs" && next.kind !== "tabs") listTop.current = scroller.current?.scrollTop ?? 0;
+    setView(next);
+    requestAnimationFrame(() => scroller.current?.scrollTo({ top: next.kind === "tabs" ? listTop.current : 0 }));
+  };
+  const openRun = (id: string) => { if (id === "results") { show({ kind: "tabs" }); setTab("results"); } else show({ kind: "run", id }); };
+  const back = () => show({ kind: "tabs" });
   const started = () => { refresh(); setSeen(""); };
   const showJob = job && (job.active || (job.run_ids?.length && seen !== job.id));
 
   return (
-    <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-      {view.kind === "run" ? <RunView id={view.id} back={back} onChanged={reloadAll} /> : view.kind === "compare" ? <CompareView a={view.a} b={view.b} back={back} /> : (
-        <>
+    <div ref={scroller} className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
+      {view.kind === "run" && <div className="fade-in"><RunView id={view.id} back={back} onChanged={reloadAll} /></div>}
+      {view.kind === "compare" && <div className="fade-in"><CompareView a={view.a} b={view.b} back={back} /></div>}
+      <div hidden={view.kind !== "tabs"}>
           <PageHeader title="Evaluations" subtitle="Measure answer quality on question sets for your documents." />
           {showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>}
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
-          {tab === "run" && <RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} />}
-          {tab === "results" && (runs ? <Results runs={runs} open={openRun} compare={(a, b) => setView({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />)}
-          {tab === "sets" && (sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />)}
-        </>
-      )}
+          <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} /></div>
+          {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />}</div>}
+          {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}
+      </div>
     </div></div>
   );
 }

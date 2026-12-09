@@ -8,14 +8,22 @@ import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
 import type { Conversation, Me, Overview } from "./types";
 import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
 
-// Pages other than the chat load only when opened, so the first screen arrives sooner.
-const PeoplePage = lazy(() => import("./components/PeoplePage").then((m) => ({ default: m.PeoplePage })));
-const EvalsPage = lazy(() => import("./components/EvalsPage").then((m) => ({ default: m.EvalsPage })));
-const MemoryPage = lazy(() => import("./components/MemoryPage").then((m) => ({ default: m.MemoryPage })));
-const SettingsPage = lazy(() => import("./components/SettingsPage").then((m) => ({ default: m.SettingsPage })));
-const PipelinePage = lazy(() => import("./components/PipelinePage").then((m) => ({ default: m.PipelinePage })));
-const SourcesPage = lazy(() => import("./components/SourcesPage").then((m) => ({ default: m.SourcesPage })));
-const GuidePage = lazy(() => import("./components/GuidePage").then((m) => ({ default: m.GuidePage })));
+// Pages other than the chat are separate bundles, so the first screen arrives sooner. Once it is up, every page's code
+// is fetched in the background (preloadPages), so opening a page never waits for its code.
+const PAGES = {
+  people: () => import("./components/PeoplePage"), evals: () => import("./components/EvalsPage"),
+  memory: () => import("./components/MemoryPage"), settings: () => import("./components/SettingsPage"),
+  pipeline: () => import("./components/PipelinePage"), sources: () => import("./components/SourcesPage"),
+  guide: () => import("./components/GuidePage"),
+};
+const preloadPages = () => { for (const load of Object.values(PAGES)) void load(); };
+const PeoplePage = lazy(() => PAGES.people().then((m) => ({ default: m.PeoplePage })));
+const EvalsPage = lazy(() => PAGES.evals().then((m) => ({ default: m.EvalsPage })));
+const MemoryPage = lazy(() => PAGES.memory().then((m) => ({ default: m.MemoryPage })));
+const SettingsPage = lazy(() => PAGES.settings().then((m) => ({ default: m.SettingsPage })));
+const PipelinePage = lazy(() => PAGES.pipeline().then((m) => ({ default: m.PipelinePage })));
+const SourcesPage = lazy(() => PAGES.sources().then((m) => ({ default: m.SourcesPage })));
+const GuidePage = lazy(() => PAGES.guide().then((m) => ({ default: m.GuidePage })));
 
 type View = "chat" | "sources" | "pipeline" | "memory" | "evals" | "people" | "settings" | "profile" | "guide";
 const VIEWS: View[] = ["chat", "sources", "pipeline", "memory", "evals", "people", "settings", "profile", "guide"];
@@ -58,6 +66,7 @@ export default function App() {
   const loadConvs = useCallback(() => api<{ conversations: Conversation[] }>("/api/conversations").then((r) => setConvs(r.conversations)).catch(() => {}), []);
   const loadOverview = useCallback(() => api<Overview>("/api/overview").then(setOverview).catch(() => {}), []);
   useEffect(() => { if (me) { void loadConvs(); void loadOverview(); } }, [me, loadConvs, loadOverview]);
+  useEffect(() => { if (!me) return; const t = setTimeout(preloadPages, 800); return () => clearTimeout(t); }, [me]);
   useEffect(() => { if (me && (route.view === "chat" || route.view === "sources")) void loadOverview(); }, [route.view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (view: View, arg?: string | null) => { location.hash = arg ? `#/${view}/${arg}` : `#/${view}`; };
@@ -187,9 +196,9 @@ export default function App() {
             <span className="font-semibold tracking-tight">Knowledge</span>
           </header>
           <div className="flex-1 min-h-0 relative">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}>
-                <Suspense fallback={<div className="h-full grid place-items-center"><Spinner /></div>}>
+            <AnimatePresence initial={false}>
+              <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0 } }} transition={{ duration: 0.14, ease: "easeOut" }}>
+                <Suspense fallback={<div className="h-full grid place-items-center appear-late"><Spinner /></div>}>
                 {route.view === "chat" && <Chat me={me} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} onNaming={startNaming} onTitle={gotTitle} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
                 {route.view === "pipeline" && <PipelinePage overview={overview} focus={route.arg} clearFocus={() => go("pipeline")} />}
