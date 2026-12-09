@@ -12,6 +12,7 @@ What it does (each step can be switched off in NormalizeConfig):
   * join hard-wrapped lines into paragraphs and repair words hyphenated across a line break
   * remove running headers/footers and bare page numbers (lines repeating many times)
   * re-join a paragraph that was split by a page break or a removed header/footer
+  * join a raised ordinal the parser split off its number ("3 rd" -> "3rd"), only when the suffix fits the number
 Fenced code blocks and tables are never reflowed.
 """
 
@@ -33,6 +34,7 @@ class NormalizeConfig:
     repeat_max_len: int = 90  # ...and be a short standalone line
     repeat_min_len: int = 12  # shorter repeated lines ("Note", "Example") are kept
     merge_across_breaks: bool = True
+    join_ordinals: bool = True  # "3 rd March" (a raised ordinal the parser split off) -> "3rd March"
 
 
 @dataclass(frozen=True)
@@ -93,12 +95,30 @@ class _Block:
     pages: list[tuple[int, int]] = field(default_factory=list)  # (first, last) page of each of `lines`
 
 
-def _clean_line(line: str) -> str:
+def _clean_line(line: str, ordinals: bool = True) -> str:
     line = unicodedata.normalize("NFC", line).translate(_INVISIBLE).replace(" ", " ")
     expanded = line.expandtabs(4)
     indent = len(expanded) - len(expanded.lstrip(" "))
     body = re.sub(r" {2,}", " ", expanded.lstrip(" ")).rstrip()
+    if ordinals and _SPLIT_ORDINAL.search(body):
+        masked, spans = _mask_code_spans(body)
+        body = _unmask(_SPLIT_ORDINAL.sub(_join_ordinal, masked), spans)
     return " " * indent + body if body else ""
+
+
+_SPLIT_ORDINAL = re.compile(r"(?<![\w.,])(\d{1,4}) (st|nd|rd|th)\b(?![\w'’])")
+
+
+def _ordinal_suffix(n: int) -> str:
+    if n % 100 in (11, 12, 13):
+        return "th"
+    return {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+
+
+def _join_ordinal(m: re.Match[str]) -> str:
+    """Join "3 rd" back into "3rd" (a superscript the parser turned into a separate word), but only when the suffix
+    is the right one for the number: "21 st" joins, "5 st" (an address, a unit) is left alone."""
+    return m.group(1) + m.group(2) if _ordinal_suffix(int(m.group(1))) == m.group(2) else m.group(0)
 
 
 # ------------------------------------------------------------------- pass 1: lines, pages, noise
@@ -208,7 +228,7 @@ def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
                 in_comment = True
                 masked = masked.split("<!--", 1)[0]
             line = _unmask(masked, spans)
-        cleaned = _clean_line(line)
+        cleaned = _clean_line(line, cfg.join_ordinals)
         out.append(_Ln(cleaned, page, None, break_before=pending_break and bool(cleaned), src=number))
         if cleaned:
             pending_break = False

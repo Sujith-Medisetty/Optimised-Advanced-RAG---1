@@ -141,6 +141,20 @@ def test_thematic_breaks_dropped() -> None:
     assert norm("above\n\n---\n\nbelow") == "above\n\nbelow"
 
 
+def test_a_raised_ordinal_the_parser_split_off_is_joined_back() -> None:
+    # PDFs set "3rd" with a raised "rd"; parsers often emit it as a separate word, so "3rd March" was never found
+    assert norm("The consultation ended on 3 rd March 2026.") == "The consultation ended on 3rd March 2026."
+    assert norm("the 21 st century, the 2 nd and 11 th and 112 th items") == \
+        "the 21st century, the 2nd and 11th and 112th items"
+
+
+def test_a_number_and_a_word_that_only_look_like_an_ordinal_are_left_alone() -> None:
+    assert norm("Meet at 5 st Main.") == "Meet at 5 st Main."  # wrong suffix for 5: an address, not "5th"
+    assert norm("version 1.3 rd release") == "version 1.3 rd release"  # part of a decimal
+    assert norm("run `echo 3 rd` here") == "run `echo 3 rd` here"  # inline code is never touched
+    assert norm("on 3 rd May", join_ordinals=False) == "on 3 rd May"
+
+
 def test_headings_and_quotes_kept_separate() -> None:
     raw = "# Title\nbody line one\nbody line two\n\n> quoted\n> text"
     assert norm(raw) == "# Title\n\nbody line one body line two\n\n> quoted\n> text"

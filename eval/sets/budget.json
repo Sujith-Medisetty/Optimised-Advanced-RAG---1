@@ -3,7 +3,7 @@
  "requires": [
   "canada-budget-2026-chapters3-5-100pages.pdf"
  ],
- "note": "18 answer-level questions built from eval/unseen/budget_golden.json; numbers checked against the PDF text",
+ "note": "18 answer-level questions built from eval/unseen/budget_golden.json; numbers checked against the PDF text; pages and answers checked on 2026-12-08 against the file version with sha256 6c0c66de... (earlier uploads had two fewer pages before Chapter 4 and printed pages 250-252)",
  "questions": [
   {
    "id": "bud-01",
@@ -91,7 +91,7 @@
    ],
    "source": "canada-budget",
    "pages": [
-    65
+    67
    ]
   },
   {
@@ -107,7 +107,7 @@
    ],
    "source": "canada-budget",
    "pages": [
-    65
+    67
    ]
   },
   {
@@ -138,25 +138,20 @@
    ],
    "source": "canada-budget",
    "pages": [
-    65
+    67
    ]
   },
   {
    "id": "bud-07",
-   "group": "table",
+   "group": "absent",
    "question": "How much does the table give CATSA, and in which year? And the Canada Council for the Arts in 2029-30?",
-   "kind": "facts",
-   "expected": "CATSA 776 million in the first year; the Canada Council 2029-30 value must be read from the table",
-   "must_include": [
-    [
-     "776"
-    ]
-   ],
+   "kind": "abstain",
+   "expected": "Not in the document: this version of the file has no CATSA row or 2029-30 Canada Council figure (it skips printed pages 250-252, where the rest of the Chapter 4 table is)",
    "source": "canada-budget",
-   "pages": [
-    66
-   ],
-   "notes": "Only the CATSA amount is checked; the Canada Council part needs a human look."
+   "notes": "Written for an earlier upload of this PDF, which had the CATSA row (776) on printed page 250. The file indexed since 2026-12-06 (sha256 6c0c66de...) jumps from printed page 249 (PDF page 67) to 253: the row is not in it. Now checks the assistant says so instead of inventing a figure.",
+   "must_not_include": [
+    "776"
+   ]
   },
   {
    "id": "bud-08",
@@ -174,7 +169,7 @@
    ],
    "source": "canada-budget",
    "pages": [
-    65
+    67
    ]
   },
   {

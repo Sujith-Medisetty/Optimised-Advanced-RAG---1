@@ -15,6 +15,8 @@ How the evidence is located, per question (best first):
                This also tells whether the parse kept it (P5) and whether one chunk holds it whole (C2).
     page       no quotes, but `source` and `pages`: the chunks of that file on those pages are the evidence. Coarser
                (a page holds several chunks), and the parse and chunk stages cannot be checked.
+    table      the evidence is in a spreadsheet (CSV/TSV/XLSX): its passages are only a summary (columns, a few sample
+               rows), so the evidence counts as found and given only when a table query ran on the file.
     none       neither: the question is not traced (it still counts for accuracy).
 
 A question with several quotes needs every one of them: a group of chunks per quote, and a stage passes only when
@@ -30,6 +32,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from rag.eval.draft import norm
@@ -64,6 +67,7 @@ class DocView:
     source_path: str
     title: str
     chunks: tuple[ChunkView, ...]
+    kind: str = "doc"  # "data" for a CSV/TSV/XLSX file: its passages are only a summary, its rows are reached by SQL
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class Evidence:
     intact: bool | None = None  # every quote sits whole inside one chunk (quote method only)
     note: str = ""
     labels: tuple[str, ...] = ()  # what each group is, for people: the quote itself, or "pages 3, 4"
+    files: tuple[frozenset[str], ...] = ()  # the file(s) each group's chunks belong to (a table query reaches a file)
 
 
 @dataclass
@@ -81,15 +86,16 @@ class Retrieval:
     """What one answer's lookups returned, recorded while it runs."""
     searches: list[dict[str, list[str]]] = field(default_factory=list)  # {"candidates": [...], "returned": [...]}
     read: list[str] = field(default_factory=list)  # chunk ids a read tool returned (sections, neighbours, line ranges)
+    tables: list[str] = field(default_factory=list)  # files a table query (SQL over a CSV/XLSX) ran on successfully
 
     def to_json(self) -> dict[str, Any]:
-        return {"searches": self.searches, "read": self.read}
+        return {"searches": self.searches, "read": self.read, "tables": self.tables}
 
     @staticmethod
     def from_json(d: dict[str, Any] | None) -> Retrieval:
         d = d or {}
         return Retrieval([{"candidates": list(s.get("candidates", [])), "returned": list(s.get("returned", []))}
-                          for s in d.get("searches", [])], list(d.get("read", [])))
+                          for s in d.get("searches", [])], list(d.get("read", [])), list(d.get("tables", [])))
 
 
 # ------------------------------------------------------------------------------------------- locating evidence
@@ -107,21 +113,31 @@ def locate(q: EvalQuestion, docs: Sequence[DocView]) -> Evidence:
     found = matching_docs(q.source, docs) if q.source else list(docs)
     if q.source and not found:
         return Evidence("none", note=f"no indexed file matches {q.source!r}")
+    text = [d for d in found if d.kind != "data"]
+    data = frozenset(d.source_path for d in found if d.kind == "data")
     quotes = [x for x in q.evidence if len(norm(x)) >= MIN_QUOTE]
     if quotes:
-        return _by_quotes(quotes, found)
-    if q.pages and q.source:
-        return _by_pages(q.pages, found)
+        return _by_quotes(quotes, text, data)
+    if data and not text:  # only spreadsheets (named, or all the run has): only a table query reaches their rows
+        return Evidence("table", (frozenset(),), labels=("a table query on " + ", ".join(sorted(
+            Path(x).name for x in data)),), files=(data,))
+    if q.pages and q.source and text:
+        return _by_pages(q.pages, text)
     return Evidence("none", note="no evidence quote or page to follow")
 
 
-def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> Evidence:
+def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[str] = frozenset()) -> Evidence:
     """Each quote is looked for in each document's indexed text (its chunks, normalized and joined in order). Where it
     is found, every chunk its span touches is its evidence: one chunk when it sits whole inside one (intact), several
-    when chunking split it."""
+    when chunking split it. A quote not in any document's text, when the question also covers spreadsheets (`data`),
+    is taken to be a spreadsheet row: their passages are only a summary, so it is reached by a table query on them,
+    and it is not a parse loss."""
     joined = [_joined(d) for d in docs]
+    owner = {c.chunk_id: d.source_path for d in docs for c in d.chunks}
     groups: list[frozenset[str]] = []
+    files: list[frozenset[str]] = []
     parsed = intact = True
+    in_text = 0
     for quote in quotes:
         nq = norm(quote)
         hit: set[str] = set()
@@ -133,13 +149,21 @@ def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> Evidence:
                 hit.update(touched)
                 whole = whole or len(touched) == 1
                 at = text.find(nq, at + 1)
+        if not hit and data:
+            groups.append(frozenset())
+            files.append(data)
+            continue
+        in_text += 1
         if not hit:
             parsed = intact = False
         elif not whole:
             intact = False
         groups.append(frozenset(hit))
+        files.append(frozenset(owner[c] for c in hit))
+    if not in_text:  # every quote is a spreadsheet row: nothing to check about parsing or chunking
+        return Evidence("table", tuple(groups), None, None, "", tuple(quotes), tuple(files))
     return Evidence("quote", tuple(groups), parsed, intact,
-                    "" if parsed else "a quote is not in the indexed text", tuple(quotes))
+                    "" if parsed else "a quote is not in the indexed text", tuple(quotes), tuple(files))
 
 
 def missing_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> list[str]:
@@ -168,12 +192,20 @@ def _by_pages(pages: Sequence[int], docs: Sequence[DocView]) -> Evidence:
                     if c.page_start is not None and wanted & set(range(c.page_start, (c.page_end or c.page_start) + 1)))
     if not ids:
         return Evidence("none", note=f"no indexed passage is on page(s) {sorted(wanted)}")
-    return Evidence("page", (ids,), labels=("pages " + ", ".join(map(str, sorted(wanted))),))
+    files = frozenset(d.source_path for d in docs for c in d.chunks if c.chunk_id in ids)
+    return Evidence("page", (ids,), labels=("pages " + ", ".join(map(str, sorted(wanted))),), files=(files,))
 
 
 # ----------------------------------------------------------------------------------------------- one answer
-def _all_hit(groups: Sequence[frozenset[str]], seen: set[str]) -> bool:
-    return bool(groups) and all(g & seen for g in groups)
+def _reached(ev: Evidence, i: int, chunks: set[str], tables: set[str]) -> bool:
+    """Group i reached this point: one of its chunks is in `chunks`, or a table query ran over its file (SQL reads the
+    whole table, so the rows it needed were within reach; which rows it picked is the answer's job)."""
+    files = ev.files[i] if i < len(ev.files) else frozenset()
+    return bool(ev.groups[i] & chunks) or bool(files & tables)
+
+
+def _all_reached(ev: Evidence, chunks: set[str], tables: set[str]) -> bool:
+    return bool(ev.groups) and all(_reached(ev, i, chunks, tables) for i in range(len(ev.groups)))
 
 
 def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None) -> dict[str, Any]:
@@ -184,21 +216,23 @@ def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None) -> d
         c for s in got.searches for c in s.get("returned", [])}
     returned = {c for s in got.searches for c in s.get("returned", [])}
     given = returned | set(got.read)
+    tables = set(got.tables)
     stages: dict[str, bool | None] = {
         "parsed": ev.parsed, "intact": ev.intact,
-        "searched": bool(got.searches or got.read),
-        "found": _all_hit(ev.groups, candidates),
-        "given": _all_hit(ev.groups, given),
+        "searched": bool(got.searches or got.read or got.tables),
+        "found": _all_reached(ev, candidates, tables),
+        "given": _all_reached(ev, given, tables),
         "correct": verdict == "pass" if verdict in ("pass", "fail") else None,
         "cited": page_ok,
     }
     lost = lost_at(stages, verdict, page_ok)
     out: dict[str, Any] = {"method": ev.method, "stages": stages, "lost_at": lost}
     if len(ev.groups) > 1:  # several pieces: how many got how far, and which never reached the assistant
-        out["pieces"] = {"total": len(ev.groups), "found": sum(1 for g in ev.groups if g & candidates),
-                         "given": sum(1 for g in ev.groups if g & given),
-                         "not_given": [lab[:160] for g, lab in zip(ev.groups, ev.labels, strict=False)
-                                       if not g & given]}
+        reached = [_reached(ev, i, given, tables) for i in range(len(ev.groups))]
+        out["pieces"] = {"total": len(ev.groups),
+                         "found": sum(1 for i in range(len(ev.groups)) if _reached(ev, i, candidates, tables)),
+                         "given": sum(reached),
+                         "not_given": [lab[:160] for ok, lab in zip(reached, ev.labels, strict=False) if not ok]}
     if ev.note:
         out["note"] = ev.note
     return out
@@ -222,7 +256,7 @@ def lost_at(stages: dict[str, Any], verdict: str, page_ok: bool | None) -> str:
 def scorecard(records: Iterable[Any]) -> dict[str, Any] | None:
     """Stage pass rates over the traced answers, and where the wrong answers were lost (with the questions behind
     each). None when no answer of the run carries a trace (runs made before traces were recorded)."""
-    traced = [r for r in records if getattr(r, "trace", None) and r.trace.get("method") in ("quote", "page")
+    traced = [r for r in records if getattr(r, "trace", None) and r.trace.get("method") in ("quote", "page", "table")
               and r.verdict in ("pass", "fail")]
     if not traced:
         return None
@@ -243,6 +277,7 @@ def scorecard(records: Iterable[Any]) -> dict[str, Any] | None:
     return {
         "traced": len(traced),
         "by_quote": sum(1 for r in traced if r.trace["method"] == "quote"),
+        "by_table": sum(1 for r in traced if r.trace["method"] == "table"),
         "stages": {s: rate(s) for s in ("parsed", "intact", "searched", "found", "given", "correct", "cited")},
         "losses": [{"stage": s, "label": LOSS_LABELS[s], "count": losses[s], "questions": questions.get(s, [])}
                    for s in LOSSES if losses[s]],
@@ -260,7 +295,7 @@ def docs_from_manifest(manifest: Any, doc_ids: Iterable[str] | None = None) -> l
         meta = state[0]
         out.append(DocView(meta.doc_id, meta.source_path, meta.title, tuple(
             ChunkView(c.chunk_id, c.text, c.page_start, c.page_end, c.start_line, c.end_line)
-            for c in manifest.chunks(doc_id))))
+            for c in manifest.chunks(doc_id)), "data" if meta.source_kind == "data" else "doc"))
     return out
 
 

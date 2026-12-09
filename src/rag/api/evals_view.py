@@ -295,7 +295,7 @@ def check_quotes(q: EvalQuestion, requires: list[str], docs: list[DocView]) -> N
     scope = [d for d in docs if Path(d.source_path).name.casefold() in names] if names else docs
     if q.source:
         scope = matching_docs(q.source, scope) or scope
-    if not scope:
+    if not scope or any(d.kind == "data" for d in scope):  # spreadsheet rows are not in the passages: not checkable
         return
     bad = missing_quotes(q.evidence, scope)
     if bad:

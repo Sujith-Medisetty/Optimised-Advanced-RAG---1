@@ -14,7 +14,7 @@ type Ans = {
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
 };
 type Rate = { passed: number; of: number } | null;
-type EvidenceCard = { traced: number; by_quote: number; wrong: number; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
+type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
 type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
@@ -26,7 +26,7 @@ function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
   if (!card) return <Card className="mt-3 p-4 text-[13px] text-muted">Evidence trace: not available for this run (it was made before answers recorded what their searches returned).</Card>;
   return (
     <Card className="mt-3 p-4">
-      <div className="text-[13px] text-muted mb-3">Where the evidence went · {card.traced} answers traced ({card.by_quote} by exact quote, the rest by page)</div>
+      <div className="text-[13px] text-muted mb-3">Where the evidence went · {card.traced} answers traced ({card.by_quote} by exact quote, {card.traced - card.by_quote - (card.by_table ?? 0)} by page, {card.by_table ?? 0} by table query)</div>
       <div className="space-y-1.5">{STAGES.map(([key, label]) => {
         const r = card.stages[key];
         if (!r) return null;

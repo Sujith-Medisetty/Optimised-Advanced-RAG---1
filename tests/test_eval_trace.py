@@ -291,3 +291,73 @@ def test_saving_a_question_refuses_a_quote_that_is_not_in_the_document_word_for_
         save_question(store, "mine", {**base, "evidence": ["Senior engineers earn between"]}, docs=[DOC, pay])
     # nothing indexed yet: nothing to check against, so it is saved
     assert save_question(store, "mine", {**base, "evidence": ["any sentence at all here"]}, docs=[OTHER])
+
+
+# ------------------------------------------------------------------------------------- table queries
+SHEET = DocView("t1", "/data/uploads/company/u1/orders.csv", "orders",
+                (ChunkView("r1", "# orders.csv\n\nTable with 3 rows and 2 columns.", 1, 1, 0, 2),), "data")
+
+
+def test_a_table_query_on_the_evidence_file_counts_as_reaching_it() -> None:
+    ev = locate(q(source="orders", pages=[1]), [SHEET])
+    asked = Retrieval(tables=["/data/uploads/company/u1/orders.csv"])  # SQL over the file: no passages at all
+    t = trace(ev, asked, "pass", None)
+    assert t["stages"]["searched"] and t["stages"]["found"] and t["stages"]["given"]
+    assert trace(ev, asked, "fail", None)["lost_at"] == "answer"  # it had the table and still answered wrongly
+    other = Retrieval(tables=["/data/uploads/company/u1/customers.csv"])
+    assert trace(ev, other, "fail", None)["lost_at"] == "retrieve"  # it queried the wrong file
+
+
+def test_table_queries_survive_storing_and_reading_back() -> None:
+    r = Retrieval([{"candidates": ["a"], "returned": ["a"]}], ["b"], ["/x/orders.csv"])
+    assert Retrieval.from_json(r.to_json()) == r
+    assert Retrieval.from_json({"searches": [], "read": []}).tables == []  # answers stored before table queries
+
+
+def test_the_recording_toolbox_notes_a_real_table_query(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "orders.csv", "order,total\n1,40\n2,60\n")
+    got_ = Retrieval()
+    tools = recording_tools(Tools)(ctx.rag, (), viewer=alice.get("/api/me").json()["user"]["id"], got=got_)
+    out = tools.query_table("orders.csv", "SELECT SUM(total) AS s FROM t")
+    assert "error" not in out, out
+    assert len(got_.tables) == 1 and got_.tables[0].endswith("orders.csv")
+    assert tools.query_table("orders.csv", "DELETE FROM t").get("error") and len(got_.tables) == 1  # failures don't count
+
+
+
+def test_a_spreadsheet_row_quoted_as_evidence_is_reached_only_by_a_table_query() -> None:
+    # a spreadsheet's passages are a summary: the row is not in them, and that is not a parse loss
+    ev = locate(q(source="orders", evidence="ORD-000000042,C00000007,2019-01-03"), [SHEET])
+    assert (ev.method, ev.parsed, ev.intact) == ("table", None, None)
+    read_summary = Retrieval([{"candidates": ["r1"], "returned": ["r1"]}])
+    assert trace(ev, read_summary, "fail", None)["lost_at"] == "retrieve"  # the summary does not hold the row
+    queried = Retrieval(tables=[SHEET.source_path])
+    assert trace(ev, queried, "fail", None)["lost_at"] == "answer"
+
+
+def test_a_spreadsheet_question_without_quotes_is_traced_by_table_query() -> None:
+    ev = locate(q(source="orders"), [SHEET])
+    assert ev.method == "table" and ev.labels == ("a table query on orders.csv",)
+    assert locate(q(source=""), [SHEET]).method == "table"  # a set over spreadsheets only, questions name no file
+    assert locate(q(source=""), [SHEET, DOC]).method == "none"  # mixed, no file named, no quote: nothing to follow
+
+
+def test_a_question_over_a_pdf_and_a_spreadsheet_checks_each_quote_where_it_can_be() -> None:
+    ev = locate(q(source="", evidence=["returned within 45 days of delivery", "ORD-000000042,C00000007"]),
+                [DOC, SHEET])
+    assert ev.method == "quote" and ev.parsed is True  # the spreadsheet row does not count against parsing
+    assert ev.groups == (frozenset({"c1"}), frozenset())
+    both = Retrieval([{"candidates": ["c1"], "returned": ["c1"]}], tables=[SHEET.source_path])
+    t = trace(ev, both, "pass", None)
+    assert t["stages"]["given"] and t["pieces"]["given"] == 2
+
+
+def test_quotes_for_a_spreadsheet_are_not_refused_on_save(tmp_path: Any) -> None:
+    from rag.api.evals_view import open_store, save_question
+    store = open_store(tmp_path)
+    store.put_qset("sheets", ["orders.csv"], [])
+    saved = save_question(store, "sheets", {"id": "o1", "question": "Total of order 42?", "must_include": [["40"]],
+                                            "evidence": ["ORD-000000042,C00000007"]}, docs=[SHEET])
+    assert saved["evidence"] == ["ORD-000000042,C00000007"]

@@ -261,6 +261,18 @@ def recording_tools(base: type) -> type:
             self.got.read.extend(c["chunk_id"] for c in out.get("chunks", []) if c.get("chunk_id"))
             return out
 
+        def query_table(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            out: dict[str, Any] = super().query_table(*args, **kwargs)
+            if "error" not in out and out.get("path"):
+                self.got.tables.append(str(out["path"]))
+            return out
+
+        def query_tables(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            out: dict[str, Any] = super().query_tables(*args, **kwargs)
+            if "error" not in out:
+                self.got.tables.extend(str(p) for p in out.get("source_paths", []))
+            return out
+
         def read_file_range(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
             out: dict[str, Any] = super().read_file_range(path, start_line, end_line)
             found = None if "error" in out else self._doc_by_path(path)

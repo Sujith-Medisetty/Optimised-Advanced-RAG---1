@@ -251,6 +251,7 @@ an edit. Normalization is deterministic and idempotent, and it records which pag
 | Page-break markers and parser comments (page numbers become **metadata**) | Fenced code and tables, never reflowed |
 | Running headers and footers, and bare page numbers: short lines (12–90 characters) repeating 8 or more times | Curly and straight quotes as they are (not unified) |
 | Hyphenation across line wraps; text running across a page break is joined | |
+| A raised ordinal the parser split off its number: "3 rd March" becomes "3rd March" (only when the suffix fits the number, never in inline code) | "5 st Main", "1.3 rd" |
 
 For Markdown and text files and for table summaries, header stripping and de-hyphenation are off: their text is
 written by a person, not printed.
@@ -375,7 +376,7 @@ no key; real quality needs Voyage.
 
 Each indexed document stores the **pipeline version** it was made with. That version combines:
 
-- `PIPELINE_REVISION` (now **6**; raised whenever cleanup or chunking code changes),
+- `PIPELINE_REVISION` (now **7**; raised whenever cleanup or chunking code changes),
 - the chunker's settings (target, maximum, minimum, overlap, merging a short tail, `CHUNKER_VERSION`) and every
   cleanup setting,
 - the keyword-tokenizer version and the BM25 average length,
@@ -878,7 +879,15 @@ joined in order, at least 12 characters): the chunks its span touches are its ev
 source file and pages uses every chunk on those pages instead (weaker: it cannot check parsing or chunking). Refusal
 questions are not traced. While the assistant answers, a recording toolbox notes what each lookup returned: for every
 search, the fused candidates (before the rerank cut) and the passages given; for `read_section`, `get_chunk_context`
-and `read_file_range`, the chunks shown. Every quote must be reached for a stage to pass:
+and `read_file_range`, the chunks shown. **Tables.** A table in a PDF or Word file is indexed as text, one row per line (`| 4.1 Bringing … | 797 | 1,243 |`);
+the `|` marks are dropped before matching, so a quote is the row read left to right (`Bringing Canadians together by
+celebrating our stories and places 797 1,243`): consecutive cells only, column headings are not part of a row, numbers
+as printed. A CSV or Excel file is different: its passages are only a summary (columns, row count, a few sample rows)
+and its rows are reached by SQL. So spreadsheet evidence (method `table`: a quote not found in any text file when the
+question covers spreadsheets, or any question of a run over spreadsheets only) counts as found and given only when a
+table query (`query_table`, `query_tables`) ran successfully on that file; reading the summary does not count, the
+parse and chunk stages are skipped, and quotes for spreadsheets are not checked on save. Every quote must be reached
+for a stage to pass:
 
 ```
  parsed    the quote is in the indexed text                (quote method only)

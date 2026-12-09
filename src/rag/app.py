@@ -63,7 +63,8 @@ MAX_CONSECUTIVE_FAILURES = 20  # systemic trouble, not one bad document: stop in
 # bump when cleanup or chunking CODE changes, so stored documents are processed again
 # 6: each piece of a split block and each block joined across pages carries its own pages and lines; page breaks inside
 #    code fences are counted; a table header is not carried into a new section; Unicode keyword tokens
-PIPELINE_REVISION = "6"
+# 7: a raised ordinal the parser split off its number is joined back ("3 rd March" -> "3rd March")
+PIPELINE_REVISION = "7"
 
 
 # ----------------------------------------------------------------------------------- builders

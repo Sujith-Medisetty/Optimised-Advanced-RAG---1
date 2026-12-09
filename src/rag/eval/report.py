@@ -36,8 +36,9 @@ def format_evidence(card: dict[str, Any] | None) -> list[str]:
     names = {"parsed": "in the indexed text", "intact": "whole inside one passage", "searched": "searched at all",
              "found": "found by a search", "given": "given to the assistant", "correct": "answered right",
              "cited": "right page cited"}
-    lines = [f"  evidence trace: {card['traced']} answers traced ({card['by_quote']} by exact quote, the rest by "
-             "page)"]
+    by_page = card["traced"] - card["by_quote"] - card.get("by_table", 0)
+    lines = [f"  evidence trace: {card['traced']} answers traced ({card['by_quote']} by exact quote, {by_page} by "
+             f"page, {card.get('by_table', 0)} by table query)"]
     for key, label in names.items():
         r = card["stages"].get(key)
         if r:
