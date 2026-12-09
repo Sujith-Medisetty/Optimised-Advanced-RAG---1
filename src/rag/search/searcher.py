@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 class SearchConfig:
     candidates: int = 60  # per retriever
     fuse_k: int = 60
-    dense_weight: float = 1.0
+    dense_weight: float = 2.0  # see Settings.search_dense_weight
     sparse_weight: float = 1.0
     rerank_candidates: int = 40
     top_k: int = 8

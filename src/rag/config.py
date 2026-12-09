@@ -85,7 +85,9 @@ class Settings(BaseSettings):
     sparse_avg_len: float = 110.0  # average keyword tokens per chunk (BM25); `rag status` shows yours
     search_candidates: int = 60
     search_fuse_k: int = 60
-    search_dense_weight: float = 1.0
+    # 2.0 since 2026-12-09 (docs/EXPERIMENT-LOG.md): at 1.0, everyday-worded questions lost passages the meaning search
+    # ranked first, pushed below the rerank pool by unrelated keyword matches; 2.0 kept them, same cost, no loss elsewhere
+    search_dense_weight: float = 2.0
     search_sparse_weight: float = 1.0
     search_rerank_candidates: int = 40
     search_top_k: int = 8

@@ -152,3 +152,25 @@ Same script, timeline and file, `--effort low`, 3 chats per prompt.
 \* a correct reuse of an answer that already had the current figure. Every "old figure" flag the checker raised was a
 history mention ("now 700 EUR, previously 500"), checked by hand. Verdict: both efforts and both prompts pass; low
 effort saves nothing on this simple task. v4 at medium stays live.
+
+## 2026-12-09 · Search-only: meaning weight in the hybrid fusion (1.0 → 2.0, adopted)
+
+Search-only tests (GUIDE 13.1): one search per question, no model. `NIST-Plain-Words` is a hand-written set of 22
+everyday-worded questions checked offline to be hard for keyword search (the right passage outside BM25's top 3 for
+every question). Results for "given to the assistant" (top 8 after rerank):
+
+| Run | Setting | NIST-Plain-Words hit@1 / hit@5 / MRR / missed | NIST-AI-RMF-Hard | Final-Test-2 | Rerank tokens (Plain-Words) |
+|---|---|---|---|---|---|
+| `20261209-091355-fb22` | today (weight 1.0, rerank 40) | 0.77 / 0.86 / 0.83 / **2** | – | 1.00 (`-090004-820c`, 17 q) | 317,722 |
+| `-092018-ef47`, `-092013-bbba`, `-092023-6a26` | meaning weight 2.0 | **0.86 / 0.95 / 0.92 / 0** | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 310,399 |
+| `-092131-e349`, `-092124-0117`, `-092136-a698` | rerank candidates 60 | 0.86 / 0.95 / 0.92 / 0 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 482,211 (+52%) |
+
+Cause of the two misses (p-01, p-07): the meaning search ranked their passage #4 and #1, but reciprocal rank fusion
+with equal weights put passages that both searches found weakly (keyword matches on common words) above them, so they
+fell to #47 in the fused list, below the 40 that get reranked, and the reranker never saw them. Keyword search alone
+ranked nothing first on this set (hit@1 0.00, 9 not found at all).
+
+Verdict: weight 2.0 and rerank 60 fix the same misses with the same scores; 2.0 costs nothing extra, so it is the new
+default (`search_dense_weight`). The easy sets stayed at 100%. Caveats: one search per question (the assistant searches
+several times and may have recovered some misses itself), 22 hard questions on one document. Still to check: an
+answers-mode run of NIST-Plain-Words, and the weight on a second document with everyday-worded questions.
