@@ -536,8 +536,8 @@ class EvalJobs:
                          + (f"; {missed} not judged (stopped)" if missed else "")
                          + (". Answers the judge could not score count as wrong." if errors or missed else "."))
 
-    def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int
-                       ) -> dict[str, Any]:
+    def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
+                       versions: dict[str, str] | None = None) -> dict[str, Any]:
         """Draft questions for a custom set in the background (it takes minutes): progress by model call, Stop keeps
         what is already written, every draft is stored pending."""
         from rag.eval import draft
@@ -573,7 +573,9 @@ class EvalJobs:
                     def on_batch(batch: list[dict[str, Any]]) -> None:
                         now = st.qset(name)
                         if now is not None:
-                            st.put_qset(name, now["requires"], [*now["questions"], *batch])
+                            # the set now has questions written against these file versions
+                            st.put_qset(name, now["requires"], [*now["questions"], *batch],
+                                        {**now.get("checked", {}), **(versions or {})})
 
                     def step() -> None:
                         state.done = min(state.total, state.done + 1)

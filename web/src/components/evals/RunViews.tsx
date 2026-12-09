@@ -12,14 +12,37 @@ type Ans = {
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
   lost_at?: string | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
+  path?: { method: string; stages: Record<string, boolean | null>; note?: string } | null;
 };
 type Rate = { passed: number; of: number } | null;
-type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
+type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
 type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
-const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
-const STAGES: [string, string][] = [["parsed", "In the indexed text"], ["intact", "Whole inside one passage"], ["searched", "Searched at all"], ["found", "Found by a search"], ["given", "Given to the assistant"], ["correct", "Answered right"], ["cited", "Right page cited"]];
+const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
+const STAGES: [string, string][] = [["parsed", "In the indexed text"], ["intact", "Whole inside one passage"], ["searched", "Searched at all"], ["found", "Found by a search"], ["by_meaning", "· by meaning search"], ["by_keyword", "· by keyword search"], ["given", "Given to the assistant"], ["correct", "Answered right"], ["cited", "Right page cited"]];
+
+const METHOD: Record<string, string> = { quote: "by exact quote", page: "by expected page", table: "by table query" };
+const PATH: [string, string][] = [["parsed", "in the text"], ["intact", "one passage"], ["searched", "searched"], ["found", "found"], ["given", "given"], ["correct", "right"], ["cited", "page"]];
+const mark = (v: boolean | null | undefined) => (v == null ? "–" : v ? "✓" : "✗");
+
+/** One answer's evidence, stage by stage (right answers too: they should have been given the evidence, not guessed). */
+function EvidencePath({ a }: { a: Ans }) {
+  const p = a.path;
+  if (!p) return null;
+  if (p.method === "none") return <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence path</div><div className="text-muted">Not traced{p.note ? `: ${p.note}` : ""}</div></div>;
+  const st = p.stages;
+  return (
+    <div>
+      <div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence path · {METHOD[p.method] ?? p.method}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">{PATH.map(([k, label]) => st[k] === undefined ? null : (
+        <span key={k} className={cx("tabular", st[k] === false ? "text-bad" : st[k] ? "text-ok" : "text-muted")}>{mark(st[k])} {label}{k === "found" && (st.by_meaning != null || st.by_keyword != null) ? <span className="text-muted"> (meaning {mark(st.by_meaning)} · keyword {mark(st.by_keyword)})</span> : null}</span>))}
+        {st.out_of_lookups ? <span className="text-warn">used every lookup allowed</span> : null}
+      </div>
+      {a.lost_at ? <div className="text-warn mt-1">→ lost at: {LOST[a.lost_at] ?? a.lost_at}</div> : a.verdict === "pass" && st.given === false ? <div className="text-warn mt-1">Right, but never given the evidence: check it is not a guess</div> : null}
+    </div>
+  );
+}
 
 /** How far each question's evidence got, and where the wrong answers lost it. */
 function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
@@ -33,11 +56,12 @@ function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
         const share = r.of ? r.passed / r.of : 0;
         return (
           <div key={key} className="grid grid-cols-[11rem_1fr_4.5rem] items-center gap-3 text-sm">
-            <span>{label}</span>
+            <span className={label.startsWith("·") ? "pl-3 text-muted" : undefined}>{label}</span>
             <div className="h-2 rounded-full bg-surface2 overflow-hidden"><div className={cx("h-full rounded-full", share >= 0.9 ? "bg-ok" : share >= 0.7 ? "bg-warn" : "bg-bad")} style={{ width: `${share * 100}%` }} /></div>
             <span className="tabular text-right text-muted">{r.passed}/{r.of}</span>
           </div>);
       })}</div>
+      {(card.right_without_evidence?.length ?? 0) > 0 && <div className="mt-3 text-sm text-warn">Right but never given the evidence (a guess or the model's own knowledge?): {card.right_without_evidence!.length} · <span className="text-xs">{card.right_without_evidence!.slice(0, 10).join(", ")}{card.right_without_evidence!.length > 10 ? " …" : ""}</span></div>}
       {card.losses.length > 0 ? (
         <div className="mt-4 pt-3 border-t border-line">
           <div className="text-[13px] text-muted mb-2">Where the {card.wrong} wrong answers (and wrong citations) were lost: fix the stage that loses the most first</div>
@@ -85,6 +109,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
                     <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
+                    <EvidencePath a={a} />
                     {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
                     {a.missing.length > 0 && <div className="text-bad">Missing: {a.missing.join(", ")}</div>}

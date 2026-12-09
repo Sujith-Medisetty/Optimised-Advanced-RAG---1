@@ -1274,7 +1274,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             files = [{"id": u["id"], "filename": u["filename"], "space": u["space"], "size": u["size"]}
                      for u in c.db.uploads() if u["status"] == "ready"]
             return {
-                "sets": evals_view.sets_overview(store, c.settings.data_dir), "fields": setups.fields(),
+                "sets": evals_view.sets_overview(store, c.settings.data_dir,
+                                                 evals_view.indexed_versions(c.rag.manifest)),
+                "fields": setups.fields(),
                 "current": current, "files": files,
                 "judge": {"answering_model": model.model if model else "", "saved_model": judge.model if judge else "",
                           "saved_provider": judge.provider if judge else ""},
@@ -1369,7 +1371,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def evals_sets(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
         store = with_store(request)
         try:
-            return {"sets": evals_view.sets_overview(store, ctx_of(request).settings.data_dir)}
+            c = ctx_of(request)
+            versions = evals_view.indexed_versions(c.rag.manifest)
+            return {"sets": evals_view.sets_overview(store, c.settings.data_dir, versions)}
         finally:
             store.close()
 
@@ -1393,7 +1397,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def evals_set(name: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
         store = with_store(request)
         try:
-            out = evals_view.set_detail(store, name, ctx_of(request).settings.data_dir)
+            c = ctx_of(request)
+            versions = evals_view.indexed_versions(c.rag.manifest)
+            out = evals_view.set_detail(store, name, c.settings.data_dir, versions)
         finally:
             store.close()
         if out is None:
@@ -1516,12 +1522,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
 
-    def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str]]:
+    def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str], dict[str, str]]:
         """The chosen files as units of real text cut along their section headings (see eval/draft.py)."""
         from rag.eval.draft import Piece, build_units
 
         notes: list[str] = []
         files: dict[str, list[Piece]] = {}
+        versions: dict[str, str] = {}  # the file versions the questions are drafted from (warned about if replaced)
         records = {u["id"]: u for u in c.db.uploads()}
         for fid in file_ids:
             rec = records.get(fid)
@@ -1533,13 +1540,14 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             for doc_id in c.rag.manifest.doc_ids():
                 state = c.rag.manifest.get_doc(doc_id)
                 if state and f"/{fid}/" in state[0].source_path:
+                    versions[str(rec["filename"]).lower()] = state[0].file_hash
                     files[str(rec["filename"])] = [
                         Piece(ch.text, ch.page_start, ch.page_end, " > ".join(ch.section_path[:2]) or "(whole file)")
                         for ch in c.rag.manifest.chunks(doc_id)]
         units = build_units(files)
         if not units:
             raise HTTPException(400, " ".join(["None of the chosen files has readable text yet.", *notes]))
-        return units, notes
+        return units, notes, versions
 
     def draft_options(body: DraftBody, existing: int) -> Any:
         from rag.eval.draft import KINDS, Options
@@ -1561,7 +1569,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
-            units, notes = draft_units(c, body.file_ids)
+            units, notes, _versions = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
             jobs, pnotes = draft.plan(units, opts)
             est = draft.estimate(jobs, opts.check)
@@ -1584,7 +1592,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             if not body.acknowledged:
                 raise HTTPException(400, {"message": "Tick the box that says you understand this uses your model key "
                                                      "and costs money.", "code": "invalid"})
-            units, _notes = draft_units(c, body.file_ids)
+            units, _notes, versions = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
             jobs, _pnotes = draft.plan(units, opts)
             est = draft.estimate(jobs, opts.check)
@@ -1596,7 +1604,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
         try:
-            return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"])
+            return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions)
         except JobError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 

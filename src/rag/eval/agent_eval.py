@@ -67,7 +67,8 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
     traced = None
     if locate is not None and ans.retrieval is not None and not ans.error:
         try:
-            traced = trace(locate(q), ans.retrieval, score.verdict, score.page_ok)
+            traced = trace(locate(q), ans.retrieval, score.verdict, score.page_ok,
+                           out_of_lookups=bool(ans.usage.get("lookup_limit_reached")))
         except Exception as exc:  # a trace is a diagnosis: it must never cost the answer
             traced = {"method": "none", "note": f"the trace failed ({type(exc).__name__})"}
     u = ans.usage
@@ -248,7 +249,10 @@ def recording_tools(base: type) -> type:
             resp = self.last_search
             if resp is not None:
                 self.got.searches.append({"candidates": list(resp.debug.get("fused", [])),
-                                          "returned": [r.chunk_id for r in resp.results]})
+                                          "returned": [r.chunk_id for r in resp.results],
+                                          # which search kind found what: meaning (vectors) and keywords (BM25)
+                                          "dense": list(resp.debug.get("dense", [])),
+                                          "sparse": list(resp.debug.get("sparse", []))})
             return out
 
         def read_section(self, *args: Any, **kwargs: Any) -> dict[str, Any]:

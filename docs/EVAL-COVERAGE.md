@@ -61,7 +61,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | R3 | Precision @k | Share of the top k that is useful | IR standard | To build |
 | R4 | MRR | 1 / rank of the first right result | IR standard | Built (0.901) |
 | R5 | nDCG @k | Rank-aware, graded relevance | [BEIR](https://arxiv.org/pdf/2104.08663), MTEB | To build |
-| R6 | Dense vs exact-word vs hybrid ablation | Turn each off | Hybrid is the 2026 baseline | To build |
+| R6 | Dense vs exact-word vs hybrid ablation | Turn each off | Hybrid is the 2026 baseline | Partial: the evidence trace shows which search found each answer's evidence (by meaning / by keyword); the turn-each-off ablation comes with the retrieval golden set |
 | R7 | Context relevance: does each passage help answer | A judge model | [RAGAS](https://arxiv.org/html/2309.15217v2) context precision and recall | To build |
 | R8 | Search time p50 / p95 | Timed (about 0.3 s measured) | Operational | Partial |
 | R9 | Voyage tokens per search | Counted | Operational | Built |
@@ -282,7 +282,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Area | Decision | Why |
 |---|---|---|
 | Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
-| Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`) | No tool does this |
+| Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`; table queries, which search found it, out-of-lookups loss, replaced-file warning) | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
 | Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
 | Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |

@@ -786,4 +786,7 @@ class Turn:
                                  "model": getattr(self.model, "model_name", None) or getattr(self.model, "model", "?"),
                                  "prompt": self.prompt_version}
         usage["cost_usd"] = cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
+        # it used every lookup it was allowed and was told to answer with what it had (the evaluation's evidence trace
+        # tells "ran out of lookups" apart from "found nothing")
+        usage["lookup_limit_reached"] = usage["tool_calls"] >= self.opts.max_tool_calls
         return {"type": "final", "text": text, "sources": cited, "usage": usage, "mode": "answer"}

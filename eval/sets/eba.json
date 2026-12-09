@@ -1102,6 +1102,7 @@
    "source": "EBA-RTS-2026-08"
   }
  ],
+ "checked_against": {"EBA-RTS-2026-08-CSDR-prudential-requirements-9-Oct-2026.pdf": "c7c4bac5a6886d594600192da89f6db2f58549b466802e2736160c35557a4428"},
  "requires": [
   "EBA-RTS-2026-08-CSDR-prudential-requirements-9-Oct-2026.pdf"
  ]

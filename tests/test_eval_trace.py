@@ -361,3 +361,104 @@ def test_quotes_for_a_spreadsheet_are_not_refused_on_save(tmp_path: Any) -> None
     saved = save_question(store, "sheets", {"id": "o1", "question": "Total of order 42?", "must_include": [["40"]],
                                             "evidence": ["ORD-000000042,C00000007"]}, docs=[SHEET])
     assert saved["evidence"] == ["ORD-000000042,C00000007"]
+
+
+# ------------------------------------------------------------------------- meaning vs keyword search
+def test_the_trace_says_which_kind_of_search_found_the_evidence() -> None:
+    found_by_keywords = Retrieval([{"candidates": ["c1"], "returned": ["c1"], "dense": ["c9"], "sparse": ["c1"]}])
+    t = trace(EV, found_by_keywords, "pass", None)
+    assert (t["stages"]["by_meaning"], t["stages"]["by_keyword"]) == (False, True)
+    older = Retrieval.from_json({"searches": [{"candidates": ["c1"], "returned": ["c1"]}], "read": []})
+    assert "dense" not in older.searches[0]  # answers stored before this keep their shape
+    card = scorecard([Rec("a", "pass", t)])
+    assert card is not None and card["stages"]["by_keyword"] == {"passed": 1, "of": 1}
+
+
+# ----------------------------------------------------------------------------- ran out of lookups
+def test_running_out_of_lookups_before_reaching_the_evidence_is_its_own_loss() -> None:
+    missed = got(["c9"], ["c9"])
+    assert trace(EV, missed, "fail", None, out_of_lookups=True)["lost_at"] == "out_of_lookups"
+    assert trace(EV, missed, "fail", None)["lost_at"] == "retrieve"  # it stopped by itself: the search missed it
+    # it had the evidence and still answered wrongly: the limit is not to blame
+    assert trace(EV, got(["c1"], ["c1"]), "fail", None, out_of_lookups=True)["lost_at"] == "answer"
+
+
+def test_the_agent_says_when_it_used_every_lookup_it_was_allowed(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    upload(alice, ctx, "refunds-2026.md", POLICY)
+    tools = Tools(ctx.rag, (), viewer=alice.get("/api/me").json()["user"]["id"])
+
+    def final(steps: list[Any], limit: int) -> dict[str, Any]:
+        out = list(Agent(Scripted(steps), AgentConfig(max_tool_calls=limit)).run("Refunds?", [], tools, Refs()))
+        return next(e for e in out if e["type"] == "final")["usage"]
+
+    search = calls(ToolCall("t1", "search_docs", {"query": "refund"}))
+    assert final([search, says("45 days [1].")], limit=1)["lookup_limit_reached"] is True
+    assert final([search, says("45 days [1].")], limit=5)["lookup_limit_reached"] is False
+
+
+def test_a_real_search_records_what_meaning_and_keyword_search_found(stack: Any) -> None:
+    ans, _ = answer_with(stack, [calls(ToolCall("t1", "search_docs", {"query": "return physical goods days"})),
+                                 says("45 days [1].")])
+    assert ans.retrieval is not None
+    s = ans.retrieval.searches[0]
+    assert s["dense"] and s["sparse"] and set(s["returned"]) <= set(s["candidates"])
+
+
+# --------------------------------------------------------------------------- a replaced document
+def test_a_set_warns_when_its_document_was_replaced_since_its_questions_were_checked(tmp_path: Any) -> None:
+    from rag.api.evals_view import open_store
+    from rag.eval import qsets
+    store = open_store(tmp_path)
+    store.put_qset("mine", ["refunds-2026.md"], [], checked={"refunds-2026.md": "aaa"})
+    store.put_qset("mine", ["refunds-2026.md"], [])  # an edit keeps what the questions were checked against
+    assert store.qset("mine")["checked"] == {"refunds-2026.md": "aaa"}
+    same = qsets.describe(store, "mine", {"refunds-2026.md"}, indexed={"refunds-2026.md": "aaa"})
+    assert same["requires"] == [{"name": "refunds-2026.md", "ready": True, "changed": False}]
+    other = qsets.describe(store, "mine", {"refunds-2026.md"}, indexed={"refunds-2026.md": "bbb"})
+    assert other["requires"][0]["changed"] is True
+    assert qsets.changed_files({"x.pdf": "aaa"}, {}) == []  # not indexed: nothing to compare
+
+
+def test_the_built_in_sets_name_the_file_versions_they_were_checked_against() -> None:
+    from rag.eval import qsets
+    sets = qsets.built_in()
+    assert sets["canada-budget-2026"]["checked"] == {
+        "canada-budget-2026-chapters3-5-100pages.pdf":
+            "6c0c66de0ef2a2748f39b1b632817a9854a8af2a2847a6ec047cf90583eab4d8"}
+    assert len(sets["eba-rts-2026-08"]["checked"]) == 1
+
+
+def test_a_results_store_made_before_file_versions_gets_the_new_column(tmp_path: Any) -> None:
+    import sqlite3
+
+    from rag.eval.results import AdminStore
+    path = tmp_path / "old.sqlite"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE qsets (name TEXT PRIMARY KEY, version INTEGER NOT NULL, requires TEXT NOT NULL, "
+                "questions TEXT NOT NULL, updated REAL NOT NULL)")
+    con.execute("INSERT INTO qsets VALUES ('old', 3, '[]', '[]', 0)")
+    con.commit()
+    con.close()
+    store = AdminStore(path)
+    assert store.qset("old") == {"name": "old", "version": 3, "requires": [], "questions": [], "updated": 0,
+                                 "checked": {}}
+
+
+# ------------------------------------------------------------------------------ per question on the run page
+def test_each_answer_on_the_run_page_carries_its_whole_evidence_path(tmp_path: Any) -> None:
+    from rag.api.evals_view import run_detail
+    store, rid = stored_run(tmp_path)
+    d = run_detail(store, rid)
+    assert d is not None
+    paths = {a["qid"]: a["path"] for a in d["answers"]}
+    assert paths["a"]["method"] == "quote" and paths["a"]["stages"]["given"] is True
+    assert paths["b"]["stages"]["found"] is True and paths["b"]["stages"]["given"] is False
+    assert paths["b"]["stages"]["correct"] is False
+
+
+def test_right_answers_that_never_got_the_evidence_are_named() -> None:
+    lucky = trace(EV, got(["c9"], ["c9"]), "pass", None)  # right, but c1 never reached it
+    card = scorecard([Rec("lucky", "pass", lucky), Rec("ok", "pass", trace(EV, got(["c1"], ["c1"]), "pass", None))])
+    assert card is not None and card["right_without_evidence"] == ["lucky"]

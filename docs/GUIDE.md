@@ -894,14 +894,16 @@ for a stage to pass:
  intact    it sits whole inside one passage                (quote method only)
  searched  the assistant looked anything up
  found     a search had it among its candidates
+   by meaning / by keyword: which of the two searches found it on its own
  given     it was in a returned passage or a read
  correct   the answer passed
  cited     the right page was cited                        (questions with pages)
 
- a wrong answer is lost at the first of:  parse → no search → retrieve (never a
- candidate) → rank (a candidate, cut before the model saw it) → answer (it had
- the evidence and still answered wrong);  a right answer citing the wrong page
- is a citation loss
+ a wrong answer is lost at the first of:  parse → no search → out of lookups
+ (it used every lookup allowed, max_tool_calls, without reaching it) → retrieve
+ (never a candidate) → rank (a candidate, cut before the model saw it) → answer
+ (it had the evidence and still answered wrong);  a right answer citing the
+ wrong page is a citation loss
 ```
 
 A quote is the document's own words, copied (one continuous run of text, never a summary); it is matched exactly
@@ -916,6 +918,14 @@ drafted questions are already checked by the grounding check, and editing a ques
 text" and the parse stage always passes; content the parser dropped never gets a question at all. Parse losses are
 caught only by quotes taken from the original file (written by a person) or, planned, by a second parser's text
 (parse fidelity, `docs/EVAL-COVERAGE.md`).
+
+**A replaced document.** A set records the version (sha256) of each file its questions were checked against: built-in
+sets in `checked_against`, custom sets automatically when questions are drafted. When the indexed file is a different
+version, the Run page and the set's badges say so, since expected answers and pages may be out of date (this is how
+the budget set's pages went wrong: it was written for an earlier upload of the PDF).
+
+Squeezing a long chat into a summary never drops the current question's lookups, and evaluation questions start with
+no chat, so there is no "squeezed out" loss.
 
 The losses are worked out from the current verdict, so a judge's later score of an explanation counts. The run page
 shows a bar per stage and the losses with the questions behind each; each wrong answer shows its loss; `eval-report`

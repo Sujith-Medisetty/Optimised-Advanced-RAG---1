@@ -98,6 +98,10 @@ class ResultStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.executescript(SCHEMA)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(qsets)")}
+        if "checked" not in cols:  # stores made before sets recorded the file versions they were checked against
+            self._db.execute("ALTER TABLE qsets ADD COLUMN checked TEXT NOT NULL DEFAULT '{}'")
+            self._db.commit()
 
     def close(self) -> None:
         self._db.close()
@@ -209,19 +213,23 @@ class AdminStore(ResultStore):
 
     # ---- custom question sets
     def qsets(self) -> list[dict[str, Any]]:
-        rows = self._db.execute("SELECT name, version, requires, questions, updated FROM qsets ORDER BY name")
+        rows = self._db.execute("SELECT name, version, requires, questions, updated, checked FROM qsets ORDER BY name")
         return [{"name": r[0], "version": r[1], "requires": json.loads(r[2]), "questions": json.loads(r[3]),
-                 "updated": r[4]} for r in rows]
+                 "updated": r[4], "checked": json.loads(r[5] or "{}")} for r in rows]
 
     def qset(self, name: str) -> dict[str, Any] | None:
         return next((s for s in self.qsets() if s["name"] == name), None)
 
-    def put_qset(self, name: str, requires: list[str], questions: list[dict[str, Any]]) -> int:
-        """Create or replace a custom set; every change raises its version (a run records the version it used)."""
+    def put_qset(self, name: str, requires: list[str], questions: list[dict[str, Any]],
+                 checked: dict[str, str] | None = None) -> int:
+        """Create or replace a custom set; every change raises its version (a run records the version it used).
+        `checked`: file name -> sha256 of the file version its questions were written against (kept when None)."""
         old = self.qset(name)
         version = (old["version"] if old else 0) + 1
-        self._db.execute("INSERT OR REPLACE INTO qsets VALUES (?,?,?,?,?)",
-                         (name, version, json.dumps(requires), json.dumps(questions), time.time()))
+        keep = checked if checked is not None else (old["checked"] if old else {})
+        self._db.execute("INSERT OR REPLACE INTO qsets (name, version, requires, questions, updated, checked) "
+                         "VALUES (?,?,?,?,?,?)",
+                         (name, version, json.dumps(requires), json.dumps(questions), time.time(), json.dumps(keep)))
         self._db.commit()
         return version
 

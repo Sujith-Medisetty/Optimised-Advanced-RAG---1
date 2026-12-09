@@ -3,6 +3,7 @@
  "requires": [
   "canada-budget-2026-chapters3-5-100pages.pdf"
  ],
+ "checked_against": {"canada-budget-2026-chapters3-5-100pages.pdf": "6c0c66de0ef2a2748f39b1b632817a9854a8af2a2847a6ec047cf90583eab4d8"},
  "note": "18 answer-level questions built from eval/unseen/budget_golden.json; numbers checked against the PDF text; pages and answers checked on 2026-12-08 against the file version with sha256 6c0c66de... (earlier uploads had two fewer pages before Chapter 4 and printed pages 250-252)",
  "questions": [
   {

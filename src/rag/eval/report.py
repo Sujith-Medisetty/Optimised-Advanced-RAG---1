@@ -34,8 +34,9 @@ def format_evidence(card: dict[str, Any] | None) -> list[str]:
     if card is None:
         return ["  evidence trace: - (this run was made before answers recorded what their searches returned)"]
     names = {"parsed": "in the indexed text", "intact": "whole inside one passage", "searched": "searched at all",
-             "found": "found by a search", "given": "given to the assistant", "correct": "answered right",
-             "cited": "right page cited"}
+             "found": "found by a search", "by_meaning": "  of which by meaning search",
+             "by_keyword": "  of which by keyword search", "given": "given to the assistant",
+             "correct": "answered right", "cited": "right page cited"}
     by_page = card["traced"] - card["by_quote"] - card.get("by_table", 0)
     lines = [f"  evidence trace: {card['traced']} answers traced ({card['by_quote']} by exact quote, {by_page} by "
              f"page, {card.get('by_table', 0)} by table query)"]
@@ -43,6 +44,10 @@ def format_evidence(card: dict[str, Any] | None) -> list[str]:
         r = card["stages"].get(key)
         if r:
             lines.append(f"    {label:<26} {r['passed']}/{r['of']}")
+    if card.get("right_without_evidence"):
+        qs = card["right_without_evidence"]
+        lines.append(f"  right but never given the evidence (a guess or own knowledge?): {len(qs)} questions "
+                     f"({', '.join(qs[:8])}{' ...' if len(qs) > 8 else ''})")
     if card["losses"]:
         lines.append(f"  where the {card['wrong']} wrong answers (and wrong citations) were lost:")
         for x in card["losses"]:

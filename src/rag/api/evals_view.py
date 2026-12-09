@@ -162,6 +162,10 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "judge_failed": r.judge_failed,
             "lost_at": lost_at(r.trace["stages"], r.verdict, r.page_ok) if r.trace and "stages" in r.trace else None,
             "pieces": (r.trace or {}).get("pieces"),
+            # the whole path, with the verdict as it is now (a judge may have scored the answer since)
+            "path": ({"method": r.trace.get("method"), "note": r.trace.get("note", ""),
+                      "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
+                                 if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error,
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
@@ -249,21 +253,32 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
 
 
 # ------------------------------------------------------------------------------------------------ sets
-def sets_overview(store: AdminStore, data_dir: Path) -> list[dict[str, Any]]:
+def indexed_versions(manifest: Any) -> dict[str, str]:
+    """Lower-case file name -> sha256 of the version in the index (to warn when a set's file was replaced)."""
+    out: dict[str, str] = {}
+    for doc_id in manifest.doc_ids():
+        state = manifest.get_doc(doc_id)
+        if state and state[0].file_hash:
+            out[Path(state[0].source_path).name.lower()] = state[0].file_hash
+    return out
+
+
+def sets_overview(store: AdminStore, data_dir: Path, indexed: dict[str, str] | None = None) -> list[dict[str, Any]]:
     ready = ready_files(data_dir)
     test_runs: dict[str, int] = defaultdict(int)
     for run in store.runs():
         if (run["fingerprint"].get("run_params") or {}).get("split") == "test":
             test_runs[run["set"]] += 1
-    return [qsets.describe(store, name, ready, test_runs[name]) for name in sorted(qsets.all_sets(store))]
+    return [qsets.describe(store, name, ready, test_runs[name], indexed) for name in sorted(qsets.all_sets(store))]
 
 
-def set_detail(store: AdminStore, name: str, data_dir: Path) -> dict[str, Any] | None:
+def set_detail(store: AdminStore, name: str, data_dir: Path,
+               indexed: dict[str, str] | None = None) -> dict[str, Any] | None:
     found = qsets.all_sets(store).get(name)
     if found is None:
         return None
     ready = ready_files(data_dir)
-    return {**qsets.describe(store, name, ready), "editable": found["source"] == "custom",
+    return {**qsets.describe(store, name, ready, indexed=indexed), "editable": found["source"] == "custom",
             "items": [{**q, "status": q.get("status", "approved")} if isinstance(q, dict) else q
                       for q in found["questions"]]}
 

@@ -24,7 +24,9 @@ def built_in() -> dict[str, dict[str, Any]]:
         except (OSError, ValueError):
             continue
         out[str(raw.get("set", path.stem))] = {"requires": [str(n) for n in raw.get("requires", [])],
-                                              "questions": raw["questions"], "version": 1, "source": "built-in"}
+                                              "questions": raw["questions"], "version": 1, "source": "built-in",
+                                              "checked": {str(k).lower(): str(v) for k, v in
+                                                          (raw.get("checked_against") or {}).items()}}
     return out
 
 
@@ -44,7 +46,7 @@ def all_sets(store: AdminStore) -> dict[str, dict[str, Any]]:
     sets = built_in()
     for s in store.qsets():
         sets[s["name"]] = {"requires": s["requires"], "questions": s["questions"], "version": s["version"],
-                           "source": "custom"}
+                           "source": "custom", "checked": {k.lower(): v for k, v in s.get("checked", {}).items()}}
     return sets
 
 
@@ -64,7 +66,16 @@ def questions_by_id(store: AdminStore, name: str) -> dict[str, EvalQuestion]:
         return {}
 
 
-def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int = 0) -> dict[str, Any]:
+def changed_files(checked: dict[str, str], indexed: dict[str, str] | None) -> list[str]:
+    """Files whose indexed version is not the one the set's questions were checked against (both known only)."""
+    if not indexed:
+        return []
+    return sorted(n for n, h in checked.items() if indexed.get(n) and indexed[n] != h)
+
+
+def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int = 0,
+             indexed: dict[str, str] | None = None) -> dict[str, Any]:
+    """`indexed`: lower-case file name -> sha256 of the version in the index, to warn about a replaced file."""
     found = all_sets(store)[name]
     pending = [q for q in found["questions"] if q.get("status") == "pending"]
     questions, requires, version = load(store, name)
@@ -75,14 +86,17 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
         groups[q.group] = groups.get(q.group, 0) + 1
     dev = sum(q.which_split() == "dev" for q in questions)
     with_pages = sum(bool(q.pages) for q in questions)
+    changed = set(changed_files(found.get("checked", {}), indexed))
     return {"name": name, "source": found["source"], "version": version, "questions": len(questions),
             "hash": content_hash(found["questions"], found["requires"]),
             # citation accuracy needs questions with expected pages: a set without any has no citation figure
             "with_pages": with_pages,
             "pending": len(pending), "kinds": kinds, "groups": groups, "dev": dev, "test": len(questions) - dev,
-            "requires": [{"name": n, "ready": n.lower() in ready_files} for n in requires],
+            "requires": [{"name": n, "ready": n.lower() in ready_files,
+                          "changed": n.lower() in changed} for n in requires],
             "small": len(questions) < SMALL_SET, "test_runs": test_runs}
 
 
-__all__ = ["all_sets", "built_in", "content_hash", "describe", "load", "questions_by_id", "set_hash", "split_of",
+__all__ = ["all_sets", "built_in", "changed_files", "content_hash", "describe", "load", "questions_by_id", "set_hash",
+           "split_of",
            "SMALL_SET"]

@@ -5,6 +5,7 @@ different part of the system to fix:
 
     parse      the evidence is not in the indexed text at all (the parser lost or garbled it)
     no_search  the assistant answered without looking anything up
+    out_of_lookups  it kept looking but used every lookup it is allowed (max_tool_calls) before reaching the evidence
     retrieve   no search found the evidence (not in the dense or keyword candidates)
     rank       a search found it, but it did not make the top passages the assistant was given
     answer     the assistant was given the evidence and still answered wrongly
@@ -39,10 +40,11 @@ from rag.eval.draft import norm
 from rag.eval.questions import EvalQuestion
 
 # The order a piece of evidence passes through; a wrong answer is lost at the first stage it fails.
-LOSSES = ("parse", "no_search", "retrieve", "rank", "answer", "citation")
+LOSSES = ("parse", "no_search", "out_of_lookups", "retrieve", "rank", "answer", "citation")
 LOSS_LABELS = {
     "parse": "Not in the indexed text (parsing)",
     "no_search": "Answered without searching",
+    "out_of_lookups": "Used every lookup allowed before reaching it",
     "retrieve": "No search found it (retrieval)",
     "rank": "Found, but not in the passages given (ranking)",
     "answer": "Given the evidence, answered wrongly",
@@ -84,7 +86,9 @@ class Evidence:
 @dataclass
 class Retrieval:
     """What one answer's lookups returned, recorded while it runs."""
-    searches: list[dict[str, list[str]]] = field(default_factory=list)  # {"candidates": [...], "returned": [...]}
+    # {"candidates": [...], "returned": [...], "dense": [...], "sparse": [...]}: fused list, passages given, and what
+    # the meaning (vector) and keyword (BM25) searches found on their own
+    searches: list[dict[str, list[str]]] = field(default_factory=list)
     read: list[str] = field(default_factory=list)  # chunk ids a read tool returned (sections, neighbours, line ranges)
     tables: list[str] = field(default_factory=list)  # files a table query (SQL over a CSV/XLSX) ran on successfully
 
@@ -94,7 +98,8 @@ class Retrieval:
     @staticmethod
     def from_json(d: dict[str, Any] | None) -> Retrieval:
         d = d or {}
-        return Retrieval([{"candidates": list(s.get("candidates", [])), "returned": list(s.get("returned", []))}
+        return Retrieval([{k: list(s.get(k, [])) for k in ("candidates", "returned", "dense", "sparse")
+                           if k in s or k in ("candidates", "returned")}
                           for s in d.get("searches", [])], list(d.get("read", [])), list(d.get("tables", [])))
 
 
@@ -208,7 +213,8 @@ def _all_reached(ev: Evidence, chunks: set[str], tables: set[str]) -> bool:
     return bool(ev.groups) and all(_reached(ev, i, chunks, tables) for i in range(len(ev.groups)))
 
 
-def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None) -> dict[str, Any]:
+def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None,
+          out_of_lookups: bool = False) -> dict[str, Any]:
     """The stages this answer's evidence passed, and (for a wrong answer) the first one it failed."""
     if ev.method == "none":
         return {"method": "none", "note": ev.note}
@@ -217,13 +223,19 @@ def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None) -> d
     returned = {c for s in got.searches for c in s.get("returned", [])}
     given = returned | set(got.read)
     tables = set(got.tables)
+    dense = {c for s in got.searches for c in s.get("dense", [])}
+    sparse = {c for s in got.searches for c in s.get("sparse", [])}
     stages: dict[str, bool | None] = {
         "parsed": ev.parsed, "intact": ev.intact,
         "searched": bool(got.searches or got.read or got.tables),
         "found": _all_reached(ev, candidates, tables),
+        # which kind of search found it on its own (None for spreadsheets: SQL, not search)
+        "by_meaning": None if ev.method == "table" else _all_reached(ev, dense, set()),
+        "by_keyword": None if ev.method == "table" else _all_reached(ev, sparse, set()),
         "given": _all_reached(ev, given, tables),
         "correct": verdict == "pass" if verdict in ("pass", "fail") else None,
         "cited": page_ok,
+        "out_of_lookups": out_of_lookups,
     }
     lost = lost_at(stages, verdict, page_ok)
     out: dict[str, Any] = {"method": ev.method, "stages": stages, "lost_at": lost}
@@ -246,6 +258,8 @@ def lost_at(stages: dict[str, Any], verdict: str, page_ok: bool | None) -> str:
             return "parse"
         if not stages.get("searched"):
             return "no_search"
+        if not stages.get("given") and stages.get("out_of_lookups"):
+            return "out_of_lookups"
         if not stages.get("given"):
             return "rank" if stages.get("found") else "retrieve"
         return "answer"
@@ -278,10 +292,15 @@ def scorecard(records: Iterable[Any]) -> dict[str, Any] | None:
         "traced": len(traced),
         "by_quote": sum(1 for r in traced if r.trace["method"] == "quote"),
         "by_table": sum(1 for r in traced if r.trace["method"] == "table"),
-        "stages": {s: rate(s) for s in ("parsed", "intact", "searched", "found", "given", "correct", "cited")},
+        "stages": {s: rate(s) for s in ("parsed", "intact", "searched", "found", "by_meaning", "by_keyword", "given",
+                                         "correct", "cited")},
         "losses": [{"stage": s, "label": LOSS_LABELS[s], "count": losses[s], "questions": questions.get(s, [])}
                    for s in LOSSES if losses[s]],
         "wrong": sum(1 for r in traced if r.verdict == "fail"),
+        # right answers whose evidence never reached the assistant: a guess, the model's own knowledge, or evidence
+        # found some other way the trace cannot see. Worth a look before trusting the accuracy figure
+        "right_without_evidence": sorted({qid for st, _, qid in rows
+                                          if st.get("correct") and st.get("given") is False}),
     }
 
 
