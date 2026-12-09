@@ -52,8 +52,10 @@ def norm(text: str) -> str:
 # recorded with every run: 1 = the phrase list only; 2 = the phrase list plus the patterns below; 3 = an abstain answer
 # must lead with the refusal (its first sentence) and a number never matches inside a longer one ("5%" not in "15%");
 # 4 = a refusal after one sentence of context counts; 5 = Unicode compatibility forms, every dash and minus sign,
-# curly quotes and inline tags are made the same on both sides ("CO₂" = "CO<sub>2</sub>" = "CO2", "21–57" = "21-57")
-SCORER_VERSION = 5
+# curly quotes and inline tags are made the same on both sides ("CO₂" = "CO<sub>2</sub>" = "CO2", "21–57" = "21-57");
+# 6 = a lead that says the thing does not exist counts as a refusal ("There's no MEASURE 2.14", "None — it defines no
+# fines", "It sets no minimum threshold", "no such rule"), whatever the noun
+SCORER_VERSION = 6
 
 _NEG = r"(?:does not|do not|did not|is not|are not|was not|were not|has not|have not|cannot|can not|will not|" \
        r"doesn't|don't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|can't|couldn't|could not|unable to)"
@@ -71,6 +73,13 @@ ABSTAIN_PATTERNS = (
                r"computed|calculated|found|confirmed)\b"),  # "no fixed calendar date can be given"
     re.compile(r"\bnot\s+(?:yet\s+)?(?:given|stated|named|specified|provided|listed|identified|disclosed|published|"
                r"fixed|available|determined|set)\b"),  # "the date is not yet fixed"
+    # the thing asked about does not exist: "there's no MEASURE 2.14", "it sets no minimum threshold", "defines no
+    # fines" (any noun: only the answer's lead is read, so a later "there is no other way" does not count)
+    re.compile(r"\b(?:there(?:'s| is| are| was| were)|it has|it sets|sets|set|defines|define|specifies|specify|"
+               r"imposes|impose|prescribes|prescribe|establishes|establish|includes|include|lists|list|contains|"
+               r"contain|gives|provides|names|mentions|creates|carries) no\b"),
+    re.compile(r"\bno such\b"),  # "there is no such subcategory"
+    re.compile(r"^\W*none\b\s*[—–\-:,.;]"),  # "None — the framework defines no penalties" (a lead of "None", not "No")
 )
 
 

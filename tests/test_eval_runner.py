@@ -688,3 +688,26 @@ def test_context_first_then_however_refusal_passes_an_abstain_question() -> None
     answer = ("The report confirms that six responses were received to the consultation, of which one was published [1]. "
               "However, the names of the six organisations are not identified in the available sources.")
     assert score_answer(eba()["eba-F2"], answer).verdict == "pass"
+
+
+@pytest.mark.parametrize("answer", [
+    # three real answers from the NIST AI RMF run (08 Dec 22:33 and 22:36), each a correct refusal marked wrong by v5
+    "There's no MEASURE 2.14 in your sources. In the NIST AI RMF 1.0, the MEASURE 2 category runs from 2.1 to 2.13.",
+    "None — the framework defines no fines, penalties, or sanctions. The NIST AI RMF 1.0 is explicitly voluntary.",
+    "The framework sets **no fixed minimum accuracy threshold** — it deliberately leaves threshold values to the "
+    "deploying organization.",
+    "There is no such subcategory in the framework.",
+])
+def test_a_lead_saying_the_thing_does_not_exist_is_a_refusal(answer: str) -> None:
+    q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
+    assert score_answer(q, answer).verdict == "pass"
+
+
+@pytest.mark.parametrize("answer", [
+    "MEASURE 2.14 requires documenting model drift. There is no other subcategory on drift.",  # invented, then "no"
+    "No, the minimum accuracy is 95% for high-risk systems.",  # a bare "No" lead is not a refusal
+    "Fines of up to $10,000 apply. None — sorry, I mean there are no other penalties.",
+])
+def test_an_invented_answer_with_a_later_no_still_fails(answer: str) -> None:
+    q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
+    assert score_answer(q, answer).verdict == "fail"

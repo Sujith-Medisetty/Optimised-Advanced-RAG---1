@@ -132,9 +132,12 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     setDocs((d) => [...new Set([...d, ...o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id)])]);
     setPicked([...picked.filter((x) => x !== s.name), s.name]);
   };
+  // the job running now was started from this page: say so, instead of warning about "another" test
+  const [mine, setMine] = useState(false);
+  useEffect(() => { if (job && !job.active) setMine(false); }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = async () => {
     setBusy(true); setMsg("");
-    try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); onStarted(); }
+    try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); setMine(true); onStarted(); }
     catch (e) { const err = e as ApiError; setMsg(err.message); if (err.code === "confirm") setConfirmHigh(true); if (err.code === "busy") refreshJob(); }  // your choices stay as they are
     finally { setBusy(false); }
   };
@@ -270,7 +273,8 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
             <label className="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I understand this uses my keys and costs money{dollars ? ` (about ${usd(dollars.mid)})` : ""}.</label>
             {est?.needs_confirm && <label className="flex items-start gap-2 text-sm cursor-pointer text-bad"><input type="checkbox" className="mt-1" checked={confirmHigh} onChange={(e) => setConfirmHigh(e.target.checked)} /> This is above ${o.limits.values.confirm_over_usd}. I confirm that I want to spend it.</label>}
             {msg && <div className="text-sm text-bad">{msg}</div>}
-            {job?.active && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
+            {job?.active && mine && <div className="text-sm text-ok">Your test is running. Follow it at the top of the page; its result opens from there when it finishes.</div>}
+            {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
             <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
             {est && <div className="text-xs text-muted">{fmtNum(est.answers)} answers. You can stop it any time; answers already started are kept.</div>}
           </div>

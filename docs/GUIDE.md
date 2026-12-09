@@ -856,12 +856,12 @@ the files it needs and the runner refuses to start without them. Questions are s
 tuning) and **test** (about 30%, held back) by a hash of the question id, so the split never changes; results show both
 separately.
 
-**How each question is scored** (scorer version 5, recorded with every run):
+**How each question is scored** (scorer version 6, recorded with every run):
 
 | Kind | Passes when |
 |---|---|
 | `facts` | Every group of accepted phrases appears and none of the forbidden ones. Numbers match as whole numbers ("5%" is not found in "15%"; "5 per cent" counts as "5%"). |
-| `abstain` | The answer leads with "the document does not say" (first sentence, or the second after "However"/"But") and gives none of the invented values listed for that question. |
+| `abstain` | The answer leads with "the document does not say" (first sentence, or the second after "However"/"But") and gives none of the invented values listed for that question. Since version 6 a lead saying the thing does not exist also counts ("There's no MEASURE 2.14", "None — it defines no fines", "It sets no minimum threshold", "no such rule"); a bare "No," does not. |
 | `judge` | An explanation graded against a rubric by a judge model (or a person). |
 
 Both the answer and the expected phrases get the same clean-up as evidence quotes (`src/rag/eval/textnorm.py`): case,
