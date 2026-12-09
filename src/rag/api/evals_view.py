@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from rag.eval import qsets
+from rag.eval import qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import agreement
 from rag.eval.labels import pick_for_labelling
@@ -141,7 +141,9 @@ def _params(run: dict[str, Any]) -> dict[str, Any]:
             "first_search": fp.get("first_search"), "thinking_effort": fp.get("thinking_effort", "default"),
             "workers": fp.get("workers"), "commit": fp.get("commit"), "set_version": fp.get("set_version"),
             "split": rp.get("split"), "setup": rp.get("setup", ""), "overrides": rp.get("overrides", {}),
-            "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"]}
+            "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"],
+            # answers: the assistant answered; search: one search per question, no model (search-only test)
+            "mode": fp.get("mode") or rp.get("mode") or "answers", "top_k": fp.get("top_k")}
 
 
 def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[str, Any]]:
@@ -152,10 +154,14 @@ def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[st
             continue
         records, jid = scored(store, run["id"])
         s = summarize(records)
+        found = retrieval.summarize(records)
         out.append({"id": run["id"], "created": run["created"], "label": run["label"], "set": run["set"],
                     "repeats": run["repeats"], "status": run["status"], "note": run["note"], "judge": jid,
                     "tags": meta["tags"], "archived": meta["archived"], "params": _params(run),
-                    "spend": spend_of(records), "summary": {k: s[k] for k in SUMMARY_KEYS}})
+                    "spend": spend_of(records), "summary": {k: s[k] for k in SUMMARY_KEYS},
+                    # search-only runs: the headline search numbers (what the assistant gets)
+                    "search": {k: found["lists"]["returned"].get(k) for k in ("hit@1", "hit@5", "mrr")}
+                    if found and found["lists"]["returned"].get("n") else None})
     return out
 
 
@@ -176,6 +182,15 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error,
+            # search-only runs: the first right rank in each list, and how the right passages were placed
+            "search": ({"ranks": {k: v["first"] for k, v in r.search["ranks"].items()},
+                        "pieces": {k: v["pieces"] for k, v in r.search["ranks"].items()},
+                        "method": r.search.get("method"), "labels": r.search.get("labels", []),
+                        "best_score": r.search.get("best_score"), "note": r.search.get("note", ""),
+                        "warning": r.search.get("warning", "")}
+                       if r.search and r.search.get("ranks") else
+                       {"best_score": r.search.get("best_score"), "note": r.search.get("note", ""),
+                        "abstain": bool(r.search.get("abstain"))} if r.search else None),
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
             "expected": q.expected if q else "", "rubric": list(q.rubric) if q else [],
@@ -198,7 +213,7 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
             "judge_warning": independence(run, jid),
-            "spend": spend_of(records), "evidence": scorecard(records),
+            "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
             "answers": [_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
                                      labels.get((run_id, r.qid, r.repeat))) for r in records]}
 

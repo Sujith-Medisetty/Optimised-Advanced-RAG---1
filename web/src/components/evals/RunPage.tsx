@@ -8,7 +8,7 @@ type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
 type Estimate = {
   answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; split: { input: number; output: number; cached: number }; minutes: { low: number; mid: number; high: number };
-  usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>;
+  usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>; rerank_tokens?: number; search_only?: boolean;
 };
 
 const numOrNull = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
@@ -27,6 +27,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [pickedRaw, setPicked] = useState<string[]>([]);  // ticked question sets (see `picked` for those that count)
   const [size, setSize] = useState<"quick" | "all">("quick");
   const [tries, setTries] = useState(1);
+  const [mode, setMode] = useState<"answers" | "search">("answers");  // search: one search per question, no model
   const [answerWith, setAnswerWith] = useState<"chat" | "judge">("chat");  // which saved model answers the questions
   const [effort, setEffort] = useState("default");  // "default" = use what Settings says, change nothing
   const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
@@ -104,11 +105,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     return out;
   }, [over, effort]);
   const body = () => ({
-    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: tries, workers, overrides, answer_with: answerWith, setup_name: "", scope_files: docs,
-    judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
+    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: mode === "search" ? 1 : tries, workers, overrides, answer_with: answerWith, mode, setup_name: "", scope_files: docs,
+    judge: mode === "search" ? { mode: "none" } : judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices]);
+  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
@@ -193,7 +194,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
       </Step>
 
       <Step n={3} title="How to run it">
+        <Field2 group label="What to test" hint="Search only checks whether the right passage is found and how high it ranks, for keyword, meaning and combined search, before and after reranking. No chat model is used, so it costs only a few cents.">
+          <div className="flex gap-2 mb-4">{([["answers", "The assistant's answers"], ["search", "Search only (no chat model)"]] as const).map(([id, label]) => <button key={id} onClick={() => setMode(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", mode === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div>
+        </Field2>
         <div className="grid sm:grid-cols-2 gap-4">
+          {mode === "answers" && <>
           <Field2 label="Model to test" hint="The model that answers the questions. Both are the ones saved in Settings, with their own keys.">
             <select className={inputCls} aria-label="Model to test" value={answerWith} onChange={(e) => {
               const v = e.target.value as "chat" | "judge";
@@ -223,8 +228,9 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {EFFORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
+          </>}
           <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
-          <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>
+          {mode === "answers" && <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>}
         </div>
         <button className="text-sm text-muted underline mt-4 cursor-pointer" onClick={() => setMore(!more)}>{more ? "Hide" : "Show"} more options</button>
         {more && (
@@ -259,11 +265,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
         <div className="flex items-start gap-3">
           <AlertTriangle className="size-5 shrink-0 mt-0.5 text-warn" />
           <div className="min-w-0 flex-1 space-y-3">
-            <div><h3 className="font-semibold">This costs real money</h3><p className="text-sm text-muted mt-0.5">Every question is a normal paid request with <b>your saved keys</b>: to the model{judge.mode !== "none" ? " (and the judge)" : ""} and to Voyage for searching. Check the estimate, then start.</p></div>
+            <div><h3 className="font-semibold">This costs real money</h3><p className="text-sm text-muted mt-0.5">{mode === "search" ? <>Every question is one search with <b>your saved Voyage key</b> (an embedding and a rerank). No chat model is called. Check the estimate, then start.</> : <>Every question is a normal paid request with <b>your saved keys</b>: to the model{judge.mode !== "none" ? " (and the judge)" : ""} and to Voyage for searching. Check the estimate, then start.</>}</p></div>
             {picked.length === 0 ? <div className="text-sm text-muted">Choose documents and at least one question set to see the estimate.</div> : estErr ? <div className="text-sm text-bad">{estErr}</div> : !est ? <Skeleton className="h-14" /> : (
               <div className={cx("grid sm:grid-cols-4 gap-3 text-sm transition-opacity duration-200", estStale && "opacity-50")} aria-busy={estStale}>
-                <div><div className="text-xs text-muted">Answers</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{est.questions} questions × {tries}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
-                <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{tokens(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${tokens(est.split.cached)} more re-read from cache · ` : ""}range {tokens(est.tokens.low)}–{tokens(est.tokens.high)} in + out</div></div>
+                <div><div className="text-xs text-muted">{mode === "search" ? "Searches" : "Answers"}</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{mode === "search" ? `${est.questions} questions, one search each` : `${est.questions} questions × ${tries}`}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
+                {mode === "search" ? <div><div className="text-xs text-muted">Rerank tokens (Voyage)</div><div className="text-lg font-semibold tabular">{tokens(est.rerank_tokens ?? 0)}</div><div className="text-xs text-muted">no model tokens</div></div> : <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{tokens(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${tokens(est.split.cached)} more re-read from cache · ` : ""}range {tokens(est.tokens.low)}–{tokens(est.tokens.high)} in + out</div></div>}
                 <div><div className="text-xs text-muted">Cost</div><div className="text-lg font-semibold tabular">{dollars ? `${usd(dollars.low)}–${usd(dollars.high)}` : "unknown"}</div><div className="text-xs text-muted">{dollars ? `about ${usd(dollars.mid)}` : "add prices under More options"}</div></div>
                 <div><div className="text-xs text-muted">Time</div><div className="text-lg font-semibold tabular">{mins(est.minutes.low)}–{mins(est.minutes.high)}</div><div className="text-xs text-muted">{workers} at once</div></div>
               </div>
@@ -277,7 +283,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
             {job?.active && mine && <div className="text-sm text-ok">Your test is running. Follow it at the top of the page; its result opens from there when it finishes.</div>}
             {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
             <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
-            {est && <div className="text-xs text-muted">{fmtNum(est.answers)} answers. You can stop it any time; answers already started are kept.</div>}
+            {est && <div className="text-xs text-muted">{fmtNum(est.answers)} {mode === "search" ? "searches" : "answers"}. You can stop it any time; {mode === "search" ? "searches" : "answers"} already started are kept.</div>}
           </div>
         </div>
       </Card>

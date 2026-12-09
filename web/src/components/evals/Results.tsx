@@ -23,11 +23,12 @@ export function Results({ runs, open, compare, showArchived, setShowArchived, go
         <Card key={r.id} className="p-3.5 flex items-center gap-3">
           <input type="checkbox" aria-label={`Compare ${r.label}`} checked={pick.includes(r.id)} onChange={() => toggle(r.id)} />
           <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => open(r.id)}>
-            <div className="font-medium truncate">{r.label} {r.status !== "done" && <Badge tone="warn" className="ml-1">{r.status}</Badge>}</div>
-            <div className="text-xs text-muted mt-0.5">{when(r.created)} · {r.set} · {r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} answers · {usd(r.spend.usd)}</div>
-            <div className="text-xs text-muted">{tokenLine({ input: r.spend.input_tokens, cached: r.spend.cache_read_tokens, written: r.spend.cache_write_tokens, output: r.spend.output_tokens })}</div>
+            <div className="font-medium truncate">{r.label} {r.params.mode === "search" && <Badge tone="accent" className="ml-1">search only</Badge>} {r.status !== "done" && <Badge tone="warn" className="ml-1">{r.status}</Badge>}</div>
+            <div className="text-xs text-muted mt-0.5">{when(r.created)} · {r.set} · {r.params.mode === "search" ? "no chat model" : r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} {r.params.mode === "search" ? "searches" : "answers"} · {usd(r.spend.usd)}</div>
+            {r.params.mode !== "search" && <div className="text-xs text-muted">{tokenLine({ input: r.spend.input_tokens, cached: r.spend.cache_read_tokens, written: r.spend.cache_write_tokens, output: r.spend.output_tokens })}</div>}
           </button>
-          <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.summary.accuracy)}</div><div className="text-xs text-muted">correct · {secs(r.summary.seconds_median)} typical</div></div>
+          {r.search ? <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.search["hit@1"])}</div><div className="text-xs text-muted">ranked first · MRR {r.search.mrr.toFixed(2)}</div></div>
+            : <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.summary.accuracy)}</div><div className="text-xs text-muted">correct · {secs(r.summary.seconds_median)} typical</div></div>}
         </Card>
       ))}
     </div>

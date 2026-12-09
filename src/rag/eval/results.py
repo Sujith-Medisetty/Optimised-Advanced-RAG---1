@@ -92,6 +92,7 @@ class AnswerRecord:
     judge_failed: bool = False  # the judge could not score this answer (error or stopped): counted as a fail
     trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
     retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
+    search: dict[str, Any] | None = None  # search-only runs: where the right passages ranked (eval/retrieval.py)
 
 
 # every change to a custom question set reads and writes it under this lock (see AdminStore.edit_qset); the server is
@@ -464,6 +465,11 @@ def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any
         if run.get("status") != "done":
             blockers.append(f"run {run.get('label') or run.get('id')} did not finish (status: {run.get('status')}), "
                             "so it may have left out questions or stopped part way")
+    mode_a, mode_b = fa.get("mode") or "answers", fb.get("mode") or "answers"
+    if mode_a != mode_b:  # "found by the search" and "answered right" are different measures
+        blockers.append("one run tested the search only and the other the answers: they measure different things")
+    elif mode_a == "search" and fa.get("search_metrics") != fb.get("search_metrics"):
+        blockers.append("the search runs were scored by different versions of the search metrics")
     if a.get("set") != b.get("set"):
         blockers.append("the runs used different question sets: only questions both answered are compared")
     elif ((fa.get("set_hash") and fb.get("set_hash") and fa.get("set_hash") != fb.get("set_hash"))

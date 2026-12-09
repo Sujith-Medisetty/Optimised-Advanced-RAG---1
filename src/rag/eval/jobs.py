@@ -21,7 +21,7 @@ from typing import Any
 
 from rag.config import Settings
 from rag.eval import permission, qsets, setups
-from rag.eval.agent_eval import missing_files, open_live, run_eval
+from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live, open_search, run_eval
 from rag.eval.questions import EvalQuestion, spread
 from rag.eval.results import AdminStore, AnswerRecord, tokens_of
 
@@ -35,6 +35,8 @@ LIMIT_LABELS = {"per_run_usd": "Most one run may cost (USD)", "per_day_usd": "Mo
 ASSUMED_TOKENS_PER_ANSWER = 17_000.0  # model tokens, read + written, when no earlier run says otherwise
 ASSUMED_RERANK_TOKENS_PER_ANSWER = 70_000.0  # Voyage rerank tokens: about 5 searches of 40 passages
 ASSUMED_SECONDS_PER_ANSWER = 22.0
+ASSUMED_RERANK_TOKENS_PER_SEARCH = 14_000.0  # search-only tests: one search of 40 passages
+ASSUMED_SECONDS_PER_SEARCH = 1.5
 JUDGE_TOKENS_PER_CALL = 2_500
 
 
@@ -143,9 +145,11 @@ def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ estimate
 def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, set_name: str, workers: int,
              judge_repeats: int, price_in: float | None, price_out: float | None, voyage_rerank_price: float | None,
-             voyage_embed_price: float | None) -> dict[str, Any]:
+             voyage_embed_price: float | None, search_only: bool = False) -> dict[str, Any]:
     """What a run will roughly use, with a range, from what earlier runs of the same set used (or from assumptions,
     which it says so about). Dollars appear only when the prices needed are known."""
+    if search_only:
+        return estimate_search(store, len(questions) * repeats, workers, voyage_rerank_price, voyage_embed_price)
     answers = len(questions) * repeats
     history: list[AnswerRecord] = []
     same: list[AnswerRecord] = []
@@ -196,6 +200,30 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
     return out
 
 
+def estimate_search(store: AdminStore, searches: int, workers: int, voyage_rerank_price: float | None,
+                    voyage_embed_price: float | None) -> dict[str, Any]:
+    """A search-only test: no model tokens, one search (an embedding and a rerank) per question."""
+    seen = [r for run in store.runs()[:30] if run["fingerprint"].get("mode") == "search"
+            and run["status"] in ("done", "stopped") for r in store.answers(run["id"]) if r.rerank_tokens]
+    per_rerank = statistics.fmean(r.rerank_tokens for r in seen) if seen else ASSUMED_RERANK_TOKENS_PER_SEARCH
+    per_seconds = statistics.median(r.seconds for r in seen) if seen else ASSUMED_SECONDS_PER_SEARCH
+    rerank = int(searches * per_rerank)
+    minutes = searches * per_seconds / max(1, workers) / 60
+    usd = None
+    if voyage_rerank_price is not None:
+        usd = rerank * voyage_rerank_price / 1_000_000 + searches * 40 * (voyage_embed_price or 0) / 1_000_000
+    notes = ["Search only: no chat model is used. Only the embedding and the reranker (Voyage) cost anything."]
+    if usd is None:
+        notes.append("Set the Voyage prices under More options to see a dollar figure.")
+    return {"answers": searches, "judge_calls": 0, "assumed": not seen, "tokens_per_answer": 0.0,
+            "tokens": {"low": 0, "mid": 0, "high": 0}, "split": {"input": 0, "output": 0, "cached": 0},
+            "rerank_tokens": rerank,
+            "minutes": {"low": round(minutes * 0.7, 1), "mid": round(minutes, 1), "high": round(minutes * 1.5, 1)},
+            "usd": None if usd is None else {"low": round(usd * 0.7, 4), "mid": round(usd, 4),
+                                             "high": round(usd * 1.5, 4)},
+            "notes": notes, "search_only": True}
+
+
 # ------------------------------------------------------------------------------------------------ the job
 @dataclass
 class RunRequest:
@@ -213,6 +241,7 @@ class RunRequest:
     scope_files: list[str] = field(default_factory=list)
     judge: dict[str, Any] = field(default_factory=lambda: {"mode": "none", "model": "", "repeats": 1})
     answer_with: str = "chat"  # chat: the chat model in Settings; judge: the judge model saved in Settings
+    mode: str = "answers"  # answers: the assistant answers; search: one search per question, no model (retrieval.py)
     price_in: float | None = None
     price_out: float | None = None
     voyage_rerank_price: float | None = None
@@ -397,13 +426,18 @@ class EvalJobs:
                 lim = limits(store)
                 questions = [q for p in plans for q in p.questions]
                 judge_effort(req.judge)  # a wrong choice is refused before anything starts
+                if req.mode not in ("answers", "search"):
+                    raise JobError("What to test: choose the answers or the search only.")
+                if req.mode == "search":  # no model answers, so nothing to judge and nothing to try twice
+                    req.judge, req.repeats = {"mode": "none"}, 1
                 if req.answer_with not in ("chat", "judge"):
                     raise JobError("Model to test: choose the chat model or the judge model.")
                 est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
                                judge_repeats=(judge_repeats(req.judge)
                                               if req.judge.get("mode") != "none" else 0),
                                price_in=req.price_in, price_out=req.price_out,
-                               voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price)
+                               voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price,
+                               search_only=req.mode == "search")
                 day = ledger(store)["today"]
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
@@ -471,9 +505,14 @@ class EvalJobs:
               who: str) -> None:
         store = self.store()
         try:
-            live = open_live(self.settings, email, req.price_in, req.price_out, overrides, req.scope_files or None,
-                             req.voyage_rerank_price, req.voyage_embed_price, check_permission=req.check_permission,
-                             use_judge_model=req.answer_with == "judge")
+            live: LiveAgent | LiveSearch
+            if req.mode == "search":
+                live = open_search(self.settings, email, overrides, req.scope_files or None, req.voyage_rerank_price,
+                                   req.voyage_embed_price, check_permission=req.check_permission)
+            else:
+                live = open_live(self.settings, email, req.price_in, req.price_out, overrides,
+                                 req.scope_files or None, req.voyage_rerank_price, req.voyage_embed_price,
+                                 check_permission=req.check_permission, use_judge_model=req.answer_with == "judge")
         except (ValueError, permission.EvalPermissionError) as exc:
             state.status, state.message, state.finished = "failed", str(exc)[:300], time.time()
             store.close()
@@ -515,14 +554,15 @@ class EvalJobs:
                 fingerprint = {**live.fingerprint, "set_version": plan.version, "set_hash": plan.digest, "run_params": {
                     "split": req.split, "groups": req.groups, "limit": req.limit, "spread": req.spread,
                     "repeats": req.repeats, "setup": req.setup_name, "overrides": overrides,
-                    "files": len(req.scope_files), "judge": req.judge.get("mode", "none")}}
+                    "files": len(req.scope_files), "judge": req.judge.get("mode", "none"), "mode": req.mode}}
                 label = state.label if len(plans) == 1 else f"{state.label} · {plan.name}"
                 run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,
                                   fingerprint=fingerprint, repeats=req.repeats,
                                   max_tokens=max(1, state.cap_tokens - state.tokens) if state.cap_tokens else None,
                                   guard=self._guard(state),
                                   progress=progress, rerank_candidates=live.rerank_candidates, workers=req.workers,
-                                  locate=live.locate,
+                                  locate=live.locate if isinstance(live, LiveAgent) else None,
+                                  record=live.record if isinstance(live, LiveSearch) else None,
                                   on_start=started, tokens_per_answer=state.per_answer_tokens)
                 run = store.run(run_id) or {}
                 status = str(run.get("status", "done"))

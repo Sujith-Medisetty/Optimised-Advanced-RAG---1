@@ -36,8 +36,14 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   approval), compare how many survive, the mix of kinds and how hard each set is (pass rate of the chat model), and
   then either add RAGAS as a second drafting source or borrow its multi-hop idea into ours. Also try asking our
   drafter for the hard kinds above by name. Hand-written sets (NIST, IPCC) stay the reference for "hard".
-- [ ] 2. Own runner: recall@5, recall@10, MRR, nDCG, precision@5.
-- [ ] 3. Ablations: hybrid vs dense-only, rerank on/off, chunk size 300/500/800, overlap on/off.
+- [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
+  nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
+  search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
+  yet run on real keys (first run: NIST-AI-RMF-Hard and ipcc-test, all their questions are placed by quote).
+- [ ] 3. Ablations: **built for** hybrid vs dense-only vs keyword-only and rerank on/off (every search-only run scores
+  all five lists from the same searches), and search settings per run (rerank candidates, results given) under More
+  options, compared with Compare. **Still to build:** chunk size 300/500/800 and overlap on/off, which need a re-index
+  into a separate test collection (never the production one).
 - [ ] 4. Embedding model comparison on our documents (if more than one is available).
 
 ### Phase 1b: Pipeline stages (parse, chunk, embed, index, rerank), added 2026-12-08

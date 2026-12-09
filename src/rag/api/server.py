@@ -94,6 +94,7 @@ class RunBody(BaseModel):
     scope_files: list[str] = Field(default_factory=list, max_length=200)
     judge: dict[str, Any] = Field(default_factory=lambda: {"mode": "none"})
     answer_with: str = Field("chat", pattern="^(chat|judge)$")
+    mode: str = Field("answers", pattern="^(answers|search)$")
     price_in: float | None = Field(None, ge=0, le=100000)
     price_out: float | None = Field(None, ge=0, le=100000)
     voyage_rerank_price: float | None = Field(None, ge=0, le=100000)
@@ -1243,7 +1244,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return RunRequest(
             set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
             groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
-            overrides=body.overrides, answer_with=body.answer_with,
+            overrides=body.overrides, answer_with=body.answer_with, mode=body.mode,
             setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
@@ -1298,10 +1299,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             plans, overrides = jobs.prepare(run_request(body), store)
             chosen = [q for p in plans for q in p.questions]
             requires = list(dict.fromkeys(n for p in plans for n in p.requires))
-            est = estimate_run(store, chosen, body.repeats, set_name=plans[0].name, workers=body.workers,
+            search = body.mode == "search"
+            est = estimate_run(store, chosen, 1 if search else body.repeats, set_name=plans[0].name,
+                               workers=body.workers,
                                judge_repeats=judge_repeats(body.judge) if body.judge.get("mode") != "none"
-                               else 0, price_in=body.price_in, price_out=body.price_out,
-                               voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price)
+                               and not search else 0, price_in=body.price_in, price_out=body.price_out,
+                               voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price,
+                               search_only=search)
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []

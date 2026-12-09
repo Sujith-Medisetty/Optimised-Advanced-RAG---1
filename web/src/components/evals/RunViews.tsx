@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
+import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
 type Ans = {
@@ -16,7 +17,7 @@ type Ans = {
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; answers: Ans[] };
+type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -168,7 +169,7 @@ function Answers({ answers }: { answers: Ans[] }) {
 }
 
 function ParamLine({ p }: { p: Params }) {
-  const bits = [p.model, p.prompt && `instructions ${p.prompt}`, p.reranker && `reranker ${p.reranker}`, p.rerank_candidates != null && `${p.rerank_candidates} reranked`, p.split && `${p.split} split`, p.workers && `${p.workers} at once`, p.setup && `setup “${p.setup}”`, p.files ? `${p.files} chosen file(s)` : null].filter(Boolean);
+  const bits = [p.mode === "search" ? "search only (no chat model)" : p.model, p.prompt && `instructions ${p.prompt}`, p.reranker && `reranker ${p.reranker}`, p.rerank_candidates != null && `${p.rerank_candidates} reranked`, p.split && `${p.split} split`, p.workers && `${p.workers} at once`, p.setup && `setup “${p.setup}”`, p.files ? `${p.files} chosen file(s)` : null].filter(Boolean);
   const over = Object.entries(p.overrides ?? {});
   return <div className="text-xs text-muted">{bits.join(" · ")}{over.length ? ` · changed: ${over.map(([k, v]) => `${k}=${String(v)}`).join(", ")}` : ""}</div>;
 }
@@ -206,19 +207,21 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   );
   const s = d.summary;
   const groups = (s.by_group ?? {}) as Record<string, { questions: number; accuracy: number }>;
+  const search = d.retrieval ?? null;  // a search-only run: its own numbers, nothing to judge
   return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
       <PageHeader title={d.run.label} subtitle={`${d.run.set} · ${d.run.repeats} repeat(s) · ${fmtAgo(d.run.created)} · ${d.run.status}`}
         actions={<>
           <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
-          <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>
+          {!search && <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>}
           <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => { fill(d); setEdit(true); /* cancelled typing is not kept */ }}><Pencil className="size-4" /></Button>
           <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
         </>} />
       <div className="mb-1"><ParamLine p={d.run.params} /></div>
       {d.run.note && <div className="text-sm mt-1">{d.run.note}</div>}
       {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
+      {search ? <div className="mt-4"><SearchResults s={search} answers={d.answers as unknown as SearchAns[]} /><div className="text-[13px] text-muted mt-4">Cost of this run: {d.spend.usd == null ? "set the Voyage prices to see dollars" : usd(d.spend.usd)} · {fmtTok(d.spend.rerank_tokens)} rerank tokens · no model tokens</div></div> : <>
       <div className="text-[13px] my-4"><JudgeNote j={d.judge} />{d.judge_warning && <div className="text-warn mt-1">⚠ {d.judge_warning}</div>}</div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not score (counted wrong)` : ""}${splitNote(s.by_split as SplitRow | undefined)}`} />
@@ -232,6 +235,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
+      </>}
       <Dialog open={edit} onClose={() => setEdit(false)} title="Edit this run" wide>
         <div className="space-y-3">
           <label className="block text-sm">Name<input className={cx(inputCls, "mt-1")} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>

@@ -27,7 +27,7 @@ from rag.eval.failures import explain
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, ResultStore, tokens_of
 from rag.eval.scoring import SCORER_VERSION, score_answer
-from rag.eval.trace import Evidence, Retrieval, chunks_in_lines, docs_from_manifest, locate, trace
+from rag.eval.trace import DocView, Evidence, Retrieval, chunks_in_lines, docs_from_manifest, locate, trace
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
 
@@ -43,6 +43,8 @@ class Answer:
 
 AnswerFn = Callable[[str], Answer]
 LocateFn = Callable[[EvalQuestion], Evidence]  # where a question's evidence is in the index (eval/trace.py)
+# turns one answer into the record stored: (question, repeat, answer, seconds) -> record
+RecordFn = Callable[[EvalQuestion, int, Answer, float], AnswerRecord]
 
 
 def count_searches(usage: dict[str, Any]) -> int:
@@ -95,7 +97,7 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
              progress: Callable[[int, int, AnswerRecord], None] | None = None,
              rerank_candidates: int = 0, workers: int = 1,
              on_start: Callable[[str], None] | None = None, tokens_per_answer: float = 0.0,
-             locate: LocateFn | None = None) -> str:
+             locate: LocateFn | None = None, record: RecordFn | None = None) -> str:
     """Ask every question `repeats` times, `workers` at a time. Returns the run id. Stops early (and says why in the
     run's status) when the permission runs out (`guard` raises), the token budget is used up, or answers keep failing.
 
@@ -112,7 +114,7 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
     try:
         return _run(run_id, questions, answer, store, repeats=repeats, max_tokens=max_tokens, guard=guard,
                     progress=progress, rerank_candidates=rerank_candidates, workers=workers, on_start=on_start,
-                    tokens_per_answer=tokens_per_answer, locate=locate)
+                    tokens_per_answer=tokens_per_answer, locate=locate, record=record)
     except BaseException as exc:
         store.finish(run_id, "failed", f"the run stopped unexpectedly ({type(exc).__name__})")
         raise
@@ -122,7 +124,7 @@ def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: Re
          max_tokens: int | None, guard: Callable[[], object] | None,
          progress: Callable[[int, int, AnswerRecord], None] | None, rerank_candidates: int, workers: int,
          on_start: Callable[[str], None] | None, tokens_per_answer: float,
-         locate: LocateFn | None = None) -> str:
+         locate: LocateFn | None = None, record: RecordFn | None = None) -> str:
     if on_start is not None:
         on_start(run_id)
     jobs = [(repeat, q) for repeat in range(1, repeats + 1) for q in questions]
@@ -137,7 +139,10 @@ def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: Re
             return None, str(exc)
         except Exception as exc:  # never keep the message: it could carry request details
             ans = Answer(error=f"the answer failed: {explain(exc).text}")
-        return record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates, locate), ""
+        seconds = time.monotonic() - started
+        if record is not None:
+            return record(q, repeat, ans, seconds), ""
+        return record_of(q, repeat, ans, seconds, rerank_candidates, locate), ""
 
     stop = ""  # why no more questions are started
     pending: set[Future[tuple[AnswerRecord | None, str]]] = set()
@@ -416,3 +421,137 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     return LiveAgent(answer, make_fingerprint(setup, effective, system_prompt(version=prompt_version)[1],
                                               git_commit(root)),
                      effective.search_rerank_candidates, close, locate_evidence)
+
+
+# ------------------------------------------------------------------------------------------- search-only tests
+@dataclass
+class LiveSearch:
+    answer: AnswerFn  # one search for the question as asked; the "answer" carries the ranked lists, no text
+    record: RecordFn
+    fingerprint: dict[str, Any]
+    rerank_candidates: int
+    close: Callable[[], None]
+
+
+def search_record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, docs: Sequence[DocView],
+                     rerank_candidates: int) -> AnswerRecord:
+    """The stored record of one search-only "answer": where the right passages ranked in each list. A "pass" means the
+    assistant would have been given a right passage; questions that cannot be placed (no quote or page) and
+    not-in-the-document questions are not scored."""
+    from rag.eval import retrieval
+
+    u = ans.usage
+    base: dict[str, Any] = dict(
+        qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question, answer="",
+        seconds=round(seconds, 2), tool_seconds=round(seconds, 2), searches=1, rerank_passages=rerank_candidates,
+        rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
+        voyage_cost_usd=u.get("voyage_cost_usd"), cost_usd=0.0)
+    got = u.get("search")
+    if ans.error or not got:
+        return AnswerRecord(**base, verdict="error", error=(ans.error or "the search did not run")[:300])
+    lists: dict[str, list[str]] = got["lists"]
+    ev = locate(q, docs) if q.kind != "abstain" else Evidence("none", note="not-in-the-document question")
+    rec = retrieval.search_record(ev, lists, got.get("best"), q.kind == "abstain")
+    if u.get("warning"):
+        rec["warning"] = u["warning"]
+    ranks = rec.get("ranks")
+    verdict = "unscored" if not ranks else ("pass" if ranks["returned"]["first"] is not None else "fail")
+    return AnswerRecord(**base, verdict=verdict, search=rec,
+                        sources=[{"n": i + 1, "chunk": c} for i, c in enumerate(lists.get("returned", [])[:10])])
+
+
+def _scoped_docs(rag: Any, scope_files: Sequence[str] | None) -> frozenset[str] | None:
+    """The doc ids of the chosen uploads (None: every file the account can see)."""
+    if not scope_files:
+        return None
+    wanted = [f"/{fid}/" for fid in scope_files]
+    scoped = {doc_id for doc_id in rag.manifest.doc_ids()
+              if (state := rag.manifest.get_doc(doc_id)) and any(w in state[0].source_path for w in wanted)}
+    if not scoped:
+        raise ValueError("none of the chosen files is searchable yet")
+    return frozenset(scoped)
+
+
+def open_search(settings: Settings, email: str | None = None, overrides: dict[str, Any] | None = None,
+                scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
+                voyage_embed_price: float | None = None, check_permission: bool = True) -> LiveSearch:
+    """Search-only tests (eval/retrieval.py): the app's own search with the saved settings and the person's own
+    access, one search per question, no chat model. Only the embedding and the reranker (Voyage) are paid for.
+    `overrides` (search settings, see setups.py) change the search for this run only."""
+    if check_permission:
+        permission.require(settings.data_dir)
+    from rag import credentials
+    from rag import usage as usage_count
+    from rag.api.db import AppDB
+    from rag.api.settings import SettingsService
+    from rag.api.vault import load_box
+    from rag.app import build_app
+    from rag.eval import retrieval, setups
+    from rag.tools import Tools
+
+    db = AppDB(settings.data_dir / "app.db")
+    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+    over_settings, _, _ = setups.split(setups.validate(overrides or {}))
+    prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
+                                ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
+    effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
+    prefs.set_policy(effective)
+    found = db.user_by_email(email) if email else None
+    user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
+    if user is None or user.disabled:
+        db.close()
+        raise ValueError("no such active account to search as")
+    rag = build_app(effective, deferred=True)
+    try:
+        only_docs = _scoped_docs(rag, scope_files)
+    except ValueError:
+        rag.close()
+        db.close()
+        raise
+    creds = prefs.service_credentials(user.id)
+    groups = ("admin",) if user.is_admin else ()
+    docs = docs_from_manifest(rag.manifest, only_docs)  # read once: the index does not change during a run
+
+    def answer(question: str) -> Answer:
+        tools = Tools(rag, groups, viewer=user.id, only_docs=only_docs)
+        started = time.monotonic()
+        with usage_count.collecting() as spent, credentials.using(creds):
+            tools.search_docs(question)
+        resp = tools.last_search
+        if resp is None:
+            return Answer(error="the search did not run")
+        debug = dict(resp.debug)
+        best = debug.get("best_rerank_score")
+        if best is None and debug.get("reranked"):
+            best = max(float(s) for _, s in debug["reranked"])
+        ms = round((time.monotonic() - started) * 1000)
+        used: dict[str, Any] = {"timeline": [{"kind": "tool", "name": "search_docs", "ms": ms}],
+                **usage_count.voyage_fields(spent, effective.voyage_rerank_price_per_mtok,
+                                            effective.voyage_embed_price_per_mtok)}
+        error = "; ".join(f"{k.split('_')[0]} failed, the search went on without it"
+                          for k in ("embed_error", "rerank_error") if k in debug)
+        # the ranked lists travel in the usage record: they are what this "answer" is
+        used["search"] = {"lists": retrieval.lists_of(debug), "best": best}
+        if error:
+            used["warning"] = error
+        return Answer("", [], used, "")
+
+    def record(q: EvalQuestion, repeat: int, ans: Answer, seconds: float) -> AnswerRecord:
+        return search_record_of(q, repeat, ans, seconds, docs, effective.search_rerank_candidates)
+
+    def close() -> None:
+        rag.close()
+        db.close()
+
+    root = Path(__file__).resolve().parents[3]
+    # what this run measured (an allow-list: no key, no URL): the search settings and the index's chunking
+    fp = {"mode": "search", "search_metrics": retrieval.METRICS_VERSION, "commit": git_commit(root),
+          "model": "", "embedder": effective.embedder, "embed_model": effective.voyage_embed_model,
+          "reranker": effective.reranker, "rerank_model": effective.voyage_rerank_model,
+          "rerank_candidates": effective.search_rerank_candidates, "search_candidates": effective.search_candidates,
+          "top_k": effective.search_top_k, "fuse_k": effective.search_fuse_k,
+          "chunk": {k: getattr(effective, k) for k in ("chunk_target_tokens", "chunk_max_tokens", "chunk_min_tokens",
+                                                       "chunk_overlap_ratio", "chunker_version")},
+          "voyage_rerank_price": effective.voyage_rerank_price_per_mtok,
+          "voyage_embed_price": effective.voyage_embed_price_per_mtok}
+    return LiveSearch(answer, record, fp, effective.search_rerank_candidates, close)

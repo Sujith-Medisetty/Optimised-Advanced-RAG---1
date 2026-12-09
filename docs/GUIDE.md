@@ -846,6 +846,31 @@ Accuracy is the gate; speed, tokens and cost are optimised inside it. Two layers
 holds a floor (hit@5 ≥ 0.88 with the offline stand-ins). `scripts/measure_retrieval.py` measures a question set against
 the app's real index. Real numbers need real keys.
 
+**Search-only tests on the Evals page** (Run a test → What to test → *Search only*; `src/rag/eval/retrieval.py`). Each
+question of the chosen sets is searched once, as asked, with the app's own search, the saved search settings and the
+person's own access. No chat model is called: only the query embedding and the rerank (Voyage) are paid for, a few cents
+for a whole set. Any question set works: which passages are right comes from the evidence trace (the passages holding
+the question's evidence quote, or failing one, those on its expected page). Every search already keeps five ranked
+lists, so one search per question measures every stage:
+
+| List | What it is |
+|---|---|
+| Keywords only | BM25 on its own |
+| Meaning only | the vector search on its own |
+| Hybrid, no rerank | the two combined (reciprocal rank fusion) |
+| Hybrid + rerank | the combined list after the reranker (its whole pool) |
+| Given to the assistant | the first results after reranking, duplicates merged (the workspace's number of results) |
+
+Per list: Hit@1/3/5/10 (a right passage in the top k), Recall@5/10 (share of a question's quotes found, for questions
+needing several), MRR (1/rank of the first right passage), nDCG@10 (one unit per quote, rank-discounted) and
+Precision@5. A run also shows what reranking adds (Hit@1 and MRR, reranked vs not), the numbers by question group, the
+questions not found with their rank in every list, and, from the not-in-the-document questions, a table of abstain
+thresholds on the best rerank score. A question with no quote or page is listed as not scored; a quote missing from the
+indexed text is listed as lost in parsing. In the Results list a search-only run shows Hit@1 and MRR instead of
+accuracy; it can be compared only with another search-only run. Search settings changed under *More options* (rerank
+candidates, results given, and so on) apply to that run only, which is how settings are compared: one run each,
+then Compare. Chunk size cannot be compared this way: it needs a re-index.
+
 ### 13.2 Answers
 
 `rag agent-eval` (or the Evals page) asks real questions through the **real assistant** (same agent, tools, prompt)
