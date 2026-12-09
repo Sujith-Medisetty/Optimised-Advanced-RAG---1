@@ -110,6 +110,27 @@ class ResultStore:
         if "checked" not in cols:  # stores made before sets recorded the file versions they were checked against
             self._db.execute("ALTER TABLE qsets ADD COLUMN checked TEXT NOT NULL DEFAULT '{}'")
             self._db.commit()
+        if "created" not in cols:  # stores made before sets recorded when they were made
+            self._db.execute("ALTER TABLE qsets ADD COLUMN created REAL")
+            self._backfill_created()
+            self._db.commit()
+
+    def _backfill_created(self) -> None:
+        """A set made before `created` existed: the time of its "question set created" audit entry, or failing one,
+        the time it was last changed."""
+        first: dict[str, float] = {}
+        has_audit = self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").fetchone()
+        if has_audit:
+            for at, detail in self._db.execute(
+                    "SELECT at, detail FROM audit WHERE action='question set created' ORDER BY at"):
+                try:
+                    name = json.loads(detail).get("set")
+                except ValueError:
+                    continue
+                if isinstance(name, str):
+                    first.setdefault(name, at)
+        for name, updated in self._db.execute("SELECT name, updated FROM qsets WHERE created IS NULL").fetchall():
+            self._db.execute("UPDATE qsets SET created=? WHERE name=?", (first.get(name, updated), name))
 
     def close(self) -> None:
         self._db.close()
@@ -221,9 +242,10 @@ class AdminStore(ResultStore):
 
     # ---- custom question sets
     def qsets(self) -> list[dict[str, Any]]:
-        rows = self._db.execute("SELECT name, version, requires, questions, updated, checked FROM qsets ORDER BY name")
+        rows = self._db.execute(
+            "SELECT name, version, requires, questions, updated, checked, created FROM qsets ORDER BY name")
         return [{"name": r[0], "version": r[1], "requires": json.loads(r[2]), "questions": json.loads(r[3]),
-                 "updated": r[4], "checked": json.loads(r[5] or "{}")} for r in rows]
+                 "updated": r[4], "checked": json.loads(r[5] or "{}"), "created": r[6] or r[4]} for r in rows]
 
     def qset(self, name: str) -> dict[str, Any] | None:
         return next((s for s in self.qsets() if s["name"] == name), None)
@@ -235,9 +257,11 @@ class AdminStore(ResultStore):
         old = self.qset(name)
         version = (old["version"] if old else 0) + 1
         keep = checked if checked is not None else (old["checked"] if old else {})
-        self._db.execute("INSERT OR REPLACE INTO qsets (name, version, requires, questions, updated, checked) "
-                         "VALUES (?,?,?,?,?,?)",
-                         (name, version, json.dumps(requires), json.dumps(questions), time.time(), json.dumps(keep)))
+        now = time.time()
+        self._db.execute("INSERT OR REPLACE INTO qsets (name, version, requires, questions, updated, checked, created) "
+                         "VALUES (?,?,?,?,?,?,?)",
+                         (name, version, json.dumps(requires), json.dumps(questions), now, json.dumps(keep),
+                          old["created"] if old else now))
         self._db.commit()
         return version
 

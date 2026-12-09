@@ -293,7 +293,9 @@ def sets_overview(store: AdminStore, data_dir: Path, indexed: dict[str, str] | N
     for run in store.runs():
         if (run["fingerprint"].get("run_params") or {}).get("split") == "test":
             test_runs[run["set"]] += 1
-    return [qsets.describe(store, name, ready, test_runs[name], indexed) for name in sorted(qsets.all_sets(store))]
+    out = [qsets.describe(store, name, ready, test_runs[name], indexed) for name in sorted(qsets.all_sets(store))]
+    # newest first; built-in sets (no creation time) after your own
+    return sorted(out, key=lambda d: (d.get("created") is None, -(d.get("created") or 0)))
 
 
 def set_detail(store: AdminStore, name: str, data_dir: Path,

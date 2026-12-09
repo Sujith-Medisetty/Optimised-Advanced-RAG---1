@@ -227,3 +227,35 @@ def test_a_search_run_and_an_answers_run_are_never_compared_as_equals() -> None:
     assert any("search only" in x for x in blockers)
     same, _, _ = comparison_warnings(a, {**base, "fingerprint": {"mode": "search", "search_metrics": 1}}, cmp)
     assert not any("search" in x for x in same)
+
+
+def test_sets_keep_their_creation_time_and_are_listed_newest_first(tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+                                                                    ) -> None:
+    import sqlite3
+    import time as time_mod
+
+    path = tmp_path / "r.sqlite"
+    # a store made before sets had a creation time: filled from the audit entry, else from the last change
+    old = sqlite3.connect(path)
+    old.executescript("CREATE TABLE qsets (name TEXT PRIMARY KEY, version INTEGER NOT NULL, requires TEXT NOT NULL, "
+                      "questions TEXT NOT NULL, updated REAL NOT NULL, checked TEXT NOT NULL DEFAULT '{}');"
+                      "CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, who TEXT NOT NULL,"
+                      " action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}');")
+    old.execute("INSERT INTO qsets VALUES ('a', 3, '[]', '[]', 500.0, '{}')")
+    old.execute("INSERT INTO qsets VALUES ('b', 1, '[]', '[]', 700.0, '{}')")
+    old.execute("INSERT INTO audit (at, who, action, detail) VALUES (100.0, 'x', 'question set created', "
+                "'{\"set\": \"a\"}')")
+    old.commit()
+    old.close()
+    store = AdminStore(path)
+    assert {s["name"]: s["created"] for s in store.qsets()} == {"a": 100.0, "b": 700.0}
+
+    monkeypatch.setattr(time_mod, "time", lambda: 900.0)
+    store.put_qset("c", [], [])
+    monkeypatch.setattr(time_mod, "time", lambda: 950.0)
+    store.put_qset("a", [], [])  # an edit keeps the creation time
+    got = {s["name"]: (s["created"], s["updated"]) for s in store.qsets()}
+    assert got["a"] == (100.0, 950.0) and got["c"] == (900.0, 900.0)
+    order = [s["name"] for s in evals_view.sets_overview(store, tmp_path) if s["source"] == "custom"]
+    assert order == ["c", "b", "a"]
+    store.close()

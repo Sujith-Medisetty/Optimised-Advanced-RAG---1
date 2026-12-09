@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowLeft, Check, CheckCheck, Pencil, Plus, Sparkles, Tr
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, useToast } from "../../ui";
-import { Field2, NumberBox, type SetInfo, inputCls } from "./shared";
+import { Field2, NumberBox, SearchBox, type SetInfo, fmtWhen, inputCls, matches } from "./shared";
 
 type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; evidence?: string[]; status?: string; split?: string };
 type Detail = SetInfo & { editable: boolean; items: Q[] };
@@ -182,6 +182,7 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   const [open, setOpen] = useState<string | null>(null);
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
+  const [query, setQuery] = useState("");  // (a hook: above the early return below)
   const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch(() => ({ files: [] as DocFile[] })); setMake({ name: "", docs, files: o.files }); };
   useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startNew) { begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -191,12 +192,14 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for, made for certain documents. Make one for your documents, add questions (or let the AI draft them), then run it.</p><Button variant="primary" size="sm" onClick={() => begin([])}><Plus className="size-4" /> New set</Button></div>
-      {sets.map((s) => (
+      <SearchBox value={query} onChange={setQuery} placeholder="Search sets by name or document" className="max-w-md" />
+      {sets.filter((s) => matches(query, s.name, ...s.requires.map((r) => r.name))).length === 0 && <div className="text-sm text-muted py-6 text-center">No set matches “{query}”.</div>}
+      {sets.filter((s) => matches(query, s.name, ...s.requires.map((r) => r.name))).map((s) => (
         <Card key={s.name} className="p-4">
           <div className="flex flex-wrap items-start gap-3">
             <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => setOpen(s.name)}>
               <div className="font-medium">{s.name} <Badge tone={s.source === "custom" ? "accent" : "neutral"} className="ml-1">{s.source === "custom" ? "yours" : "built in"}</Badge> {s.small && <Badge tone="warn" className="ml-1">under 30 questions</Badge>} {s.with_pages === 0 && <Badge tone="neutral" className="ml-1">no expected pages: no citation accuracy</Badge>}</div>
-              <div className="text-sm text-muted mt-0.5">{s.questions} questions{s.pending ? ` · ${s.pending} drafts waiting for your approval` : ""}</div>
+              <div className="text-sm text-muted mt-0.5">{s.questions} questions{s.pending ? ` · ${s.pending} drafts waiting for your approval` : ""}{s.created ? ` · created ${fmtWhen(s.created)}` : ""}{s.updated && s.created && s.updated - s.created > 60 ? ` · changed ${fmtWhen(s.updated)}` : ""}</div>
               <div className="text-xs text-muted mt-1">{s.requires.length ? <>Documents: {s.requires.map((r) => <span key={r.name} className={cx("mr-2", !r.ready ? "text-bad" : r.changed ? "text-warn" : "text-ok")}>{r.name}{!r.ready ? " (not uploaded)" : r.changed ? " (replaced since checked)" : ""}</span>)}</> : "Works on any documents"}</div></button>
             <div className="flex gap-1.5"><Button size="sm" variant="primary" onClick={() => runSet(s.name)}>Run</Button>{s.source === "custom" && <Button size="icon" variant="danger" aria-label={`Delete ${s.name}`} onClick={() => setDel(s.name)}><Trash2 className="size-4" /></Button>}</div>
           </div>

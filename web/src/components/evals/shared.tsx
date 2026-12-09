@@ -1,3 +1,4 @@
+import { Search, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { Card, fmtCost, usePoll } from "../../ui";
@@ -9,8 +10,28 @@ export type Spend = { tokens: number; input_tokens: number; output_tokens: numbe
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary; search?: { "hit@1": number; "hit@5": number; mrr: number } | null };
 export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; drafted?: number; target?: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; judge_tokens?: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
 export type Limits = { values: Record<string, number>; defaults: Record<string, number>; labels: Record<string, string> };
-export type SetInfo = { name: string; source: string; version: number; hash?: string; with_pages?: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean; changed?: boolean }[]; small: boolean; test_runs: number };
+export type SetInfo = { name: string; source: string; version: number; hash?: string; with_pages?: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean; changed?: boolean }[]; small: boolean; test_runs: number; created?: number | null; updated?: number | null };
 export type Field = { key: string; label: string; kind: "int" | "float" | "bool" | "choice" | "text"; help: string; lo: number | null; hi: number | null; choices: string[]; workspace: boolean; nullable: boolean };
+
+/** "09 Dec, 09:13" from a Unix time in seconds. */
+export const fmtWhen = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** True when every word typed appears somewhere in the given texts (case ignored). */
+export const matches = (query: string, ...texts: (string | null | undefined)[]) => {
+  const hay = texts.filter(Boolean).join(" ").toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+};
+
+/** A search box that filters a list as you type. */
+export function SearchBox({ value, onChange, placeholder, className }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
+  return (
+    <div className={"relative " + (className ?? "")}>
+      <Search className="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+      <input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface pl-8 pr-8 text-sm focus:outline-none focus:border-linestrong" />
+      {value && <button type="button" aria-label="Clear the search" onClick={() => onChange("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg cursor-pointer"><X className="size-4" /></button>}
+    </div>
+  );
+}
 
 export const num = (v: unknown) => (typeof v === "number" ? v : null);
 export const pct = (v: unknown) => (num(v) == null ? "–" : `${(num(v)! * 100).toFixed(1)}%`);

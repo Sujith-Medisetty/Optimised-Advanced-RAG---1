@@ -25,6 +25,7 @@ def built_in() -> dict[str, dict[str, Any]]:
             continue
         out[str(raw.get("set", path.stem))] = {"requires": [str(n) for n in raw.get("requires", [])],
                                               "questions": raw["questions"], "version": 1, "source": "built-in",
+                                              "created": None, "updated": None,
                                               "checked": {str(k).lower(): str(v) for k, v in
                                                           (raw.get("checked_against") or {}).items()}}
     return out
@@ -48,7 +49,8 @@ def all_sets(store: AdminStore) -> dict[str, dict[str, Any]]:
     sets = built_in()
     for s in store.qsets():
         sets[s["name"]] = {"requires": s["requires"], "questions": s["questions"], "version": s["version"],
-                           "source": "custom", "checked": {k.lower(): v for k, v in s.get("checked", {}).items()}}
+                           "source": "custom", "created": s.get("created"), "updated": s.get("updated"),
+                           "checked": {k.lower(): v for k, v in s.get("checked", {}).items()}}
     return sets
 
 
@@ -96,7 +98,8 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
             "pending": len(pending), "kinds": kinds, "groups": groups, "dev": dev, "test": len(questions) - dev,
             "requires": [{"name": n, "ready": n.lower() in ready_files,
                           "changed": n.lower() in changed} for n in requires],
-            "small": len(questions) < SMALL_SET, "test_runs": test_runs}
+            "small": len(questions) < SMALL_SET, "test_runs": test_runs,
+            "created": found.get("created"), "updated": found.get("updated")}
 
 
 __all__ = ["all_sets", "built_in", "changed_files", "content_hash", "describe", "load", "questions_by_id", "set_hash",

@@ -2,7 +2,7 @@ import { AlertTriangle, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, useToast } from "../../ui";
-import { type Field, Field2, NumberBox, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
+import { type Field, Field2, NumberBox, SearchBox, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
 
 type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
@@ -27,6 +27,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [pickedRaw, setPicked] = useState<string[]>([]);  // ticked question sets (see `picked` for those that count)
   const [size, setSize] = useState<"quick" | "all">("quick");
   const [tries, setTries] = useState(1);
+  const [setQuery, setSetQuery] = useState("");  // filters the question sets of step 2
   const [mode, setMode] = useState<"answers" | "search">("answers");  // search: one search per question, no model
   const [answerWith, setAnswerWith] = useState<"chat" | "judge">("chat");  // which saved model answers the questions
   const [effort, setEffort] = useState("default");  // "default" = use what Settings says, change nothing
@@ -173,14 +174,16 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
         {docs.length === 0 ? <div className="text-sm text-muted">Choose a document first.</div> : noSetsFor ? (
           <Empty icon={<AlertTriangle className="size-5" />} title="No question set for these documents yet" hint="Make one: add your own questions, or let the AI draft them from the documents." action={<Button variant="primary" size="sm" onClick={() => createSetFor(o.files.filter((f) => docs.includes(f.id)).map((f) => f.filename))}>Create a question set</Button>} />
         ) : (
-          <div className="space-y-1.5">
-            {shown.map((s) => {
+          <div className="space-y-2">
+            {shown.length > 4 && <SearchBox value={setQuery} onChange={setSetQuery} placeholder="Search sets by name or document" className="max-w-md" />}
+            <div className="max-h-80 overflow-y-auto space-y-1.5 pr-1">
+            {shown.filter((s) => picked.includes(s.name) || matches(setQuery, s.name, ...s.requires.map((r) => r.name))).map((s) => {
               const ok = runnable(s), miss = missingOf(s), extra = extraDocs(s);
               return (
                 <label key={s.name} className={cx("flex items-start gap-2.5 rounded-lg border border-line p-3", ok ? "cursor-pointer hover:bg-surface2/50" : "opacity-70")}>
                   <input type="checkbox" className="mt-1" disabled={!ok} checked={picked.includes(s.name)} onChange={() => togglePick(s)} />
                   <span className="min-w-0 flex-1 text-sm"><span className="font-medium">{s.name}</span> <Badge tone={s.source === "custom" ? "accent" : "neutral"}>{s.source === "custom" ? "yours" : "built in"}</Badge>
-                    <span className="block text-xs text-muted mt-0.5">{s.questions} questions{s.requires.length ? ` · documents: ${s.requires.map((r) => r.name).join(", ")}` : " · works on any documents"}{s.small && s.questions > 0 ? " · few questions, so scores can swing" : ""}</span>
+                    <span className="block text-xs text-muted mt-0.5">{s.questions} questions{s.created ? ` · created ${fmtWhen(s.created)}` : ""}{s.requires.length ? ` · documents: ${s.requires.map((r) => r.name).join(", ")}` : " · works on any documents"}{s.small && s.questions > 0 ? " · few questions, so scores can swing" : ""}</span>
                     {s.requires.some((r) => r.changed) && <span className="block text-xs text-warn mt-0.5">⚠ {s.requires.filter((r) => r.changed).map((r) => r.name).join(", ")} was replaced since these questions were checked: expected answers and pages may be out of date</span>}
                     {s.questions === 0 && <span className="block text-xs text-warn mt-0.5">No approved questions yet{s.pending ? `: ${s.pending} AI-drafted ones are waiting for your approval.` : "."} <button type="button" className="underline cursor-pointer" onClick={(e) => { e.preventDefault(); goSets(s.name); }}>Open the set</button></span>}
                     {miss.length > 0 && <span className="block text-xs text-bad mt-0.5">Needs {miss.join(", ")}, which is not uploaded. Add it on the Sources page.</span>}
@@ -188,6 +191,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
                 </label>
               );
             })}
+            </div>
             {hidden.length > 0 && <div className="text-xs text-muted pt-1">{hidden.length} other set(s) are for documents you have not chosen.</div>}
           </div>
         )}

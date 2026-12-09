@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     search_candidates: int = 60
     search_fuse_k: int = 60
     # 2.0 since 2026-12-09 (docs/EXPERIMENT-LOG.md): at 1.0, everyday-worded questions lost passages the meaning search
-    # ranked first, pushed below the rerank pool by unrelated keyword matches; 2.0 kept them, same cost, no loss elsewhere
+    # ranked first, pushed below the rerank pool by unrelated keyword matches; 2.0 kept them at the same cost
     search_dense_weight: float = 2.0
     search_sparse_weight: float = 1.0
     search_rerank_candidates: int = 40
