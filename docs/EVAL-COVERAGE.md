@@ -27,7 +27,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | P2 | Text fidelity | Normalised edit distance between parsed text and a reference | [OmniDocBench](https://openaccess.thecvf.com/content/CVPR2025/papers/Ouyang_OmniDocBench_Benchmarking_Diverse_PDF_Document_Parsing_with_Comprehensive_Annotations_CVPR_2025_paper.pdf) | To build |
 | P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | To build |
 | P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | To build |
-| P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | To build |
+| P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | Built (evidence trace, "parsed"); only meaningful for quotes taken from the original file: drafted quotes come from our parse and always pass. Next: a second parser (PyMuPDF / pdfplumber) compared page by page, and drafting from the text only it has |
 | P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | To build |
 | P7 | Small or margin text lost (known bug: footers, 7 pt text) | Seeded test files | Ours | To build |
 | P8 | Parse time and cost per page, per parser | Timed and billed | Operational | Partial (pipeline page shows time) |
@@ -37,7 +37,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | C1 | Chunk size distribution and share over the limit | Token counts | Ours | Built (unit tests) |
-| C2 | **Evidence intact**: the whole answer sits inside one chunk | Gold quote vs chunk text | Ours | To build |
+| C2 | **Evidence intact**: the whole answer sits inside one chunk | Gold quote vs chunk text | Ours | Built (evidence trace, "intact") |
 | C3 | Token-level precision, recall, IoU | Overlap between needed tokens and retrieved chunks | [Chroma](https://trychroma.com/research/evaluating-chunking), [paper](https://arxiv.org/pdf/2502.15854) | To build |
 | C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | To build |
 | C5 | Section boundaries respected, no duplicate chunks | Structural checks | Ours | Partial |
@@ -282,7 +282,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Area | Decision | Why |
 |---|---|---|
 | Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
-| Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Build** | No tool does this |
+| Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`) | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
 | Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
 | Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |

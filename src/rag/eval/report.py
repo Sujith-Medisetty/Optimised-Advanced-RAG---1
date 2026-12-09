@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from rag.eval.results import AnswerRecord, comparison_warnings, summarize, verdict
+from rag.eval.trace import scorecard
 
 
 def pct(x: float | None) -> str:
@@ -26,6 +27,27 @@ def voyage_cost_text(s: dict[str, Any]) -> str:
 def _judge_model(line: str) -> str:
     """The model in a judge line ("judge: model@effort|r1|p1 (...)")."""
     return line.removeprefix("judge: ").split("|")[0].split(" ")[0].partition("@")[0]
+
+
+def format_evidence(card: dict[str, Any] | None) -> list[str]:
+    """The evidence trace of a run as report lines: how far the evidence got, and where wrong answers lost it."""
+    if card is None:
+        return ["  evidence trace: - (this run was made before answers recorded what their searches returned)"]
+    names = {"parsed": "in the indexed text", "intact": "whole inside one passage", "searched": "searched at all",
+             "found": "found by a search", "given": "given to the assistant", "correct": "answered right",
+             "cited": "right page cited"}
+    lines = [f"  evidence trace: {card['traced']} answers traced ({card['by_quote']} by exact quote, the rest by "
+             "page)"]
+    for key, label in names.items():
+        r = card["stages"].get(key)
+        if r:
+            lines.append(f"    {label:<26} {r['passed']}/{r['of']}")
+    if card["losses"]:
+        lines.append(f"  where the {card['wrong']} wrong answers (and wrong citations) were lost:")
+        for x in card["losses"]:
+            qs = ", ".join(x["questions"][:8]) + (" ..." if len(x["questions"]) > 8 else "")
+            lines.append(f"    {x['label']:<48} {x['count']:>3}  ({qs})")
+    return lines
 
 
 def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_failures: int = 10,
@@ -64,6 +86,7 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"{s['embed_tokens_mean']:.0f} embedding tokens" + voyage_cost]
     for g, v in s["by_group"].items():
         lines.append(f"    {g or '-':<14} {pct(v['accuracy']):>7}  ({v['questions']} questions)")
+    lines.extend(format_evidence(scorecard(records)))
     bad = [r for r in records if r.verdict in ("fail", "error")][:show_failures]
     for r in bad:
         why = r.error or (f"missing {r.missing}" if r.missing else "") or (

@@ -30,6 +30,7 @@ from rag.eval.results import (
     summarize,
     verdict,
 )
+from rag.eval.trace import MIN_QUOTE, DocView, lost_at, matching_docs, missing_quotes, scorecard
 
 VALIDATED_AFTER = 25  # graded answers needed before a judge can be called validated
 VALIDATED_RATE = 0.9
@@ -159,6 +160,8 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "output_tokens": r.output_tokens, "cache_read_tokens": r.cache_read_tokens,
             "cache_write_tokens": r.cache_write_tokens, "cost_usd": r.cost_usd, "page_exact": r.page_exact,
             "judge_failed": r.judge_failed,
+            "lost_at": lost_at(r.trace["stages"], r.verdict, r.page_ok) if r.trace and "stages" in r.trace else None,
+            "pieces": (r.trace or {}).get("pieces"),
             "rerank_tokens": r.rerank_tokens, "error": r.error,
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
@@ -182,7 +185,7 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
             "judge_warning": independence(run, jid),
-            "spend": spend_of(records),
+            "spend": spend_of(records), "evidence": scorecard(records),
             "answers": [_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
                                      labels.get((run_id, r.qid, r.repeat))) for r in records]}
 
@@ -265,8 +268,10 @@ def set_detail(store: AdminStore, name: str, data_dir: Path) -> dict[str, Any] |
                       for q in found["questions"]]}
 
 
-def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bool = True) -> dict[str, Any]:
-    """Add or replace one question in a custom set (validated like a shipped one). Returns the stored question."""
+def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bool = True,
+                  docs: list[DocView] | None = None) -> dict[str, Any]:
+    """Add or replace one question in a custom set (validated like a shipped one). Returns the stored question.
+    With `docs` (the indexed documents), every evidence quote must be in the set's documents word for word."""
     from rag.eval.questions import parse_question, parse_set
 
     cur = store.qset(name)
@@ -274,11 +279,29 @@ def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bo
         raise ValueError("no such custom set")
     status = "approved" if approve else "pending"
     q = parse_question({**raw, "status": status})
+    if docs is not None and q.evidence:
+        check_quotes(q, cur["requires"], docs)
     item = {**question_dict(q), "status": status}
     items = [x for x in cur["questions"] if x.get("id") != q.id] + [item]
     parse_set({"questions": items}, name)  # the whole set must stay valid (unique ids)
     store.put_qset(name, cur["requires"], items)
     return item
+
+
+def check_quotes(q: EvalQuestion, requires: list[str], docs: list[DocView]) -> None:
+    """Refuse evidence quotes that are not in the set's documents, word for word. Not checked when none of those
+    documents is indexed yet (nothing to check against: the run's trace will say so)."""
+    names = {n.casefold() for n in requires}
+    scope = [d for d in docs if Path(d.source_path).name.casefold() in names] if names else docs
+    if q.source:
+        scope = matching_docs(q.source, scope) or scope
+    if not scope:
+        return
+    bad = missing_quotes(q.evidence, scope)
+    if bad:
+        shown = "; ".join(f"\u201c{x[:80]}{'…' if len(x) > 80 else ''}\u201d" for x in bad[:3])
+        raise ValueError(f"{len(bad)} evidence quote(s) are not in the document word for word (or are under "
+                         f"{MIN_QUOTE} characters): {shown}. Copy the sentence straight from the document.")
 
 
 def approve_all(store: AdminStore, name: str) -> dict[str, Any]:

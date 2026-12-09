@@ -458,6 +458,7 @@ class EvalJobs:
                                   fingerprint=fingerprint, repeats=req.repeats,
                                   max_tokens=max(1, state.cap_tokens - state.tokens), guard=self._guard(state),
                                   progress=progress, rerank_candidates=live.rerank_candidates, workers=req.workers,
+                                  locate=live.locate,
                                   on_start=started, tokens_per_answer=state.per_answer_tokens)
                 run = store.run(run_id) or {}
                 status = str(run.get("status", "done"))

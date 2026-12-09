@@ -1433,7 +1433,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         store = with_store(request)
         try:
             try:
-                item = evals_view.save_question(store, name, body.question, body.approve)
+                from rag.eval.trace import docs_from_manifest
+
+                docs = docs_from_manifest(ctx_of(request).rag.manifest) if body.question.get("evidence") else None
+                item = evals_view.save_question(store, name, body.question, body.approve, docs)
             except (ValueError, KeyError, TypeError) as exc:
                 raise bad(ValueError(f"That question is not valid: {exc}")) from exc
             store.add_audit(user.name, "question saved", {"set": name, "id": item["id"]})

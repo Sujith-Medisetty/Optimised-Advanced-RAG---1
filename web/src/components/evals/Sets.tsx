@@ -4,22 +4,26 @@ import { api } from "../../api";
 import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, useToast } from "../../ui";
 import { Field2, type SetInfo, inputCls } from "./shared";
 
-type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; status?: string; split?: string };
+type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; evidence?: string[]; status?: string; split?: string };
 type Detail = SetInfo & { editable: boolean; items: Q[] };
 type Draft = { files: { id: string; filename: string }[]; chosen: string[]; n: number; complexity: "easy" | "mixed" | "hard"; kinds: string[]; check: boolean; instructions: string; ack: boolean };
 type DraftEstimate = { calls: number; questions: number; sections: number; tokens: { low: number; mid: number; high: number }; minutes: { low: number; high: number }; notes: string[] };
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-const blank = { id: "", group: "", question: "", kind: "facts", expected: "", must_include: "", must_not_include: "", rubric: "", mistakes: "", needed: "", source: "" };
+const blank = { id: "", group: "", question: "", kind: "facts", expected: "", must_include: "", must_not_include: "", rubric: "", mistakes: "", needed: "", source: "", evidence: "" };
 
 function QuestionForm({ set, initial, close, saved }: { set: string; initial: Q | null; close: () => void; saved: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState(initial ? { id: initial.id, group: initial.group ?? "", question: initial.question, kind: initial.kind ?? "facts", expected: initial.expected ?? "", must_include: (initial.must_include ?? []).map((g) => g.join(" | ")).join("\n"), must_not_include: (initial.must_not_include ?? []).join("\n"), rubric: (initial.rubric ?? []).join("\n"), mistakes: (initial.mistakes ?? []).join("\n"), needed: initial.needed ? String(initial.needed) : "", source: initial.source ?? "" } : blank);
+  const [f, setF] = useState(initial ? { id: initial.id, group: initial.group ?? "", question: initial.question, kind: initial.kind ?? "facts", expected: initial.expected ?? "", must_include: (initial.must_include ?? []).map((g) => g.join(" | ")).join("\n"), must_not_include: (initial.must_not_include ?? []).join("\n"), rubric: (initial.rubric ?? []).join("\n"), mistakes: (initial.mistakes ?? []).join("\n"), needed: initial.needed ? String(initial.needed) : "", source: initial.source ?? "", evidence: (initial.evidence ?? []).join("\n") } : blank);
   const save = async () => {
+    // fields the form does not show (expected pages, notes) are kept as they were
+    const { status: _s, split: _sp, ...kept } = initial ?? ({} as Partial<Q>);
     const question = {
+      ...kept,
       id: f.id.trim(), group: f.group.trim() || "general", question: f.question.trim(), kind: f.kind, expected: f.expected.trim(), source: f.source.trim(),
       must_include: lines(f.must_include).map((l) => l.split("|").map((x) => x.trim()).filter(Boolean)), must_not_include: lines(f.must_not_include),
       rubric: lines(f.rubric), mistakes: lines(f.mistakes), needed: Number(f.needed) || 0,
+      evidence: f.kind === "abstain" ? [] : lines(f.evidence),
     };
     try { await api(`/api/evals/sets/${encodeURIComponent(set)}/questions`, { method: "PUT", json: { question, approve: true } }); toast("ok", "Question saved"); saved(); close(); } catch (e) { toast("bad", (e as Error).message); }
   };
@@ -38,6 +42,7 @@ function QuestionForm({ set, initial, close, saved }: { set: string; initial: Q 
         <label className="block text-sm font-medium">What a good answer covers <span className="text-xs text-muted font-normal">· one point per line</span><textarea className={ta} rows={3} value={f.rubric} onChange={(e) => setF({ ...f, rubric: e.target.value })} /></label>
         <label className="block text-sm font-medium">Mistakes that make it wrong <span className="text-xs text-muted font-normal">· one per line</span><textarea className={ta} rows={2} value={f.mistakes} onChange={(e) => setF({ ...f, mistakes: e.target.value })} /></label>
       </>}
+      {f.kind !== "abstain" && <label className="block text-sm font-medium">Evidence quotes <span className="text-xs text-muted font-normal">· optional; one per line, copied word for word from the document (the sentence that holds the answer): the run then shows where a wrong answer lost it</span><textarea className={ta} rows={2} placeholder="Physical goods can be returned within 45 days of delivery" value={f.evidence} onChange={(e) => setF({ ...f, evidence: e.target.value })} /></label>}
       <label className="block text-sm font-medium">Must not appear <span className="text-xs text-muted font-normal">· one per line</span><textarea className={ta} rows={2} value={f.must_not_include} onChange={(e) => setF({ ...f, must_not_include: e.target.value })} /></label>
       <div className="flex justify-end gap-2"><Button onClick={close}>Cancel</Button><Button variant="primary" disabled={!f.id.trim() || !f.question.trim()} onClick={save}>Save question</Button></div>
     </div>

@@ -89,6 +89,8 @@ class AnswerRecord:
     cache_write_tokens: int = 0  # input tokens written to the provider's cache (billed at about 125%)
     page_exact: bool | None = None  # citation accuracy: a cited source of at most 3 pages includes an expected page
     judge_failed: bool = False  # the judge could not score this answer (error or stopped): counted as a fail
+    trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
+    retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
 
 
 class ResultStore:

@@ -10,8 +10,47 @@ type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
   input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
+  lost_at?: string | null;
+  pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
 };
-type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; answers: Ans[] };
+type Rate = { passed: number; of: number } | null;
+type EvidenceCard = { traced: number; by_quote: number; wrong: number; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
+type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; answers: Ans[] };
+
+// Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
+const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
+const STAGES: [string, string][] = [["parsed", "In the indexed text"], ["intact", "Whole inside one passage"], ["searched", "Searched at all"], ["found", "Found by a search"], ["given", "Given to the assistant"], ["correct", "Answered right"], ["cited", "Right page cited"]];
+
+/** How far each question's evidence got, and where the wrong answers lost it. */
+function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
+  if (!card) return <Card className="mt-3 p-4 text-[13px] text-muted">Evidence trace: not available for this run (it was made before answers recorded what their searches returned).</Card>;
+  return (
+    <Card className="mt-3 p-4">
+      <div className="text-[13px] text-muted mb-3">Where the evidence went · {card.traced} answers traced ({card.by_quote} by exact quote, the rest by page)</div>
+      <div className="space-y-1.5">{STAGES.map(([key, label]) => {
+        const r = card.stages[key];
+        if (!r) return null;
+        const share = r.of ? r.passed / r.of : 0;
+        return (
+          <div key={key} className="grid grid-cols-[11rem_1fr_4.5rem] items-center gap-3 text-sm">
+            <span>{label}</span>
+            <div className="h-2 rounded-full bg-surface2 overflow-hidden"><div className={cx("h-full rounded-full", share >= 0.9 ? "bg-ok" : share >= 0.7 ? "bg-warn" : "bg-bad")} style={{ width: `${share * 100}%` }} /></div>
+            <span className="tabular text-right text-muted">{r.passed}/{r.of}</span>
+          </div>);
+      })}</div>
+      {card.losses.length > 0 ? (
+        <div className="mt-4 pt-3 border-t border-line">
+          <div className="text-[13px] text-muted mb-2">Where the {card.wrong} wrong answers (and wrong citations) were lost: fix the stage that loses the most first</div>
+          <div className="space-y-1.5">{card.losses.map((x) => (
+            <div key={x.stage} className="flex items-baseline gap-3 text-sm">
+              <span className="tabular w-8 text-right font-medium">{x.count}</span>
+              <span className="flex-1">{x.label}<span className="text-muted text-xs"> · {x.questions.slice(0, 10).join(", ")}{x.questions.length > 10 ? " …" : ""}</span></span>
+            </div>))}</div>
+        </div>
+      ) : <div className="mt-3 text-sm text-ok">No answer was lost: every traced answer was right and cited the right page.</div>}
+    </Card>
+  );
+}
 type SplitRow = Record<string, { questions: number; accuracy?: number; before?: number; after?: number }>;
 type Compare = {
   before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; same_judge: boolean;
@@ -40,12 +79,13 @@ function Answers({ answers }: { answers: Ans[] }) {
               <Card key={key} className="overflow-hidden">
                 <button className="w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-surface2/60" onClick={() => setOpen(isOpen ? null : key)}>
                   {isOpen ? <ChevronDown className="size-4 mt-1 shrink-0" /> : <ChevronRight className="size-4 mt-1 shrink-0" />}
-                  <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span></div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div></div>
+                  <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span>{a.lost_at && <span className="text-warn font-normal"> · {LOST[a.lost_at] ?? a.lost_at}</span>}{a.pieces && a.pieces.given < a.pieces.total && <span className="text-muted font-normal"> · evidence given {a.pieces.given}/{a.pieces.total}</span>}</div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div></div>
                   <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
                     <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
+                    {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
                     {a.missing.length > 0 && <div className="text-bad">Missing: {a.missing.join(", ")}</div>}
                     {a.forbidden.length > 0 && <div className="text-bad">Must not say, but did: {a.forbidden.join(", ")}</div>}
@@ -121,6 +161,7 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
       <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
+      <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
       <Dialog open={edit} onClose={() => setEdit(false)} title="Edit this run" wide>
         <div className="space-y-3">

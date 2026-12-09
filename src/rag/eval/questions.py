@@ -41,6 +41,7 @@ class EvalQuestion:
     rubric: tuple[str, ...] = ()  # judge questions: the points a good answer covers
     mistakes: tuple[str, ...] = ()  # judge questions: what must not be said
     needed: int = 0  # how many rubric points must be covered; 0 = all of them
+    evidence: tuple[str, ...] = ()  # short quotes from the document that hold the answer (for the evidence trace)
 
     def which_split(self) -> str:
         return self.split or split_of(self.id)
@@ -49,6 +50,12 @@ class EvalQuestion:
 def split_of(question_id: str) -> str:
     digest = hashlib.sha1(question_id.encode()).digest()
     return "test" if digest[0] / 255 < TEST_SHARE else "dev"
+
+
+def _quotes(raw: object) -> tuple[str, ...]:
+    """`evidence` as a list of quotes: one string, a list of strings, or nothing."""
+    items = raw if isinstance(raw, list) else [raw] if raw else []
+    return tuple(s for s in (str(x).strip() for x in items) if s)
 
 
 def parse_question(raw: dict[str, object]) -> EvalQuestion:
@@ -69,7 +76,8 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
         pages=tuple(int(p) for p in raw.get("pages", [])),  # type: ignore[attr-defined]
         source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")),
         rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
-        needed=int(raw.get("needed", 0)))  # type: ignore[call-overload]
+        needed=int(raw.get("needed", 0)),  # type: ignore[call-overload]
+        evidence=_quotes(raw.get("evidence")))
 
 
 def parse_set(raw: dict[str, object], default_name: str = "") -> tuple[str, list[EvalQuestion]]:
@@ -97,6 +105,8 @@ def question_dict(q: EvalQuestion) -> dict[str, object]:
                               "must_not_include": list(q.must_not_include), "pages": list(q.pages),
                               "source": q.source, "split": q.split, "notes": q.notes, "rubric": list(q.rubric),
                               "mistakes": list(q.mistakes), "needed": q.needed}
+    if q.evidence:
+        out["evidence"] = list(q.evidence)
     return out
 
 

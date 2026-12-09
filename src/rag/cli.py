@@ -377,7 +377,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
             run_id = run_eval(chosen, live.answer, store, label=args.label, set_name=set_name,
                               fingerprint=live.fingerprint, repeats=args.repeats, max_tokens=args.max_tokens,
                               guard=lambda: permission.require(s.data_dir), progress=progress,
-                              rerank_candidates=live.rerank_candidates, workers=args.workers)
+                              rerank_candidates=live.rerank_candidates, workers=args.workers, locate=live.locate)
         finally:
             live.close()
         run = store.run(run_id)

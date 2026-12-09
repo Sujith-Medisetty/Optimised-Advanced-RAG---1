@@ -26,6 +26,7 @@ from rag.eval import permission
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, ResultStore, tokens_of
 from rag.eval.scoring import SCORER_VERSION, score_answer
+from rag.eval.trace import Evidence, Retrieval, chunks_in_lines, docs_from_manifest, locate, trace
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
 
@@ -36,9 +37,11 @@ class Answer:
     sources: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, Any] = field(default_factory=dict)
     error: str = ""
+    retrieval: Retrieval | None = None  # what the lookups returned, for the evidence trace
 
 
 AnswerFn = Callable[[str], Answer]
+LocateFn = Callable[[EvalQuestion], Evidence]  # where a question's evidence is in the index (eval/trace.py)
 
 
 def count_searches(usage: dict[str, Any]) -> int:
@@ -58,8 +61,15 @@ def split_seconds(usage: dict[str, Any]) -> tuple[float, float]:
     return round(model / 1000, 2), round(tool / 1000, 2)
 
 
-def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_candidates: int) -> AnswerRecord:
+def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_candidates: int,
+              locate: LocateFn | None = None) -> AnswerRecord:
     score = score_answer(q, ans.text, ans.sources, ans.error)
+    traced = None
+    if locate is not None and ans.retrieval is not None and not ans.error:
+        try:
+            traced = trace(locate(q), ans.retrieval, score.verdict, score.page_ok)
+        except Exception as exc:  # a trace is a diagnosis: it must never cost the answer
+            traced = {"method": "none", "note": f"the trace failed ({type(exc).__name__})"}
     u = ans.usage
     searches = count_searches(u)
     model_s, tool_s = split_seconds(u)
@@ -73,7 +83,8 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         output_tokens=int(u.get("output_tokens", 0)), cache_read_tokens=int(u.get("cache_read_tokens", 0)),
         cost_usd=u.get("cost_usd"), error=ans.error[:300], model_seconds=model_s, tool_seconds=tool_s,
         rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
-        voyage_cost_usd=u.get("voyage_cost_usd"))
+        voyage_cost_usd=u.get("voyage_cost_usd"), trace=traced,
+        retrieval=ans.retrieval.to_json() if ans.retrieval is not None else None)
 
 
 def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, label: str, set_name: str,
@@ -81,7 +92,8 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
              guard: Callable[[], object] | None = None,
              progress: Callable[[int, int, AnswerRecord], None] | None = None,
              rerank_candidates: int = 0, workers: int = 1,
-             on_start: Callable[[str], None] | None = None, tokens_per_answer: float = 0.0) -> str:
+             on_start: Callable[[str], None] | None = None, tokens_per_answer: float = 0.0,
+             locate: LocateFn | None = None) -> str:
     """Ask every question `repeats` times, `workers` at a time. Returns the run id. Stops early (and says why in the
     run's status) when the permission runs out (`guard` raises), the token budget is used up, or answers keep failing.
 
@@ -98,7 +110,7 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
     try:
         return _run(run_id, questions, answer, store, repeats=repeats, max_tokens=max_tokens, guard=guard,
                     progress=progress, rerank_candidates=rerank_candidates, workers=workers, on_start=on_start,
-                    tokens_per_answer=tokens_per_answer)
+                    tokens_per_answer=tokens_per_answer, locate=locate)
     except BaseException as exc:
         store.finish(run_id, "failed", f"the run stopped unexpectedly ({type(exc).__name__})")
         raise
@@ -107,7 +119,8 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
 def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, repeats: int,
          max_tokens: int | None, guard: Callable[[], object] | None,
          progress: Callable[[int, int, AnswerRecord], None] | None, rerank_candidates: int, workers: int,
-         on_start: Callable[[str], None] | None, tokens_per_answer: float) -> str:
+         on_start: Callable[[str], None] | None, tokens_per_answer: float,
+         locate: LocateFn | None = None) -> str:
     if on_start is not None:
         on_start(run_id)
     jobs = [(repeat, q) for repeat in range(1, repeats + 1) for q in questions]
@@ -122,7 +135,7 @@ def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: Re
             return None, str(exc)
         except Exception as exc:  # never keep the message: it could carry request details
             ans = Answer(error=f"the answer failed ({type(exc).__name__})")
-        return record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates), ""
+        return record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates, locate), ""
 
     stop = ""  # why no more questions are started
     pending: set[Future[tuple[AnswerRecord | None, str]]] = set()
@@ -221,12 +234,55 @@ def git_commit(root: Path) -> str:
         return ""
 
 
+def recording_tools(base: type) -> type:
+    """A toolbox that also notes what each lookup returned (chunk ids) into a `Retrieval`, for the evidence trace.
+    The results given to the model are unchanged."""
+
+    class Recording(base):  # type: ignore[misc]
+        def __init__(self, *args: Any, got: Retrieval, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.got = got
+
+        def search_docs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            out: dict[str, Any] = super().search_docs(*args, **kwargs)
+            resp = self.last_search
+            if resp is not None:
+                self.got.searches.append({"candidates": list(resp.debug.get("fused", [])),
+                                          "returned": [r.chunk_id for r in resp.results]})
+            return out
+
+        def read_section(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            out: dict[str, Any] = super().read_section(*args, **kwargs)
+            self.got.read.extend(out.get("chunk_ids", []))
+            return out
+
+        def get_chunk_context(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            out: dict[str, Any] = super().get_chunk_context(*args, **kwargs)
+            self.got.read.extend(c["chunk_id"] for c in out.get("chunks", []) if c.get("chunk_id"))
+            return out
+
+        def read_file_range(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
+            out: dict[str, Any] = super().read_file_range(path, start_line, end_line)
+            found = None if "error" in out else self._doc_by_path(path)
+            if found:
+                from rag.tools import MAX_READ_LINES
+
+                start = max(1, start_line)
+                view = docs_from_manifest(self.app.manifest, [found[0].doc_id])
+                if view:
+                    self.got.read.extend(chunks_in_lines(view[0], start, min(end_line, start + MAX_READ_LINES - 1)))
+            return out
+
+    return Recording
+
+
 @dataclass
 class LiveAgent:
     answer: AnswerFn
     fingerprint: dict[str, Any]
     rerank_candidates: int
     close: Callable[[], None]
+    locate: LocateFn | None = None  # where each question's evidence is: answers then carry an evidence trace
 
 
 def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
@@ -300,8 +356,12 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                                     prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 
+    recording = recording_tools(Tools)
+
     def answer(question: str) -> Answer:
-        tools = Tools(rag, groups, viewer=user.id, only_docs=only_docs)  # one per answer: answers may run side by side
+        got = Retrieval()
+        # one toolbox per answer: answers may run side by side
+        tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got)
         final: dict[str, Any] | None = None
         error = ""
         with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
@@ -311,16 +371,21 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                 elif ev["type"] == "error":
                     error = str(ev["message"])
         if final is None:
-            return Answer(error=error or "no answer")
+            return Answer(error=error or "no answer", retrieval=got)
         used = {**final["usage"], **usage_count.voyage_fields(
             spent, effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok)}
-        return Answer(final["text"], list(final["sources"]), used, error)
+        return Answer(final["text"], list(final["sources"]), used, error, got)
 
     def close() -> None:
         rag.close()
         db.close()
 
+    docs = docs_from_manifest(rag.manifest, only_docs)  # read once: the index does not change during a run
+
+    def locate_evidence(q: EvalQuestion) -> Evidence:
+        return locate(q, docs)
+
     root = Path(__file__).resolve().parents[3]
     return LiveAgent(answer, make_fingerprint(setup, effective, system_prompt(version=prompt_version)[1],
                                               git_commit(root)),
-                     effective.search_rerank_candidates, close)
+                     effective.search_rerank_candidates, close, locate_evidence)

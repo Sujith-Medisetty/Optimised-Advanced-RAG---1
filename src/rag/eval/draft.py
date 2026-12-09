@@ -395,6 +395,7 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
     base: dict[str, Any] = {
         "id": qid, "group": GROUPS[kind], "question": str(raw["question"]).strip()[:500], "kind": kind,
         "expected": str(raw.get("expected", ""))[:500], "status": "pending", "source": file[:120], "pages": pages,
+        "evidence": raw.get("evidence", ""),  # the quote(s) the grounding check verified: the trace follows them
         "notes": f"Drafted from: {section} ({opts.complexity}"
                  + (", answer-back checked" if opts.check else ", not double-checked") + ")"}
     if kind == "facts":

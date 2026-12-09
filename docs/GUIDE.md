@@ -871,6 +871,47 @@ expected page) and **cited page overlap** (any cited range touches one); seconds
 model calls, searches, passages reranked; tokens in, out, written to and read from cache (limits and the ledger count
 fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known.
 
+**The evidence trace** (`eval/trace.py`) says, for each answer, where the evidence was lost. A question can carry
+`evidence`: one or more short quotes copied from the document (AI-drafted questions keep the quote their grounding check
+verified). Before the run, each quote is looked for in the indexed text of the run's files (chunks normalized and
+joined in order, at least 12 characters): the chunks its span touches are its evidence. A question with no quote but a
+source file and pages uses every chunk on those pages instead (weaker: it cannot check parsing or chunking). Refusal
+questions are not traced. While the assistant answers, a recording toolbox notes what each lookup returned: for every
+search, the fused candidates (before the rerank cut) and the passages given; for `read_section`, `get_chunk_context`
+and `read_file_range`, the chunks shown. Every quote must be reached for a stage to pass:
+
+```
+ parsed    the quote is in the indexed text                (quote method only)
+ intact    it sits whole inside one passage                (quote method only)
+ searched  the assistant looked anything up
+ found     a search had it among its candidates
+ given     it was in a returned passage or a read
+ correct   the answer passed
+ cited     the right page was cited                        (questions with pages)
+
+ a wrong answer is lost at the first of:  parse → no search → retrieve (never a
+ candidate) → rank (a candidate, cut before the model saw it) → answer (it had
+ the evidence and still answered wrong);  a right answer citing the wrong page
+ is a citation loss
+```
+
+A quote is the document's own words, copied (one continuous run of text, never a summary); it is matched exactly
+after the same clean-up on both sides (case, spaces, markdown and table marks, curly quotes and dashes). It is compared
+with the document, never with the answer: the answer may be worded any way, and is scored separately. An answer built
+from several places gets one quote per place; each answer then also records how many pieces were found and given, and
+which were never given ("evidence given 3/4" on the run page). Saving a question in the editor refuses a quote that is
+not in the set's documents word for word, or is under 12 characters (not checked while none of them is indexed);
+drafted questions are already checked by the grounding check, and editing a question keeps its pages and quotes.
+
+**Blind spot:** drafted questions are written from our own parsed text, so their quotes are always "in the indexed
+text" and the parse stage always passes; content the parser dropped never gets a question at all. Parse losses are
+caught only by quotes taken from the original file (written by a person) or, planned, by a second parser's text
+(parse fidelity, `docs/EVAL-COVERAGE.md`).
+
+The losses are worked out from the current verdict, so a judge's later score of an explanation counts. The run page
+shows a bar per stage and the losses with the questions behind each; each wrong answer shows its loss; `eval-report`
+prints the same. Runs made before traces say so. A trace that fails never costs the answer.
+
 **The judge** is asked only which rubric points an answer covers and whether it makes a listed mistake; pass or fail is
 decided in code, by majority over repeats (a tie fails). It thinks at its own effort (medium by default), never at the
 run's; its id is `model@effort`. An answer it could not score counts as wrong and is reported apart. A judge that is the
