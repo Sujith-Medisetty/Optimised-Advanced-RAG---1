@@ -209,7 +209,7 @@ class App:
     def refresh(self, s: Settings, *, ephemeral: bool = False) -> bool:
         """Apply changed settings while running (an admin saved workspace settings). Everything is built first and only
         then swapped in, so a bad value raises and leaves the running app untouched. Returns True when the embedding
-        setup changed: the old index is kept aside, a new one is started and EVERY file must be embedded again."""
+        setup changed: a new index is started, the old one is deleted and EVERY file must be embedded again."""
         embedder = build_embedder(s, self.deferred)
         ident = embedding_identity(s)
         switched = ident != self.identity

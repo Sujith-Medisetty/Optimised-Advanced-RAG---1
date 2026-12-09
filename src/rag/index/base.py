@@ -1,7 +1,7 @@
 """The search-index contract: what a chunk looks like in the index, how to filter, and what an index can do.
 
 Two implementations satisfy it and run the SAME contract tests: an in-memory reference (always available,
-used by tests and small deployments) and Qdrant (embedded for local use, or a server for production).
+used by tests and small deployments) and Qdrant (always a server: local or hosted).
 """
 
 from __future__ import annotations

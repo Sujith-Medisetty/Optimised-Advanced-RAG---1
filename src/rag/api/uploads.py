@@ -153,14 +153,15 @@ class UploadManager:
         return size
 
     @staticmethod
-    def _check_type(name: str) -> None:
+    def check_type(name: str) -> None:
         kind, _ = classify(Path(name))
         if kind in ("code_python", "code_other"):
             raise UploadError("Source code is not uploaded: it is explored live from the configured code folders "
                               "(CODE_ROOTS).", 415)
-        if kind not in ("doc", "data"):
+        # .eml has no parser in the web app and old .xls cannot be converted: refuse them now instead of failing later
+        if kind not in ("doc", "data") or Path(name).suffix.lower() in (".eml", ".xls"):
             raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "
-                              "Markdown, text, HTML, CSV, TSV or Excel.", 415)
+                              "Markdown, text, HTML, CSV, TSV or Excel (.xlsx).", 415)
 
     def _quota_message(self, room: int) -> str:
         if room <= 0:
@@ -186,7 +187,7 @@ class UploadManager:
         room = self._room(user_id, size=size) if space == "personal" else None
         began = time.perf_counter()
         name = safe_filename(filename)
-        self._check_type(name)
+        self.check_type(name)
         upload_id = new_id("f")
         folder = self.root / space / (user_id if space == "personal" else "") / upload_id
         dest = (folder / name).resolve()
@@ -205,7 +206,7 @@ class UploadManager:
         if rec is None:
             raise UploadError("no such file", 404)
         incoming = safe_filename(filename)
-        self._check_type(incoming)
+        self.check_type(incoming)
         if Path(incoming).suffix.lower() != Path(rec["filename"]).suffix.lower():
             raise UploadError(f"To replace {rec['filename']} the new file must also be a {Path(rec['filename']).suffix}"
                               " file. Add it as a new file instead.")
@@ -424,7 +425,9 @@ class UploadManager:
             chunks = len(self.app.manifest.chunks(doc_id_for(path)))
             note = f"{irun.secrets_redacted} secret(s) redacted" if irun.secrets_redacted else ""
             self.db.set_upload(upload_id, "ready", note, chunks)
-            if irun.indexed:  # new text is searchable now (not for an identical file or a permissions-only change)
+            # the words really changed: earlier chat answers that used this file must be told. A re-read that only
+            # fixes page numbers or splitting keeps every passage's words (nothing added or removed): no false alarm.
+            if irun.indexed and (irun.added or irun.removed):
                 self.db.mark_content_changed(upload_id)
             outcome = "unchanged" if irun.unchanged else "indexed"
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),

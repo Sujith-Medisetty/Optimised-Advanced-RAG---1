@@ -202,9 +202,9 @@ Nothing here is built yet. Do it in this order.
 - [ ] Over-searching on a simple question: the first search already held the answer (rank 1, score 0.83) but the agent made 13 tool calls and 8 model calls, then added a doubtful "could not confirm" note. Fix in the answer prompt (v5): stop when the top passages answer the question; no hedging about things the question did not ask.
 - [ ] Section paths nest wrongly when a heading starts with a stray quote mark (Article 7, 8, 18a... appeared under "'Article 5"): normalise a leading quote or bullet in headings before building section paths.
 - [ ] Golden eval needs the owner's Voyage key (section 1).
-- [ ] Backend `stale` / `reread-stale` kept but unused by the UI.
+- [x] `reread-stale` is used again: the blue "Read again" bar on Sources (2026-12-08).
 - [x] `data/demo` folder and the `demo_chunks`, `demo_chunks_8001`, `throwaway_signup` collections removed (2026-12-08, with the owner's yes).
-- [ ] `.xls` (old Excel) is not supported.
+- [ ] `.xls` (old Excel) is not supported (now refused at upload with a clear message, like `.eml`).
 - [ ] Caption lines from LlamaParse (`icon: …`, `map: …`) are indexed as text and vary between parses; consider dropping standalone captions (not done because some are glued to real paragraphs).
 
 - [ ] The refusal message `all parsers failed … llamaparse: not uploaded: contains secrets (aws-access-key)` is hard to read: show "This file contains a secret (AWS key). It was not sent to the parser. Remove it and upload again." and which page/line if possible.

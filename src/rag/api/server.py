@@ -678,6 +678,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c = ctx_of(request)
         if space == "company" and not user.is_admin:
             raise HTTPException(403, "Only admins can add files for everyone. Add it as a personal file instead.")
+        try:
+            c.uploads.check_type(file.filename or "")  # an unsupported file is refused before asking for any key
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
         if (gap := c.prefs.missing_keys(user, blocking_only=True, filename=file.filename or "")):
             raise HTTPException(400, f"Add your {gap[0]['label']} in Settings first: this workspace uses it to read "
                                      "and embed your files, and it is charged to you, not to anyone else.")
@@ -1119,7 +1123,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                         undo()
                         raise HTTPException(409, f"This changes how files are embedded, so all {files} file(s) will "
                                                  "be embedded again, each with its owner's own key. That uses their "
-                                                 "embedding provider and can cost money. The old index is kept.")
+                                                 "embedding provider and can cost money. The old index is deleted.")
                 with credentials.using(c.prefs.service_credentials(user.id)):  # may need a call to learn the size
                     switched = apply_workspace(c, effective)
             except HTTPException:

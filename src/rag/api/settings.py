@@ -114,7 +114,7 @@ SPECS: list[Spec] = [
     # ---- workspace: embeddings
     Spec("embedder", "workspace", "choice", "Embedding model provider",
          "Turns text into vectors for search. Voyage is far better than the offline stand-in. Changing this (or the "
-         "model or size) re-embeds every file; the old index is kept aside.", "Embeddings", ("hashing", "voyage"),
+         "model or size) re-embeds every file; the old index is deleted.", "Embeddings", ("hashing", "voyage"),
          "hashing", labels=(("hashing", "Offline stand-in (no key, lower quality)"), ("voyage", "Voyage AI")),
          reindex=True, config=True),
     Spec("voyage_embed_model", "workspace", "text", "Voyage embedding model",
@@ -188,7 +188,7 @@ SPECS: list[Spec] = [
          labels=(("redact", "Hide the secret and index the rest"), ("skip", "Do not index the file"),
                  ("off", "Do nothing")), config=True),
     Spec("chunk_target_tokens", "workspace", "number", "Passage size (tokens)",
-         "Applies to files indexed from now on. Use “Re-index everything” to apply it to existing files.",
+         "Applies to files indexed from now on. Existing files then show in the Sources page’s “Read again” bar.",
          "Indexing and safety", lo=100, hi=2000, integer=True, config=True),
     Spec("chunk_max_tokens", "workspace", "number", "Largest passage (tokens)", "", "Indexing and safety", lo=150,
          hi=4000, integer=True, config=True),

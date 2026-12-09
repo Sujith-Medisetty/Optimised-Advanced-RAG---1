@@ -273,3 +273,24 @@ def test_a_chat_across_two_replacements_flags_old_answers_and_keeps_the_newest_o
     answers = [m for m in msgs if m["role"] == "assistant"]
     assert [bool(a.get("changed_files")) for a in answers] == [True] * 5 + [False] * 3, \
         "the screen marks q1-q5 as based on an older file, and q6-q8 as current"
+
+
+def test_reading_a_file_again_with_the_same_words_does_not_flag_earlier_answers(stack: Any) -> None:
+    """"Read again" (for example after a pipeline update that only fixes page numbers) keeps every passage's words,
+    so earlier answers are still right and must not be flagged; a real replace still is."""
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    doc = upload(admin, ctx, "refunds.md", POLICY, "company")
+    fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund physical goods"})), says("45 days [1]."),
+                     says("Still 45 days.")])
+    ctx.agent.llm = fake
+    alice = as_user(stack, "alice")
+    cid = events(alice.post("/api/chat", json={"message": "Physical refunds?"}))[0]["id"]
+    assert admin.post(f"/api/documents/{doc['id']}/reread").status_code == 202
+    ctx.uploads.wait_idle()
+    msgs = alice.get(f"/api/conversations/{cid}").json()["messages"]
+    assert "changed_files" not in msgs[1], "same words after a re-read: the answer is still current"
+    events(alice.post("/api/chat", json={"message": "Sure?", "conversation_id": cid}))
+    assert "[Update:" not in str(fake.seen[-1][-1]["content"])
+    assert replace(admin, ctx, doc["id"], "refunds.md", POLICY.replace("45 days", "30 days")).status_code == 202
+    assert alice.get(f"/api/conversations/{cid}").json()["messages"][1]["changed_files"] == ["refunds.md"]
