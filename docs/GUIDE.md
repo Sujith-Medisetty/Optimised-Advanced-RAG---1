@@ -1017,7 +1017,10 @@ may be wrong.*
    8 or more words in a row taken from the text is dropped ("copies the document's wording") and replaced. Names,
    numbers and defined terms may stay as written. The
    person's own instructions (≤1,000 characters) come after the rules, and the rules win.
-4. **Check.** *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
+4. **Check.** *Fair to score* (code): an exact-fact question's required facts must each have a way to write them
+   in at most 3 words (a phrase or description cannot be checked word for word: correct answers would fail), and
+   a rubric point may not bundle several facts (over 30 words); the prompt also asks that every rubric point answer
+   a part of the question as asked. *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
    unit's text word for word. *Answer-back* (a second call, on by default, about double the cost): a separate call
    answers the questions from the text **without the keys**; a question is dropped if the answer lacks the key's facts,
    or says NOT STATED when there is an answer, or a "not in the document" question turns out answerable. That last

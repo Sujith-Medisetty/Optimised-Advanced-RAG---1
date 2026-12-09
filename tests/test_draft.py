@@ -264,3 +264,19 @@ def test_questions_are_asked_in_a_users_words_not_copied_from_the_text() -> None
     job = Job("facts", 1, [Unit("f.pdf", "S", [Piece(text, 1, 1, "S")])])
     res = process(copier, job, Options(check=False), [], lambda: None)
     assert res.drafted == [] and res.dropped["copies the document's wording"] == 1
+
+
+def test_drafts_that_cannot_be_scored_fairly_are_left_out() -> None:
+    """From a real run: a 'why' question filed as exact facts with a phrase as its required fact, and a rubric point
+    that bundles five facts. Correct answers failed both."""
+    from rag.eval.draft import _checkable
+
+    phrase = {"must_include": [["gipsies"], ["ventilator opening into another room", "ventilators which do not ventilate"]]}
+    assert _checkable(phrase, "facts") == "a required fact too long to check word for word"
+    assert _checkable({"must_include": [["£750"], ["swamp adder"], ["European Banking Authority"]]}, "facts") == ""
+    assert _checkable({"must_include": []}, "facts") == "no short fact to check"
+    bundle = {"rubric": ["The theory combined the whistles, the gipsies, the possible motive concerning Helen's marriage, "
+                         "Julia's dying allusion to a band, the metallic clang, and the barred windows and doors of the "
+                         "old manor house."]}
+    assert _checkable(bundle, "judge") == "a rubric point that bundles several facts"
+    assert _checkable({"rubric": ["Roylott bends the poker into a curve"]}, "judge") == ""

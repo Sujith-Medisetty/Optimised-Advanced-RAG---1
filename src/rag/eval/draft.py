@@ -323,11 +323,16 @@ _KIND = {
     "facts": """Write EXACT-FACT questions: one right answer made of facts that can be checked by rules.
 Add "must_include": a list of groups, one group per required fact; a group is a list of ways that fact may be written
 (numbers, names and terms copied exactly as in the text; add a common alternative spelling when there is one).
+Each required fact is SHORT: a number, date, amount, name or term of at most 3 words that any correct answer must
+contain word for word. Never a phrase or a description ("opening into another room"): a question whose answer is a
+reason, a description or a sequence of events is not an exact-fact question; do not write it here.
 Example item: {"question": "...", "expected": "...", "must_include": [["45 days", "forty-five days"]],
 "evidence": "..."}""",
     "judge": """Write EXPLANATION questions: "why", "how", "what is the effect", "compare", "what conditions apply".
 Add "rubric": 2 to 4 short points a good answer must cover, each a fact from the text, in the text's own words and
-numbers. Each point is something ANY correct answer naturally says: not an intermediate step of a calculation, and
+numbers. Every point answers a part of the question AS ASKED: never a detail the question does not ask for (a
+correct answer to the question would leave it out), and one fact per point, not a list of several.
+Each point is something ANY correct answer naturally says: not an intermediate step of a calculation, and
 never more precise than a person would write (a computed result rounded sensibly: "about $18.3 billion", "about 82
 times", never "$18.2733 billion"). Add "mistakes": 1 or 2 plausible wrong statements that would make an answer wrong
 (a claim the text contradicts, not a reasonable inference).
@@ -432,6 +437,26 @@ def _quotes(item: dict[str, Any]) -> list[str]:
     return [str(x) for x in (ev if isinstance(ev, list) else [ev]) if str(x).strip()]
 
 
+FACT_MAX_WORDS = 3  # a required fact longer than this is a description: rules cannot check it fairly
+RUBRIC_MAX_WORDS = 30  # a longer rubric point bundles several facts
+
+
+def _checkable(item: dict[str, Any], kind: str) -> str:
+    """Why a draft cannot be scored fairly, or "": a facts question must have short required facts (each group
+    has a short way to write it), a rubric must have short points."""
+    if kind == "facts":
+        groups = _groups(item)
+        if not groups:
+            return "no short fact to check"
+        if any(min(len(words(a)) for a in g) > FACT_MAX_WORDS for g in groups):
+            return "a required fact too long to check word for word"
+    elif kind == "judge":
+        points = [str(p) for p in item.get("rubric", []) or []]
+        if any(len(words(p)) > RUBRIC_MAX_WORDS for p in points):
+            return "a rubric point that bundles several facts"
+    return ""
+
+
 def _groups(item: dict[str, Any]) -> list[list[str]]:
     out = []
     for g in item.get("must_include", []) or []:
@@ -532,6 +557,8 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
     for it in items[: job.k + 2]:
         if len(str(it.get("question", "")).strip()) < 12 or not str(it.get("expected", "")).strip():
             out.dropped["unusable"] += 1
+        elif why := _checkable(it, job.kind):
+            out.dropped[why] += 1
         elif not _grounded(it, job.kind, text_n):
             out.dropped["not found word for word in the text"] += 1
         elif copied_run(str(it["question"]), job.text) >= COPIED_RUN:
