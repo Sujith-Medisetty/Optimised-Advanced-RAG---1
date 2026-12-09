@@ -137,3 +137,18 @@ The explicit update note (rules, OUT OF DATE list, "the most recent note counts"
 Verdict: with the explicit note, v4 already behaves as intended (re-searches what the note names, reuses what came
 after it). v7 is no more accurate here and costs more tokens and time: v4 stays live. Small sample (6 chats, one
 file); G9 in the full eval run repeats it on more files.
+
+### Same check at LOW thinking effort (2026-12-08)
+
+Same script, timeline and file, `--effort low`, 3 chats per prompt.
+
+| Effort | Prompt | Right figure | Old figure as the answer | Searched when it had to | Reused a fresh answer | Tokens | Avg time per answer |
+|---|---|---|---|---|---|---|---|
+| low | v4 (live) | 24/24 | 0 | 15/15 | 6/6 | 26,312 | 2.8 s |
+| low | v7 | 24/24 | 0 | 14/15 * | 5/6 | 32,346 | 7.3 s |
+| medium | v4 (live) | 24/24 | 0 | 15/15 | 6/6 | 24,805 | 2.5 s |
+| medium | v7 | 24/24 | 0 | 14/15 * | 6/6 | 33,262 | 6.6 s |
+
+\* a correct reuse of an answer that already had the current figure. Every "old figure" flag the checker raised was a
+history mention ("now 700 EUR, previously 500"), checked by hand. Verdict: both efforts and both prompts pass; low
+effort saves nothing on this simple task. v4 at medium stays live.

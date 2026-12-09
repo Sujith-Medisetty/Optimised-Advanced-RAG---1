@@ -541,7 +541,7 @@ Limit: runs live in the server's memory, so restarting the server ends any answe
 4. delete a table's Parquet copy (found by the file's path, also when the workbook is damaged);
 5. delete the file from disk;
 6. delete its record and run history;
-7. delete its cached vectors **unless some other chunk still uses the same embedding key** (identical passages in two files share one vector).
+7. delete its cached vectors **unless some other chunk still uses the same embedding key** (identical passages under the same title and section path share one vector).
 
 Deleting a person does the same for every personal file and forgets all their vectors **once** at the end. It removes their chats, settings and sealed keys, memory notes and run history, and cancels their running answers. Files they added for everyone stay. An admin cannot delete their own account or the last admin, and a person whose files are still processing cannot be deleted (409). A file that is `queued` or `indexing` cannot be deleted either (the worker would write its passages back); the API answers 409.
 

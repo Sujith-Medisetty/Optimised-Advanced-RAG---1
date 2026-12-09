@@ -18,12 +18,23 @@ and admins, Part 2 explains how it works inside, with every setting and web rout
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
 - [x] Web app: accounts, chat with a cited agent, shared and personal files, settings with keys sealed in the app,
       live progress, stale-answer protection, per-person memory notes
-- [x] Answer evaluation runner (accuracy, speed, tokens, cost), model judge checked against a person's grades,
-      Evals page where admins start, watch, judge and compare runs (the experiments are tracked in `docs/TODO-FUTURE.md`)
+- [x] Answer evaluation runner (accuracy, speed, tokens, cost), model judge checked against a person's grades
+      (not yet validated: it needs 25 graded answers), Evals page where admins start, watch, judge and compare runs
+      (results and decisions in `docs/EXPERIMENT-LOG.md`, the plan in `docs/TODO-FUTURE.md`)
+- [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person) and a safety set of
+      24 prompt-injection and leak questions
+- [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
+      rewrites existing keyword vectors without parsing or API calls
+- [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
+      effort); prompts v5, v6 and v7 exist for evaluation only, v4 is live
 - [ ] Planned in `docs/PIPELINE.md` but not built: see "Not built" at the end of that file
-- [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML) and a real Postgres server
-- [ ] Not verified: Voyage/Azure/LlamaParse (now the v2 API with modes)/Cohere adapters (tested with mocked HTTP only), OCR of scanned pages,
-      Qdrant server mode
+- [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML), a real Postgres server, a real
+      Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
+      in one chat (`scripts/live_freshness_check.py`)
+- [ ] Not verified: Azure and Cohere adapters (mocked HTTP only), OCR of scanned pages. Voyage and LlamaParse (the v2
+      API with modes) are used with real keys in the app and evaluation runs, but the automated suite mocks their HTTP
+- [ ] Planned: Langfuse for tracing and monitoring real requests (the only observability tool in the plan), RAGAS /
+      DeepEval answer scores, a stage scorecard (see `docs/TODO-FUTURE.md`)
 
 ## Quick start
 ```bash
@@ -41,6 +52,7 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag status                       # what is indexed
 .venv/bin/rag gc                           # delete cached vectors nothing uses any more
 .venv/bin/rag eval eval/orderflow_golden.json --docs tests/fixtures/orderflow_docs   # measure retrieval quality
+.venv/bin/rag rebuild-keywords                # rewrite keyword vectors with the current tokenizer (no API calls)
 # Answer evaluation (uses your saved model and Voyage keys, so it needs your fresh yes first; see below)
 .venv/bin/rag eval-allow --hours 6         # your time-limited permission (--status, --revoke)
 .venv/bin/rag agent-eval eval/sets/eba.json --label baseline --workers 4 --price-in USD --price-out USD   # prices per million tokens
@@ -87,11 +99,12 @@ Changing a password or resetting it signs out every other device.
   compacted: older messages are folded into a running summary (by a smaller model if you pick one), so context and
   cost stay small. Tokens and time are shown per model call and per tool.
 * **Settings** is where models, keys and configuration live, not `.env`. You do not need a `.env` to run the web
-  app locally: defaults work (offline embeddings and reranking, no model until someone adds a key).
+  app locally: defaults work (offline embeddings and reranking, no model until someone adds a key), as long as a
+  Qdrant server is running (see below).
   * **Nobody shares keys.** Members and admins alike bring their own, so on a public deployment no one pays for
     anyone else. **Mine** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
-    server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, answer
-    style, lookup limit, answer length, when to summarise a long chat, optional prices for cost display, and **your
+    server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, thinking
+    effort (MiniMax models only), answer style, lookup limit, answer length, the judge model for evaluations (admins), when to summarise a long chat, optional prices for cost display, and **your
     service keys** (Voyage and LlamaParse; the page marks the ones this workspace needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
     owner (eye icon). The embedder, reranker and parsers hold no key; each call uses the key of the person it is for
     (you while you search, the uploader while their file is read and embedded). An upload is refused, with a clear
@@ -103,9 +116,9 @@ Changing a password or resetting it signs out every other device.
     sizes); **accounts** (who can sign up, storage per member); and **code folders** (checked when saved, applied
     immediately, never copied or indexed).
   * Changes apply immediately. A bad value is refused and nothing is left half-saved. Changing the embedding model
-    or size is the one expensive change: vectors from different models cannot share an index, so the app asks first,
-    keeps the old index aside, builds a new one and embeds every file again (parsed text is reused, so only the
-    embedding step is repeated). Progress shows on the Pipeline page.
+    or size is the one expensive change: vectors from different models cannot share an index, so the app asks first
+    (not while files are still being processed), deletes the old index and its cached vectors, builds a new one and
+    embeds every file again with each owner's key (parsed text is reused, so only the embedding step is repeated). Progress shows on the Pipeline page.
   * `.env` is only for what a file must hold (where data and the index live: `DATA_DIR`, `QDRANT_*`,
     `DATABASE_URL`, session settings) and for starting defaults / command-line tools. `SETTINGS_KEY` optionally seals
     saved keys, otherwise a key is generated once in `DATA_DIR/.settings_key` (keep it out of git and
@@ -116,38 +129,42 @@ Changing a password or resetting it signs out every other device.
 * **People** (admins). Who can create an account is an admin's choice: **Invite only** (default; admins add people),
   **Approval needed** (anyone can ask; each request lands in People for you to approve or reject; a rejected person
   has to ask again) or **Open** (anyone signs up and starts, bringing their own keys). Sign-ups are limited to 5 per
-  hour per address and the page can cap each member's storage. From People an admin can turn someone's access off
+  hour per address, and Settings (Accounts) caps each member's own storage (500 MB by default). From People an admin can turn someone's access off
   (they are signed out at once and their data is kept), change their role, or **delete the person and everything of
   theirs**: account, saved keys, chats, personal files (also from the search index and disk); files they added for
   everyone stay. You cannot remove yourself or the last active admin. Email verification is not built in: in Open
   mode put the app behind something that checks emails if that matters to you.
 * **Failed files and rate limits.** A file that fails (a rate limit, a rejected key, a service outage) shows the reason
-  in plain words and a **Retry** button on Sources, on its Pipeline run, and inside the chat; **Retry failed** does
-  them all. Nothing is uploaded again: the stored file is used, and text and vectors already paid for are reused. Voyage
+  in plain words and a way to try again: **Try again** on Sources, **Retry this file** on its Pipeline run and **Retry** inside the
+  chat; **Retry N failed** does them all. Nothing is uploaded again: the stored file is used, and text and vectors already paid for are reused. Voyage
   accounts without a payment method are limited to a few requests and tokens a minute (HTTP 429); the embedder reads
   those limits from the error, spaces its calls out, sends smaller rounds and waits patiently instead of failing, and
   says so in plain words if it still cannot get through. Search stays quick: a rate-limited rerank is skipped.
 * **References you can use.** Answers put the references at the end of each point, numbered 1, 2, 3 in the order they
   appear (no gaps, no repeats). The Sources panel groups cited passages by file, so a file name appears once. For PDFs the
   parser's per-page text keeps real page numbers, shown on each citation, and each citation quotes the sentences that
-  back it (a weak match is flagged). Section
-  names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read before
-  this change keep their old page numbers until they are replaced or re-read.
+  back it (picked by word overlap, no model call). Section
+  names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read by an older
+  version of the pipeline are listed in a blue **Read again** bar on Sources: one press reads them all again (they stay
+  searchable meanwhile, and only passages that changed are embedded again).
 * **Answers stay in your sources.** The prompt (answer.v4) answers only from documents, tables and code, leads with the
   direct answer, and does not retell whole documents or walk through chapters unless asked.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
   slows it. The Pipeline page and the file's row on Sources update by themselves, with no refresh. Vectors are saved
-  every few passages, so a restart or a failure keeps what was already embedded.
-* **Chat knows what is searchable.** Before answering it waits (a few minutes at most) for files attached to the
+  after every embedding batch, so a restart or a failure keeps what was already embedded.
+* **Chat knows what is searchable.** Before answering it waits (up to 4 minutes) for files attached to the
   message and (up to 30 seconds) for the person's own files still being read, saying what it waits for. Files from
   others that are still being read, or that failed, are never ignored silently: the answer says they are not ready,
   and the chat shows them (with Retry for failed ones).
-* **Stale answers.** Each file records when its text last really changed, and each answer records which files it used.
-  If a file is replaced while a chat continues, the old answer shows "This answer used an older version of ..." and the
-  next message carries one appended notice telling the model which earlier answers may be out of date, so it searches again
-  (messages are never edited, so the provider's prompt cache keeps working). A replacement with identical content is not
-  a change.
+* **Stale answers.** Each file records when its words last really changed, and each answer records which files it used.
+  If a file is replaced, removed or read again with different words while a chat continues, the old answer shows "This
+  answer used an older version of ...", and the next message carries one explicit note for the model: "[Update: X was
+  replaced since earlier answers in this chat.]", the earlier questions whose answers are now OUT OF DATE (do not reuse
+  them; search again), and the rule that every other answer, and every answer given after the note, is still valid; with
+  several notes the newest counts. Answers that found nothing are flagged when a file is added. Messages are never
+  edited, so the provider's prompt cache keeps working. A replacement with identical content, or a re-read that keeps
+  the same words, is not a change.
 * **Memory.** A page of short notes the assistant keeps about you (preferences and context). The assistant may suggest a
   note; nothing is saved until you press Save. Limits (25 notes, 200 characters each, 3,000 in all) keep chats cheap;
   notes are sealed in the app database, visible only to their owner (not to admins), and removed with the account.
@@ -156,61 +173,84 @@ Changing a password or resetting it signs out every other device.
   prices set by an admin under Reranking). A part is shown only when its price is known.
 * **Evals** (admins): tests of the assistant, started from the page in three tabs. *Run a test*: tick the documents, pick
   from the question sets made for them (built in or your own, with AI-drafted questions a person approves), choose the
-  model and judge, then see an estimate in tokens, minutes and dollars and a clear cost warning before anything is
+  model, its thinking effort and the judge, then see an estimate in tokens, minutes and dollars and a clear cost warning before anything is
   spent; limits per run and per day apply, one test at a time, with a live progress panel and a stop button. *Results*:
-  every answer with the judge's checklist, export, and before/after comparison (keep / reject / inconclusive, with
-  warnings when the runs are not alike). *Question sets*: your own sets tied to documents. The command line still needs
+  every answer with the judge's checklist, export, and before/after comparison (keep / reject / inconclusive; runs that
+  did not measure the same thing, such as different sets, scorer versions or judges, are always inconclusive). *Question sets*: your own sets tied to documents. The command line still needs
   the owner's time-limited permission (`rag eval-allow`).
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking
   ("replace the orders file with this"). If several files match, the assistant lists them and asks which one. A
-  replacement keeps the file's name and re-embeds only the passages that changed.
-* **Attach files in chat** with the paperclip (or drop or paste them). They are added to your own files and are
-  searchable immediately.
-* **Pipeline** shows every file's steps and times (upload, fingerprint, parse, chunk, diff, embed, index).
-* Development: `npm run dev` in `web/` serves the UI on :5173 and proxies `/api` to the Python server on :8000.
+  replacement must be the same file type; it keeps the file's name, re-embeds only the passages that changed, and
+  keeps only the new version (old text and vectors no passage uses any more are deleted).
+* **What can be added.** PDF, Word (.docx), PowerPoint (.pptx), HTML, Markdown, reStructuredText and text are read
+  as documents; CSV, TSV and Excel (.xlsx) as tables (answered with exact SQL). Email (.eml) and old Excel (.xls) are
+  refused at upload, before any key check: save them as PDF, text or .xlsx.
+* **Attach files in chat** with the paperclip (or drop or paste them; up to 5 per message). They are added to your own
+  files, and the question waits (up to 4 minutes) until they have been read.
+* **Pipeline** shows every file's steps and times (upload, fingerprint, parse, scan for secrets, chunk, diff, embed,
+  index).
+* Development: `npm run dev` in `web/` serves the UI on :5173 and proxies `/api` to the Python server on :8000. Pages other
+  than Chat load only when opened.
 * Sessions are signed HttpOnly cookies, state-changing requests need an `X-Requested-With` header, logins are
-  rate-limited. Set `COOKIE_SECURE=true` behind HTTPS.
+  rate-limited. Set `COOKIE_SECURE=true` behind HTTPS. Every response sends nosniff, frame-deny, same-origin
+  referrer and a strict Content-Security-Policy. Test fake keys are written as two joined strings
+  (`scripts/split_fake_secrets.py`) so secret scanners never see a whole key.
 
-## Evaluating the assistant (owner only)
+## Evaluating the assistant (admins; the command line needs the owner's yes)
 
 `rag agent-eval` asks real questions through the real assistant and stores every answer in `data/eval/results.sqlite`:
 
-* **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15); each question is checked by exact
+* **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15, safety 24); each question is checked by exact
   phrases (`facts`), by "the document does not say" (`abstain`) or by a rubric (`judge`). A set lists the files it needs
-  and the runner refuses to start without them. A stable dev / test split (from the question id) keeps tuning honest.
+  and the runner refuses to start without them. A stable dev / test split (from the question id) keeps tuning honest. Tests from the Evals page are capped (by
+  default $5 and 5M tokens per run, $20 and 15M tokens per day, a second confirmation above $1), checked before the run
+  and before every answer.
 * **Your keys are used only after your fresh yes:** `rag eval-allow --hours 6` (24 at most) writes
   `data/eval-permission.json`; without a valid one every command that would open a saved key refuses. The command shows
   an estimate first, can cap tokens (`--max-tokens`) and stops after five errors in a row. Keys are never printed or stored in results.
-* **Measured per answer:** correct or not, cited page, seconds (model time and tool time), model calls, searches, passages
+* **Measured per answer:** correct or not, citation accuracy and cited page overlap, seconds (model time and tool time), model calls, searches, passages
   reranked, tokens read / written / cached, model cost, Voyage rerank and embedding tokens (dollars when prices are given).
   `--workers N` runs N answers at once; seconds are comparable only between equal worker counts.
 * **The judge** (`eval-judge`) answers only "which rubric points are covered, and is a listed mistake made"; pass or
   fail is decided in code, by majority over repeats. An admin can save a separate judge model in Settings (a different
-  model from the answerer is better). It is not trusted until it agrees with a person's grades on at least 25 answers
-  (`eval-labels export / import / check`); reports say "not validated" until then.
-* **Verdict** (`eval-report --compare A B`): a paired bootstrap over questions. *Reject* if accuracy is clearly lower;
-  *keep* only if accuracy's worst case is within 2 points AND time, tokens or cost fell at least 5%; else *inconclusive*.
-  Accuracy is the gate; speed and cost are optimised inside it. What is still planned (running from the page, custom
-  questions, suggestions) is in `docs/TODO-FUTURE.md`.
+  model from the answerer is better). It is not trusted until a person has graded at least 25 answers and it agrees on at
+  least 90% with at most one wrong pass (`eval-labels export / import / check`); reports say "not validated" until
+  then. The judge thinks at its own effort (Settings, medium by default), never at the effort of the run it grades.
+* **Verdict** (`eval-report --compare A B`, or the Results tab): a paired bootstrap over the shared questions.
+  *Inconclusive* first when the runs are not comparable (different sets, scorer versions, judges or splits, or an
+  unfinished run); *reject* if accuracy is clearly lower; *keep* only if accuracy's worst case is within 2 points AND
+  time, tokens or cost fell at least 5% AND none of them rose more than 5%; else *inconclusive*. Accuracy is the gate;
+  speed and cost are optimised inside it. Runs scored by an older scorer (now version 4) are re-scored with
+  `scripts/rescore.py`.
+* **Scripts:** `scripts/run_ladder.py` runs named experiment steps through the Evals job engine (limits, ledger and
+  judge included); `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model;
+  `scripts/measure_retrieval.py` measures retrieval only. They spend the owner's keys and need their yes. Results and
+  decisions are in `docs/EXPERIMENT-LOG.md`; the rest of the plan is in `docs/TODO-FUTURE.md`.
 
 ## Layout
-- `src/rag/interfaces.py`: Parser / Chunker / Embedder / Reranker / VectorIndex contracts
+- `src/rag/interfaces.py`: Parser and Embedder contracts (VectorIndex in `index/base.py`, Reranker in `search/rerank.py`)
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
 - `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Docling and Azure for command-line tools; plain text), router, cache
 - `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see `docs/PIPELINE.md`)
   - Tables from PDF parsers (HTML, often one long line) become pipe tables, one row per line (`htmltable.py`): spans are expanded, a table that continues on the next page keeps its column header, and a long table splits between rows with the header repeated, so a number is never separated from its columns.
-- `src/rag/index/`: code-aware tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
+- `src/rag/index/`: code-aware, every-script tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher
-- `src/rag/store/`: manifest + embedding cache (in-memory and SQLite); `src/rag/eval/`: golden-set metrics (`golden.py`) and
-  the answer-evaluation runner (`agent_eval.py`, `scoring.py`, `judge.py`, `labels.py`, `results.py`, `report.py`, `permission.py`)
+- `src/rag/store/`: manifest + embedding cache (SQLite or Postgres; in-memory for tests) and per-document locks
+- `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
+  `scoring.py`, `judge.py`, `live_judge.py`, `labels.py`, `results.py`, `report.py`, `permission.py`), runs from the
+  Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
 - `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
 - `src/rag/api/`: the web API; `agent.py` (LangGraph agent), `models.py` (LangChain chat models per provider), `settings.py` + `vault.py` (per-user and workspace settings, encrypted keys)
-- `eval/`: golden questions, `sets/` (answer-evaluation sets), `unseen/` (files they need); `tests/fixtures/`: sample docs; `.github/workflows/ci.yml`: lint, types, tests
+- `eval/`: golden questions, `sets/` (answer-evaluation sets), `unseen/` (files they need), `safety/` (hostile documents),
+  `diff_test/` (diff test scripts), `stress/` (large-table generator); `tests/fixtures/`: sample docs;
+  `.github/workflows/ci.yml`: lint, types, tests against real Postgres and Qdrant
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
-- `scripts/make_sample_corpus.py`: synthetic pilot data
+- `scripts/`: `make_sample_corpus.py` (synthetic pilot data), `guide_appendix.py` (the Guide's settings and routes
+  appendices), `rescore.py`, `run_ladder.py`, `live_freshness_check.py`, `measure_retrieval.py` (see above),
+  `split_fake_secrets.py` (writes test fake keys as two joined strings)
