@@ -25,6 +25,17 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 
 ### Phase 1: Retrieval (the foundation)
 - [ ] 1. Golden set of ~100 questions over the real documents: factual, numeric, exact-ID, paraphrase, multi-passage, plus ~15 unanswerable. Right passage(s) marked. Drafted with RAGAS test-set generation, **reviewed by the owner**. Existing starting points: `eval/unseen/budget_golden.json`, `eval/orderflow_golden.json`.
+- [ ] 1a. (noted 2026-12-08) **Drafting: our drafter vs RAGAS test-set generation, done with item 1.** Our drafter
+  (Question sets, "Draft with AI") works and stays as it is until then. Its known gap, seen when the hand-written
+  `NIST-AI-RMF-Hard` set scored 100% while drafted sets missed these kinds: it writes mostly one-passage questions and
+  rarely the hard kinds: joining two distant sections (two definitions of "residual risk"), look-alike ids (MEASURE
+  2.8 vs 2.7), meaning carried by a figure, exceptions and conditions, and traps naming something that does not
+  exist (MEASURE 2.14). RAGAS builds a knowledge graph of the document and has single-hop, multi-hop specific and
+  multi-hop abstract question makers, which may fill the first gap. Plan: draft from the same documents with both,
+  pass RAGAS's questions through **our** checks (quote found on its page, `_checkable`, copied-text check, human
+  approval), compare how many survive, the mix of kinds and how hard each set is (pass rate of the chat model), and
+  then either add RAGAS as a second drafting source or borrow its multi-hop idea into ours. Also try asking our
+  drafter for the hard kinds above by name. Hand-written sets (NIST, IPCC) stay the reference for "hard".
 - [ ] 2. Own runner: recall@5, recall@10, MRR, nDCG, precision@5.
 - [ ] 3. Ablations: hybrid vs dense-only, rerank on/off, chunk size 300/500/800, overlap on/off.
 - [ ] 4. Embedding model comparison on our documents (if more than one is available).
