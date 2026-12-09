@@ -47,7 +47,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
   return (
     <div className="min-h-full grid lg:grid-cols-[1.1fr_1fr]">
-      <aside className="hidden lg:flex flex-col justify-between p-12 text-white relative overflow-hidden" style={{ background: "linear-gradient(140deg,#312e81 0%,#4f46e5 55%,#7c3aed 100%)" }}>
+      <aside className="hidden lg:flex flex-col justify-between p-12 text-white relative overflow-hidden" style={{ background: "linear-gradient(140deg,#0f1c4d 0%,#1f3a9a 55%,#2a49b8 100%)" }}>
         <div className="absolute inset-0 opacity-20" style={{ backgroundImage: "radial-gradient(circle at 20% 20%, white 0, transparent 40%), radial-gradient(circle at 80% 80%, white 0, transparent 35%)" }} />
         <div className="relative flex items-center gap-2.5 text-lg font-semibold"><BookMarked className="size-6" /> Knowledge workspace</div>
         <div className="relative max-w-md">
