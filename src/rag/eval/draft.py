@@ -21,7 +21,6 @@ import math
 import random
 import re
 import threading
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rag.eval.questions import parse_question, question_dict
+from rag.eval.textnorm import loose, unify
 
 Ask = Callable[[str, str], str]
 
@@ -93,24 +93,21 @@ class Result:
 
 
 # ------------------------------------------------------------------------------------------------ text helpers
-_DASH = re.compile("[‐-―−]")
-
-
-_INLINE_TAG = re.compile(r"</?(?:sub|sup|b|i|em|strong|u|s|span|small|mark|code)(?:\s[^>]*)?>", re.IGNORECASE)
-
-
 def norm(text: str) -> str:
     """Lower case, one kind of quote and dash, no markdown or table marks, single spaces: so a quote the model copied
-    still matches the document text after the parser's formatting. Compatibility forms are unified (NFKC: "CO₂" is
-    "CO2", ligatures are letters), and inline formatting tags vanish without a gap, so "CO<sub>2</sub>" is "CO2" and
-    a footnote mark "CDR<sup>47</sup>" is "CDR47" (as a plain-text PDF reader gives them); other tags become a space."""
-    t = unicodedata.normalize("NFKC", text)
-    t = t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-    t = _DASH.sub("-", t)
-    t = _INLINE_TAG.sub("", t)
-    t = re.sub(r"<[^>]+>", " ", t)
-    t = re.sub(r"[*_`|#>]", " ", t)
+    still matches the document text after the parser's formatting (see `textnorm.unify`: "CO₂" and "CO<sub>2</sub>"
+    are "CO2", a footnote mark "CDR<sup>47</sup>" is "CDR47", as a plain-text PDF reader gives them)."""
+    t = re.sub(r"[*_`|#>]", " ", unify(text))
     return " ".join(t.lower().split())
+
+
+def contains(text: str, quote: str) -> bool:
+    """`quote` is in `text` word for word, or with only its formatting different (spacing, punctuation, symbols, table
+    marks: `textnorm.loose`). Too-short quotes need the exact form (loosely they would match almost anything)."""
+    if norm(quote) in norm(text):
+        return True
+    lq = loose(quote)
+    return len(lq) >= 12 and lq in loose(text)
 
 
 def similar(a: str, b: str) -> bool:
@@ -324,7 +321,7 @@ def _grounded(item: dict[str, Any], kind: str, text_n: str) -> bool:
         groups = _groups(item)
         return bool(groups) and all(any(norm(a) in text_n for a in g) for g in groups)
     quotes = _quotes(item)
-    return bool(quotes) and all(norm(q) in text_n for q in quotes) and bool(item.get("rubric"))
+    return bool(quotes) and all(contains(text_n, q) for q in quotes) and bool(item.get("rubric"))
 
 
 def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
@@ -332,7 +329,7 @@ def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
     phrases = _quotes(item) or [a for g in _groups(item) for a in g[:1]]
     for u in job.units:
         for p in u.pieces:
-            if p.page_start and any(norm(q) in norm(p.text) for q in phrases):
+            if p.page_start and any(contains(p.text, q) for q in phrases):
                 end = p.page_end or p.page_start
                 return u.file, list(range(p.page_start, min(end, p.page_start + 2) + 1))
     return job.units[0].file, []

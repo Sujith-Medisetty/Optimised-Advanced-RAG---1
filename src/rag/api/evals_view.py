@@ -164,6 +164,7 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "pieces": (r.trace or {}).get("pieces"),
             # the whole path, with the verdict as it is now (a judge may have scored the answer since)
             "path": ({"method": r.trace.get("method"), "note": r.trace.get("note", ""),
+                      "matches": r.trace.get("matches", []),
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error,
@@ -304,8 +305,9 @@ def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bo
 
 
 def check_quotes(q: EvalQuestion, requires: list[str], docs: list[DocView]) -> None:
-    """Refuse evidence quotes that are not in the set's documents, word for word. Not checked when none of those
-    documents is indexed yet (nothing to check against: the run's trace will say so)."""
+    """Refuse evidence quotes that are not in the set's documents (word for word, with only the formatting different,
+    or as the same words in a different order for a table or figure: the trace's three steps). Not checked when none
+    of those documents is indexed yet (nothing to check against: the run's trace will say so)."""
     names = {n.casefold() for n in requires}
     scope = [d for d in docs if Path(d.source_path).name.casefold() in names] if names else docs
     if q.source:
@@ -315,8 +317,9 @@ def check_quotes(q: EvalQuestion, requires: list[str], docs: list[DocView]) -> N
     bad = missing_quotes(q.evidence, scope)
     if bad:
         shown = "; ".join(f"\u201c{x[:80]}{'…' if len(x) > 80 else ''}\u201d" for x in bad[:3])
-        raise ValueError(f"{len(bad)} evidence quote(s) are not in the document word for word (or are under "
-                         f"{MIN_QUOTE} characters): {shown}. Copy the sentence straight from the document.")
+        raise ValueError(f"{len(bad)} evidence quote(s) are not in the document's indexed text (or are under "
+                         f"{MIN_QUOTE} characters): {shown}. Copy the sentence straight from the document; if it is "
+                         "there, the parser lost it (check the file's indexed text on the Sources page).")
 
 
 def approve_all(store: AdminStore, name: str) -> dict[str, Any]:

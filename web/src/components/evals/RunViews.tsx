@@ -12,7 +12,7 @@ type Ans = {
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
   lost_at?: string | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
-  path?: { method: string; stages: Record<string, boolean | null>; note?: string } | null;
+  path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[] } | null;
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
@@ -27,6 +27,17 @@ const PATH: [string, string][] = [["parsed", "in the text"], ["intact", "one pas
 const mark = (v: boolean | null | undefined) => (v == null ? "–" : v ? "✓" : "✗");
 
 /** One answer's evidence, stage by stage (right answers too: they should have been given the evidence, not guessed). */
+// how the trace found each quote in the indexed text (see the Guide, 13.2)
+const MATCH: Record<string, string> = {
+  exact: "word for word", formatting: "with different formatting", layout: "with the words in a different order (table, chart or diagram)",
+  missing: "not in the indexed text", table: "as a spreadsheet row",
+};
+function matchSummary(ms: string[]): string {
+  const n: Record<string, number> = {};
+  ms.forEach((m) => { n[m] = (n[m] ?? 0) + 1; });
+  return Object.entries(n).map(([m, k]) => `${k} ${MATCH[m] ?? m}`).join(" · ");
+}
+
 function EvidencePath({ a }: { a: Ans }) {
   const p = a.path;
   if (!p) return null;
@@ -39,6 +50,7 @@ function EvidencePath({ a }: { a: Ans }) {
         <span key={k} className={cx("tabular", st[k] === false ? "text-bad" : st[k] ? "text-ok" : "text-muted")}>{mark(st[k])} {label}{k === "found" && (st.by_meaning != null || st.by_keyword != null) ? <span className="text-muted"> (meaning {mark(st.by_meaning)} · keyword {mark(st.by_keyword)})</span> : null}</span>))}
         {st.out_of_lookups ? <span className="text-warn">used every lookup allowed</span> : null}
       </div>
+      {p.matches?.length ? <div className="text-muted text-xs mt-1">Quotes found: {matchSummary(p.matches)}</div> : null}
       {a.lost_at ? <div className="text-warn mt-1">→ lost at: {LOST[a.lost_at] ?? a.lost_at}</div> : a.verdict === "pass" && st.given === false ? <div className="text-warn mt-1">Right, but never given the evidence: check it is not a guess</div> : null}
     </div>
   );
@@ -49,7 +61,7 @@ function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
   if (!card) return <Card className="mt-3 p-4 text-[13px] text-muted">Evidence trace: not available for this run (it was made before answers recorded what their searches returned).</Card>;
   return (
     <Card className="mt-3 p-4">
-      <div className="text-[13px] text-muted mb-3">Where the evidence went · {card.traced} answers traced ({card.by_quote} by exact quote, {card.traced - card.by_quote - (card.by_table ?? 0)} by page, {card.by_table ?? 0} by table query)</div>
+      <div className="text-[13px] text-muted mb-3">Where the evidence went · {card.traced} answers traced ({card.by_quote} by quote, {card.traced - card.by_quote - (card.by_table ?? 0)} by page, {card.by_table ?? 0} by table query)</div>
       <div className="space-y-1.5">{STAGES.map(([key, label]) => {
         const r = card.stages[key];
         if (!r) return null;

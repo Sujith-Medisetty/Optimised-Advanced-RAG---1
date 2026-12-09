@@ -12,8 +12,17 @@ different part of the system to fix:
     citation   the answer is right but cites the wrong page
 
 How the evidence is located, per question (best first):
-    quote      the question lists `evidence` quotes: each is searched (normalized) in the document's indexed text.
-               This also tells whether the parse kept it (P5) and whether one chunk holds it whole (C2).
+    quote      the question lists `evidence` quotes: each is searched in the document's indexed text, in three
+               steps (see `textnorm`), and the step that found it is recorded:
+                 exact       word for word, after the formatting is made the same (CO₂ = CO<sub>2</sub> = CO2)
+                 formatting  the same letters and digits in the same order; spacing, punctuation, symbols and table
+                             marks differ ("| CO2 | 48 [36-69] |" for "CO2 48 (36–69)")
+                 layout      every word and number of the quote within one passage or two neighbouring ones, in any
+                             order: a table, chart, diagram or flowchart that the parser read in a different order
+                             from the quote's source. Only for quotes of at least four distinctive words, and only
+                             when the words sit together in at most three places (else they are too common to place)
+               Only a quote that none of the three finds is a parse loss. This also tells whether the parse kept it
+               (P5) and whether one chunk holds it whole (C2).
     page       no quotes, but `source` and `pages`: the chunks of that file on those pages are the evidence. Coarser
                (a page holds several chunks), and the parse and chunk stages cannot be checked.
     table      the evidence is in a spreadsheet (CSV/TSV/XLSX): its passages are only a summary (columns, a few sample
@@ -38,6 +47,7 @@ from typing import Any
 
 from rag.eval.draft import norm
 from rag.eval.questions import EvalQuestion
+from rag.eval.textnorm import loose, words
 
 # The order a piece of evidence passes through; a wrong answer is lost at the first stage it fails.
 LOSSES = ("parse", "no_search", "out_of_lookups", "retrieve", "rank", "answer", "citation")
@@ -51,6 +61,16 @@ LOSS_LABELS = {
     "citation": "Right answer, wrong page cited",
 }
 MIN_QUOTE = 12  # shorter quotes match too much to mean anything
+LAYOUT_MIN_WORDS = 4  # distinctive words (3+ letters, or a number) a quote needs before word order may be ignored
+LAYOUT_MAX_SITES = 3  # places its words may sit together; more, and they are too common to say which one is meant
+MATCH_LABELS = {
+    "exact": "word for word",
+    "formatting": "same words, different formatting (spacing, punctuation, symbols, table marks)",
+    "layout": "same words in a different order (a table, chart, diagram or flowchart read differently)",
+    "missing": "not in the indexed text",
+    "table": "a spreadsheet row (reached by a table query)",
+}
+_LOOSE_NOTE = {"formatting": "formatting", "layout": "word order"}
 
 
 @dataclass(frozen=True)
@@ -81,6 +101,7 @@ class Evidence:
     note: str = ""
     labels: tuple[str, ...] = ()  # what each group is, for people: the quote itself, or "pages 3, 4"
     files: tuple[frozenset[str], ...] = ()  # the file(s) each group's chunks belong to (a table query reaches a file)
+    matches: tuple[str, ...] = ()  # how each quote was found: exact | formatting | layout | missing | table
 
 
 @dataclass
@@ -132,31 +153,24 @@ def locate(q: EvalQuestion, docs: Sequence[DocView]) -> Evidence:
 
 
 def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[str] = frozenset()) -> Evidence:
-    """Each quote is looked for in each document's indexed text (its chunks, normalized and joined in order). Where it
-    is found, every chunk its span touches is its evidence: one chunk when it sits whole inside one (intact), several
-    when chunking split it. A quote not in any document's text, when the question also covers spreadsheets (`data`),
-    is taken to be a spreadsheet row: their passages are only a summary, so it is reached by a table query on them,
-    and it is not a parse loss."""
-    joined = [_joined(d) for d in docs]
+    """Each quote is looked for in each document's indexed text (its chunks joined in order), in the three steps of
+    the module notes. Where it is found, every chunk it touches is its evidence: one chunk when it sits whole inside
+    one (intact), several when chunking split it. A quote not in any document's text, when the question also covers
+    spreadsheets (`data`), is taken to be a spreadsheet row: their passages are only a summary, so it is reached by a
+    table query on them, and it is not a parse loss."""
+    texts = [_DocText.of(d) for d in docs]
     owner = {c.chunk_id: d.source_path for d in docs for c in d.chunks}
     groups: list[frozenset[str]] = []
     files: list[frozenset[str]] = []
+    matches: list[str] = []
     parsed = intact = True
     in_text = 0
     for quote in quotes:
-        nq = norm(quote)
-        hit: set[str] = set()
-        whole = False
-        for text, spans in joined:
-            at = text.find(nq)
-            while at >= 0:
-                touched = [cid for cid, a, b in spans if a < at + len(nq) and b > at]
-                hit.update(touched)
-                whole = whole or len(touched) == 1
-                at = text.find(nq, at + 1)
+        hit, whole, how = find_quote(quote, texts)
         if not hit and data:
             groups.append(frozenset())
             files.append(data)
+            matches.append("table")
             continue
         in_text += 1
         if not hit:
@@ -165,17 +179,86 @@ def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[s
             intact = False
         groups.append(frozenset(hit))
         files.append(frozenset(owner[c] for c in hit))
+        matches.append(how)
     if not in_text:  # every quote is a spreadsheet row: nothing to check about parsing or chunking
-        return Evidence("table", tuple(groups), None, None, "", tuple(quotes), tuple(files))
-    return Evidence("quote", tuple(groups), parsed, intact,
-                    "" if parsed else "a quote is not in the indexed text", tuple(quotes), tuple(files))
+        return Evidence("table", tuple(groups), None, None, "", tuple(quotes), tuple(files), tuple(matches))
+    loosely = sorted({_LOOSE_NOTE[m] for m in matches if m in _LOOSE_NOTE})
+    note = "a quote is not in the indexed text" if not parsed else (
+        "a quote was found only with its " + " and ".join(loosely) + " ignored" if loosely else "")
+    return Evidence("quote", tuple(groups), parsed, intact, note, tuple(quotes), tuple(files), tuple(matches))
 
 
 def missing_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> list[str]:
-    """The quotes that are too short or not in these documents' indexed text, word for word (after the same clean-up
-    the trace uses). Used to refuse a bad quote when a question is saved, so it never shows up as a parse loss."""
-    joined = [_joined(d)[0] for d in docs]
-    return [x for x in quotes if len(norm(x)) < MIN_QUOTE or not any(norm(x) in t for t in joined)]
+    """The quotes that are too short or not in these documents' indexed text by any of the three steps. Used to refuse
+    a bad quote when a question is saved, so it never shows up as a parse loss."""
+    texts = [_DocText.of(d) for d in docs]
+    return [x for x in quotes if len(norm(x)) < MIN_QUOTE or not find_quote(x, texts)[0]]
+
+
+@dataclass(frozen=True)
+class _DocText:
+    """One document's indexed text in the forms the three steps search: exact and loose (chunks joined in order, with
+    each chunk's character span) and each chunk's set of words."""
+    exact: str
+    exact_spans: tuple[tuple[str, int, int], ...]
+    loose: str
+    loose_spans: tuple[tuple[str, int, int], ...]
+    words: tuple[tuple[str, frozenset[str]], ...]
+
+    @staticmethod
+    def of(doc: DocView) -> _DocText:
+        exact, exact_spans = _joined(doc)
+        loose_parts, loose_spans, pos = [], [], 0
+        for c in doc.chunks:
+            t = loose(c.text)
+            if t:
+                loose_spans.append((c.chunk_id, pos, pos + len(t)))
+                loose_parts.append(t)
+                pos += len(t)
+        return _DocText(exact, tuple(exact_spans), "".join(loose_parts), tuple(loose_spans),
+                        tuple((c.chunk_id, frozenset(words(c.text))) for c in doc.chunks))
+
+
+def _spans_hit(text: str, spans: Sequence[tuple[str, int, int]], needle: str) -> tuple[set[str], bool]:
+    hit: set[str] = set()
+    whole = False
+    at = text.find(needle)
+    while at >= 0:
+        touched = [cid for cid, a, b in spans if a < at + len(needle) and b > at]
+        hit.update(touched)
+        whole = whole or len(touched) == 1
+        at = text.find(needle, at + 1)
+    return hit, whole
+
+
+def find_quote(quote: str, texts: Sequence[_DocText]) -> tuple[set[str], bool, str]:
+    """(chunks holding the quote, whether one chunk holds it whole, how it was found): the first of the three steps
+    that finds it, or (set(), False, "missing")."""
+    nq = norm(quote)
+    for how, needle in (("exact", nq), ("formatting", loose(quote))):
+        if len(needle) < MIN_QUOTE:
+            continue
+        hit: set[str] = set()
+        whole = False
+        for t in texts:
+            h, w = (_spans_hit(t.exact, t.exact_spans, needle) if how == "exact"
+                    else _spans_hit(t.loose, t.loose_spans, needle))
+            hit |= h
+            whole = whole or w
+        if hit:
+            return hit, whole, how
+    want = frozenset(words(quote))
+    if sum(1 for w in want if len(w) >= 3 or w[:1].isdigit()) < LAYOUT_MIN_WORDS:
+        return set(), False, "missing"
+    sites: list[tuple[str, ...]] = []
+    for t in texts:
+        sites += [(cid,) for cid, ws in t.words if want <= ws]
+    if not sites:  # not in one passage: in two neighbouring ones (a table or figure that chunking split)
+        for t in texts:
+            sites += [(a, b) for (a, wa), (b, wb) in zip(t.words, t.words[1:], strict=False) if want <= wa | wb]
+    if not sites or len(sites) > LAYOUT_MAX_SITES:
+        return set(), False, "missing"
+    return {c for site in sites for c in site}, any(len(site) == 1 for site in sites), "layout"
 
 
 def _joined(doc: DocView) -> tuple[str, list[tuple[str, int, int]]]:
@@ -245,6 +328,8 @@ def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None,
                          "found": sum(1 for i in range(len(ev.groups)) if _reached(ev, i, candidates, tables)),
                          "given": sum(reached),
                          "not_given": [lab[:160] for ok, lab in zip(reached, ev.labels, strict=False) if not ok]}
+    if any(m != "exact" for m in ev.matches):  # how each quote was found, when not all word for word
+        out["matches"] = list(ev.matches)
     if ev.note:
         out["note"] = ev.note
     return out

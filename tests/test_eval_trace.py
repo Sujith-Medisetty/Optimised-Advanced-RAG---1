@@ -280,7 +280,7 @@ def test_saving_a_question_refuses_a_quote_that_is_not_in_the_document_word_for_
     ok = save_question(store, "mine", {**base, "evidence": ["PHYSICAL goods can be returned   within 45 days"]},
                        docs=[DOC, OTHER])
     assert ok["evidence"]
-    with pytest.raises(ValueError, match="not in the document word for word"):  # a summary, not a copy
+    with pytest.raises(ValueError, match="not in the document.s indexed text"):  # a summary, not a copy
         save_question(store, "mine", {**base, "evidence": ["physical items may be sent back for 45 days"]},
                       docs=[DOC, OTHER])
     with pytest.raises(ValueError, match="under 12 characters"):

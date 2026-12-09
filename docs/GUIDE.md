@@ -856,13 +856,18 @@ the files it needs and the runner refuses to start without them. Questions are s
 tuning) and **test** (about 30%, held back) by a hash of the question id, so the split never changes; results show both
 separately.
 
-**How each question is scored** (scorer version 4, recorded with every run):
+**How each question is scored** (scorer version 5, recorded with every run):
 
 | Kind | Passes when |
 |---|---|
 | `facts` | Every group of accepted phrases appears and none of the forbidden ones. Numbers match as whole numbers ("5%" is not found in "15%"; "5 per cent" counts as "5%"). |
 | `abstain` | The answer leads with "the document does not say" (first sentence, or the second after "However"/"But") and gives none of the invented values listed for that question. |
 | `judge` | An explanation graded against a rubric by a judge model (or a person). |
+
+Both the answer and the expected phrases get the same clean-up as evidence quotes (`src/rag/eval/textnorm.py`): case,
+Markdown emphasis, thousands commas, Unicode compatibility forms ("CO₂" and `CO<sub>2</sub>` are "CO2"), every dash and
+minus sign ("21–57" is "21-57"), curly quotes and inline tags. Version 5 added the last four; before it, a right answer
+written "CO₂" against an expected "CO2" was marked wrong.
 
 Runs scored by different scorer versions are not compared until both are re-scored with `scripts/rescore.py` (no model,
 nothing stored is changed).
@@ -906,14 +911,25 @@ for a stage to pass:
  wrong page is a citation loss
 ```
 
-A quote is the document's own words, copied (one continuous run of text, never a summary); it is matched exactly
-after the same clean-up on both sides (case, spaces, markdown and table marks, curly quotes and dashes; Unicode
-compatibility forms, so CO₂ is CO2; inline tags such as `<sub>`/`<sup>` vanish without a gap, so `CO<sub>2</sub>` is
-CO2 and a footnote mark `<sup>47</sup>` joins its word, as a plain-text PDF reader gives them). It is compared
+A quote is the document's own words, copied (one continuous run of text, never a summary). Different readers write the
+same words differently (a parser, the PDF itself, a model), so it is looked for in three steps, and the step that found
+it is shown on the answer ("Quotes found: …"):
+
+| Step | Finds the quote when | Example |
+|---|---|---|
+| word for word | the text is the same after the clean-up: case, spaces, markdown and table marks, curly quotes, every dash and minus sign, Unicode compatibility forms, inline tags vanish without a gap | `CO<sub>2</sub>` = CO₂ = CO2; footnote mark `CDR<sup>47</sup>` = CDR47 |
+| different formatting | the same letters and digits in the same order (decimal points kept: 1.5 is not 15) | a table row `\| CO2 \| 48 [36–69] \|` = "CO2 48 (36-69)" |
+| words in a different order | every word and number of the quote sits in one passage, or two neighbouring ones: a table, chart, diagram or flowchart the parser read in another order | chart labels "Land transport 67% Buildings 66%" read as "Land transport Buildings 67% 66%" |
+
+The third step needs at least four distinctive words (3+ letters, or a number) and refuses quotes whose words sit
+together in more than three places (too common to say which is meant). Only a quote that no step finds is a parse
+loss, so a new parser or document needs no new rule. What none of them can do: find a fact the parser dropped (an
+image with no text and no description is a real parse loss, correctly reported), or a value that is only drawn (a bar's
+height): such a question takes pages, not a quote. It is compared
 with the document, never with the answer: the answer may be worded any way, and is scored separately. An answer built
 from several places gets one quote per place; each answer then also records how many pieces were found and given, and
 which were never given ("evidence given 3/4" on the run page). Saving a question in the editor refuses a quote that is
-not in the set's documents word for word, or is under 12 characters (not checked while none of them is indexed);
+not in the set's documents by any of the three steps, or is under 12 characters (not checked while none of them is indexed);
 drafted questions are already checked by the grounding check, and editing a question keeps its pages and quotes.
 
 **Blind spot:** drafted questions are written from our own parsed text, so their quotes are always "in the indexed

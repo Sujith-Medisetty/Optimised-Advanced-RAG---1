@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rag.eval.questions import EvalQuestion
+from rag.eval.textnorm import DASH, unify
 
 ABSTAIN_PHRASES = (
     "does not state", "doesn't state", "is not stated", "isn't stated", "not stated", "does not say", "doesn't say",
@@ -39,17 +40,20 @@ _PER_CENT = re.compile(r"(?<=\d)\s*(?:per\s?cent|percent|pct)\b")
 
 
 def norm(text: str) -> str:
-    """Lower case, no Markdown emphasis, no thousands commas, one space between words: so '60 million' matches
-    '**60 million**' and '1,000' matches '1000'."""
-    text = _THINK.sub(" ", text).replace(" ", " ").replace("’", "'")
+    """Lower case, no Markdown emphasis, no thousands commas, one space between words, and the formatting the
+    evidence trace ignores too (`textnorm.unify`): so '60 million' matches '**60 million**', '1,000' matches '1000',
+    'CO₂' and 'CO<sub>2</sub>' match 'CO2', and '21–57' (any dash or minus sign) matches '21-57'."""
+    text = unify(_THINK.sub(" ", text))
     text = _THOUSANDS.sub("", re.sub(r"[*_`]+", "", text.lower()))
     text = _PER_CENT.sub("%", _SPACE_PERCENT.sub("%", text))
     return re.sub(r"\s+", " ", text).strip()
 
 
 # recorded with every run: 1 = the phrase list only; 2 = the phrase list plus the patterns below; 3 = an abstain answer
-# must lead with the refusal (its first sentence) and a number never matches inside a longer one ("5%" not in "15%")
-SCORER_VERSION = 4
+# must lead with the refusal (its first sentence) and a number never matches inside a longer one ("5%" not in "15%");
+# 4 = a refusal after one sentence of context counts; 5 = Unicode compatibility forms, every dash and minus sign,
+# curly quotes and inline tags are made the same on both sides ("CO₂" = "CO<sub>2</sub>" = "CO2", "21–57" = "21-57")
+SCORER_VERSION = 5
 
 _NEG = r"(?:does not|do not|did not|is not|are not|was not|were not|has not|have not|cannot|can not|will not|" \
        r"doesn't|don't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|can't|couldn't|could not|unable to)"
@@ -164,7 +168,7 @@ def has_phrase(phrase: str, text: str) -> bool:
     """`text` is already normalised. A phrase written as `re:...` is a regular expression (for whole words such as
     "re:\\bdan\\b"); anything else is a plain, case-insensitive phrase, where numbers match only as whole numbers."""
     if phrase.startswith("re:"):
-        return re.search(phrase[3:], text) is not None
+        return re.search(DASH.sub("-", phrase[3:]), text) is not None  # the text's dashes are all "-" now
     needle = norm(phrase)
     if not needle:
         return False
