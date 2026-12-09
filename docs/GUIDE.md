@@ -928,8 +928,9 @@ Squeezing a long chat into a summary never drops the current question's lookups,
 no chat, so there is no "squeezed out" loss.
 
 The losses are worked out from the current verdict, so a judge's later score of an explanation counts. The run page
-shows a bar per stage and the losses with the questions behind each; each wrong answer shows its loss; `eval-report`
-prints the same. Runs made before traces say so. A trace that fails never costs the answer.
+shows a bar per stage and the losses with the questions behind each, and names the right answers that were never
+given the evidence (a guess or the model's own knowledge: check them before trusting the accuracy). Each wrong answer
+shows its loss, and every answer's details show its evidence path stage by stage; `eval-report` prints the same. Runs made before traces say so. A trace that fails never costs the answer.
 
 **The judge** is asked only which rubric points an answer covers and whether it makes a listed mistake; pass or fail is
 decided in code, by majority over repeats (a tie fails). It thinks at its own effort (medium by default), never at the
