@@ -150,13 +150,110 @@ def test_drafts_the_checks_leave_out_are_replaced_until_the_count_asked_is_reach
     assert len({q["id"] for q in res.drafted}) == 12  # ids stay unique across rounds
 
 
-def test_topping_up_stops_when_the_model_fails() -> None:
-    from rag.eval.draft import build_units, draft_set
+def test_topping_up_stops_when_the_model_fails(monkeypatch: Any) -> None:
+    from rag.eval import draft
     from test_draft import doc
+
+    monkeypatch.setattr(draft, "RETRY_PAUSE", 0.0)
 
     def broken(system: str, prompt: str) -> str:
         raise RuntimeError("provider down")
 
     calls: list[int] = []
-    res = draft_set(broken, build_units(doc(4)), Options(n=6, kinds=("facts",)), [], workers=1, more_calls=calls.append)
+    res = draft.draft_set(broken, draft.build_units(doc(4)), Options(n=6, kinds=("facts",)), [], workers=1,
+                          more_calls=calls.append)
     assert res.drafted == [] and calls == []  # no extra rounds against a provider that is down
+    assert any("Drafting stopped" in n for n in res.notes)
+
+
+# ------------------------------------------------------------------------------ unreadable replies and failures
+def test_a_list_is_read_past_brackets_fences_and_a_cut_off_end() -> None:
+    from rag.eval.draft import parse_json_list
+
+    item = {"question": "What is the cap?", "expected": "5%"}
+    assert parse_json_list(f"See [1] and [2]. ```json\n{json.dumps([item])}\n```") == [item]
+    assert parse_json_list("<think>maybe [x]</think>" + json.dumps([item, item])) == [item, item]
+    cut = json.dumps([item, item])[:-20]  # the reply stopped mid-item: the complete one is kept
+    assert parse_json_list(cut) == [item]
+
+
+def test_an_unreadable_reply_is_asked_again_once() -> None:
+    from rag.eval.draft import build_units, draft_set
+    from test_draft import doc, writer
+
+    seen = {"n": 0}
+
+    def flaky(system: str, prompt: str) -> str:
+        seen["n"] += 1
+        return "Sorry, here you go: [oops" if seen["n"] == 1 else writer(system, prompt)
+
+    res = draft_set(flaky, build_units(doc(4)), Options(n=4, kinds=("facts",), check=False), [], workers=1)
+    assert len(res.drafted) == 4 and not res.dropped.get("the model's reply could not be read")
+
+
+class _Status(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__("secret-host.example says no, key sk-abc")
+        self.status_code = status
+
+
+def test_a_failed_call_is_explained_without_repeating_the_providers_message() -> None:
+    from rag.eval.failures import explain
+
+    assert explain(_Status(401)).kind == "key" and not explain(_Status(401)).retry
+    assert explain(_Status(429)).kind == "busy" and explain(_Status(503)).kind == "down"
+    assert explain(TimeoutError()).kind == "timeout" and explain(_Status(503)).retry
+    for st in (401, 402, 429, 500, 404):
+        text = explain(_Status(st)).text
+        assert "secret-host" not in text and "sk-abc" not in text
+
+
+def test_a_provider_that_is_down_for_a_moment_is_tried_again(monkeypatch: Any) -> None:
+    from rag.eval import draft
+    from test_draft import doc, writer
+
+    monkeypatch.setattr(draft, "RETRY_PAUSE", 0.0)
+    seen = {"n": 0}
+
+    def blip(system: str, prompt: str) -> str:
+        seen["n"] += 1
+        if seen["n"] == 1:
+            raise _Status(503)
+        return writer(system, prompt)
+
+    res = draft.draft_set(blip, draft.build_units(doc(4)), Options(n=4, kinds=("facts",), check=False), [], workers=1)
+    assert len(res.drafted) == 4 and not res.dropped.get("the model call failed")
+
+
+def test_a_rejected_key_stops_drafting_at_once_and_says_why(monkeypatch: Any) -> None:
+    from rag.eval import draft
+    from test_draft import doc
+
+    monkeypatch.setattr(draft, "RETRY_PAUSE", 0.0)
+    seen = {"n": 0}
+
+    def rejected(system: str, prompt: str) -> str:
+        seen["n"] += 1
+        raise _Status(401)
+
+    res = draft.draft_set(rejected, draft.build_units(doc(8)), Options(n=12, kinds=("facts",)), [], workers=1)
+    assert seen["n"] == 1 and res.drafted == []  # not retried, and no other batch is started
+    assert any("rejected the API key" in n for n in res.notes)
+
+
+def test_the_count_asked_is_reached_even_when_half_the_drafts_fail_their_checks() -> None:
+    from rag.eval.draft import build_units, draft_set
+    from test_draft import doc, writer
+
+    seen = {"n": 0}
+
+    def harsh(system: str, prompt: str) -> str:
+        if "NOT STATED" in system:  # every other question fails the answer-back check
+            seen["n"] += 1
+            count = len(prompt.split("Questions:\n")[1].splitlines())
+            good = json.loads(writer(system, prompt))
+            return json.dumps([a if (a["n"] + seen["n"]) % 2 else {"n": a["n"], "answer": "other"} for a in good][:count])
+        return writer(system, prompt)
+
+    res = draft_set(harsh, build_units(doc(12)), Options(n=20, kinds=("facts",), complexity="easy"), [], workers=2)
+    assert len(res.drafted) == 20 and res.dropped["answer key did not survive the answer-back check"] >= 5

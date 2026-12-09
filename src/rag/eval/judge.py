@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from rag.eval import permission
+from rag.eval.failures import explain
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord
 
@@ -116,7 +117,7 @@ def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1)
             except permission.EvalPermissionError:
                 raise
             except Exception as exc:  # never keep the message: it could carry request details
-                one = Judgment(error=f"the judge call failed ({type(exc).__name__})")
+                one = Judgment(error=f"the judge call failed: {explain(exc).text}")
             if one.verdict != "error":
                 break
         tries.append(one)

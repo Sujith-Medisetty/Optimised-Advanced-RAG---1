@@ -230,6 +230,8 @@ class JobState:
     total: int = 0
     done: int = 0
     errors: int = 0
+    drafted: int = 0  # drafting: questions written and checked so far
+    target: int = 0  # drafting: questions asked for
     tokens: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -255,7 +257,7 @@ class JobState:
         eta = (elapsed / self.done * (self.total - self.done)) if self.done and self.status == "running" else None
         return {"id": self.id, "kind": self.kind, "label": self.label, "set": self.set_name, "status": self.status,
                 "run_id": self.run_id, "run_ids": self.run_ids, "total": self.total, "done": self.done,
-                "errors": self.errors,
+                "errors": self.errors, "drafted": self.drafted, "target": self.target,
                 "tokens": self.tokens, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
                 "cache_read_tokens": self.cache_read_tokens, "cache_write_tokens": self.cache_write_tokens,
                 "judge_tokens": self.judge_tokens, "usd": self.usd, "started": self.started,
@@ -598,6 +600,7 @@ class EvalJobs:
                                    "limit")
                 state = JobState(id="j_" + str(int(time.time() * 1000)), kind="draft",
                                  label=f"Drafting questions for {name}", set_name=name, total=calls, workers=3,
+                                 target=int(opts.n),
                                  cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
                                  day_cap_tokens=int(lim["per_day_tokens"]))
                 store.add_audit(who, "drafting started", {"set": name, "questions": opts.n, "level": opts.complexity,
@@ -625,9 +628,11 @@ class EvalJobs:
                         # questions written against these file versions
                         st.edit_qset(name, lambda now: (now["requires"], [*now["questions"], *batch],
                                                         {**now.get("checked", {}), **(versions or {})}))
+                        state.drafted += len(batch)
 
                     def step() -> None:
                         state.done = min(state.total, state.done + 1)
+                        state.tokens = int(getattr(lj, "tokens", 0) or 0)  # shown live: drafting has no price
 
                     def more_calls(n: int) -> None:  # a top-up round replaces drafts the checks left out
                         state.total += n

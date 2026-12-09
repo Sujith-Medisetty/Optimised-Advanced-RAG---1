@@ -1021,9 +1021,14 @@ may be wrong.*
    and the judge (prompt p2) and the rubric writer treat sensible rounding (63.4 → about 63) as the same value.
 5. **Dedupe** against the set and the new batch.
 6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. Nothing counts
-   until a person approves it. If the checks left fewer than were asked, up to two more rounds write the shortfall
-   (more cost, shown in the job), so asking for 30 gives 30 unless the files cannot support them; the job reports how
-   many were kept, how many came from later rounds, and why the rest were left out.
+   until a person approves it. If the checks left fewer than were asked, up to four more rounds write the shortfall
+   plus half as many spares (spares beyond the count are not kept; more cost, shown in the job), so asking for 30
+   gives 30 unless the files cannot support them, and then the job says so. It reports how many were kept, how many
+   came from later rounds, and why the rest were left out. The bar counts questions ready, not model calls.
+   A reply that cannot be read is asked once more (a list cut off mid-way keeps its complete items). A temporary
+   provider error (rate limit, server error, timeout) is retried twice after a pause; a rejected key, an empty
+   account, or a provider still failing after the retries stops the drafting at once, keeps what is done, and says
+   which of these it was (only the error's type and HTTP status are shown, never the provider's own message).
 
 The same model writes and checks, so a blind spot can pass both layers: skim drafts before approving. Table files are
 skipped (planned: the model writes a query, the query's result becomes the key). Drafting is checked against the

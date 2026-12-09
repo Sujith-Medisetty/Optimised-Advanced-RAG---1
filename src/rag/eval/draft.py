@@ -21,19 +21,24 @@ import math
 import random
 import re
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from rag.eval.failures import Failure, explain
 from rag.eval.questions import parse_question, question_dict
 from rag.eval.textnorm import loose, unify, words
 
 Ask = Callable[[str, str], str]
 
 MAX_QUESTIONS = 50
-TOP_UP_ROUNDS = 2  # extra rounds that replace the drafts the checks left out, so the count asked for is reached
+TOP_UP_ROUNDS = 4  # extra rounds that replace the drafts the checks left out, so the count asked for is reached
+TOP_UP_SPARE = 0.5  # a replacement round asks for this much more than is missing: about a third fail the checks too
+CALL_RETRIES = 2  # a temporary provider error (busy, down, timeout) is tried again this many times, after a pause
+RETRY_PAUSE = 8.0  # seconds before the first retry; doubled for the next
 PER_CALL = 5  # questions one call writes: more and quality drops
 PER_PAIR_CALL = 2
 UNIT_CHARS = 9000
@@ -368,15 +373,51 @@ Return a JSON array and nothing else: [{"n": 1, "answer": "..."}, ...]"""
 
 # ------------------------------------------------------------------------------------------------ model replies
 def parse_json_list(reply: str) -> list[Any]:
-    reply = re.sub(r"<think(ing)?>.*?</think(ing)?>", " ", reply, flags=re.S | re.I)
-    start, end = reply.find("["), reply.rfind("]")
-    if start < 0 or end <= start:
-        raise ValueError("the model did not return a list")
-    try:
-        raw = json.loads(reply[start:end + 1])
-    except ValueError:
-        raise ValueError("the model's list could not be read") from None
-    return raw if isinstance(raw, list) else []
+    """The JSON list in a model's reply. Tolerates hidden reasoning, code fences, words or brackets around the list
+    ("see [1]"), and a reply cut off mid-list (the complete items before the cut are kept)."""
+    reply = re.sub(r"<think(ing)?>.*?(</think(ing)?>|$)", " ", reply, flags=re.S | re.I)
+    reply = re.sub(r"```(?:json)?", " ", reply, flags=re.I)
+    dec = json.JSONDecoder()
+    best: list[Any] | None = None
+    for m in re.finditer(r"\[", reply):
+        try:
+            raw, _ = dec.raw_decode(reply, m.start())
+        except ValueError:
+            continue
+        if isinstance(raw, list) and (best is None or _items(raw) > _items(best)):
+            best = raw
+            if _items(raw):
+                break
+    if best is not None and _items(best):
+        return best
+    salvaged = _salvage(reply)  # cut off: keep each complete {...} object
+    if salvaged:
+        return salvaged
+    if best is not None:
+        return best
+    raise ValueError("the model's list could not be read")
+
+
+def _items(raw: list[Any]) -> int:
+    return sum(isinstance(x, dict) for x in raw)
+
+
+def _salvage(reply: str) -> list[Any]:
+    start = reply.find("[")
+    if start < 0:
+        return []
+    dec, i = json.JSONDecoder(), start + 1
+    out: list[Any] = []
+    while True:
+        j = reply.find("{", i)
+        if j < 0:
+            return out
+        try:
+            obj, i = dec.raw_decode(reply, j)
+        except ValueError:
+            return out
+        if isinstance(obj, dict):
+            out.append(obj)
 
 
 def _quotes(item: dict[str, Any]) -> list[str]:
@@ -446,9 +487,14 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
     """One call that writes questions, the grounding check, and (if asked) the answer-back call. For "not in the
     document" questions the answer-back also reads the passages of every file most like them (`library`)."""
     out = Result(asked=job.k)
-    try:
-        items = [i for i in parse_json_list(ask(_system(job, opts), _user(job, taken))) if isinstance(i, dict)]
-    except ValueError:
+    items: list[dict[str, Any]] | None = None
+    for _attempt in range(2):  # an unreadable reply is usually a one-off: ask once more before giving up
+        try:
+            items = [i for i in parse_json_list(ask(_system(job, opts), _user(job, taken))) if isinstance(i, dict)]
+            break
+        except ValueError:
+            continue
+    if items is None:
         out.dropped["the model's reply could not be read"] += job.k
         step()
         if opts.check:
@@ -552,18 +598,32 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         with lock:
             tick()
 
+    fatal: list[Failure] = []  # a rejected key or an empty account: no further call can succeed
+
+    def stopped() -> bool:
+        return bool(fatal) or bool(cancelled and cancelled())
+
     def run(job: Job) -> Result:
-        if cancelled and cancelled():
+        if stopped():
             return Result()
         with lock:
             recent = texts[-12:]
-        try:
-            return process(ask, job, opts, recent, locked_step, library)
-        except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest (never keep its message: it may name a host)
-            for _ in range(2 if opts.check else 1):
-                locked_step()
-            return Result(dropped=Counter({"the model call failed": job.k}),
-                          notes=[f"A model call failed ({type(exc).__name__}); that batch was skipped."])
+        pause = RETRY_PAUSE
+        for attempt in range(CALL_RETRIES + 1):
+            try:
+                return process(ask, job, opts, recent, locked_step, library)
+            except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest (never keep its message: it may name a host)
+                why = explain(exc)
+                if not why.retry or attempt == CALL_RETRIES or stopped():
+                    break
+                time.sleep(pause)  # busy, down or timed out: often fine a little later
+                pause *= 2
+        with lock:  # a rejected key, or a provider still failing after the retries: no further call is started
+            fatal.append(why)
+        for _ in range(2 if opts.check else 1):
+            locked_step()
+        return Result(dropped=Counter({"the model call failed": job.k}),
+                      notes=[f"A batch was skipped: {why.text}."])
 
     def run_all(round_jobs: Sequence[Job]) -> None:
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -577,6 +637,8 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         total.notes.extend(res.notes)
         batch: list[dict[str, Any]] = []
         for d in res.drafted:
+            if len(total.drafted) + len(batch) >= total.asked:  # a replacement round asks for spares: never more
+                break
             if any(similar(str(d["raw"]["question"]), t) for t in texts):
                 total.dropped["duplicate of another question"] += 1
                 continue
@@ -602,9 +664,10 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
     replaced = 0
     for round_no in range(1, TOP_UP_ROUNDS + 1):
         short = total.asked - len(total.drafted)
-        if short <= 0 or (cancelled and cancelled()) or total.dropped.get("the model call failed"):
+        if short <= 0 or stopped():
             break
-        extra, _ = plan(units, replace(opts, n=short, seed=opts.seed + 7919 * round_no))
+        want = min(MAX_QUESTIONS, short + math.ceil(short * TOP_UP_SPARE))
+        extra, _ = plan(units, replace(opts, n=want, seed=opts.seed + 7919 * round_no))
         if not extra:
             break
         if more_calls:
@@ -614,5 +677,11 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         replaced += len(total.drafted) - before
     if replaced:
         total.notes.append(f"{replaced} of them were written in later rounds to replace drafts the checks left out.")
+    if fatal:
+        total.notes.append(f"Drafting stopped: {fatal[0].text}.")
+    short = total.asked - len(total.drafted)
+    if short > 0 and not stopped():
+        total.notes.append(f"{short} could not be written: the chosen text did not support more questions that pass "
+                           "the checks. Choose more documents, or another difficulty or kind.")
     total.notes = list(dict.fromkeys(total.notes))
     return total

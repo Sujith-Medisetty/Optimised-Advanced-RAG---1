@@ -23,6 +23,7 @@ from typing import Any
 
 from rag.config import Settings
 from rag.eval import permission
+from rag.eval.failures import explain
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, ResultStore, tokens_of
 from rag.eval.scoring import SCORER_VERSION, score_answer
@@ -135,7 +136,7 @@ def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: Re
         except permission.EvalPermissionError as exc:
             return None, str(exc)
         except Exception as exc:  # never keep the message: it could carry request details
-            ans = Answer(error=f"the answer failed ({type(exc).__name__})")
+            ans = Answer(error=f"the answer failed: {explain(exc).text}")
         return record_of(q, repeat, ans, time.monotonic() - started, rerank_candidates, locate), ""
 
     stop = ""  # why no more questions are started

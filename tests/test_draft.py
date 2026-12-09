@@ -186,7 +186,10 @@ def test_duplicates_and_existing_questions_are_not_drafted_again_and_ids_stay_un
     assert len(set(ids)) == len(ids) and "draft-1" not in ids and res.dropped["duplicate of another question"] >= 1
 
 
-def test_one_failed_model_call_does_not_lose_the_rest_and_stop_keeps_what_is_done() -> None:
+def test_one_failed_model_call_does_not_lose_the_rest_and_stop_keeps_what_is_done(monkeypatch: Any) -> None:
+    from rag.eval import draft
+
+    monkeypatch.setattr(draft, "RETRY_PAUSE", 0.0)
     calls = {"n": 0}
 
     def flaky(system: str, prompt: str) -> str:
@@ -196,7 +199,13 @@ def test_one_failed_model_call_does_not_lose_the_rest_and_stop_keeps_what_is_don
         return writer(system, prompt)
 
     res = run(Options(n=8, complexity="easy", kinds=("facts",), check=False), ask=flaky)
-    assert res.drafted and res.dropped["the model call failed"] >= 1
+    assert len(res.drafted) == 8 and not res.dropped["the model call failed"]  # tried again, not lost
+
+    def down(system: str, prompt: str) -> str:
+        raise RuntimeError("network down: https://secret.example/key")
+
+    res = run(Options(n=8, complexity="easy", kinds=("facts",), check=False), ask=down)
+    assert res.dropped["the model call failed"] >= 1
     assert "secret.example" not in " ".join(res.notes), "the message never carries what the error said"
     stopped = draft_set(writer, build_units(doc()), Options(n=12, check=False), [], workers=1, cancelled=lambda: True)
     assert stopped.drafted == []
