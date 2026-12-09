@@ -24,7 +24,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
   const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
-  const [picked, setPicked] = useState<string[]>([]);      // chosen question sets
+  const [pickedRaw, setPicked] = useState<string[]>([]);  // ticked question sets (see `picked` for those that count)
   const [size, setSize] = useState<"quick" | "all">("quick");
   const [tries, setTries] = useState(1);
   const [answerWith, setAnswerWith] = useState<"chat" | "judge">("chat");  // which saved model answers the questions
@@ -91,9 +91,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const runnable = (s: SetInfo) => s.questions > 0 && missingOf(s).length === 0;
   const extraDocs = (s: SetInfo) => s.requires.filter((r) => !chosenNames.has(low(r.name)) && !missingOf(s).includes(r.name)).map((r) => r.name);
   const hidden = (o?.sets ?? []).filter((s) => !shown.includes(s));
-  // a set that stops fitting when the documents change, or that was deleted (or lost a file) since, is dropped from
-  // the choice; a document deleted since is unticked
-  useEffect(() => { setPicked((p) => p.filter((n) => shown.some((s) => s.name === n && runnable(s)))); }, [o, docs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The sets that count: ticked AND still fitting the ticked documents (and not deleted, nor missing a file). Worked
+  // out on every draw from the current choices, never by an effect that edits the ticks: such an effect could run in
+  // the same moment as "Run this set" fills them in, see the documents from before, and untick the set just filled in.
+  const picked = pickedRaw.filter((n) => shown.some((s) => s.name === n && runnable(s)));
+  // a document deleted since is unticked
   useEffect(() => { if (o) setDocs((d) => { const keep = d.filter((id) => o.files.some((f) => f.id === id)); return keep.length === d.length ? d : keep; }); }, [o]);
 
   const overrides = useMemo(() => {
@@ -125,10 +127,10 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   if (!o) return <Skeleton className="h-60" />;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const togglePick = (s: SetInfo) => {
-    if (picked.includes(s.name)) { setPicked(picked.filter((x) => x !== s.name)); return; }
+    if (picked.includes(s.name)) { setPicked(pickedRaw.filter((x) => x !== s.name)); return; }
     const want = new Set(s.requires.map((r) => low(r.name)));  // the set needs all its documents: add the ones not ticked yet
     setDocs((d) => [...new Set([...d, ...o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id)])]);
-    setPicked([...picked, s.name]);
+    setPicked([...picked.filter((x) => x !== s.name), s.name]);
   };
   const start = async () => {
     setBusy(true); setMsg("");
