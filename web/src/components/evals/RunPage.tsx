@@ -124,6 +124,10 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     return () => clearTimeout(timer.current);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // (above the early return: every hook runs on every render)
+  // the job running now was started from this page: say so, instead of warning about "another" test
+  const [mine, setMine] = useState(false);
+  useEffect(() => { if (job && !job.active) setMine(false); }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!o) return <Skeleton className="h-60" />;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const togglePick = (s: SetInfo) => {
@@ -132,9 +136,6 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     setDocs((d) => [...new Set([...d, ...o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id)])]);
     setPicked([...picked.filter((x) => x !== s.name), s.name]);
   };
-  // the job running now was started from this page: say so, instead of warning about "another" test
-  const [mine, setMine] = useState(false);
-  useEffect(() => { if (job && !job.active) setMine(false); }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = async () => {
     setBusy(true); setMsg("");
     try { await api("/api/evals/start", { method: "POST", json: body() }); toast("ok", "Started"); setAck(false); setConfirmHigh(false); setMine(true); onStarted(); }
