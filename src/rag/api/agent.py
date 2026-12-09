@@ -50,7 +50,6 @@ CODE_TOOLS = {"glob_files", "grep_code", "read_code"}
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
-MAX_HISTORY_TURNS = 16
 SNIPPET_CHARS = 320
 
 KEEP_RECENT = 4  # messages kept word for word when a long chat is summarised

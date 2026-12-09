@@ -146,11 +146,18 @@ def build_notice(stale: Sequence[Stale], messages: Sequence[Mapping[str, Any]],
         parts.append(f"{said(added)} added or changed")
         ui.append(f"{_names(added)} was added or changed")
     asked = [q for s in stale if (q := _question_before(messages, s.message_id))]
-    listed = "; ".join(f'"{q}"' for q in asked[:MAX_NAMED])
-    listed += f" and {len(asked) - MAX_NAMED} more" if len(asked) > MAX_NAMED else ""
-    text = (f"\n[Update: {', and '.join(parts)} since earlier answers in this chat. Those answers may be out of date "
-            f"(they used these files or, if they found nothing, could now find it): {listed}. Search again "
-            "before using their facts or repeating that nothing was found. Other earlier answers are still valid.")
+    listed = "\n".join(f'  - "{q}"' for q in asked[:MAX_NAMED])
+    listed += f"\n  - and {len(asked) - MAX_NAMED} more earlier questions" if len(asked) > MAX_NAMED else ""
+    # Spelled out rule by rule: a model follows "do X for these, Y for the rest" far more reliably than a hint.
+    text = (f"\n[Update: {', and '.join(parts)} since earlier answers in this chat.\n"
+            f"OUT OF DATE: the answers to these earlier questions used the old content (or found nothing, which may "
+            f"no longer be true):\n{listed}\n"
+            "- Do NOT reuse facts from those answers, and do not repeat that nothing was found. If the question needs "
+            "them, Search again.\n"
+            "- Every other earlier answer, and every answer given AFTER this note, is still valid: reuse it without "
+            "searching when it already contains what is asked.\n"
+            "- If there are several [Update: ...] notes in this chat, the most recent one counts: it lists every "
+            "answer that is out of date now.")
     if any(s.message_id <= summarized_upto for s in stale):
-        text += " The conversation summary may also contain figures from them."
+        text += "\n- The conversation summary may also contain figures from the out-of-date answers: do not trust them."
     return Notice(text + "]", "; ".join(ui), [s.message_id for s in stale])

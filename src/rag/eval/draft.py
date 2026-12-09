@@ -38,7 +38,6 @@ UNIT_CHARS = 9000
 MIN_UNIT_CHARS = 1500
 CHARS_PER_QUESTION = 600  # a unit can honestly support about one question per this much text
 KINDS = ("facts", "judge", "abstain")
-COMPLEXITY = ("easy", "mixed", "hard")
 SHARES = {"facts": 0.6, "judge": 0.3, "abstain": 0.1}
 PAIR_SHARE = {"easy": 0.0, "mixed": 0.2, "hard": 0.5}
 GROUPS = {"facts": "drafted-facts", "judge": "drafted-explain", "abstain": "drafted-not-in-document"}

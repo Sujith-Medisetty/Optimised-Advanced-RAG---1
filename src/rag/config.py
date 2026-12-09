@@ -109,8 +109,6 @@ class Settings(BaseSettings):
     manifest_backend: str = "sqlite"  # sqlite | postgres (postgres uses DATABASE_URL)
 
     # --- LLM answers (the chat agent) -------------------------------------------------------
-    anthropic_api_key: str = Field(default="", repr=False)  # empty = chat cannot run (it needs the model)
-    llm_model: str = "claude-sonnet-5-5"
     llm_max_tokens: int = 4096  # hidden reasoning of some models counts toward this
     llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls
     agent_skip_seen_passages: bool = False  # later searches do not resend passages the model already read

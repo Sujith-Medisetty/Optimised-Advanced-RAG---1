@@ -4,8 +4,6 @@ export type MissingKey = { key: string; label: string; why: string };
 export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
 export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
 export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number; context_budget: number };
-export type Health = { ok: boolean; embedder: string; reranker: string; code: boolean };
-
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
@@ -66,9 +64,6 @@ export type SearchHit = {
   citation: { source_path: string; doc_title: string; section: string; page_start: number | null; start_line: number | null; end_line: number | null };
 };
 export type SearchResult = { query: string; abstained: boolean; reason: string | null; results: SearchHit[]; ms: number };
-export type UsageTotals = { answers: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; tool_calls: number; cost_usd: number; voyage_cost_usd?: number; seconds: number };
-export type Stats = { documents: number; ready: number; chunks: number; mine: UsageTotals; everyone?: UsageTotals; users?: number };
-
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
 /** Section names from older chats can carry formatting from the parser (`<u>**1.2 Title**</u>`): show them as text. */
 export function tidy(text: string | null | undefined): string {

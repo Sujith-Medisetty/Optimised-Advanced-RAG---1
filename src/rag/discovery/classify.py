@@ -18,10 +18,6 @@ CONFIG_NAMES = {
     "makefile", "dockerfile", ".gitignore", ".dockerignore", ".gitattributes", ".editorconfig",
     ".env.example", "license", "licence", "notice", "codeowners", "procfile",
 }
-EXCLUDED_MEDIA = {
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".webp", ".svg", ".heic", ".ico",
-    ".mp4", ".mov", ".avi", ".mkv", ".webm", ".mp3", ".wav", ".m4a", ".flac",
-}
 
 # Rough extractable-text yield (tokens per byte) for the discovery estimate.
 # Plain text ~ 1 token / 4 bytes. Binary containers hold far less text per byte.

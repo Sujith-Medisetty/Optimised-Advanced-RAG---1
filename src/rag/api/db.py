@@ -252,10 +252,6 @@ class AppDB:
         r = self._one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
         return dict(r) if r else None
 
-    def upload_by_path(self, stored_path: str) -> dict[str, Any] | None:
-        r = self._one("SELECT * FROM uploads WHERE stored_path = ?", (stored_path,))
-        return dict(r) if r else None
-
     def set_upload(self, upload_id: str, status: str, note: str = "", chunks: int | None = None) -> None:
         self._run("UPDATE uploads SET status=?, note=?, chunks=COALESCE(?, chunks), updated=? WHERE id=?",
                   (status, note[:500], chunks, time.time(), upload_id))

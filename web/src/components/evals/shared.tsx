@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
-import { Card, fmtCost, fmtNum, usePoll } from "../../ui";
+import { Card, fmtCost, usePoll } from "../../ui";
 
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
 export type Judge = { id: string; model: string; effort?: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
@@ -48,8 +48,6 @@ export function Progress({ done, total }: { done: number; total: number }) {
   const w = total ? Math.min(100, (done / total) * 100) : 0;
   return <div className="h-2 rounded-full bg-surface2 overflow-hidden" role="progressbar" aria-valuenow={done} aria-valuemax={total}><div className="h-full bg-accent transition-all" style={{ width: `${w}%` }} /></div>;
 }
-
-export const countTokens = (n: number) => fmtNum(Math.round(n));
 
 export type JudgeChoice = { mode: "none" | "saved" | "answering" | "model"; model: string; repeats: number };
 export type JudgeInfo = { answering_model: string; saved_model: string; saved_provider: string };

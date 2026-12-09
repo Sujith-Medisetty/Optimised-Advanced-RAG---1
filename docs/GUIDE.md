@@ -743,7 +743,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `DELETE /api/documents/{doc_id}` | signed in | Delete a file completely. Refused while it is being processed. |
 | `POST /api/documents/{doc_id}/replace` | anyone | Put new content into an existing file (same type). |
 | `POST /api/documents/retry-failed` | signed in | Process every failed file you may change, again. |
-| `POST /api/documents/reread-stale` | signed in | Read again every file made by an older pipeline (kept for compatibility; the app no longer uses it). |
+| `POST /api/documents/reread-stale` | signed in | Read again every file of yours made by an older pipeline (the Read again bar on Sources). |
 | `POST /api/documents/{doc_id}/reread` | signed in | Read one file again with the current pipeline. |
 | `POST /api/documents/{doc_id}/retry` | signed in | Process one failed file again. |
 | `GET /api/documents/{doc_id}/file` | signed in | Download the original file. |

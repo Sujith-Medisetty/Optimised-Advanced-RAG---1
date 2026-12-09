@@ -119,3 +119,21 @@ v3 failed three correct F2 answers that first gave the context found ("six respo
 | E1 | 94.4% | **95.8%** | 90.3% | 95.2% |
 | A2 | 98.6% | **98.6%** | 96.8% | 96.8% |
 Verdicts under v4 and the stricter keep rule: A2 -> B **KEEP** (tokens -23%, time -9%, accuracy held); A2 -> C1 and B -> C1 **inconclusive** (time about -50%, worst case -6.9 points). Noise: identical settings A and A2 now 93.1% vs 98.6% (5.5 points), so 36 questions x 2 cannot settle differences under about 5 points; the release-candidate run on all 49 questions x 3 is required before any default changes.
+
+## 2026-12-08 · Live check G9: two file replacements in one chat (v4 vs v7)
+
+`scripts/live_freshness_check.py`, the owner's MiniMax M3.1 Flash at medium effort, throwaway workspace (offline
+embeddings), one budget file replaced twice: q1 q2 | replace | q3 q4 q5 | replace | q6 q7 q8. 3 chats per prompt.
+The explicit update note (rules, OUT OF DATE list, "the most recent note counts") was live for both.
+
+| Prompt | Right figure | Old figure as the answer | Searched when it had to | Reused a fresh answer | Tokens | Time per turn |
+|---|---|---|---|---|---|---|
+| v4 (live) | 24/24 | 0 | 15/15 | 6/6 | 24,805 | ~2-3 s |
+| v7 | 24/24 | 0 | 14/15 * | 6/6 | 33,262 (+34%) | ~6-8 s |
+
+\* v7 q2 reused q1's answer, which already gave the hotel cap from the same (current) version: correct reuse. The one
+"old figure" flag for v4 was "now 700 EUR (it was previously 500)": history, not the answer.
+
+Verdict: with the explicit note, v4 already behaves as intended (re-searches what the note names, reuses what came
+after it). v7 is no more accurate here and costs more tokens and time: v4 stays live. Small sample (6 chats, one
+file); G9 in the full eval run repeats it on more files.

@@ -27,8 +27,6 @@ from rag.discovery.classify import classify
 from rag.parsing.plain import PlainTextParser
 
 PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
-PROVIDER_LABELS = {"anthropic": "Anthropic (Claude)", "openai": "OpenAI", "google": "Google (Gemini)",
-                   "openai_compatible": "OpenAI-compatible server (admins)"}
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
 STYLES = ["concise", "balanced", "detailed"]
 EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"]  # how hard the model thinks (MiniMax `reasoning_effort`)

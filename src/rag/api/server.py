@@ -72,7 +72,6 @@ class Ctx:
     base_settings: Settings  # what the server environment says; saved workspace settings are layered on top
     limiter: auth.LoginLimiter
     chat_slots: threading.BoundedSemaphore
-    owns_rag: bool
     signup_limiter: auth.LoginLimiter | None = None
     code_overview: CodeOverview | None = None
     memory: MemoryService | None = None
@@ -102,10 +101,6 @@ class RunBody(BaseModel):
     max_usd: float | None = Field(None, ge=0)
     acknowledged: bool = False
     confirmed_high: bool = False
-
-
-class PermissionBody(BaseModel):
-    hours: float = Field(6.0, gt=0, le=24)
 
 
 class LimitsBody(BaseModel):
@@ -275,7 +270,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                           first_search=settings.agent_first_search)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
-                            threading.BoundedSemaphore(MAX_CHATS_AT_ONCE), rag is None,
+                            threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), CodeOverview())
         app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
         app.state.ctx.evals = EvalJobs(settings, evals_view.store_path(settings.data_dir))
@@ -1248,12 +1243,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
             acknowledged=body.acknowledged, confirmed_high=body.confirmed_high)
-
-    def eval_info(c: Ctx, user: User) -> dict[str, Any]:
-        model = c.prefs.user_model(user)
-        return {"skip_seen": c.settings.agent_skip_seen_passages, "judge_saved": c.prefs.judge_model(user) is not None,
-                "prices_set": bool(model and model.price_in is not None and model.price_out is not None
-                                   and c.settings.voyage_rerank_price_per_mtok is not None)}
 
     @api.get("/api/evals")
     def evals_list(request: Request, archived: bool = False, _: User = Depends(admin_only)) -> dict[str, Any]:

@@ -178,3 +178,98 @@ def test_a_new_file_makes_an_earlier_nothing_found_answer_stale(stack: Any) -> N
     events(alice.post("/api/chat", json={"message": "Are you sure?", "conversation_id": cid}))
     sent = str(fake.seen[-1][-1]["content"])
     assert "warranty.md was added or changed" in sent and "found nothing" in sent
+
+
+def test_the_notice_spells_out_what_to_search_again_and_what_to_reuse() -> None:
+    """The model gets rules, not a hint: the out-of-date questions as a list, and that later answers can be reused."""
+    msgs = [{"id": 1, "role": "user", "text": "What is the refund window?"},
+            {"id": 2, "role": "assistant", "text": "45 days [1]", "tag": {"kind": "files", "read_at": 1.0,
+                                                                          "files": [{"id": "f_aaaaaaaaaaaa",
+                                                                                     "name": "refunds.md"}]}}]
+    notice = build_notice(stale_answers(msgs, {"f_aaaaaaaaaaaa": {"id": "f_aaaaaaaaaaaa", "filename": "refunds.md",
+                                                                  "content_at": 5.0}},
+                                        lambda r: True, only_unnotified=True), msgs)
+    assert notice is not None
+    assert 'OUT OF DATE' in notice.text and '  - "What is the refund window?"' in notice.text
+    assert "Do NOT reuse facts from those answers" in notice.text
+    assert "every answer given AFTER this note, is still valid" in notice.text
+
+
+def test_two_changes_in_one_chat_flag_exactly_the_answers_that_read_old_content() -> None:
+    """q1 q2 | change | q3 q4 q5 | change | q6 q7 q8. At q6 the answers to q1-q5 are out of date (all read an older
+    version); at q7 and q8 nothing is new, so no note, and q6's answer (read after the 2nd change) stays valid."""
+    uploads = {F1: up(F1, "budget.pdf", 0.0)}
+    msgs: list[dict[str, Any]] = [ask(1, "q1"), ans(2, [(F1, "budget.pdf")], 10.0),
+                                  ask(3, "q2"), ans(4, [(F1, "budget.pdf")], 20.0)]
+    uploads[F1]["content_at"] = 30.0  # first change
+    first = build_notice(stale_answers(msgs, uploads, ALWAYS, only_unnotified=True), msgs)
+    assert first is not None and first.message_ids == [2, 4]
+    msgs += [ask(5, "q3", notice=first.text, notice_for=first.message_ids, notice_at=40.0),
+             ans(6, [(F1, "budget.pdf")], 40.0), ask(7, "q4"), ans(8, [(F1, "budget.pdf")], 50.0),
+             ask(9, "q5"), ans(10, [(F1, "budget.pdf")], 60.0)]
+    assert stale_answers(msgs, uploads, ALWAYS, only_unnotified=True) == [], "q4 and q5 get no repeated note"
+    uploads[F1]["content_at"] = 70.0  # second change
+    second = build_notice(stale_answers(msgs, uploads, ALWAYS, only_unnotified=True), msgs)
+    assert second is not None and second.message_ids == [2, 4, 6, 8, 10], "everything before the 2nd change"
+    assert "the most recent one counts" in second.text
+    msgs += [ask(11, "q6", notice=second.text, notice_for=second.message_ids, notice_at=80.0),
+             ans(12, [(F1, "budget.pdf")], 80.0), ask(13, "q7"), ans(14, [(F1, "budget.pdf")], 90.0)]
+    assert stale_answers(msgs, uploads, ALWAYS, only_unnotified=True) == [], "q7 and q8: no note, q6 is fresh"
+
+
+def test_a_chat_across_two_replacements_flags_old_answers_and_keeps_the_newest_ones(stack: Any) -> None:
+    """End to end through the chat route: q1 q2 | replace | q3 q4 q5 | replace | q6 q7 q8.
+    q5 and q8 are answered from the chat (no search). At q6 the note names q1-q5 (q5 repeated q4's old figure); at q7
+    and q8 there is no new note, q6's answer is not flagged, and the newest note tells the model the latest counts."""
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    doc = upload(admin, ctx, "refunds.md", POLICY, "company")
+
+    def search(text: str) -> list[Any]:
+        return [calls(ToolCall("t", "search_docs", {"query": "refund physical goods"})), says(text)]
+
+    fake = Scripted([*search("45 days [1]."), *search("Also 45 days [1]."),
+                     *search("Now 30 days [1]."), *search("30 days for physical goods [1]."), says("As above: 30 days."),
+                     *search("Now 60 days [1]."), *search("60 days [1]."), says("As in your earlier answer: 60 days.")])
+    ctx.agent.llm = fake
+    alice = as_user(stack, "alice")
+
+    def chat(text: str, cid: str | None = None) -> str:
+        body = {"message": text, **({"conversation_id": cid} if cid else {})}
+        return str(events(alice.post("/api/chat", json=body))[0]["id"])
+
+    def sent() -> str:  # the person's message as the model received it on the latest turn (not a tool result)
+        for m in reversed(fake.seen[-1]):
+            if m.get("role") == "user" and "tool_result" not in str(m["content"])[:40]:
+                return str(m["content"])
+        raise AssertionError("no message from the person was sent")
+
+    cid = chat("q1 refund window?")
+    chat("q2 physical goods?", cid)
+    assert replace(admin, ctx, doc["id"], "refunds.md", POLICY.replace("45 days", "30 days")).status_code == 202
+    chat("q3 refund window now?", cid)
+    assert '"q1 refund window?"' in sent() and '"q2 physical goods?"' in sent() and "OUT OF DATE" in sent()
+    chat("q4 and physical goods?", cid)
+    assert "[Update: refunds.md" not in sent(), "nothing new since the first note"
+    chat("q5 so 30 days?", cid)
+    assert "[Update: refunds.md" not in sent()
+
+    assert replace(admin, ctx, doc["id"], "refunds.md", POLICY.replace("45 days", "60 days")).status_code == 202
+    chat("q6 refund window today?", cid)
+    note = sent()
+    for q in ("q1 refund window?", "q2 physical goods?", "q3 refund window now?", "q4 and physical goods?",
+              "q5 so 30 days?"):
+        assert f'"{q}"' in note, f"{q} read an older version and must be named"
+    assert "q6" not in note.split("[Update:", 1)[1] and "the most recent one counts" in note
+
+    chat("q7 physical goods today?", cid)
+    assert "[Update: refunds.md" not in sent(), "q6 and q7 read the newest version: no new note"
+    chat("q8 so 60 days, as you said?", cid)
+    assert "[Update: refunds.md" not in sent()
+    history = str(fake.seen[-1])
+    assert history.count("[Update: refunds.md was replaced") == 2, "both notes stay in the history, once each"
+
+    msgs = alice.get(f"/api/conversations/{cid}").json()["messages"]
+    answers = [m for m in msgs if m["role"] == "assistant"]
+    assert [bool(a.get("changed_files")) for a in answers] == [True] * 5 + [False] * 3, \
+        "the screen marks q1-q5 as based on an older file, and q6-q8 as current"

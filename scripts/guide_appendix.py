@@ -30,7 +30,8 @@ ROUTES = {  # "METHOD path": what it does
     "DELETE /api/documents/{doc_id}": "Delete a file completely. Refused while it is being processed.",
     "POST /api/documents/{doc_id}/replace": "Put new content into an existing file (same type).",
     "POST /api/documents/retry-failed": "Process every failed file you may change, again.",
-    "POST /api/documents/reread-stale": "Read again every file made by an older pipeline (kept for compatibility; the app no longer uses it).",
+    "POST /api/documents/reread-stale": "Read again every file of yours made by an older pipeline (the "
+                                        "Read again bar on Sources).",
     "POST /api/documents/{doc_id}/reread": "Read one file again with the current pipeline.",
     "POST /api/documents/{doc_id}/retry": "Process one failed file again.",
     "GET /api/documents/{doc_id}/file": "Download the original file.",
@@ -41,21 +42,24 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/source": "The exact lines a citation points to, with a little context.",
     "GET /api/conversations": "Your chats (with which ones are answering right now).",
     "GET /api/conversations/{cid}": "One chat's messages, and whether an answer is being written.",
-    "GET /api/conversations/{cid}/stream": "Join the answer being written for a chat: replay from the start, then follow live.",
+    "GET /api/conversations/{cid}/stream": "Join the answer being written for a chat: replay from the start, "
+                                           "then follow live.",
     "POST /api/conversations/{cid}/stop": "Stop the answer being written for a chat.",
     "PATCH /api/conversations/{cid}": "Rename a chat.",
     "DELETE /api/conversations": "Delete all of your chats.",
     "DELETE /api/conversations/{cid}": "Delete one chat (stops an answer in progress).",
     "POST /api/chat": "Ask a question. Streams events; the answer is written on the server and survives a refresh.",
     "GET /api/settings": "The settings you may see, with current values (secrets are never included).",
-    "PUT /api/settings/{scope}": "Save settings (`user` or `workspace`; workspace is admin only). All or nothing; applied live.",
+    "PUT /api/settings/{scope}": "Save settings (`user` or `workspace`; workspace is admin only). All or nothing; "
+                                 "applied live.",
     "POST /api/settings/reindex": "Embed every file again with the current setup.",
     "POST /api/settings/reveal": "Show one of your own saved secrets.",
     "POST /api/settings/models": "List the models a key can use.",
     "GET /api/stats": "Counts and usage (admins also get totals for everyone).",
     "GET /api/guide": "This guide, as text.",
     "GET /api/memory": "Your memory notes, and the limits (notes, characters). Only you can read them.",
-    "POST /api/memory": "Save a note about you (typed, or from the assistant's suggestion). Refused when too long, too many, "
+    "POST /api/memory": "Save a note about you (typed, or from the assistant's suggestion). Refused when too long, "
+                        "too many, "
                         "a duplicate, or when it looks like a key or password.",
     "PATCH /api/memory/{note_id}": "Change the text of one of your notes.",
     "DELETE /api/memory/{note_id}": "Delete one of your notes.",
