@@ -21,6 +21,7 @@ import math
 import random
 import re
 import threading
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -95,11 +96,18 @@ class Result:
 _DASH = re.compile("[‐-―−]")
 
 
+_INLINE_TAG = re.compile(r"</?(?:sub|sup|b|i|em|strong|u|s|span|small|mark|code)(?:\s[^>]*)?>", re.IGNORECASE)
+
+
 def norm(text: str) -> str:
     """Lower case, one kind of quote and dash, no markdown or table marks, single spaces: so a quote the model copied
-    still matches the document text after the parser's formatting."""
-    t = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    still matches the document text after the parser's formatting. Compatibility forms are unified (NFKC: "CO₂" is
+    "CO2", ligatures are letters), and inline formatting tags vanish without a gap, so "CO<sub>2</sub>" is "CO2" and
+    a footnote mark "CDR<sup>47</sup>" is "CDR47" (as a plain-text PDF reader gives them); other tags become a space."""
+    t = unicodedata.normalize("NFKC", text)
+    t = t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
     t = _DASH.sub("-", t)
+    t = _INLINE_TAG.sub("", t)
     t = re.sub(r"<[^>]+>", " ", t)
     t = re.sub(r"[*_`|#>]", " ", t)
     return " ".join(t.lower().split())

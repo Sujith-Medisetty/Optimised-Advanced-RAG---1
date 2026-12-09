@@ -462,3 +462,15 @@ def test_right_answers_that_never_got_the_evidence_are_named() -> None:
     lucky = trace(EV, got(["c9"], ["c9"]), "pass", None)  # right, but c1 never reached it
     card = scorecard([Rec("lucky", "pass", lucky), Rec("ok", "pass", trace(EV, got(["c1"], ["c1"]), "pass", None))])
     assert card is not None and card["right_without_evidence"] == ["lucky"]
+
+
+def test_subscripts_footnote_marks_and_unicode_forms_match_plain_text() -> None:
+    # a parser writes CO<sub>2</sub>, CO₂ or footnote marks as <sup>47</sup>; a quote copied from the PDF says CO2
+    from rag.eval.draft import norm
+    assert norm("on the order of 1000 GtCO<sub>2</sub>, which") == norm("on the order of 1000 GtCO2, which")
+    assert norm("CO₂ emissions") == "co2 emissions"
+    assert norm("removal (CDR)<sup>47</sup>.") == norm("removal (CDR)47.")
+    assert norm("a<br>b") == "a b"  # a tag that is not inline formatting still separates words
+    sub = DocView("s", "/d/ipcc.pdf", "IPCC", (ChunkView("k1", "storage of 1000 GtCO<sub>2</sub> in total", 27, 27,
+                                                          0, 1),))
+    assert locate(q(source="ipcc", evidence="storage of 1000 GtCO2 in total"), [sub]).groups == (frozenset({"k1"}),)

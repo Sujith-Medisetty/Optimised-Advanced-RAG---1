@@ -907,7 +907,9 @@ for a stage to pass:
 ```
 
 A quote is the document's own words, copied (one continuous run of text, never a summary); it is matched exactly
-after the same clean-up on both sides (case, spaces, markdown and table marks, curly quotes and dashes). It is compared
+after the same clean-up on both sides (case, spaces, markdown and table marks, curly quotes and dashes; Unicode
+compatibility forms, so CO₂ is CO2; inline tags such as `<sub>`/`<sup>` vanish without a gap, so `CO<sub>2</sub>` is
+CO2 and a footnote mark `<sup>47</sup>` joins its word, as a plain-text PDF reader gives them). It is compared
 with the document, never with the answer: the answer may be worded any way, and is scored separately. An answer built
 from several places gets one quote per place; each answer then also records how many pieces were found and given, and
 which were never given ("evidence given 3/4" on the run page). Saving a question in the editor refuses a quote that is
