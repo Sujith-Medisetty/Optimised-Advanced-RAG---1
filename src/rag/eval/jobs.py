@@ -321,6 +321,9 @@ class EvalJobs:
         return AdminStore(self.store_path)
 
     def status(self) -> dict[str, Any] | None:
+        # checked first: a job whose worker has ended is never reported as running (the page would warn "a test is
+        # already running" with nothing running, and keep polling)
+        self.active()
         return self._job.public() if self._job else None
 
     def active(self) -> bool:

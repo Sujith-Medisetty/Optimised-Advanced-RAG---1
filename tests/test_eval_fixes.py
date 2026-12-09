@@ -135,3 +135,19 @@ def test_tokens_have_no_limit_unless_one_is_set(tmp_path: Path) -> None:
     assert limits(store)["per_run_tokens"] == 1000
     set_limits(store, {"per_run_tokens": 0})
     assert limits(store)["per_run_tokens"] == 0
+
+
+def test_a_job_whose_worker_ended_is_never_reported_as_running(tmp_path: Path) -> None:
+    """The page warns "a test is already running" while the status says active: a job left "running" by a worker that
+    ended must read as ended at once, not only when the next run is started."""
+    from rag.config import Settings
+    from rag.eval.jobs import JobState
+
+    jobs = EvalJobs(Settings(data_dir=tmp_path), tmp_path / "evals.sqlite")
+    jobs._job = JobState(id="j1", kind="run", label="x", set_name="s", status="running")
+    worker = threading.Thread(target=lambda: None)
+    worker.start()
+    worker.join()
+    jobs._thread = worker
+    st = jobs.status() or {}
+    assert st["active"] is False and st["status"] == "failed"
