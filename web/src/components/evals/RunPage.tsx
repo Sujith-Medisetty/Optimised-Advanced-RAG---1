@@ -137,9 +137,10 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   };
   const raiseLimit = async () => {
     if (!est) return;
+    const raise = (cur: number, need: number) => (cur === 0 ? 0 : Math.max(cur, need));  // 0 = no limit: stays none
     const lim = est.limits, needTok = Math.ceil(est.tokens.mid * 1.5), needUsd = est.usd ? Math.ceil(est.usd.mid * 1.5 * 100) / 100 : lim.per_run_usd;
     try {
-      await api("/api/evals/limits", { method: "PUT", json: { values: { per_run_tokens: Math.max(lim.per_run_tokens, needTok), per_day_tokens: Math.max(lim.per_day_tokens, needTok * 3), per_run_usd: Math.max(lim.per_run_usd, needUsd), per_day_usd: Math.max(lim.per_day_usd, needUsd * 3) } } });
+      await api("/api/evals/limits", { method: "PUT", json: { values: { per_run_tokens: raise(lim.per_run_tokens, needTok), per_day_tokens: raise(lim.per_day_tokens, needTok * 3), per_run_usd: raise(lim.per_run_usd, needUsd), per_day_usd: raise(lim.per_day_usd, needUsd * 3) } } });
       setEstStale(true); const r = await api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }); setEst(r); setEstStale(false);
     } catch (e) { toast("bad", (e as Error).message); }
   };

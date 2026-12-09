@@ -35,7 +35,9 @@ export function EvalsPage() {
   const [tab, setTab] = useState<Tab>("run");
   const [view, setView] = useState<{ kind: "tabs" } | { kind: "run"; id: string } | { kind: "compare"; a: string; b: string }>({ kind: "tabs" });
   const { job, refresh, setJob } = useJob();
-  const [seen, setSeen] = useState("");
+  // the last finished job whose result was shown: remembered in the browser, so a reload does not bring it back
+  const [seen, setSeenState] = useState(() => { try { return localStorage.getItem("evals.seenJob") ?? ""; } catch { return ""; } });
+  const setSeen = (id: string) => { setSeenState(id); try { localStorage.setItem("evals.seenJob", id); } catch { /* private mode */ } };
   const [runs, setRuns] = useState<RunRow[] | null>(null);
   const [archived, setArchived] = useState(false);
   const [sets, setSets] = useState<SetInfo[] | null>(null);
@@ -80,6 +82,10 @@ export function EvalsPage() {
   // true/false: a bare count of 0 would be printed on the page.
   const showJob = !!job && (job.active || (seen !== job.id && ((job.run_ids?.length ?? 0) > 0 || job.kind !== "run"
     || job.status === "failed" || job.status === "aborted" || !!job.message)));
+  // a finished result is shown in the page where it was seen finishing; once shown it counts as seen for later loads
+  useEffect(() => {
+    if (showJob && job && !job.active && seen !== job.id) { try { localStorage.setItem("evals.seenJob", job.id); } catch { /* private mode */ } }
+  }, [showJob, job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
   const jobPanel = showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>;
 
   return (

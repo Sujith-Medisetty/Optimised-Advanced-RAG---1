@@ -25,10 +25,12 @@ from rag.eval.agent_eval import missing_files, open_live, run_eval
 from rag.eval.questions import EvalQuestion, spread
 from rag.eval.results import AdminStore, AnswerRecord, tokens_of
 
-DEFAULT_LIMITS: dict[str, float] = {"per_run_usd": 5.0, "per_day_usd": 20.0, "per_run_tokens": 5_000_000,
-                                    "per_day_tokens": 15_000_000, "confirm_over_usd": 1.0}
+# 0 = no limit (the owner's choice for tokens: runs are never stopped by a token count unless a limit is set)
+DEFAULT_LIMITS: dict[str, float] = {"per_run_usd": 5.0, "per_day_usd": 20.0, "per_run_tokens": 0,
+                                    "per_day_tokens": 0, "confirm_over_usd": 1.0}
 LIMIT_LABELS = {"per_run_usd": "Most one run may cost (USD)", "per_day_usd": "Most all runs may cost in a day (USD)",
-                "per_run_tokens": "Most model tokens one run may use", "per_day_tokens": "Most model tokens in a day",
+                "per_run_tokens": "Most model tokens one run may use (0 = no limit)",
+                "per_day_tokens": "Most model tokens in a day (0 = no limit)",
                 "confirm_over_usd": "Ask for a second confirmation above (USD)"}
 ASSUMED_TOKENS_PER_ANSWER = 17_000.0  # model tokens, read + written, when no earlier run says otherwise
 ASSUMED_RERANK_TOKENS_PER_ANSWER = 70_000.0  # Voyage rerank tokens: about 5 searches of 40 passages
@@ -49,6 +51,11 @@ class JobError(Exception):
 def limits(store: AdminStore) -> dict[str, float]:
     saved = store.cfg("limits", {}) or {}
     return {k: float(saved.get(k, v)) for k, v in DEFAULT_LIMITS.items()}
+
+
+def over(limit: float, amount: float) -> bool:
+    """`amount` goes over `limit`; a limit of 0 means there is none."""
+    return limit > 0 and amount > limit
 
 
 def set_limits(store: AdminStore, values: dict[str, Any]) -> dict[str, float]:
@@ -380,29 +387,29 @@ class EvalJobs:
                                price_in=req.price_in, price_out=req.price_out,
                                voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price)
                 day = ledger(store)["today"]
-                if est["tokens"]["mid"] > lim["per_run_tokens"]:
+                if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
                                    f"limit of {int(lim['per_run_tokens']):,} per run. Choose fewer questions or "
                                    "raise the limit.", "limit")
-                if day["tokens"] + est["tokens"]["mid"] > lim["per_day_tokens"]:
+                if over(lim["per_day_tokens"], day["tokens"] + est["tokens"]["mid"]):
                     raise JobError("This would go over today's token limit "
                                    f"({int(lim['per_day_tokens']):,}). Raise the limit or try tomorrow.", "limit")
                 usd = est["usd"]["mid"] if est["usd"] else None
                 if usd is not None:
-                    if usd > lim["per_run_usd"]:
+                    if over(lim["per_run_usd"], usd):
                         raise JobError(f"This would cost about ${usd:.2f}, over your limit of "
                                        f"${lim['per_run_usd']:.2f} per run.", "limit")
-                    if day["usd"] + usd > lim["per_day_usd"]:
+                    if over(lim["per_day_usd"], day["usd"] + usd):
                         raise JobError(f"This would take today's spend over ${lim['per_day_usd']:.2f}.", "limit")
-                    if usd > lim["confirm_over_usd"] and not req.confirmed_high:
+                    if over(lim["confirm_over_usd"], usd) and not req.confirmed_high:
                         raise JobError(f"This may cost about ${usd:.2f}. Confirm once more to start.", "confirm")
                 names = [p.name for p in plans]
                 state = JobState(id="j_" + str(int(time.time() * 1000)), kind="run",
                                  label=req.label.strip() or f"{', '.join(names)} {time.strftime('%d %b %H:%M')}",
                                  set_name=", ".join(names), check_permission=req.check_permission,
                                  total=len(questions) * req.repeats, workers=req.workers,
-                                 cap_tokens=int(min(req.max_tokens or lim["per_run_tokens"], lim["per_run_tokens"])),
-                                 cap_usd=min(req.max_usd or lim["per_run_usd"], lim["per_run_usd"])
+                                 cap_tokens=int(min([x for x in (req.max_tokens, lim["per_run_tokens"]) if x] or [0])),
+                                 cap_usd=min([x for x in (req.max_usd, lim["per_run_usd"]) if x] or [0]) or None
                                  if (req.price_in is not None and req.price_out is not None) else None,
                                  day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),
                                  day_cap_tokens=int(lim["per_day_tokens"]), day_cap_usd=lim["per_day_usd"],
@@ -493,7 +500,8 @@ class EvalJobs:
                 label = state.label if len(plans) == 1 else f"{state.label} · {plan.name}"
                 run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,
                                   fingerprint=fingerprint, repeats=req.repeats,
-                                  max_tokens=max(1, state.cap_tokens - state.tokens), guard=self._guard(state),
+                                  max_tokens=max(1, state.cap_tokens - state.tokens) if state.cap_tokens else None,
+                                  guard=self._guard(state),
                                   progress=progress, rerank_candidates=live.rerank_candidates, workers=req.workers,
                                   locate=live.locate,
                                   on_start=started, tokens_per_answer=state.per_answer_tokens)
@@ -594,7 +602,7 @@ class EvalJobs:
                 # drafting is paid with the same key: it counts against the same per-run and daily token limits
                 lim = limits(store)
                 day = ledger(store)["today"]
-                if est_tokens and day["tokens"] + est_tokens > lim["per_day_tokens"]:
+                if est_tokens and over(lim["per_day_tokens"], day["tokens"] + est_tokens):
                     raise JobError("This would go over today's token limit "
                                    f"({int(lim['per_day_tokens']):,}). Ask for fewer questions or raise the limit.",
                                    "limit")
@@ -704,10 +712,10 @@ class EvalJobs:
                     raise JobError("This run has no explanation answers to judge.")
                 lim = limits(store)
                 tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
-                if tokens > lim["per_run_tokens"]:
+                if over(lim["per_run_tokens"], tokens):
                     raise JobError("That is over the per-run token limit.", "limit")
                 day = ledger(store)["today"]
-                if day["tokens"] + tokens > lim["per_day_tokens"]:
+                if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
                 state = JobState(id="j_" + str(int(time.time() * 1000)), kind="judge", label=f"Judge {run['label']}",
                                  set_name=run["set"], run_id=run_id, run_ids=[run_id], total=len(todo),

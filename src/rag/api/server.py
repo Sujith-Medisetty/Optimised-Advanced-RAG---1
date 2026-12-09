@@ -39,7 +39,7 @@ from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.eval import qsets, setups
 from rag.eval.agent_eval import missing_files
-from rag.eval.jobs import EvalJobs, JobError, RunRequest, judge_repeats, ledger, set_limits
+from rag.eval.jobs import EvalJobs, JobError, RunRequest, judge_repeats, ledger, over, set_limits
 from rag.eval.jobs import estimate as estimate_run
 from rag.eval.questions import parse_question, question_dict
 from rag.interfaces import EmbeddingError
@@ -1304,18 +1304,18 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []
-            if est["tokens"]["mid"] > lim["per_run_tokens"]:
+            if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                 blocked.append("over the per-run token limit")
-            if day["tokens"] + est["tokens"]["mid"] > lim["per_day_tokens"]:
+            if over(lim["per_day_tokens"], day["tokens"] + est["tokens"]["mid"]):
                 blocked.append("over today's token limit")
-            if est["usd"] and est["usd"]["mid"] > lim["per_run_usd"]:
+            if est["usd"] and over(lim["per_run_usd"], est["usd"]["mid"]):
                 blocked.append("over the per-run cost limit")
-            if est["usd"] and day["usd"] + est["usd"]["mid"] > lim["per_day_usd"]:
+            if est["usd"] and over(lim["per_day_usd"], day["usd"] + est["usd"]["mid"]):
                 blocked.append("over today's cost limit")
             files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
             return {**est, "questions": len(chosen), "sets": {p.name: len(p.questions) for p in plans},
                     "overrides": overrides, "blocked": blocked, "missing_files": files, "limits": lim,
-                    "needs_confirm": bool(est["usd"] and est["usd"]["mid"] > lim["confirm_over_usd"])}
+                    "needs_confirm": bool(est["usd"] and over(lim["confirm_over_usd"], est["usd"]["mid"]))}
         except JobError as exc:
             raise bad(exc) from exc
         finally:
@@ -1607,7 +1607,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             jobs, _pnotes = draft.plan(units, opts)
             est = draft.estimate(jobs, opts.check)
             lim = evals_view.limits_view(store)["values"]
-            if est["tokens"]["mid"] > lim["per_run_tokens"]:
+            if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                 raise HTTPException(400, {"message": f"This would use about {est['tokens']['mid']:,} tokens, over your "
                                                      f"per-run limit of {int(lim['per_run_tokens']):,}. Ask for fewer "
                                                      "questions or raise the limit.", "code": "limit"})

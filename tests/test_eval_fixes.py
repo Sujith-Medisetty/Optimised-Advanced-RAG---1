@@ -122,3 +122,16 @@ def test_a_run_left_running_by_a_restart_is_marked_failed_when_the_server_starts
     EvalJobs(Settings(data_dir=tmp_path), path)
     after = AdminStore(path).run(rid) or {}
     assert after["status"] == "failed" and "interrupted" in after["note"]
+
+
+def test_tokens_have_no_limit_unless_one_is_set(tmp_path: Path) -> None:
+    from rag.eval.jobs import DEFAULT_LIMITS, limits, over, set_limits
+
+    assert DEFAULT_LIMITS["per_run_tokens"] == 0 and DEFAULT_LIMITS["per_day_tokens"] == 0
+    assert not over(0, 10**12) and over(100, 101) and not over(100, 100)
+    store = AdminStore(tmp_path / "evals.sqlite")
+    assert limits(store)["per_run_tokens"] == 0
+    set_limits(store, {"per_run_tokens": 1000})
+    assert limits(store)["per_run_tokens"] == 1000
+    set_limits(store, {"per_run_tokens": 0})
+    assert limits(store)["per_run_tokens"] == 0
