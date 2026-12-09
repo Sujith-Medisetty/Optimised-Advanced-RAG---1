@@ -71,7 +71,6 @@ export function JudgePicker({ value, onChange, info, allowNone }: { value: Judge
     ...(allowNone ? [{ id: "none" as const, label: "Do not judge now", hint: "Explanation answers stay unscored until you judge the run." }] : []),
     { id: "saved", label: info.saved_model ? `Your saved judge: ${info.saved_model}` : "Your saved judge", hint: info.saved_model ? "A separate model you chose in Settings. The most independent choice." : "None saved. Choose one under Settings, Judge model.", off: !info.saved_model },
     { id: "answering", label: `The answering model: ${info.answering_model || "not set"}`, hint: "Cheapest, but a model tends to favour its own style of answer." },
-    { id: "model", label: "Another model name", hint: "A different model from the same provider and key as your answering model." },
   ];
   return (
     <div className="space-y-2">
@@ -81,7 +80,6 @@ export function JudgePicker({ value, onChange, info, allowNone }: { value: Judge
           <span><span className="font-medium">{o.label}</span><span className="block text-xs text-muted">{o.hint}</span></span>
         </label>
       ))}
-      {value.mode === "model" && <input aria-label="Judge model name" placeholder="model name" value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })} className={inputCls} />}
       {value.mode !== "none" && (
         <label className="flex items-center gap-2 text-sm">Judge each answer <input type="number" min={1} max={5} value={value.repeats} onChange={(e) => onChange({ ...value, repeats: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })} className="h-8 w-14 rounded-lg border border-line bg-surface px-2 text-sm" /> time(s) <span className="text-xs text-muted">· more is steadier and costs more</span></label>
       )}

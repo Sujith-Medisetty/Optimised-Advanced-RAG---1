@@ -188,14 +188,12 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
       <Step n={3} title="How to run it">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field2 label="Model to test" hint="Uses your saved key. Another model name from the same provider works too."><input className={inputCls} value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model to test" /></Field2>
-          <Field2 group label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
+          <Field2 label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
             <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
               {o.judge.saved_model && <option value="saved">My judge model: {o.judge.saved_model}</option>}
               <option value="answering">The same model that answers</option>
-              <option value="model">Another model…</option>
               <option value="none">Nobody (explanations stay unscored)</option>
             </select>
-            {judge.mode === "model" && <input className={cx(inputCls, "mt-2")} aria-label="Judge model name" placeholder="model name" value={judge.model} onChange={(e) => setJudge({ ...judge, model: e.target.value })} />}
           </Field2>
           <Field2 label="Thinking effort" hint="Lower = faster and fewer tokens, maybe less careful. Test it: run once at the default and once lower, then compare in Results.">
             <select className={inputCls} aria-label="Thinking effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
