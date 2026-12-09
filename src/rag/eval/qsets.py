@@ -32,8 +32,10 @@ def built_in() -> dict[str, dict[str, Any]]:
 
 def content_hash(questions: list[Any], requires: list[str]) -> str:
     """A short hash of what a set asks and needs. Built-in sets are files without a version number: a run records this
-    hash, so a comparison can tell when the questions (or their checks) were edited between two runs."""
-    raw = json.dumps({"questions": questions, "requires": requires}, sort_keys=True, ensure_ascii=False)
+    hash, so a comparison can tell when the questions (or their checks) were edited between two runs. Drafts waiting
+    for approval are left out: they are not asked, so drafting between two runs does not make them incomparable."""
+    asked = [q for q in questions if not (isinstance(q, dict) and q.get("status") == "pending")]
+    raw = json.dumps({"questions": asked, "requires": requires}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
@@ -85,7 +87,7 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
         kinds[q.kind] = kinds.get(q.kind, 0) + 1
         groups[q.group] = groups.get(q.group, 0) + 1
     dev = sum(q.which_split() == "dev" for q in questions)
-    with_pages = sum(bool(q.pages) for q in questions)
+    with_pages = sum(q.has_pages() for q in questions)
     changed = set(changed_files(found.get("checked", {}), indexed))
     return {"name": name, "source": found["source"], "version": version, "questions": len(questions),
             "hash": content_hash(found["questions"], found["requires"]),

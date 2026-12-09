@@ -15,10 +15,11 @@ What it does not do, and how that is handled:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -26,7 +27,8 @@ from rag.eval import permission
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord
 
-PROMPT_VERSION = "p1"
+# p1 = the first; p2 = a number rounded sensibly, or written in another unit or form, is the same value
+PROMPT_VERSION = "p2"
 RUBRIC_VERSION = "r1"
 
 SYSTEM = (
@@ -36,6 +38,9 @@ SYSTEM = (
     "- For each rubric point say whether the ANSWER clearly states it. The meaning counts, the exact words do not. "
     "Credit only what the answer actually says: never fill a gap from your own knowledge, and never credit a point "
     "that is only hinted at.\n"
+    "- A number is the same value when it is rounded sensibly or written in another unit or form: \"$18.27 billion\" "
+    "covers a point that says $18.2733 billion, \"about 82 times\" covers 81.6 times, \"$8.1B a year\" covers 8.1 "
+    "billion annually. A different value is not the same value.\n"
     "- For each mistake say whether the ANSWER makes it.\n"
     "- List claims in the ANSWER that the SOURCES do not support (an empty list if all are supported, or if the answer "
     "cites nothing that can be checked).\n"
@@ -128,27 +133,44 @@ def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1)
 def judge_run(records: Sequence[AnswerRecord], questions: dict[str, EvalQuestion], ask: Ask, *, repeats: int = 1,
               workers: int = 4, guard: Callable[[], object] | None = None,
               progress: Callable[[int, int], None] | None = None) -> dict[tuple[str, int], Judgment]:
-    """Judge every answer of a judge-type question. Returns {(question id, repeat): Judgment}. Checks the permission
-    before each answer is submitted, so a run stops when the owner's time-limited permission ends."""
+    """Judge every answer of a judge-type question. Returns {(question id, repeat): Judgment}. Only `workers` answers
+    are in flight at once, and `guard` (the permission, Stop, and the token and cost limits) is checked before each
+    new one starts: so Stop or a limit takes effect within a few calls, never after every answer was already sent."""
     todo = [r for r in records if questions.get(r.qid) is not None and questions[r.qid].kind == "judge"]
     out: dict[tuple[str, int], Judgment] = {}
+    queue = iter(todo)
+    stopped = False
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {}
-        for r in todo:
+        running: dict[Future[Judgment], AnswerRecord] = {}
+
+        def start_next() -> None:
+            nonlocal stopped
+            if stopped:
+                return
+            r = next(queue, None)
+            if r is None:
+                return
             if guard is not None:
                 try:
                     guard()
                 except permission.EvalPermissionError:
-                    break
-            futures[pool.submit(judge_answer, ask, questions[r.qid], r, repeats)] = r
-        for n, fut in enumerate(as_completed(futures), 1):
-            r = futures[fut]
-            try:
-                out[(r.qid, r.repeat)] = fut.result()
-            except permission.EvalPermissionError:
-                continue
-            if progress is not None:
-                progress(n, len(futures))
+                    stopped = True
+                    return
+            running[pool.submit(judge_answer, ask, questions[r.qid], r, repeats)] = r
+
+        for _ in range(max(1, workers)):
+            start_next()
+        n = 0
+        while running:
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                r = running.pop(fut)
+                n += 1
+                with contextlib.suppress(permission.EvalPermissionError):  # stopped mid-answer: not judged
+                    out[(r.qid, r.repeat)] = fut.result()
+                if progress is not None:
+                    progress(n, len(todo))
+                start_next()
     return out
 
 

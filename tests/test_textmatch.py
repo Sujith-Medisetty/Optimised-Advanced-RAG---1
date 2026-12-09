@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from rag.eval.draft import contains
 from rag.eval.questions import parse_question
 from rag.eval.scoring import has_phrase, norm, score_answer
@@ -139,3 +141,34 @@ def test_score_answer_passes_a_right_answer_written_with_other_symbols() -> None
     question = parse_question({"id": "m", "question": "?", "kind": "facts",
                                "must_include": [["34 [21-57]"], ["CO2-eq"]]})
     assert score_answer(question, "Methane falls 34 [21–57] % (in CO₂-eq).").verdict == "pass"
+
+
+# ----------------------------------------------------------------------------- a quote no step finds
+def test_a_missing_quote_reports_its_closest_passage_and_what_differs() -> None:
+    ev = locate(q(evidence="reached 58 ± 6.6 GtCO2-eq in 2019"), [REPORT])  # the parser (or the author) changed 59
+    out = trace(ev, Retrieval(), "fail", None)
+    near = out["closest"][0]
+    assert (near["chunk"], near["file"], near["pages"], near["missing"]) == ("p1", "report.pdf", [10, 10], ["58"])
+    assert near["score"] >= 0.8 and "59" in near["snippet"]
+
+
+def test_a_quote_that_is_really_not_there_scores_low() -> None:
+    near = locate(q(evidence="Antarctic krill populations collapsed by 2040"), [REPORT]).closest[0]
+    assert near["score"] < 0.5
+
+
+def test_found_quotes_carry_no_closest_passage() -> None:
+    ev = locate(q(evidence="reached 59 ± 6.6 GtCO2-eq in 2019"), [REPORT])
+    assert ev.closest == () and "closest" not in trace(ev, Retrieval(), "fail", None)
+
+
+def test_saving_names_the_closest_passage_of_a_refused_quote() -> None:
+    from rag.api.evals_view import check_quotes
+    with pytest.raises(ValueError, match=r"closest passage, page 10: \d+% of its words; missing 58"):
+        check_quotes(q(evidence="reached 58 ± 6.6 GtCO2-eq in 2019"), [], [REPORT])
+
+
+def test_a_footnote_mark_may_be_glued_on_or_left_out() -> None:
+    # the parser wrote "in 2019<sup>9</sup>, about": a PDF reader copies "in 20199, about", a person "in 2019, about"
+    assert found("GtCO2-eq in 2019, about 12% higher")[:2] == ("exact", frozenset({"p1"}))
+    assert found("GtCO2-eq in 20199, about 12% higher")[:2] == ("exact", frozenset({"p1"}))

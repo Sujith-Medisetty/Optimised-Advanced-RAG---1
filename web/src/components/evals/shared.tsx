@@ -39,8 +39,22 @@ export function useJob(initial?: Job | null) {
   return { job, refresh, setJob };
 }
 
-export function Field2({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return <label className="block text-sm"><span className="font-medium">{label}</span>{hint && <span className="block text-xs text-muted mt-0.5">{hint}</span>}<span className="block mt-1.5">{children}</span></label>;
+/** A labelled field. `group` is for several controls (a list of checkboxes, a row of buttons): a <label> around
+ * them would make a click on the title or hint toggle the first control, so it is a <div> with a heading instead. */
+export function Field2({ label, hint, children, group = false }: { label: string; hint?: string; children: React.ReactNode; group?: boolean }) {
+  const inner = <><span className="font-medium">{label}</span>{hint && <span className="block text-xs text-muted mt-0.5">{hint}</span>}<span className="block mt-1.5">{children}</span></>;
+  return group ? <div role="group" aria-label={label} className="block text-sm">{inner}</div> : <label className="block text-sm">{inner}</label>;
+}
+
+/** A whole-number box that can be cleared and retyped ("2" → "" → "5" gives 5, not 15): what you type is kept as
+ * typed, a valid number is passed on at once, and leaving the box puts it back within min..max. */
+export function NumberBox({ value, onChange, min, max, className, label }: { value: number; onChange: (n: number) => void; min: number; max: number; className?: string; label?: string }) {
+  const [raw, setRaw] = useState(String(value));
+  useEffect(() => { setRaw((r) => (Number(r) === value ? r : String(value))); }, [value]);
+  const clamp = (n: number) => Math.max(min, Math.min(max, Math.round(n)));
+  return <input type="number" inputMode="numeric" min={min} max={max} aria-label={label} className={className} value={raw}
+    onChange={(e) => { setRaw(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n)); }}
+    onBlur={() => { const n = Number(raw); const v = raw === "" || !Number.isFinite(n) ? value : clamp(n); setRaw(String(v)); onChange(v); }} />;
 }
 export const inputCls = "h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm focus:outline-none focus:border-linestrong";
 

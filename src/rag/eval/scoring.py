@@ -185,10 +185,14 @@ def _groups_met(question: EvalQuestion, text: str) -> tuple[list[str], int]:
 MAX_CITED_PAGES = 3  # a cited source longer than this cannot be said to point at the page
 
 
-def _cited_spans(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> list[tuple[int, int]]:
+def _cited_spans(question: EvalQuestion, sources: Sequence[dict[str, Any]],
+                 names: Sequence[str] | None = None) -> list[tuple[int, int]]:
+    """The page ranges of the cited sources from the question's file(s) (`names`, default: all it points to)."""
+    want = [n.lower() for n in (question.sources() if names is None else names)]
     spans = []
     for s in sources:
-        if question.source and question.source.lower() not in str(s.get("path", "")).lower():
+        path = str(s.get("path", "")).lower()
+        if want and not any(n in path for n in want):
             continue
         start, end = s.get("page_start"), s.get("page_end") or s.get("page_start")
         if isinstance(start, int) and isinstance(end, int):
@@ -198,7 +202,12 @@ def _cited_spans(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> l
 
 def page_matches(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> bool | None:
     """Cited page overlap: does any cited source's page range include an expected page (and file, if the question
-    names one)? Loose: a source covering pages 1-40 counts for page 14. See `page_exact` for the strict check."""
+    names one)? Loose: a source covering pages 1-40 counts for page 14. See `page_exact` for the strict check. With
+    pages per file (an answer from several files), every file needs such a citation."""
+    if question.page_refs:
+        refs = [(n, set(p)) for n, p in question.page_refs if p]
+        return all(any(want & set(range(a, b + 1)) for a, b in _cited_spans(question, sources, [n]))
+                   for n, want in refs) if refs else None
     if not question.pages:
         return None
     want = set(question.pages)
@@ -207,7 +216,11 @@ def page_matches(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> b
 
 def page_exact(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> bool | None:
     """Citation accuracy (strict): a cited source spans at most MAX_CITED_PAGES pages and includes an expected page.
-    None when the question expects no page."""
+    None when the question expects no page. With pages per file, every file needs such a citation."""
+    if question.page_refs:
+        refs = [(n, set(p)) for n, p in question.page_refs if p]
+        return all(any(b - a + 1 <= MAX_CITED_PAGES and want & set(range(a, b + 1))
+                       for a, b in _cited_spans(question, sources, [n])) for n, want in refs) if refs else None
     if not question.pages:
         return None
     want = set(question.pages)

@@ -1,8 +1,8 @@
 import { AlertTriangle, Play } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, useToast } from "../../ui";
-import { type Field, Field2, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
+import { type Field, Field2, NumberBox, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
 
 type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
@@ -18,7 +18,7 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return <Card className="p-5"><div className="flex items-center gap-2.5"><span className="size-6 rounded-full bg-accentsoft text-accent text-[13px] font-semibold grid place-items-center">{n}</span><h3 className="font-semibold">{title}</h3></div>{hint && <p className="text-sm text-muted mt-1 ml-8">{hint}</p>}<div className="mt-3 sm:ml-8">{children}</div></Card>;
 }
 
-export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, prefill, onPrefillUsed }: { job: Job | null; refreshJob: () => void; onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void }) {
+export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, prefill, onPrefillUsed, active }: { job: Job | null; refreshJob: () => void; onStarted: () => void; createSetFor: (names: string[]) => void; goSets: (name: string) => void; prefill: string | null; onPrefillUsed: () => void; active: boolean }) {
   const toast = useToast();
   const [o, setO] = useState<Options | null>(null);
   const [docs, setDocs] = useState<string[]>([]);          // chosen upload ids
@@ -40,20 +40,37 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
-  useEffect(() => {
-    api<Options>("/api/evals/options").then((r) => {
-      setO(r); setModel(String(r.current.model_name ?? ""));
+  const loaded = useRef(false);
+  // The tab stays mounted while hidden, so its sets and files are fetched again each time it is opened: a set made
+  // or drafted on the Sets tab, or a file uploaded since, is offered at once. Your choices here are kept.
+  const load = useCallback(() => api<Options>("/api/evals/options").then((r) => {
+    setO(r);
+    if (!loaded.current) {  // the first time only: later reloads must not undo what you changed
+      loaded.current = true;
+      setModel(String(r.current.model_name ?? ""));
       setJudge((j) => ({ ...j, mode: "answering" }));  // the model that answers also checks explanations, unless you pick another
       setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
-    }).catch((e) => toast("bad", e.message));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    }
+    return r;
+  }).catch((e) => { toast("bad", e.message); return null; }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (active) void load(); }, [active, load]);
 
   // "Run" was pressed on a question set: tick that set and the documents it is made for (a set for any documents: all of them)
+  const [wanted, setWanted] = useState<string | null>(null);
+  const retried = useRef<string | null>(null);
+  useEffect(() => { if (prefill) { setWanted(prefill); onPrefillUsed(); } }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!o || !prefill) return;
-    const s = o.sets.find((x) => x.name === prefill);
-    onPrefillUsed();
-    if (!s) return;
+    if (!o || !wanted) return;
+    const s = o.sets.find((x) => x.name === wanted);
+    if (!s) {
+      // a set this page has not seen yet (just made or drafted): fetch once more, then fill it in
+      if (retried.current !== wanted) { retried.current = wanted; void load(); return; }
+      toast("bad", `“${wanted}” was not found: it may have been deleted or renamed.`);
+      setWanted(null);
+      return;
+    }
+    setWanted(null);
+    retried.current = null;
     const want = new Set(s.requires.map((r) => low(r.name)));
     const ids = s.requires.length ? o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id) : o.files.map((f) => f.id);
     const have = new Set(o.files.filter((f) => ids.includes(f.id)).map((f) => low(f.filename)));
@@ -62,7 +79,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     if (s.questions === 0) toast("bad", `“${s.name}” has no approved questions yet${s.pending ? `: ${s.pending} drafts are waiting for your approval` : ""}.`);
     else if (missing.length === 0 && ids.length > 0) setPicked([s.name]);
     else toast("bad", missing.length ? `“${s.name}” needs ${missing.join(", ")}, which is not uploaded. Add it on the Sources page.` : "There are no documents yet. Add some on the Sources page.");
-  }, [o, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [o, wanted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chosenNames = useMemo(() => new Set((o?.files ?? []).filter((f) => docs.includes(f.id)).map((f) => low(f.filename))), [o, docs]);
   // a set is offered when at least one of its documents is ticked (or it is for any documents)
@@ -72,8 +89,10 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const runnable = (s: SetInfo) => s.questions > 0 && missingOf(s).length === 0;
   const extraDocs = (s: SetInfo) => s.requires.filter((r) => !chosenNames.has(low(r.name)) && !missingOf(s).includes(r.name)).map((r) => r.name);
   const hidden = (o?.sets ?? []).filter((s) => !shown.includes(s));
-  // a set that stops fitting when the documents change is dropped from the choice
-  useEffect(() => { setPicked((p) => p.filter((n) => shown.some((s) => s.name === n))); }, [docs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a set that stops fitting when the documents change, or that was deleted (or lost a file) since, is dropped from
+  // the choice; a document deleted since is unticked
+  useEffect(() => { setPicked((p) => p.filter((n) => shown.some((s) => s.name === n && runnable(s)))); }, [o, docs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (o) setDocs((d) => { const keep = d.filter((id) => o.files.some((f) => f.id === id)); return keep.length === d.length ? d : keep; }); }, [o]);
 
   const overrides = useMemo(() => {
     const out = { ...over } as Record<string, unknown>;
@@ -88,12 +107,16 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   });
   const key = JSON.stringify([picked, size, tries, workers, overrides, docs, judge, prices]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
+    const mine = ++asked.current;
     setEstStale(true); setEstErr("");
     if (picked.length === 0) { setEst(null); return; }
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }).then((r) => { setEst(r); setEstStale(false); setEstErr(""); }).catch((e) => setEstErr(e.message));
+      api<Estimate>("/api/evals/estimate", { method: "POST", json: body() })
+        .then((r) => { if (mine === asked.current) { setEst(r); setEstStale(false); setEstErr(""); } })
+        .catch((e) => { if (mine === asked.current) setEstErr(e.message); });
     }, 350);
     return () => clearTimeout(timer.current);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -121,7 +144,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     } catch (e) { toast("bad", (e as Error).message); }
   };
   const dollars = est?.usd;
-  const canStart = !!est && !estStale && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;
+  const canStart = picked.length > 0 && !!est && !estStale && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;
   const noSetsFor = docs.length > 0 && shown.length === 0;
 
   return (
@@ -164,7 +187,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
       <Step n={3} title="How to run it">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field2 label="Model to test" hint="Uses your saved key. Another model name from the same provider works too."><input className={inputCls} value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model to test" /></Field2>
-          <Field2 label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
+          <Field2 group label="Who checks explanation answers" hint="Short factual answers are checked by exact rules; explanations need a judge model.">
             <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
               {o.judge.saved_model && <option value="saved">My judge model: {o.judge.saved_model}</option>}
               <option value="answering">The same model that answers</option>
@@ -178,7 +201,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {[["default", "Same as my Settings"], ["low", "Low (fastest)"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max (slowest)"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
-          <Field2 label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
+          <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
           <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>
         </div>
         <button className="text-sm text-muted underline mt-4 cursor-pointer" onClick={() => setMore(!more)}>{more ? "Hide" : "Show"} more options</button>
@@ -191,7 +214,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               <Field2 label="Voyage embed $/M"><input type="number" step="any" className={inputCls} value={prices.voyage_embed} onChange={(e) => setPrices({ ...prices, voyage_embed: e.target.value })} /></Field2>
             </div>
             <div className="text-xs text-muted -mt-2">With all four prices the estimate shows dollars. Without them it shows tokens only.</div>
-            <Field2 label="Answers at once" hint="More is faster; the seconds then include some waiting."><input type="number" min={1} max={8} className={cx(inputCls, "max-w-24")} value={workers} onChange={(e) => setWorkers(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} /></Field2>
+            <Field2 label="Answers at once" hint="More is faster; the seconds then include some waiting."><NumberBox min={1} max={8} label="Answers at once" className={cx(inputCls, "max-w-24")} value={workers} onChange={setWorkers} /></Field2>
             <div><div className="text-sm font-medium mb-1">Change search settings for this test only</div>
               <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
                 {o.fields.filter((f) => f.workspace).map((f) => {

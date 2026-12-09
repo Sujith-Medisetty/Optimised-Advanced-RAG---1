@@ -67,11 +67,27 @@ def set_limits(store: AdminStore, values: dict[str, Any]) -> dict[str, float]:
     return cur
 
 
+MAX_JUDGE_REPEATS = 5
+
+
+def judge_repeats(judge: dict[str, Any]) -> int:
+    """How many times the judge grades each answer: a whole number from 1 to MAX_JUDGE_REPEATS (a clear message, not
+    a server error, for anything else)."""
+    raw = judge.get("repeats", 1)
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        raise JobError("Judge repeats: give a whole number from 1 to 5.") from None
+    if not 1 <= n <= MAX_JUDGE_REPEATS:
+        raise JobError(f"Judge repeats: give a whole number from 1 to {MAX_JUDGE_REPEATS}.")
+    return n
+
+
 def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
     """What one run's answers used: model tokens (fresh in + cache writes + out), Voyage rerank tokens, and dollars when
     every answer had a price."""
     tokens = sum(tokens_of(r) for r in records)
-    priced = bool(records) and all(r.cost_usd is not None for r in records)
+    priced = bool(records) and all(r.cost_usd is not None for r in records if r.verdict != "error")
     usd = sum((r.cost_usd or 0) + (r.voyage_cost_usd or 0) for r in records) if priced else None
     return {"tokens": tokens, "input_tokens": sum(r.input_tokens for r in records),
             "output_tokens": sum(r.output_tokens for r in records),
@@ -264,6 +280,21 @@ class EvalJobs:
         self._lock = threading.Lock()
         self._job: JobState | None = None
         self._thread: threading.Thread | None = None
+        self._close_interrupted()
+
+    def _close_interrupted(self) -> None:
+        """A run still marked running when the server starts was cut off by a restart or crash (no job survives
+        one): mark it failed, so it does not show as running forever or block every comparison with it."""
+        try:
+            store = self.store()
+        except Exception:  # noqa: BLE001 - a store that cannot open is reported where it is used
+            return
+        try:
+            for run in store.runs():
+                if run.get("status") == "running":
+                    store.finish(run["id"], "failed", "interrupted: the server stopped while this run was going")
+        finally:
+            store.close()
 
     def store(self) -> AdminStore:
         return AdminStore(self.store_path)
@@ -342,7 +373,7 @@ class EvalJobs:
                 lim = limits(store)
                 questions = [q for p in plans for q in p.questions]
                 est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
-                               judge_repeats=(int(req.judge.get("repeats", 1))
+                               judge_repeats=(judge_repeats(req.judge)
                                               if req.judge.get("mode") != "none" else 0),
                                price_in=req.price_in, price_out=req.price_out,
                                voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price)
@@ -442,8 +473,12 @@ class EvalJobs:
                     state.cache_read_tokens += rec.cache_read_tokens
                     state.cache_write_tokens += rec.cache_write_tokens
                     if state.usd is not None:
-                        state.usd = (None if rec.cost_usd is None
-                                     else state.usd + rec.cost_usd + (rec.voyage_cost_usd or 0))
+                        # an answer that errored before the model replied has no cost: it costs nothing, and must
+                        # not switch off the dollar limits for the rest of the run
+                        if rec.cost_usd is None and rec.verdict != "error":
+                            state.usd = None
+                        else:
+                            state.usd += (rec.cost_usd or 0) + (rec.voyage_cost_usd or 0)
 
                 def started(run_id: str) -> None:
                     state.run_id = run_id
@@ -468,6 +503,9 @@ class EvalJobs:
                     self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission)
                     state.done = judged_before
                     state.status = "running"
+                    if state.cancel.is_set():  # stopped while judging: the job was stopped, not done
+                        final = "stopped"
+                        break
                 if status != "done":
                     final = status
                     break
@@ -512,7 +550,7 @@ class EvalJobs:
             return int(getattr(lj, "tokens", 0) or 0)
 
         try:
-            results = judge_run(todo, questions, lj.ask, repeats=int(judge.get("repeats", 1)), workers=4,
+            results = judge_run(todo, questions, lj.ask, repeats=judge_repeats(judge), workers=4,
                                 guard=self._guard(state, judge_tokens),
                                 progress=lambda n, total: setattr(state, "done", n))
         finally:
@@ -527,7 +565,10 @@ class EvalJobs:
         # the id names the model AND its effort: the same model judging at another effort is another judge
         name = getattr(lj, "judge_id_name", None) or f"{lj.name}@{getattr(lj, 'effort', 'medium')}"
         jid = f"{name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
+        before = store.judgments(run_id, jid)
         for (qid, repeat), j in results.items():
+            if j.verdict == "error" and before.get((qid, repeat), {}).get("verdict") in ("pass", "fail"):
+                continue  # judging again with the same judge: a call that failed now keeps the earlier verdict
             store.add_judgment(run_id, qid, repeat, jid, judgment_json(j))
         errors = sum(j.verdict == "error" for j in results.values())
         missed = len(todo) - len(results)
@@ -537,7 +578,7 @@ class EvalJobs:
                          + (". Answers the judge could not score count as wrong." if errors or missed else "."))
 
     def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
-                       versions: dict[str, str] | None = None) -> dict[str, Any]:
+                       versions: dict[str, str] | None = None, est_tokens: int = 0) -> dict[str, Any]:
         """Draft questions for a custom set in the background (it takes minutes): progress by model call, Stop keeps
         what is already written, every draft is stored pending."""
         from rag.eval import draft
@@ -546,10 +587,19 @@ class EvalJobs:
         with self._lock:
             if self.active():
                 raise JobError("A run is already going. Wait for it or stop it first.", "busy")
-            state = JobState(id="j_" + str(int(time.time() * 1000)), kind="draft",
-                             label=f"Drafting questions for {name}", set_name=name, total=calls, workers=3)
             store = self.store()
             try:
+                # drafting is paid with the same key: it counts against the same per-run and daily token limits
+                lim = limits(store)
+                day = ledger(store)["today"]
+                if est_tokens and day["tokens"] + est_tokens > lim["per_day_tokens"]:
+                    raise JobError("This would go over today's token limit "
+                                   f"({int(lim['per_day_tokens']):,}). Ask for fewer questions or raise the limit.",
+                                   "limit")
+                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="draft",
+                                 label=f"Drafting questions for {name}", set_name=name, total=calls, workers=3,
+                                 cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
+                                 day_cap_tokens=int(lim["per_day_tokens"]))
                 store.add_audit(who, "drafting started", {"set": name, "questions": opts.n, "level": opts.complexity,
                                                           "kinds": list(opts.kinds), "checked": opts.check,
                                                           "own instructions": bool(opts.instructions.strip())})
@@ -571,18 +621,32 @@ class EvalJobs:
                     existing = list(cur["questions"]) if cur else []
 
                     def on_batch(batch: list[dict[str, Any]]) -> None:
-                        now = st.qset(name)
-                        if now is not None:
-                            # the set now has questions written against these file versions
-                            st.put_qset(name, now["requires"], [*now["questions"], *batch],
-                                        {**now.get("checked", {}), **(versions or {})})
+                        # added to the set as it is now (a question may have been saved meanwhile); the set now has
+                        # questions written against these file versions
+                        st.edit_qset(name, lambda now: (now["requires"], [*now["questions"], *batch],
+                                                        {**now.get("checked", {}), **(versions or {})}))
 
                     def step() -> None:
                         state.done = min(state.total, state.done + 1)
 
+                    def more_calls(n: int) -> None:  # a top-up round replaces drafts the checks left out
+                        state.total += n
+
+                    guard = self._guard(state, lambda: int(getattr(lj, "tokens", 0) or 0))
+                    limit_hit: list[str] = []
+
+                    def stop_now() -> bool:  # Stop, or a token limit reached: no further model call starts
+                        try:
+                            guard()
+                        except permission.EvalPermissionError as exc:
+                            if not state.cancel.is_set() and not limit_hit:
+                                limit_hit.append(str(exc))
+                            return True
+                        return False
+
                     try:
                         res = draft.draft_set(lj.ask, units, opts, existing, workers=3, step=step, on_batch=on_batch,
-                                              cancelled=state.cancel.is_set)
+                                              cancelled=stop_now, more_calls=more_calls)
                     finally:
                         lj.close()
                         spent = int(getattr(lj, "tokens", 0) or 0)
@@ -594,13 +658,15 @@ class EvalJobs:
                     state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked"
                                      + (f"; left out {dropped}: {why}" if dropped else "")
                                      + (". " + " ".join(res.notes) if res.notes else "")
+                                     + (f". Stopped early: {limit_hit[0]}" if limit_hit else "")
                                      + ". They count only after you approve them.")
                     if not res.drafted and res.dropped.get("the model call failed"):
                         state.status = "failed"
                     else:
                         state.status = "stopped" if state.cancel.is_set() else "done"
-                    st.add_audit(who, f"drafting {state.status}", {"set": name, "drafted": len(res.drafted),
-                                                                 "left out": dropped})
+                    st.add_audit(who, f"drafting {state.status}", {"set": name, "asked": res.asked,
+                                                                 "drafted": len(res.drafted), "left out": dropped,
+                                                                 "why": dict(res.dropped)})
                 except Exception as exc:  # noqa: BLE001
                     state.status, state.message = "failed", f"drafting stopped unexpectedly ({type(exc).__name__})"
                 finally:
@@ -632,7 +698,7 @@ class EvalJobs:
                 if not todo:
                     raise JobError("This run has no explanation answers to judge.")
                 lim = limits(store)
-                tokens = len(todo) * max(1, int(judge.get("repeats", 1))) * JUDGE_TOKENS_PER_CALL
+                tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
                 if tokens > lim["per_run_tokens"]:
                     raise JobError("That is over the per-run token limit.", "limit")
                 day = ledger(store)["today"]

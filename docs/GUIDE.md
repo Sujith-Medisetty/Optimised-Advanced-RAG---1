@@ -922,8 +922,12 @@ it is shown on the answer ("Quotes found: …"):
 | words in a different order | every word and number of the quote sits in one passage, or two neighbouring ones: a table, chart, diagram or flowchart the parser read in another order | chart labels "Land transport 67% Buildings 66%" read as "Land transport Buildings 67% 66%" |
 
 The third step needs at least four distinctive words (3+ letters, or a number) and refuses quotes whose words sit
-together in more than three places (too common to say which is meant). Only a quote that no step finds is a parse
-loss, so a new parser or document needs no new rule. What none of them can do: find a fact the parser dropped (an
+together in more than three places (too common to say which is meant). Document text is searched with footnote
+marks both glued on and left out (`2019<sup>9</sup>` matches a copied "20199" and a typed "2019"). Only a quote that
+no step finds is a parse loss, so a new parser or document needs no new rule; and such a quote shows its **closest
+passage** on the answer (file, page, the share of the quote's words it holds, the words it lacks, and the text around
+them). Most of the words with one number missing means the parser changed that number or the quote has a typo; few of
+them means the text really is not in the index. Saving a question that has such a quote names the same passage. What none of them can do: find a fact the parser dropped (an
 image with no text and no description is a real parse loss, correctly reported), or a value that is only drawn (a bar's
 height): such a question takes pages, not a quote. It is compared
 with the document, never with the answer: the answer may be worded any way, and is scored separately. An answer built
@@ -1000,17 +1004,26 @@ may be wrong.*
    questions as units, every unit gets one and the rest go to longer units in proportion to the square root of their
    length; with fewer, units are taken at even steps through the file (a second draft starts at a different offset
    when there are at least twice as many units as questions). Kinds mix 60% facts, 30% explanations, 10% "not in the
-   document". Difficulty sets how many questions must combine two distant units: easy 0%, mixed 20%, hard 50%.
+   document". Difficulty sets how many questions must combine two units: easy 0%, mixed 20%, hard 50%. The partner
+   unit is the one that shares the most rare words with it (so the two parts are about the same thing), and it may
+   be in **another file**: such a question records every file it needs (`source: "a.pdf | b.pdf"`, with pages per
+   file in `page_refs`), its citation check needs a right page in each file, and the evidence trace looks for its
+   quotes in all of them.
 3. **Write.** Each call gets the **actual text** (never a summary: summaries bend exact numbers and conditions) and
    must give each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats. The
    person's own instructions (≤1,000 characters) come after the rules, and the rules win.
 4. **Check.** *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
    unit's text word for word. *Answer-back* (a second call, on by default, about double the cost): a separate call
    answers the questions from the text **without the keys**; a question is dropped if the answer lacks the key's facts,
-   or says NOT STATED when there is an answer, or a "not in the document" question turns out answerable.
+   or says NOT STATED when there is an answer, or a "not in the document" question turns out answerable. That last
+   check reads the passages from **all** chosen files that share the question's rare words, not just its own unit,
+   since a value said to be missing is often a few pages away. Rubrics of 4 or more points need all but one covered,
+   and the judge (prompt p2) and the rubric writer treat sensible rounding (63.4 → about 63) as the same value.
 5. **Dedupe** against the set and the new batch.
 6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. Nothing counts
-   until a person approves it. The job reports how many were kept and why the rest were left out.
+   until a person approves it. If the checks left fewer than were asked, up to two more rounds write the shortfall
+   (more cost, shown in the job), so asking for 30 gives 30 unless the files cannot support them; the job reports how
+   many were kept, how many came from later rounds, and why the rest were left out.
 
 The same model writes and checks, so a blind spot can pass both layers: skim drafts before approving. Table files are
 skipped (planned: the model writes a query, the query's result becomes the key). Drafting is checked against the

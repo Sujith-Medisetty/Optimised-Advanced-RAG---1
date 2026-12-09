@@ -1,5 +1,5 @@
 import { Archive, GitCompare } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, Button, Card, Empty, fmtNum, tokenLine } from "../../ui";
 import { type RunRow, pct, secs, usd } from "./shared";
 
@@ -8,6 +8,8 @@ const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: 
 export function Results({ runs, open, compare, showArchived, setShowArchived, goRun }: { runs: RunRow[]; open: (id: string) => void; compare: (a: string, b: string) => void; showArchived: boolean; setShowArchived: (v: boolean) => void; goRun: () => void }) {
   const [pick, setPick] = useState<string[]>([]);
   const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id].slice(-2)));
+  // a ticked run that was deleted or archived since is no longer offered for comparing
+  useEffect(() => { setPick((p) => p.filter((id) => runs.some((r) => r.id === id))); }, [runs]);
   if (runs.length === 0) return <Empty icon={<Archive className="size-5" />} title={showArchived ? "No archived tests" : "No tests yet"} hint="Run your first test and its results appear here." action={<Button variant="primary" size="sm" onClick={goRun}>Run a test</Button>} />;
   const [older, newer] = pick.length === 2 ? [...pick].sort((x, y) => runs.findIndex((r) => r.id === y) - runs.findIndex((r) => r.id === x)) : ["", ""];
   return (

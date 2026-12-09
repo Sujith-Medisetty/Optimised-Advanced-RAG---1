@@ -49,12 +49,16 @@ export function EvalsPage() {
   useEffect(() => { if (tab === "results") loadRuns(); }, [tab, archived, loadRuns]);
   useEffect(() => { if (tab === "sets") loadSets(); }, [tab, loadSets]);
 
-  // when a job ends, refresh what it changed (once per job)
-  const wasActive = useRef(false);
+  // when a job ends, refresh what it changed: once per job, also for a job that ended before the first poll saw it
+  // running (a quick failure). `finished` counts the ends, so an open run's page reloads after it was re-judged.
+  const ended = useRef<string | null>(null);
+  const [finished, setFinished] = useState(0);
   useEffect(() => {
-    if (job?.active) wasActive.current = true;
-    else if (wasActive.current && job) { wasActive.current = false; reloadAll(); }
-  }, [job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!job || job.active || ended.current === job.id) return;
+    ended.current = job.id;
+    reloadAll();
+    setFinished((n) => n + 1);
+  }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = async () => { try { await api("/api/evals/job/stop", { method: "POST" }); refresh(); } catch (e) { toast("bad", (e as Error).message); } };
   // Opening a result starts at its top; going back returns to where the list was.
@@ -68,17 +72,23 @@ export function EvalsPage() {
   const openRun = (id: string) => { if (id === "results") { show({ kind: "tabs" }); setTab("results"); } else show({ kind: "run", id }); };
   const back = () => show({ kind: "tabs" });
   const started = () => { refresh(); setSeen(""); };
-  const showJob = job && (job.active || (job.run_ids?.length && seen !== job.id));
+  // a running job, or a finished one not yet dismissed: a test with its runs, or a drafting job with its result
+  // ("Drafted 28 of 30 …"), a re-judge, or one that failed before its first run (its reason must be seen). Always a
+  // true/false: a bare count of 0 would be printed on the page.
+  const showJob = !!job && (job.active || (seen !== job.id && ((job.run_ids?.length ?? 0) > 0 || job.kind !== "run"
+    || job.status === "failed" || job.status === "aborted" || !!job.message)));
+  const jobPanel = showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>;
 
   return (
     <div ref={scroller} className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-      {view.kind === "run" && <div className="fade-in"><RunView id={view.id} back={back} onChanged={reloadAll} /></div>}
+      {view.kind !== "tabs" && jobPanel /* a re-judge started from a run's page is followed there too */}
+      {view.kind === "run" && <div className="fade-in"><RunView id={view.id} back={back} onChanged={reloadAll} refreshJob={refresh} reloadKey={finished} busy={!!job?.active} /></div>}
       {view.kind === "compare" && <div className="fade-in"><CompareView a={view.a} b={view.b} back={back} /></div>}
       <div hidden={view.kind !== "tabs"}>
           <PageHeader title="Evaluations" subtitle="Measure answer quality on question sets for your documents." />
-          {showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>}
+          {jobPanel}
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
-          <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} /></div>
+          <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} active={tab === "run" && view.kind === "tabs"} /></div>
           {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />}</div>}
           {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}
       </div>

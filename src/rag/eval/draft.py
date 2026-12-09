@@ -24,15 +24,16 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from rag.eval.questions import parse_question, question_dict
-from rag.eval.textnorm import loose, unify
+from rag.eval.textnorm import loose, unify, words
 
 Ask = Callable[[str, str], str]
 
 MAX_QUESTIONS = 50
+TOP_UP_ROUNDS = 2  # extra rounds that replace the drafts the checks left out, so the count asked for is reached
 PER_CALL = 5  # questions one call writes: more and quality drops
 PER_PAIR_CALL = 2
 UNIT_CHARS = 9000
@@ -93,11 +94,11 @@ class Result:
 
 
 # ------------------------------------------------------------------------------------------------ text helpers
-def norm(text: str) -> str:
+def norm(text: str, footnotes: bool = True) -> str:
     """Lower case, one kind of quote and dash, no markdown or table marks, single spaces: so a quote the model copied
     still matches the document text after the parser's formatting (see `textnorm.unify`: "CO₂" and "CO<sub>2</sub>"
     are "CO2", a footnote mark "CDR<sup>47</sup>" is "CDR47", as a plain-text PDF reader gives them)."""
-    t = re.sub(r"[*_`|#>]", " ", unify(text))
+    t = re.sub(r"[*_`|#>]", " ", unify(text, footnotes))
     return " ".join(t.lower().split())
 
 
@@ -191,11 +192,13 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
     rng.shuffle(kind_slots)
     # 3. some slots need two distant units ("hard"): both must be read to answer
     pairs = int(round(PAIR_SHARE.get(opts.complexity, 0.2) * sum(k != "abstain" for k in kind_slots)))
+    partners: list[int] | None = None
     jobs_by: dict[tuple[tuple[int, ...], str], int] = {}
     for idx, kind in zip(slots, kind_slots, strict=True):
         key: tuple[int, ...] = (idx,)
         if pairs > 0 and kind != "abstain" and len(units) >= 2:
-            other = (idx + len(units) // 2) % len(units)
+            partners = partners if partners is not None else _partners(units)
+            other = partners[idx]
             if other != idx:
                 key = (idx, other)
                 pairs -= 1
@@ -208,6 +211,77 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
             count -= cap_k
     jobs.sort(key=lambda j: (units.index(j.units[0]), j.kind))
     return jobs, notes
+
+
+LIBRARY_CHARS = 12000  # how much of the other files an abstain check reads (the passages most like its questions)
+
+
+@dataclass
+class Library:
+    """Every passage of every file being drafted from. A "not in the document" question is written from one part of
+    one file, so the model cannot know the answer is not elsewhere: before it is kept, it is answered again from the
+    passages of ALL the files most like it, and dropped if any of them answers it."""
+    passages: list[tuple[str, str]]  # (file, text)
+    vocab: list[set[str]]
+    idf: dict[str, float]
+
+    @staticmethod
+    def of(units: Sequence[Unit]) -> Library:
+        passages = [(u.file, p.text) for u in units for p in u.pieces if p.text.strip()]
+        vocab = [_lookup_words(t) for _, t in passages]
+        df: Counter[str] = Counter(w for v in vocab for w in v)
+        n = len(passages)
+        return Library(passages, vocab, {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()})
+
+    def related(self, questions: Sequence[str], skip: str = "", limit: int = LIBRARY_CHARS) -> str:
+        """The passages most like these questions (best first, a fair share each), not already in `skip`."""
+        picked: list[int] = []
+        for q in questions:
+            want = _lookup_words(q)
+            ranked = sorted(range(len(self.passages)),
+                            key=lambda i: -sum(self.idf.get(w, 0) for w in want & self.vocab[i]))
+            picked += [i for i in ranked[:4] if want & self.vocab[i]]
+        out, size = [], 0
+        for i in dict.fromkeys(picked):
+            file, text = self.passages[i]
+            if text in skip or size + len(text) > limit:
+                continue
+            out.append(f"[{file}]\n{text}")
+            size += len(text)
+        return "\n\n".join(out)
+
+
+def _lookup_words(text: str) -> set[str]:
+    """Words worth looking a question up by: 3+ characters (numbers included)."""
+    return {w for w in words(text) if len(w) >= 3}
+
+
+def _topic_words(text: str) -> set[str]:
+    """The words that say what a passage is about: 4+ letters, no numbers (numbers rarely tell two topics apart)."""
+    return {w for w in words(text) if len(w) >= 4 and w.isalpha()}
+
+
+def _partners(units: Sequence[Unit]) -> list[int]:
+    """For each unit, the most RELATED other unit (most shared rare words), so a two-part question joins passages
+    about the same topic: the same subject in another section, or in another file (an answer that needs two
+    documents), never two unrelated texts forced together. A unit's direct neighbour in the same file is skipped (it
+    is usually the same passage continued). Pure and repeatable."""
+    vocab = [_topic_words(u.text) for u in units]
+    df: Counter[str] = Counter(w for v in vocab for w in v)
+    n = len(units)
+    idf = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
+    out = []
+    for i, v in enumerate(vocab):
+        best, best_score = (i + n // 2) % n, -1.0
+        for j, other in enumerate(vocab):
+            if j == i or (units[j].file == units[i].file and abs(j - i) <= 1):
+                continue
+            shared = sum(idf[w] for w in v & other)
+            score = shared / math.sqrt(max(1, len(v)) * max(1, len(other)))
+            if score > best_score:
+                best, best_score = j, score
+        out.append(best)
+    return out
 
 
 def estimate(jobs: Sequence[Job], check: bool) -> dict[str, Any]:
@@ -240,8 +314,11 @@ Add "must_include": a list of groups, one group per required fact; a group is a 
 Example item: {"question": "...", "expected": "...", "must_include": [["45 days", "forty-five days"]],
 "evidence": "..."}""",
     "judge": """Write EXPLANATION questions: "why", "how", "what is the effect", "compare", "what conditions apply".
-Add "rubric": 2 to 4 short points a good answer must cover, each a fact from the text; add "mistakes": 1 or 2 plausible
-wrong statements that would make an answer wrong.
+Add "rubric": 2 to 4 short points a good answer must cover, each a fact from the text, in the text's own words and
+numbers. Each point is something ANY correct answer naturally says: not an intermediate step of a calculation, and
+never more precise than a person would write (a computed result rounded sensibly: "about $18.3 billion", "about 82
+times", never "$18.2733 billion"). Add "mistakes": 1 or 2 plausible wrong statements that would make an answer wrong
+(a claim the text contradicts, not a reasonable inference).
 Example item: {"question": "...", "expected": "...", "rubric": ["point one", "point two"], "mistakes": ["..."],
 "evidence": ["...", "..."]}""",
     "abstain": """Write questions that sound like they belong to this text but whose answer is NOT in it: a number,
@@ -259,8 +336,11 @@ _LEVEL = {
             "one line.",
 }
 
-_PAIR = ("The text has two parts separated by =====. Every question must need BOTH parts to be answered fully "
-         "(give each part its own evidence quote).")
+_PAIR = ("The text has two parts separated by =====, possibly from two different documents. Every question must "
+         "need BOTH parts to be answered fully (give each part its own evidence quote), and must be a question a "
+         "real reader of both would ask: join them through what they share (the same subject, programme, measure "
+         "or number). If they share nothing that makes a natural question, write a question about the first part "
+         "only.")
 
 
 def _system(job: Job, opts: Options) -> str:
@@ -319,7 +399,7 @@ def _grounded(item: dict[str, Any], kind: str, text_n: str) -> bool:
         return True
     if kind == "facts":
         groups = _groups(item)
-        return bool(groups) and all(any(norm(a) in text_n for a in g) for g in groups)
+        return bool(groups) and all(any(contains(text_n, a) for a in g) for g in groups)
     quotes = _quotes(item)
     return bool(quotes) and all(contains(text_n, q) for q in quotes) and bool(item.get("rubric"))
 
@@ -335,6 +415,21 @@ def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
     return job.units[0].file, []
 
 
+def _refs(item: dict[str, Any], job: Job) -> list[tuple[str, list[int]]]:
+    """Each file the evidence comes from, with the pages it sits on (the first passage holding each quote, or each
+    required fact): one entry for a one-document answer, several when the answer needs more than one document."""
+    phrases = _quotes(item) or [g[0] for g in _groups(item) if g]
+    refs: dict[str, set[int]] = {}
+    for phrase in phrases:
+        for u in job.units:
+            hit = next((p for p in u.pieces if p.page_start and contains(p.text, phrase)), None)
+            if hit is not None and hit.page_start is not None:
+                end = hit.page_end or hit.page_start
+                refs.setdefault(u.file, set()).update(range(hit.page_start, min(end, hit.page_start + 2) + 1))
+                break
+    return [(f, sorted(p)) for f, p in refs.items()]
+
+
 def _matches(item: dict[str, Any], kind: str, answer: str) -> bool:
     a = norm(answer)
     if kind == "abstain":
@@ -346,8 +441,10 @@ def _matches(item: dict[str, Any], kind: str, answer: str) -> bool:
     return True  # an explanation cannot be compared by rules: it only has to be answerable
 
 
-def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Callable[[], None]) -> Result:
-    """One call that writes questions, the grounding check, and (if asked) the answer-back call."""
+def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Callable[[], None],
+            library: Library | None = None) -> Result:
+    """One call that writes questions, the grounding check, and (if asked) the answer-back call. For "not in the
+    document" questions the answer-back also reads the passages of every file most like them (`library`)."""
     out = Result(asked=job.k)
     try:
         items = [i for i in parse_json_list(ask(_system(job, opts), _user(job, taken))) if isinstance(i, dict)]
@@ -370,9 +467,13 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
     kept = kept[: job.k]
     if opts.check and kept:
         numbered = "\n".join(f"{n}. {str(it['question']).strip()}" for n, it in enumerate(kept, 1))
+        text = job.text
+        if job.kind == "abstain" and library is not None:
+            more = library.related([str(it["question"]) for it in kept], skip=job.text)
+            text = f"{job.text}\n\n=====\n\n{more}" if more else job.text
         try:
             answers = {int(a["n"]): str(a.get("answer", "")) for a in parse_json_list(
-                ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n{numbered}")) if isinstance(a, dict) and "n" in a}
+                ask(_CHECK, f"Text:\n\n{text}\n\nQuestions:\n{numbered}")) if isinstance(a, dict) and "n" in a}
         except (ValueError, TypeError):
             answers = {}
         step()
@@ -381,6 +482,8 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
             for n, it in enumerate(kept, 1):
                 if n in answers and _matches(it, job.kind, answers[n]):
                     good.append(it)
+                elif job.kind == "abstain" and n in answers:
+                    out.dropped["a 'not in the document' question the files do answer"] += 1
                 else:
                     out.dropped["answer key did not survive the answer-back check"] += 1
             kept = good
@@ -396,6 +499,7 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
 def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) -> dict[str, Any] | None:
     """A drafted item as a pending question in the set's own format (None when it does not validate)."""
     file, pages = _pages(raw, job)
+    refs = _refs(raw, job) if kind != "abstain" else []
     section = " + ".join(dict.fromkeys(u.label for u in job.units))[:160]
     base: dict[str, Any] = {
         "id": qid, "group": GROUPS[kind], "question": str(raw["question"]).strip()[:500], "kind": kind,
@@ -403,12 +507,20 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
         "evidence": raw.get("evidence", ""),  # the quote(s) the grounding check verified: the trace follows them
         "notes": f"Drafted from: {section} ({opts.complexity}"
                  + (", answer-back checked" if opts.check else ", not double-checked") + ")"}
+    if len(refs) > 1:  # an answer from several documents: name them all, with the pages in each
+        base["source"] = " | ".join(f for f, _ in refs)[:240]
+        base["page_refs"] = [{"source": f, "pages": p} for f, p in refs]
+        base["pages"] = []
     if kind == "facts":
         base["must_include"] = _groups(raw)
     elif kind == "judge":
         base["rubric"] = [str(p)[:300] for p in raw.get("rubric", [])][:6]
         base["mistakes"] = [str(p)[:300] for p in (raw.get("mistakes", []) or [])][:4]
         base["must_include"] = _groups(raw)
+        # a long rubric is passed at all points but one (with no listed mistake made): one point said in other words,
+        # or a side result left out, must not fail an answer that is otherwise right
+        if len(base["rubric"]) >= 4:
+            base["needed"] = len(base["rubric"]) - 1
     else:
         base["pages"] = []
     try:
@@ -420,11 +532,16 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
 def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence[dict[str, Any]], *,
               workers: int = 3, step: Callable[[], None] | None = None,
               on_batch: Callable[[list[dict[str, Any]]], None] | None = None,
-              cancelled: Callable[[], bool] | None = None) -> Result:
+              cancelled: Callable[[], bool] | None = None,
+              more_calls: Callable[[int], None] | None = None) -> Result:
     """Write, check and collect the questions. `on_batch` receives each finished batch (so a stopped job keeps what
-    is done); `step` is told after every model call (progress)."""
+    is done); `step` is told after every model call (progress). The checks leave out drafts that are not grounded or
+    whose answer key does not hold up; up to TOP_UP_ROUNDS more rounds then write replacements from other parts of
+    the text, so the number asked for is reached when the text supports it. `more_calls` is told how many model
+    calls each extra round adds (the progress total grows)."""
     jobs, notes = plan(units, opts)
     total = Result(asked=sum(j.k for j in jobs), notes=list(notes))
+    library = Library.of(units) if opts.check and opts.kinds and "abstain" in opts.kinds else None
     taken_ids = {str(q.get("id")) for q in existing}
     texts = [str(q.get("question", "")) for q in existing]
     counter = len(taken_ids)
@@ -441,40 +558,61 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         with lock:
             recent = texts[-12:]
         try:
-            return process(ask, job, opts, recent, locked_step)
+            return process(ask, job, opts, recent, locked_step, library)
         except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest (never keep its message: it may name a host)
             for _ in range(2 if opts.check else 1):
                 locked_step()
             return Result(dropped=Counter({"the model call failed": job.k}),
                           notes=[f"A model call failed ({type(exc).__name__}); that batch was skipped."])
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = [pool.submit(run, j) for j in jobs]
-        for fut in as_completed(futures):
-            res = fut.result()
-            total.dropped.update(res.dropped)
-            total.notes.extend(res.notes)
-            batch: list[dict[str, Any]] = []
-            for d in res.drafted:
-                if any(similar(str(d["raw"]["question"]), t) for t in texts):
-                    total.dropped["duplicate of another question"] += 1
-                    continue
+    def run_all(round_jobs: Sequence[Job]) -> None:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            futures = [pool.submit(run, j) for j in round_jobs]
+            for fut in as_completed(futures):
+                collect(fut.result())
+
+    def collect(res: Result) -> None:
+        nonlocal counter
+        total.dropped.update(res.dropped)
+        total.notes.extend(res.notes)
+        batch: list[dict[str, Any]] = []
+        for d in res.drafted:
+            if any(similar(str(d["raw"]["question"]), t) for t in texts):
+                total.dropped["duplicate of another question"] += 1
+                continue
+            counter += 1
+            qid = f"draft-{counter}"
+            while qid in taken_ids:
                 counter += 1
                 qid = f"draft-{counter}"
-                while qid in taken_ids:
-                    counter += 1
-                    qid = f"draft-{counter}"
-                q = finalize(d["raw"], d["kind"], d["job"], qid, opts)
-                if q is None:
-                    total.dropped["unusable"] += 1
-                    continue
-                taken_ids.add(qid)
-                with lock:
-                    texts.append(str(q["question"]))
-                batch.append(q)
-            if batch:
-                total.drafted.extend(batch)
-                if on_batch:
-                    on_batch(batch)
+            q = finalize(d["raw"], d["kind"], d["job"], qid, opts)
+            if q is None:
+                total.dropped["unusable"] += 1
+                continue
+            taken_ids.add(qid)
+            with lock:
+                texts.append(str(q["question"]))
+            batch.append(q)
+        if batch:
+            total.drafted.extend(batch)
+            if on_batch:
+                on_batch(batch)
+
+    run_all(jobs)
+    replaced = 0
+    for round_no in range(1, TOP_UP_ROUNDS + 1):
+        short = total.asked - len(total.drafted)
+        if short <= 0 or (cancelled and cancelled()) or total.dropped.get("the model call failed"):
+            break
+        extra, _ = plan(units, replace(opts, n=short, seed=opts.seed + 7919 * round_no))
+        if not extra:
+            break
+        if more_calls:
+            more_calls(len(extra) * (2 if opts.check else 1))
+        before = len(total.drafted)
+        run_all(extra)
+        replaced += len(total.drafted) - before
+    if replaced:
+        total.notes.append(f"{replaced} of them were written in later rounds to replace drafts the checks left out.")
     total.notes = list(dict.fromkeys(total.notes))
     return total

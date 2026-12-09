@@ -1,0 +1,124 @@
+"""Bugs found by the 2026-12-08 review of the Evals feature: Stop and the limits during judging, edits lost while
+drafting, runs left "running" by a restart, comparisons blocked by drafts, re-judging, and input checks."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rag.eval import permission
+from rag.eval.jobs import EvalJobs, JobError, judge_repeats, spend_of
+from rag.eval.judge import judge_run
+from rag.eval.qsets import content_hash
+from rag.eval.questions import parse_question
+from rag.eval.results import AdminStore, AnswerRecord, comparison_warnings
+
+
+def jq(i: int) -> Any:
+    return parse_question({"id": f"j{i}", "question": "Why?", "kind": "judge", "rubric": ["a", "b"]})
+
+
+def rec(qid: str, verdict: str = "unscored", cost: float | None = 0.01) -> AnswerRecord:
+    return AnswerRecord(qid=qid, group="g", kind="judge", repeat=1, split="dev", question="Why?",
+                        answer="Because a and b.", verdict=verdict, cost_usd=cost)
+
+
+REPLY = json.dumps({"covered": [True, True], "mistakes": [], "unsupported": [], "reason": "ok"})
+
+
+# ------------------------------------------------------------------------------------------------ judging
+def test_stop_during_judging_takes_effect_within_a_few_calls_not_after_every_answer() -> None:
+    qs = {f"j{i}": jq(i) for i in range(40)}
+    records = [rec(f"j{i}") for i in range(40)]
+    asked: list[int] = []
+    lock = threading.Lock()
+
+    def ask(system: str, user: str) -> str:
+        with lock:
+            asked.append(1)
+        time.sleep(0.01)
+        return REPLY
+
+    def guard() -> None:  # Stop pressed after the 6th call has started
+        if len(asked) >= 6:
+            raise permission.EvalPermissionError("You stopped the run.")
+
+    out = judge_run(records, qs, ask, workers=3, guard=guard)
+    assert len(asked) <= 6 + 3  # at most the calls already in flight finish
+    assert len(out) == len(asked) < 40
+
+
+def test_progress_counts_against_every_answer_to_judge() -> None:
+    qs = {f"j{i}": jq(i) for i in range(5)}
+    seen: list[tuple[int, int]] = []
+    judge_run([rec(f"j{i}") for i in range(5)], qs, lambda s, u: REPLY, workers=2,
+              progress=lambda n, total: seen.append((n, total)))
+    assert seen[-1] == (5, 5) and {t for _, t in seen} == {5}
+
+
+def test_judge_repeats_must_be_a_whole_number_from_1_to_5() -> None:
+    assert judge_repeats({}) == 1 and judge_repeats({"repeats": "3"}) == 3
+    for bad in ("x", None, 0, 6, -1):
+        with pytest.raises(JobError, match="Judge repeats"):
+            judge_repeats({"repeats": bad})
+
+
+# -------------------------------------------------------------------------------------------- spending
+def test_an_errored_answer_does_not_make_the_run_unpriced() -> None:
+    ok, broken = rec("a", "pass", 0.02), rec("b", "error", None)
+    assert spend_of([ok, broken])["usd"] == pytest.approx(0.02)
+    assert spend_of([ok, rec("c", "pass", None)])["usd"] is None  # a real answer with no price: unpriced
+
+
+# ------------------------------------------------------------------------------------------ question sets
+def test_a_change_to_a_set_is_never_lost_to_another_at_the_same_moment(tmp_path: Path) -> None:
+    store = AdminStore(tmp_path / "evals.sqlite")
+    store.put_qset("s", ["a.pdf"], [])
+    other = AdminStore(tmp_path / "evals.sqlite")
+
+    def add(st: AdminStore, i: int) -> None:
+        st.edit_qset("s", lambda cur: (cur["requires"], [*cur["questions"], {"id": f"q{i}"}], None))
+
+    threads = [threading.Thread(target=add, args=(store if i % 2 else other, i)) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(q["id"] for q in store.qset("s")["questions"]) == sorted(f"q{i}" for i in range(20))
+    assert store.edit_qset("missing", lambda cur: None) is None
+
+
+def test_drafts_waiting_for_approval_do_not_change_what_a_set_asks() -> None:
+    approved = [{"id": "q1", "question": "?", "status": "approved"}]
+    assert content_hash(approved, ["a.pdf"]) == content_hash(
+        [*approved, {"id": "d1", "question": "?", "status": "pending"}], ["a.pdf"])
+    assert content_hash(approved, ["a.pdf"]) != content_hash([*approved, {"id": "q2"}], ["a.pdf"])
+
+
+def test_runs_that_asked_the_same_questions_compare_even_after_drafting_raised_the_version() -> None:
+    def run(version: int, digest: str) -> dict[str, Any]:
+        return {"id": f"r{version}", "label": "x", "set": "s", "status": "done",
+                "fingerprint": {"set_version": version, "set_hash": digest}}
+
+    blockers, _, _ = comparison_warnings(run(3, "abc"), run(5, "abc"), {"questions": 40})
+    assert not any("question set" in b or "changed" in b for b in blockers)
+    blockers, _, _ = comparison_warnings(run(3, "abc"), run(5, "def"), {"questions": 40})
+    assert any("changed" in b or "edited" in b or "set" in b for b in blockers)
+
+
+# ------------------------------------------------------------------------------------------------ restarts
+def test_a_run_left_running_by_a_restart_is_marked_failed_when_the_server_starts(tmp_path: Path) -> None:
+    from rag.config import Settings
+
+    path = tmp_path / "evals.sqlite"
+    store = AdminStore(path)
+    rid = store.create_run("cut off", "s", 1, {})
+    store.close()
+    EvalJobs(Settings(data_dir=tmp_path), path)
+    after = AdminStore(path).run(rid) or {}
+    assert after["status"] == "failed" and "interrupted" in after["note"]

@@ -47,7 +47,7 @@ from typing import Any
 
 from rag.eval.draft import norm
 from rag.eval.questions import EvalQuestion
-from rag.eval.textnorm import loose, words
+from rag.eval.textnorm import loose, unify, words
 
 # The order a piece of evidence passes through; a wrong answer is lost at the first stage it fails.
 LOSSES = ("parse", "no_search", "out_of_lookups", "retrieve", "rank", "answer", "citation")
@@ -102,6 +102,7 @@ class Evidence:
     labels: tuple[str, ...] = ()  # what each group is, for people: the quote itself, or "pages 3, 4"
     files: tuple[frozenset[str], ...] = ()  # the file(s) each group's chunks belong to (a table query reaches a file)
     matches: tuple[str, ...] = ()  # how each quote was found: exact | formatting | layout | missing | table
+    closest: tuple[dict[str, Any], ...] = ()  # each quote no step found: its most similar passage (closest_passage)
 
 
 @dataclass
@@ -126,47 +127,66 @@ class Retrieval:
 
 # ------------------------------------------------------------------------------------------- locating evidence
 def matching_docs(source: str, docs: Iterable[DocView]) -> list[DocView]:
-    want = source.casefold().strip()
-    if not want:
-        return []
-    return [d for d in docs if want in d.source_path.casefold() or want in d.title.casefold()]
+    """The documents a question's `source` names: one name, or several as "budget.pdf | ipcc.pdf"."""
+    wants = [w.casefold().strip() for w in source.split("|") if w.strip()]
+    return [d for d in docs if any(w in d.source_path.casefold() or w in d.title.casefold() for w in wants)]
 
 
 def locate(q: EvalQuestion, docs: Sequence[DocView]) -> Evidence:
     """Where this question's evidence lives in the index (see the module notes)."""
     if q.kind == "abstain":
         return Evidence("none", note="abstain question: nothing to trace")
-    found = matching_docs(q.source, docs) if q.source else list(docs)
-    if q.source and not found:
-        return Evidence("none", note=f"no indexed file matches {q.source!r}")
+    names = " | ".join(q.sources())
+    found = matching_docs(names, docs) if names else list(docs)
+    if names and not found:
+        return Evidence("none", note=f"no indexed file matches {names!r}")
     text = [d for d in found if d.kind != "data"]
     data = frozenset(d.source_path for d in found if d.kind == "data")
     quotes = [x for x in q.evidence if len(norm(x)) >= MIN_QUOTE]
     if quotes:
-        return _by_quotes(quotes, text, data)
+        # a quote may come from a file the question does not name (an answer built from several documents): the
+        # other indexed documents are searched before a quote counts as lost
+        others = [d for d in docs if d.kind != "data" and d not in text]
+        return _by_quotes(quotes, text, data, others)
     if data and not text:  # only spreadsheets (named, or all the run has): only a table query reaches their rows
         return Evidence("table", (frozenset(),), labels=("a table query on " + ", ".join(sorted(
             Path(x).name for x in data)),), files=(data,))
-    if q.pages and q.source and text:
+    if q.page_refs and text:  # pages per file: one piece per file
+        parts = [_by_pages(pages, matching_docs(name, text)) for name, pages in q.page_refs if pages]
+        if parts and all(p.method == "page" for p in parts):
+            return Evidence("page", tuple(g for p in parts for g in p.groups),
+                            labels=tuple(f"{name}: {lab}" for (name, _), p in zip(
+                                [r for r in q.page_refs if r[1]], parts, strict=True) for lab in p.labels),
+                            files=tuple(f for p in parts for f in p.files))
+        missing = [p.note for p in parts if p.method != "page"]
+        return Evidence("none", note="; ".join(missing) or "no evidence quote or page to follow")
+    if q.pages and names and text:
         return _by_pages(q.pages, text)
     return Evidence("none", note="no evidence quote or page to follow")
 
 
-def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[str] = frozenset()) -> Evidence:
+def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[str] = frozenset(),
+               others: Sequence[DocView] = ()) -> Evidence:
     """Each quote is looked for in each document's indexed text (its chunks joined in order), in the three steps of
     the module notes. Where it is found, every chunk it touches is its evidence: one chunk when it sits whole inside
     one (intact), several when chunking split it. A quote not in any document's text, when the question also covers
     spreadsheets (`data`), is taken to be a spreadsheet row: their passages are only a summary, so it is reached by a
-    table query on them, and it is not a parse loss."""
+    table query on them, and it is not a parse loss. A quote in none of them is then looked for in `others` (the
+    rest of the index: a question built from several files may name only one) before it counts as lost."""
     texts = [_DocText.of(d) for d in docs]
-    owner = {c.chunk_id: d.source_path for d in docs for c in d.chunks}
+    wider: list[_DocText] | None = None
+    owner = {c.chunk_id: d.source_path for d in [*docs, *others] for c in d.chunks}
     groups: list[frozenset[str]] = []
     files: list[frozenset[str]] = []
     matches: list[str] = []
+    closest: list[dict[str, Any]] = []
     parsed = intact = True
     in_text = 0
     for quote in quotes:
         hit, whole, how = find_quote(quote, texts)
+        if not hit and others and not data:
+            wider = wider if wider is not None else [_DocText.of(d) for d in others]
+            hit, whole, how = find_quote(quote, wider)
         if not hit and data:
             groups.append(frozenset())
             files.append(data)
@@ -175,6 +195,9 @@ def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[s
         in_text += 1
         if not hit:
             parsed = intact = False
+            near = closest_passage(quote, [*docs, *others])
+            if near:
+                closest.append(near)
         elif not whole:
             intact = False
         groups.append(frozenset(hit))
@@ -185,7 +208,8 @@ def _by_quotes(quotes: Sequence[str], docs: Sequence[DocView], data: frozenset[s
     loosely = sorted({_LOOSE_NOTE[m] for m in matches if m in _LOOSE_NOTE})
     note = "a quote is not in the indexed text" if not parsed else (
         "a quote was found only with its " + " and ".join(loosely) + " ignored" if loosely else "")
-    return Evidence("quote", tuple(groups), parsed, intact, note, tuple(quotes), tuple(files), tuple(matches))
+    return Evidence("quote", tuple(groups), parsed, intact, note, tuple(quotes), tuple(files), tuple(matches),
+                    tuple(closest))
 
 
 def missing_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> list[str]:
@@ -195,28 +219,65 @@ def missing_quotes(quotes: Sequence[str], docs: Sequence[DocView]) -> list[str]:
     return [x for x in quotes if len(norm(x)) < MIN_QUOTE or not find_quote(x, texts)[0]]
 
 
+def closest_passage(quote: str, docs: Sequence[DocView]) -> dict[str, Any] | None:
+    """For a quote no step found: the passage holding the most of its words and numbers, how many (the score), which
+    are missing, and the text around them. A high score with one number or word missing says the parser changed that
+    word (or the quote has a typo); a low score says the text is really not there. So a new kind of mismatch can be
+    judged at a glance, without anyone digging through the index."""
+    want = list(dict.fromkeys(words(quote)))
+    if not want:
+        return None
+    best: tuple[float, DocView, ChunkView, set[str]] | None = None
+    for d in docs:
+        for c in d.chunks:
+            have = set(want) & (set(words(c.text)) | set(words(c.text, False)))
+            score = len(have) / len(want)
+            if best is None or score > best[0]:
+                best = (score, d, c, have)
+    if best is None or best[0] == 0:
+        return {"quote": quote[:160], "score": 0.0, "missing": want[:12]}
+    score, d, c, have = best
+    return {"quote": quote[:160], "score": round(score, 2), "file": Path(d.source_path).name,
+            "pages": [p for p in (c.page_start, c.page_end) if p is not None][:2] if c.page_start else [],
+            "chunk": c.chunk_id, "missing": [w for w in want if w not in have][:12], "snippet": _snippet(c.text, have)}
+
+
+def _snippet(text: str, have: set[str], width: int = 280) -> str:
+    """About `width` characters of the passage around the longest of the quote's words it holds."""
+    flat = " ".join(unify(text, False).split())
+    low = flat.lower()
+    key = max(have, key=len, default="")
+    at = low.find(key) if key else 0
+    start = max(0, at - width // 2)
+    piece = flat[start:start + width]
+    return ("…" if start else "") + piece + ("…" if start + width < len(flat) else "")
+
+
 @dataclass(frozen=True)
 class _DocText:
     """One document's indexed text in the forms the three steps search: exact and loose (chunks joined in order, with
-    each chunk's character span) and each chunk's set of words."""
-    exact: str
-    exact_spans: tuple[tuple[str, int, int], ...]
-    loose: str
-    loose_spans: tuple[tuple[str, int, int], ...]
+    each chunk's character span), each with footnote marks kept and dropped, and each chunk's set of words."""
+    exact: tuple[tuple[str, tuple[tuple[str, int, int], ...]], ...]  # (joined text, spans) per footnote variant
+    loose: tuple[tuple[str, tuple[tuple[str, int, int], ...]], ...]
     words: tuple[tuple[str, frozenset[str]], ...]
 
     @staticmethod
     def of(doc: DocView) -> _DocText:
-        exact, exact_spans = _joined(doc)
-        loose_parts, loose_spans, pos = [], [], 0
-        for c in doc.chunks:
-            t = loose(c.text)
-            if t:
-                loose_spans.append((c.chunk_id, pos, pos + len(t)))
-                loose_parts.append(t)
-                pos += len(t)
-        return _DocText(exact, tuple(exact_spans), "".join(loose_parts), tuple(loose_spans),
-                        tuple((c.chunk_id, frozenset(words(c.text))) for c in doc.chunks))
+        exact, loose_ = [], []
+        for keep in (True, False):
+            text, spans = _joined(doc, keep)
+            exact.append((text, tuple(spans)))
+            parts, lspans, pos = [], [], 0
+            for c in doc.chunks:
+                t = loose(c.text, keep)
+                if t:
+                    lspans.append((c.chunk_id, pos, pos + len(t)))
+                    parts.append(t)
+                    pos += len(t)
+            loose_.append(("".join(parts), tuple(lspans)))
+        return _DocText(tuple(exact), tuple(loose_),
+                        tuple((c.chunk_id, frozenset(words(c.text)) | frozenset(words(c.text, False)))
+                              for c in doc.chunks))
 
 
 def _spans_hit(text: str, spans: Sequence[tuple[str, int, int]], needle: str) -> tuple[set[str], bool]:
@@ -241,10 +302,10 @@ def find_quote(quote: str, texts: Sequence[_DocText]) -> tuple[set[str], bool, s
         hit: set[str] = set()
         whole = False
         for t in texts:
-            h, w = (_spans_hit(t.exact, t.exact_spans, needle) if how == "exact"
-                    else _spans_hit(t.loose, t.loose_spans, needle))
-            hit |= h
-            whole = whole or w
+            for text, spans in (t.exact if how == "exact" else t.loose):
+                h, w = _spans_hit(text, spans, needle)
+                hit |= h
+                whole = whole or w
         if hit:
             return hit, whole, how
     want = frozenset(words(quote))
@@ -261,11 +322,11 @@ def find_quote(quote: str, texts: Sequence[_DocText]) -> tuple[set[str], bool, s
     return {c for site in sites for c in site}, any(len(site) == 1 for site in sites), "layout"
 
 
-def _joined(doc: DocView) -> tuple[str, list[tuple[str, int, int]]]:
+def _joined(doc: DocView, footnotes: bool = True) -> tuple[str, list[tuple[str, int, int]]]:
     """A document's chunks normalized and joined with single spaces, with each chunk's character span."""
     parts, spans, pos = [], [], 0
     for c in doc.chunks:
-        t = norm(c.text)
+        t = norm(c.text, footnotes)
         if not t:
             continue
         spans.append((c.chunk_id, pos, pos + len(t)))
@@ -330,6 +391,8 @@ def trace(ev: Evidence, got: Retrieval, verdict: str, page_ok: bool | None,
                          "not_given": [lab[:160] for ok, lab in zip(reached, ev.labels, strict=False) if not ok]}
     if any(m != "exact" for m in ev.matches):  # how each quote was found, when not all word for word
         out["matches"] = list(ev.matches)
+    if ev.closest:  # a quote not found: the nearest passage, to tell a real parse loss from a matching quirk
+        out["closest"] = list(ev.closest)
     if ev.note:
         out["note"] = ev.note
     return out

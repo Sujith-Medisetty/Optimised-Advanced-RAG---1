@@ -15,10 +15,11 @@ import json
 import random
 import sqlite3
 import statistics
+import threading
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,12 @@ class AnswerRecord:
     judge_failed: bool = False  # the judge could not score this answer (error or stopped): counted as a fail
     trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
     retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
+
+
+# every change to a custom question set reads and writes it under this lock (see AdminStore.edit_qset); the server is
+# one process, so this is enough to keep two changes at the same moment from losing each other
+QSET_LOCK = threading.RLock()
+QsetChange = tuple[list[str], list[dict[str, Any]], dict[str, str] | None]  # (requires, questions, checked or None)
 
 
 class ResultStore:
@@ -232,6 +239,20 @@ class AdminStore(ResultStore):
                          (name, version, json.dumps(requires), json.dumps(questions), time.time(), json.dumps(keep)))
         self._db.commit()
         return version
+
+    def edit_qset(self, name: str, change: Callable[[dict[str, Any]], QsetChange | None]) -> dict[str, Any] | None:
+        """Change a custom set safely: the set is read again and written back under one lock, so two changes at the
+        same moment (a question saved while drafting adds a batch) never lose each other. `change` gets the current
+        set and returns (requires, questions, checked or None to keep) or None for no change. Returns the set as it
+        was before the change, or None when there is no such set."""
+        with QSET_LOCK:
+            cur = self.qset(name)
+            if cur is None:
+                return None
+            out = change(cur)
+            if out is not None:
+                self.put_qset(name, out[0], out[1], out[2])
+            return cur
 
     def delete_qset(self, name: str) -> bool:
         cur = self._db.execute("DELETE FROM qsets WHERE name=?", (name,))
@@ -445,8 +466,10 @@ def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any
                             "so it may have left out questions or stopped part way")
     if a.get("set") != b.get("set"):
         blockers.append("the runs used different question sets: only questions both answered are compared")
-    elif fa.get("set_version") != fb.get("set_version") or (
-            fa.get("set_hash") and fb.get("set_hash") and fa.get("set_hash") != fb.get("set_hash")):
+    elif ((fa.get("set_hash") and fb.get("set_hash") and fa.get("set_hash") != fb.get("set_hash"))
+          # the hash covers exactly what was asked: when both runs have one, a version raised only by drafts or by
+          # changes undone since does not make them incomparable; older runs without a hash fall back to the version
+          or (not (fa.get("set_hash") and fb.get("set_hash")) and fa.get("set_version") != fb.get("set_version"))):
         blockers.append("the question set changed between the two runs")
     sa_ = fa.get("scorer") if scorer_a is None else scorer_a
     sb_ = fb.get("scorer") if scorer_b is None else scorer_b

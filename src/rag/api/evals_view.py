@@ -30,7 +30,15 @@ from rag.eval.results import (
     summarize,
     verdict,
 )
-from rag.eval.trace import MIN_QUOTE, DocView, lost_at, matching_docs, missing_quotes, scorecard
+from rag.eval.trace import (
+    MIN_QUOTE,
+    DocView,
+    closest_passage,
+    lost_at,
+    matching_docs,
+    missing_quotes,
+    scorecard,
+)
 
 VALIDATED_AFTER = 25  # graded answers needed before a judge can be called validated
 VALIDATED_RATE = 0.9
@@ -76,8 +84,8 @@ def judge_status(store: AdminStore, judge_id: str | None) -> dict[str, Any] | No
     validated = bool(enough and ag["false_pass"] <= 1)
     name = judge_id.split("|")[0]
     model, _, effort = name.partition("@")  # "model@effort" (ids made before the effort was recorded: just "model")
-    return {"id": judge_id, "model": model, "effort": effort or "as the run", "compared": ag["compared"],
-            "agree": ag["agree"],
+    # effort is "" for judges recorded before the effort was: then none is shown
+    return {"id": judge_id, "model": model, "effort": effort, "compared": ag["compared"], "agree": ag["agree"],
             "rate": ag["rate"], "false_pass": ag["false_pass"], "false_fail": ag["false_fail"],
             "validated": validated, "same_as_answerer": model in models, "answers_judged": len(verdicts),
             "disagreements": [{"run": r, "qid": q, "repeat": n} for r, q, n in ag["disagreements"][:20]]}
@@ -164,7 +172,7 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "pieces": (r.trace or {}).get("pieces"),
             # the whole path, with the verdict as it is now (a judge may have scored the answer since)
             "path": ({"method": r.trace.get("method"), "note": r.trace.get("note", ""),
-                      "matches": r.trace.get("matches", []),
+                      "matches": r.trace.get("matches", []), "closest": r.trace.get("closest", []),
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error,
@@ -298,9 +306,14 @@ def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bo
     if docs is not None and q.evidence:
         check_quotes(q, cur["requires"], docs)
     item = {**question_dict(q), "status": status}
-    items = [x for x in cur["questions"] if x.get("id") != q.id] + [item]
-    parse_set({"questions": items}, name)  # the whole set must stay valid (unique ids)
-    store.put_qset(name, cur["requires"], items)
+
+    def change(now: dict[str, Any]) -> Any:  # against the set as it is NOW (drafting may have added to it meanwhile)
+        items = [x for x in now["questions"] if x.get("id") != q.id] + [item]
+        parse_set({"questions": items}, name)  # the whole set must stay valid (unique ids)
+        return now["requires"], items, None
+
+    if store.edit_qset(name, change) is None:
+        raise ValueError("no such custom set")
     return item
 
 
@@ -309,17 +322,27 @@ def check_quotes(q: EvalQuestion, requires: list[str], docs: list[DocView]) -> N
     or as the same words in a different order for a table or figure: the trace's three steps). Not checked when none
     of those documents is indexed yet (nothing to check against: the run's trace will say so)."""
     names = {n.casefold() for n in requires}
-    scope = [d for d in docs if Path(d.source_path).name.casefold() in names] if names else docs
-    if q.source:
-        scope = matching_docs(q.source, scope) or scope
+    whole = [d for d in docs if Path(d.source_path).name.casefold() in names] if names else docs
+    scope = (matching_docs(" | ".join(q.sources()), whole) or whole) if q.sources() else whole
     if not scope or any(d.kind == "data" for d in scope):  # spreadsheet rows are not in the passages: not checkable
         return
-    bad = missing_quotes(q.evidence, scope)
+    # a quote may come from another of the set's files (an answer built from several documents)
+    bad = missing_quotes(missing_quotes(q.evidence, scope), [d for d in whole if d.kind != "data"])
     if bad:
-        shown = "; ".join(f"\u201c{x[:80]}{'…' if len(x) > 80 else ''}\u201d" for x in bad[:3])
+        shown = "; ".join(f"\u201c{x[:80]}{'…' if len(x) > 80 else ''}\u201d{_nearest(x, scope)}" for x in bad[:3])
         raise ValueError(f"{len(bad)} evidence quote(s) are not in the document's indexed text (or are under "
                          f"{MIN_QUOTE} characters): {shown}. Copy the sentence straight from the document; if it is "
                          "there, the parser lost it (check the file's indexed text on the Sources page).")
+
+
+def _nearest(quote: str, docs: list[DocView]) -> str:
+    """ " (closest passage, page 27: 9 of 10 words; missing 58)": what the author should look at."""
+    near = closest_passage(quote, docs) if len(quote) >= MIN_QUOTE else None
+    if not near or not near.get("score"):
+        return " (no passage has its words)"
+    where = f", page {near['pages'][0]}" if near.get("pages") else ""
+    miss = f"; missing {', '.join(near['missing'][:5])}" if near.get("missing") else ""
+    return f" (closest passage{where}: {round(near['score'] * 100)}% of its words{miss})"
 
 
 def approve_all(store: AdminStore, name: str) -> dict[str, Any]:
@@ -327,26 +350,29 @@ def approve_all(store: AdminStore, name: str) -> dict[str, Any]:
     pending and named, so one bad draft never blocks the rest. One change to the set, so one new version."""
     from rag.eval.questions import parse_question, parse_set
 
-    cur = store.qset(name)
-    if cur is None:
-        raise ValueError("no such custom set")
-    items: list[dict[str, Any]] = []
-    approved = 0
-    skipped: list[str] = []
-    for raw in cur["questions"]:
-        if isinstance(raw, dict) and raw.get("status", "approved") == "pending":
-            try:
-                items.append({**question_dict(parse_question({**raw, "status": "approved"})), "status": "approved"})
-                approved += 1
-            except (ValueError, KeyError, TypeError):
+    counts: dict[str, Any] = {"approved": 0, "skipped": []}
+
+    def change(cur: dict[str, Any]) -> Any:
+        items: list[dict[str, Any]] = []
+        for raw in cur["questions"]:
+            if isinstance(raw, dict) and raw.get("status", "approved") == "pending":
+                try:
+                    items.append({**question_dict(parse_question({**raw, "status": "approved"})),
+                                  "status": "approved"})
+                    counts["approved"] += 1
+                except (ValueError, KeyError, TypeError):
+                    items.append(raw)
+                    counts["skipped"].append(str(raw.get("id", "?")))
+            else:
                 items.append(raw)
-                skipped.append(str(raw.get("id", "?")))
-        else:
-            items.append(raw)
-    if approved:
-        parse_set({"questions": items}, name)
-        store.put_qset(name, cur["requires"], items)
-    return {"approved": approved, "skipped": skipped}
+        if not counts["approved"]:
+            return None
+        parse_set({"questions": items}, name)  # a duplicate id is a ValueError: told to the person, not a 404
+        return cur["requires"], items, None
+
+    if store.edit_qset(name, change) is None:
+        raise LookupError("no such custom set")
+    return counts
 
 
 # ------------------------------------------------------------------------------------------------ grading

@@ -12,7 +12,7 @@ type Ans = {
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
   lost_at?: string | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
-  path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[] } | null;
+  path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[]; closest?: Closest[] } | null;
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
@@ -27,6 +27,29 @@ const PATH: [string, string][] = [["parsed", "in the text"], ["intact", "one pas
 const mark = (v: boolean | null | undefined) => (v == null ? "–" : v ? "✓" : "✗");
 
 /** One answer's evidence, stage by stage (right answers too: they should have been given the evidence, not guessed). */
+type Closest = { quote: string; score: number; file?: string; pages?: number[]; missing: string[]; snippet?: string };
+
+/** A quote no step found, with the passage most like it: a high score with a word or number missing points at the
+ * parser (or a typo in the quote); a low score means the text is really not in the index. */
+function ClosestPassage({ c }: { c: Closest }) {
+  const pct = Math.round(c.score * 100);
+  const verdict = pct >= 80 ? "nearly all there: the parser changed a word, or the quote has a typo" : pct >= 50 ? "partly there: check the passage" : "nothing similar: the text is really not in the index";
+  return (
+    <div className="mt-1.5 text-xs border-l-2 border-line pl-2">
+      <div className="text-muted">Not found: “{c.quote}”</div>
+      <div><span className={pct >= 80 ? "text-warn" : pct >= 50 ? "text-muted" : "text-bad"}>Closest passage: {pct}% of its words</span>{c.file ? <span className="text-muted"> · {c.file}{c.pages?.length ? `, p. ${[...new Set(c.pages)].join("–")}` : ""}</span> : null} <span className="text-muted">· {verdict}</span></div>
+      {c.missing.length > 0 && <div className="text-muted">Missing: {c.missing.join(", ")}</div>}
+      {c.snippet && <div className="text-muted italic mt-0.5">{c.snippet}</div>}
+    </div>
+  );
+}
+
+// " · dev 80.0% (20), test 75.0% (8)": only real splits, and nothing (no dangling " · ") when there are none
+function splitNote(by?: SplitRow): string {
+  const parts = Object.entries(by ?? {}).filter(([k]) => k && k !== "-").map(([k, v]) => `${k} ${pct(v.accuracy)} (${v.questions})`);
+  return parts.length ? ` · ${parts.join(", ")}` : "";
+}
+
 // how the trace found each quote in the indexed text (see the Guide, 13.2)
 const MATCH: Record<string, string> = {
   exact: "word for word", formatting: "with different formatting", layout: "with the words in a different order (table, chart or diagram)",
@@ -51,6 +74,7 @@ function EvidencePath({ a }: { a: Ans }) {
         {st.out_of_lookups ? <span className="text-warn">used every lookup allowed</span> : null}
       </div>
       {p.matches?.length ? <div className="text-muted text-xs mt-1">Quotes found: {matchSummary(p.matches)}</div> : null}
+      {p.closest?.map((c, i) => <ClosestPassage key={i} c={c} />)}
       {a.lost_at ? <div className="text-warn mt-1">→ lost at: {LOST[a.lost_at] ?? a.lost_at}</div> : a.verdict === "pass" && st.given === false ? <div className="text-warn mt-1">Right, but never given the evidence: check it is not a guess</div> : null}
     </div>
   );
@@ -149,7 +173,7 @@ function ParamLine({ p }: { p: Params }) {
   return <div className="text-xs text-muted">{bits.join(" · ")}{over.length ? ` · changed: ${over.map(([k, v]) => `${k}=${String(v)}`).join(", ")}` : ""}</div>;
 }
 
-export function RunView({ id, back, onChanged }: { id: string; back: () => void; onChanged: () => void }) {
+export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { id: string; back: () => void; onChanged: () => void; refreshJob: () => void; reloadKey: number; busy: boolean }) {
   const toast = useToast();
   const [d, setD] = useState<Detail | null>(null);
   const [edit, setEdit] = useState(false);
@@ -157,8 +181,11 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
   const [del, setDel] = useState(false), [judging, setJudging] = useState(false);
   const [choice, setChoice] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [info, setInfo] = useState<JudgeInfo>({ answering_model: "", saved_model: "", saved_provider: "" });
-  const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); }).catch((e) => toast("bad", e.message));
-  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [failed, setFailed] = useState("");
+  const fill = (r: Detail) => { setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); };
+  const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); fill(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
+  // again when a job ends (a re-judge of this run changes its verdicts)
+  useEffect(() => { load(); }, [id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const openJudge = async () => {
     const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
     if (o) { setInfo(o.judge); setChoice((c) => ({ ...c, mode: "answering" })); }
@@ -169,9 +196,14 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
   };
   const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", (e as Error).message); setDel(false); } };
   const rejudge = async () => {
-    try { await api(`/api/evals/${id}/judge`, { method: "POST", json: { judge: choice } }); setJudging(false); toast("ok", "Judging started. Follow it at the top of the page."); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+    try { await api(`/api/evals/${id}/judge`, { method: "POST", json: { judge: choice } }); setJudging(false); toast("ok", "Judging started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
   };
-  if (!d) return <Skeleton className="h-40" />;
+  if (!d) return (
+    <div>
+      <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
+      {failed ? <Card className="p-4 text-sm text-bad">This run could not be opened: {failed}</Card> : <Skeleton className="h-40" />}
+    </div>
+  );
   const s = d.summary;
   const groups = (s.by_group ?? {}) as Record<string, { questions: number; accuracy: number }>;
   return (
@@ -180,8 +212,8 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
       <PageHeader title={d.run.label} subtitle={`${d.run.set} · ${d.run.repeats} repeat(s) · ${fmtAgo(d.run.created)} · ${d.run.status}`}
         actions={<>
           <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
-          <Button size="icon" aria-label="Judge this run again" onClick={openJudge}><Gavel className="size-4" /></Button>
-          <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => setEdit(true)}><Pencil className="size-4" /></Button>
+          <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>
+          <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => { fill(d); setEdit(true); /* cancelled typing is not kept */ }}><Pencil className="size-4" /></Button>
           <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
         </>} />
       <div className="mb-1"><ParamLine p={d.run.params} /></div>
@@ -189,7 +221,7 @@ export function RunView({ id, back, onChanged }: { id: string; back: () => void;
       {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
       <div className="text-[13px] my-4"><JudgeNote j={d.judge} />{d.judge_warning && <div className="text-warn mt-1">⚠ {d.judge_warning}</div>}</div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not score (counted wrong)` : ""} · ${Object.entries((s.by_split ?? {}) as SplitRow).map(([k, v]) => `${k} ${pct(v.accuracy)} (${v.questions})`).join(", ")}`} />
+        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not score (counted wrong)` : ""}${splitNote(s.by_split as SplitRow | undefined)}`} />
         <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
         <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_write_tokens_mean) ?? 0)} written to cache, ${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} re-read from cache`} />
         <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
@@ -231,8 +263,14 @@ function Change({ label, pctChange, lowerIsBetter = true }: { label: string; pct
 export function CompareView({ a, b, back }: { a: string; b: string; back: () => void }) {
   const toast = useToast();
   const [d, setD] = useState<Compare | null>(null);
-  useEffect(() => { api<Compare>(`/api/evals/compare?a=${a}&b=${b}`).then(setD).catch((e) => toast("bad", e.message)); }, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <Skeleton className="h-40" />;
+  const [failed, setFailed] = useState("");
+  useEffect(() => { api<Compare>(`/api/evals/compare?a=${a}&b=${b}`).then(setD).catch((e) => { setFailed(e.message); toast("bad", e.message); }); }, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return (
+    <div>
+      <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
+      {failed ? <Card className="p-4 text-sm text-bad">These runs could not be compared: {failed}</Card> : <Skeleton className="h-40" />}
+    </div>
+  );
   const c = d.comparison, ci = c.accuracy_ci as [number, number] | null;
   const diffs = Object.entries(d.setup_differences);
   return (

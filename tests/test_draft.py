@@ -158,7 +158,7 @@ def test_a_not_in_the_document_question_is_dropped_when_the_text_does_answer_it(
         return writer(system, prompt)
 
     res = run(Options(n=3, complexity="easy", kinds=("abstain",), check=True), ask=answerable)
-    assert res.drafted == [] and res.dropped["answer key did not survive the answer-back check"] >= 1
+    assert res.drafted == [] and res.dropped["a 'not in the document' question the files do answer"] >= 1
     ok = run(Options(n=3, complexity="easy", kinds=("abstain",), check=True))
     assert ok.drafted and all(q["kind"] == "abstain" and q["pages"] == [] for q in ok.drafted)
 

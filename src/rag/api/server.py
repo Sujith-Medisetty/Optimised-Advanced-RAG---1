@@ -39,7 +39,7 @@ from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.eval import qsets, setups
 from rag.eval.agent_eval import missing_files
-from rag.eval.jobs import EvalJobs, JobError, RunRequest, ledger, set_limits
+from rag.eval.jobs import EvalJobs, JobError, RunRequest, judge_repeats, ledger, set_limits
 from rag.eval.jobs import estimate as estimate_run
 from rag.eval.questions import parse_question, question_dict
 from rag.interfaces import EmbeddingError
@@ -1298,7 +1298,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             chosen = [q for p in plans for q in p.questions]
             requires = list(dict.fromkeys(n for p in plans for n in p.requires))
             est = estimate_run(store, chosen, body.repeats, set_name=plans[0].name, workers=body.workers,
-                               judge_repeats=int(body.judge.get("repeats", 1)) if body.judge.get("mode") != "none"
+                               judge_repeats=judge_repeats(body.judge) if body.judge.get("mode") != "none"
                                else 0, price_in=body.price_in, price_out=body.price_out,
                                voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price)
             lim = evals_view.limits_view(store)["values"]
@@ -1423,11 +1423,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                             _: None = Depends(csrf)) -> dict[str, Any]:
         store = with_store(request)
         try:
-            cur = store.qset(name)
-            if cur is None:
-                raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).")
             requires = list(dict.fromkeys(r.strip() for r in body.requires if r.strip()))
-            store.put_qset(name, requires, cur["questions"])
+            if store.edit_qset(name, lambda cur: (requires, cur["questions"], None)) is None:
+                raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).")
             store.add_audit(user.name, "question set documents changed", {"set": name, "documents": len(requires)})
             return {"requires": requires}
         finally:
@@ -1455,13 +1453,17 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                               _: None = Depends(csrf)) -> dict[str, Any]:
         store = with_store(request)
         try:
-            cur = store.qset(name)
-            if cur is None:
+            found = {"q": False}
+
+            def drop(cur: dict[str, Any]) -> Any:
+                items = [q for q in cur["questions"] if q.get("id") != qid]
+                found["q"] = len(items) != len(cur["questions"])
+                return (cur["requires"], items, None) if found["q"] else None
+
+            if store.edit_qset(name, drop) is None:
                 raise HTTPException(404, "No such custom set.")
-            items = [q for q in cur["questions"] if q.get("id") != qid]
-            if len(items) == len(cur["questions"]):
+            if not found["q"]:
                 raise HTTPException(404, "No such question.")
-            store.put_qset(name, cur["requires"], items)
             store.add_audit(user.name, "question deleted", {"set": name, "id": qid})
             return {"ok": True}
         finally:
@@ -1492,8 +1494,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         try:
             try:
                 result = evals_view.approve_all(store, name)
-            except ValueError as exc:
+            except LookupError as exc:
                 raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).") from exc
+            except ValueError as exc:  # e.g. two questions with one id: say so, it is not a missing set
+                raise HTTPException(400, str(exc)[:300]) from exc
             store.add_audit(user.name, "all drafted questions approved", {"set": name, **result})
             return result
         finally:
@@ -1504,21 +1508,27 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                      _: None = Depends(csrf)) -> dict[str, Any]:
         store = with_store(request)
         try:
-            cur = store.qset(name)
-            if cur is None:
-                raise HTTPException(404, "No such custom set.")
-            items = {q["id"]: q for q in cur["questions"]}
-            added = 0
+            parsed = []
             for raw in body.questions[:500]:
                 try:
                     q = parse_question({**raw, "status": "approved"})
                 except (ValueError, KeyError, TypeError) as exc:
                     raise bad(ValueError(f"Question {raw.get('id', '?')}: {exc}")) from exc
-                added += q.id not in items
-                items[q.id] = {**question_dict(q), "status": "approved"}
-            store.put_qset(name, cur["requires"], list(items.values()))
+                parsed.append(q)
+            out = {"added": 0, "total": 0}
+
+            def merge(cur: dict[str, Any]) -> Any:
+                items = {q["id"]: q for q in cur["questions"]}
+                for q in parsed:
+                    out["added"] += q.id not in items
+                    items[q.id] = {**question_dict(q), "status": "approved"}
+                out["total"] = len(items)
+                return cur["requires"], list(items.values()), None
+
+            if store.edit_qset(name, merge) is None:
+                raise HTTPException(404, "No such custom set.")
             store.add_audit(user.name, "questions imported", {"set": name, "count": len(body.questions)})
-            return {"added": added, "total": len(items)}
+            return out
         finally:
             store.close()
 
@@ -1604,7 +1614,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
         try:
-            return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions)
+            return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions,
+                                                   int(est["tokens"]["mid"]))
         except JobError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 

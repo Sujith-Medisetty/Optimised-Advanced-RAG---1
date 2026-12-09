@@ -35,16 +35,29 @@ class EvalQuestion:
     must_include: tuple[tuple[str, ...], ...] = ()
     must_not_include: tuple[str, ...] = ()
     pages: tuple[int, ...] = ()  # pages a good citation points to
-    source: str = ""  # a part of the file name a good citation points to
+    # a part of the file name a good citation points to; several files as "budget.pdf | ipcc.pdf" (an answer that
+    # needs more than one document)
+    source: str = ""
     split: str = ""  # "dev" or "test"; empty = decided from the id
     notes: str = ""
     rubric: tuple[str, ...] = ()  # judge questions: the points a good answer covers
     mistakes: tuple[str, ...] = ()  # judge questions: what must not be said
     needed: int = 0  # how many rubric points must be covered; 0 = all of them
     evidence: tuple[str, ...] = ()  # short quotes from the document that hold the answer (for the evidence trace)
+    # pages per file, for an answer from several files: (("budget.pdf", (41,)), ("ipcc.pdf", (36,))). A good answer
+    # cites a right page in EVERY one of them. Used instead of `pages` when given.
+    page_refs: tuple[tuple[str, tuple[int, ...]], ...] = ()
 
     def which_split(self) -> str:
         return self.split or split_of(self.id)
+
+    def sources(self) -> list[str]:
+        """The file names this question points to: those in `source` ("a.pdf | b.pdf") and in `page_refs`."""
+        names = [s.strip() for s in self.source.split("|")] + [name for name, _ in self.page_refs]
+        return list(dict.fromkeys(n for n in names if n))
+
+    def has_pages(self) -> bool:
+        return bool(self.pages or any(p for _, p in self.page_refs))
 
 
 def split_of(question_id: str) -> str:
@@ -56,6 +69,15 @@ def _quotes(raw: object) -> tuple[str, ...]:
     """`evidence` as a list of quotes: one string, a list of strings, or nothing."""
     items = raw if isinstance(raw, list) else [raw] if raw else []
     return tuple(s for s in (str(x).strip() for x in items) if s)
+
+
+def _page_refs(raw: object) -> tuple[tuple[str, tuple[int, ...]], ...]:
+    """`page_refs` as ((file, pages), ...): from [{"source": "a.pdf", "pages": [3]}, ...]."""
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, dict) and str(r.get("source", "")).strip():
+            out.append((str(r["source"]).strip(), tuple(int(p) for p in r.get("pages", []) or [])))
+    return tuple(out)
 
 
 def parse_question(raw: dict[str, object]) -> EvalQuestion:
@@ -77,7 +99,7 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
         source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")),
         rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
         needed=int(raw.get("needed", 0)),  # type: ignore[call-overload]
-        evidence=_quotes(raw.get("evidence")))
+        evidence=_quotes(raw.get("evidence")), page_refs=_page_refs(raw.get("page_refs")))
 
 
 def parse_set(raw: dict[str, object], default_name: str = "") -> tuple[str, list[EvalQuestion]]:
@@ -107,6 +129,8 @@ def question_dict(q: EvalQuestion) -> dict[str, object]:
                               "mistakes": list(q.mistakes), "needed": q.needed}
     if q.evidence:
         out["evidence"] = list(q.evidence)
+    if q.page_refs:
+        out["page_refs"] = [{"source": name, "pages": list(pages)} for name, pages in q.page_refs]
     return out
 
 

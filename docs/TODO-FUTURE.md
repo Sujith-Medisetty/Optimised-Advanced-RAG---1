@@ -31,7 +31,7 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 
 ### Phase 1b: Pipeline stages (parse, chunk, embed, index, rerank), added 2026-12-08
 Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong, say which stage lost the evidence.
-- [ ] 1b.1 **Evidence trace + failure waterfall** (needs gold quote and page per question): follow the quote through parse (P5), chunk (C2), index, retrieve (R1), rerank (K2), context, answer, cite (Q1). Pipeline scorecard tab. First target: why `eba-E2` (`2024/2845`) fails in every run.
+- [x] 1b.1 (done 2026-12-08: per-question path, three-step quote matching, closest passage, multi-file) **Evidence trace + failure waterfall** (needs gold quote and page per question): follow the quote through parse (P5), chunk (C2), index, retrieve (R1), rerank (K2), context, answer, cite (Q1). Pipeline scorecard tab. First target: why `eba-E2` (`2024/2845`) fails in every run.
 - [ ] 1b.2 Parse: text fidelity by edit distance (P2), table fidelity TEDS (P3), reading order (P4), small and margin text (P7), scans/OCR (P9), time and cost per page (P8). Parser variance is item 11.
 - [ ] 1b.3 Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison on our questions (E1, item 4), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
