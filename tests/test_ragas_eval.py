@@ -184,5 +184,8 @@ def test_the_ragas_drafting_adapters_answer_through_our_model() -> None:
     llm = ragas_draft.make_llm(lambda system, user: seen.append(user) or '{"ok": 1}')
     out = asyncio.run(llm.agenerate_text(StringPromptValue(text="write a question"), n=2))
     assert [g.text for g in out.generations[0]] == ['{"ok": 1}', '{"ok": 1}'] and seen == ["write a question"] * 2
+    thinker = ragas_draft.make_llm(lambda system, user: '<think>hmm</think>\n{"ok": 2}')
+    assert thinker.generate_text(StringPromptValue(text="q")).generations[0][0].text == '{"ok": 2}'
+
     emb = ragas_draft.make_embeddings(lambda texts: [[float(len(t))] for t in texts])
     assert emb.embed_query("abc") == [3.0] and asyncio.run(emb.aembed_documents(["a", "bb"])) == [[1.0], [2.0]]

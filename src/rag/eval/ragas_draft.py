@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -62,6 +63,9 @@ def estimate(passages: int, n: int, check: bool) -> dict[str, Any]:
             "minutes": {"low": round(calls * 8 / 3 / 60, 1), "high": round(calls * 30 / 3 / 60, 1)}}
 
 
+_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
 def make_llm(ask: Callable[[str, str], str]) -> Any:
     """RAGAS's older model interface (the one its test-set generator uses), answering through `ask`."""
     from langchain_core.outputs import Generation, LLMResult
@@ -71,7 +75,9 @@ def make_llm(ask: Callable[[str, str], str]) -> Any:
         def generate_text(self, prompt: Any, n: int = 1, temperature: float = 0.01, stop: Any = None,
                           callbacks: Any = None) -> LLMResult:
             text = prompt.to_string() if hasattr(prompt, "to_string") else str(prompt)
-            return LLMResult(generations=[[Generation(text=ask(SYSTEM, text)) for _ in range(max(1, n))]])
+            # a thinking model may put its reasoning in <think> tags: RAGAS's reader expects only the answer
+            return LLMResult(generations=[[Generation(text=_THINK.sub("", ask(SYSTEM, text)).strip())
+                                           for _ in range(max(1, n))]])
 
         async def agenerate_text(self, prompt: Any, n: int = 1, temperature: float | None = 0.01, stop: Any = None,
                                  callbacks: Any = None) -> LLMResult:

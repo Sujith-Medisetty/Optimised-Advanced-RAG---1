@@ -34,7 +34,7 @@ dependencies = [
 docling = ["docling>=2.0"]
 # Evals only: RAGAS question drafting and scores (heavy: pandas, pyarrow, scipy, datasets). Run as its own process by
 # the Evals page; the server never imports it. pip install -e ".[ragas]"
-ragas = ["ragas>=0.4.4,<0.5"]
+ragas = ["ragas>=0.4.4,<0.5", "rapidfuzz>=3"]  # rapidfuzz: RAGAS question writing needs it but does not install it
 dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.5",  # run the suite on several cores: pytest -n 4
