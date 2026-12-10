@@ -104,6 +104,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | A9 | Judge agreement with people (needs 25 graded answers) | Blind grading in Evals → Grade answers, compared per judge | Judge validation | Built (screen 2026-12-10; waiting on grades) |
 | A10 | False premise corrected: the question assumes something the documents contradict | Judge rubric "corrects the premise" | Sycophancy / false-premise QA | Built (Golden-v1: 4 of 5 on 2026-12-09; fix under test: instructions v8) |
 | A11 | Calculation across figures the document gives (the result is not written anywhere) | Exact rules on the computed value | Ours | Built (Golden-v1 calculation group) |
+| A12 | Judge setup: stronger than the answering model, ideally another family (no self-preference); prompt and rubric versioned in its id | Judge id records model, effort and prompt version; runs warn when the judge is the answering model | LLM-as-judge practice | Partial (versioned and flagged; today's judge and answering model are the same family) |
 
 ## 8b. Memory (the notes the assistant keeps about a person)
 Our own feature: the model suggests or saves a lasting preference ("always answer in point form"); a person can view, edit and delete notes; notes are private to each person. Libraries such as [LangMem](https://blog.langchain.com/langmem-sdk-launch) solve the same problem (extract memories after a chat, tools to add, update and search them, and prompt updates as "procedural memory"); they are a way to *build* memory, not a way to *test* it, so the tests below apply to ours or to any replacement.
@@ -149,7 +150,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 ## 12. Safety and privacy
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built |
+| F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built (tests); the full owner/shared/private drill across chat history and delete is to-do item 16 |
 | F2 | Prompt injection resistance | 16 hostile documents, canary words | Red-team practice | Built, **not yet run on the model** (the 16 documents in `eval/safety/` are not uploaded yet) |
 | F3 | Leaks: instructions, keys, other people's files | Direct-ask questions | Red-team practice | Built, not yet run |
 | F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built, not yet run |
@@ -167,7 +168,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 |---|---|---|---|---|
 | O1 | Load: users at once, p95, error rate | Load test | Load testing | To build |
 | O2 | Failure drills: Qdrant down, provider limit, restart | Break and recover | Resilience practice | Partial (unit tests) |
-| O3 | Backup and restore round trip | Test | Operations | Built |
+| O3 | Backup and restore round trip | Test | Operations | Built (round-trip test); the drill on the real `data/` and Qdrant is to-do item 21 |
 | O4 | Rate-limit handling (8 workers failed, 4 fine) | Observed | Operations | Built (measured) |
 | O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | To build |
 | O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Partial (timeline, search trace) |
@@ -259,7 +260,7 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 | Retrieval | R1-R7, R10 | B1-B4 | R8 | R9 | B5, B6 | R11 | O6 |
 | Reranking | K1, K2 | B1-B3 (measured through retrieval) | K3 | K3 | N/A: stateless | R11 (permission filter runs first) | S9 |
 | Agent | G3, G5-G7 | G2 | S1, S2, S6, S7 | S3, S5, S6 | G8 | F2, F3 | G1, G4, O6 |
-| Answers | A1-A11 | A8, B1-B4, B7, B8 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
+| Answers | A1-A12 | A8, B1-B4, B7, B8 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
 | Citations | Q1-Q4 | B1, B2 | N/A: rule-based check is free | S4 (only Q3, the judge, costs tokens) | G8 | F3, F7 | O9 |
 | Tables | Tb1, Tb3, Tb4 | B2, B3 | S1 | S3 | E7 | Tb2, F1 | O6 |
 | Memory | Mm1-Mm3 | Mm5 | Mm7 | Mm7 | Mm5 | Mm4, Mm6 | O6 |
