@@ -49,7 +49,10 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   **Golden-v1 started 2026-12-10:** 30 hand-written hard questions saved as pending (budget 6, IPCC 6,
   Constitution 5, EBA 5, Speckled Band 4, NIST 4; 5 traps, 7 multi-part, 6 exact numbers/ids, 6 conditions, 4
   everyday wording; 9 held out as test), every quote checked against the indexed text. CSVs left for the tables
-  phase. Still to do: the comparison test (with the user's OK) and the rest of Golden-v1 (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
+  phase. Round 1 scored 30/30 (2026-12-09), so round 2 added 20 harder ones (calculations, 3-place joins,
+  false premises, table cells, negation, near-miss traps; 6 test), pending approval. Drafter comparison on NIST:
+  RAGAS kept 20/33 (vaguer, almost all judge questions, 90% passed); ours kept 20/29 (run pending). Still to
+  do: 30 from our drafter + 20 RAGAS multi-hop across all documents (with the user's OK) (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
   held out; test with the chat model since both drafters use the judge model).
 - [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
