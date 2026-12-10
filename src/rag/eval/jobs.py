@@ -709,7 +709,8 @@ class EvalJobs:
                          + (". Answers the judge could not score count as wrong." if errors or missed else "."))
 
     def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
-                       versions: dict[str, str] | None = None, est_tokens: int = 0) -> dict[str, Any]:
+                       versions: dict[str, str] | None = None, est_tokens: int = 0,
+                       source: str = "ours") -> dict[str, Any]:
         """Draft questions for a custom set in the background (it takes minutes): progress by model call, Stop keeps
         what is already written, every draft is stored pending."""
         from rag.eval import draft
@@ -732,7 +733,8 @@ class EvalJobs:
                                  target=int(opts.n),
                                  cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
                                  day_cap_tokens=int(lim["per_day_tokens"]))
-                store.add_audit(who, "drafting started", {"set": name, "questions": opts.n, "level": opts.complexity,
+                store.add_audit(who, "drafting started", {"set": name, "questions": opts.n, "drafter": source,
+                                                          "level": opts.complexity,
                                                           "kinds": list(opts.kinds), "checked": opts.check,
                                                           "own instructions": bool(opts.instructions.strip())})
             finally:
@@ -761,14 +763,19 @@ class EvalJobs:
                                                         {**now.get("checked", {}), **(versions or {})}))
                         state.drafted += len(batch)
 
+                    extra = {"ragas": 0}  # tokens RAGAS's own process used while writing
+
                     def step() -> None:
                         state.done = min(state.total, state.done + 1)
-                        state.tokens = int(getattr(lj, "tokens", 0) or 0)  # shown live: drafting has no price
+                        # shown live: drafting has no price
+                        state.tokens = int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
 
                     def more_calls(n: int) -> None:  # a top-up round replaces drafts the checks left out
                         state.total += n
 
-                    guard = self._guard(state, lambda: int(getattr(lj, "tokens", 0) or 0))
+                    def drafting_tokens() -> int:
+                        return int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
+                    guard = self._guard(state, drafting_tokens)
                     limit_hit: list[str] = []
 
                     def stop_now() -> bool:  # Stop, or a token limit reached: no further model call starts
@@ -781,18 +788,32 @@ class EvalJobs:
                         return False
 
                     try:
-                        res = draft.draft_set(lj.ask, units, opts, existing, workers=3, step=step, on_batch=on_batch,
-                                              cancelled=stop_now, more_calls=more_calls)
+                        if source == "ragas":
+                            samples, why = self._ragas_write(state, units, int(opts.n), email, guard, extra)
+                            if not samples:
+                                state.status = "stopped" if state.cancel.is_set() else "failed"
+                                state.message = why or "RAGAS wrote no questions from this text."
+                                return
+                            state.total, state.done = len(samples) * (2 if opts.check else 1), 0
+                            state.message = f"RAGAS wrote {len(samples)}; turning them into our format and checking."
+                            res = draft.from_ragas(lj.ask, samples, units, opts, existing, workers=3, step=step,
+                                                   on_batch=on_batch, cancelled=stop_now)
+                            if why:
+                                res.notes.append(why)
+                        else:
+                            res = draft.draft_set(lj.ask, units, opts, existing, workers=3, step=step,
+                                                  on_batch=on_batch, cancelled=stop_now, more_calls=more_calls)
                     finally:
                         lj.close()
-                        spent = int(getattr(lj, "tokens", 0) or 0)
+                        spent = int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
                         state.tokens = spent
                         if spent:  # drafting is paid for with the same key: the day's ledger counts it
                             st.add_spend("draft", "", spent, None, {"set": name, **(getattr(lj, "used", {}) or {})})
                     dropped = sum(res.dropped.values())
                     why = "; ".join(f"{n} {k}" for k, n in res.dropped.most_common())
-                    state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked (written and checked by "
-                                     f"{lj.name})"
+                    state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked ("
+                                     + ("written by RAGAS, " if source == "ragas" else "")
+                                     + f"written and checked by {lj.name})"
                                      + (f"; left out {dropped}: {why}" if dropped else "")
                                      + (". " + " ".join(res.notes) if res.notes else "")
                                      + (f". Stopped early: {limit_hit[0]}" if limit_hit else "")
@@ -815,13 +836,74 @@ class EvalJobs:
             return state.public()
 
     # ------------------------------------------------------------------------------------------- RAGAS
-    def _spawn(self, args: dict[str, Any]) -> subprocess.Popen[str]:
-        """The RAGAS process (its own: the server never loads RAGAS). Its error output is dropped: it could carry
-        request details; it reports failures on its own output as {"type": "error", ...}."""
+    def _spawn(self, args: dict[str, Any], module: str = "rag.eval.ragas_eval") -> subprocess.Popen[str]:
+        """A RAGAS process (its own: the server never loads RAGAS). Its error output is dropped: it could carry
+        request details; it reports failures on its own output as {"type": "error", ...}. The drafting process gets
+        its arguments in a file (the chosen text is too long for a command line)."""
         src = str(Path(__file__).resolve().parents[2])  # the directory holding the `rag` package
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(x for x in (src, os.environ.get("PYTHONPATH", "")) if x)}
-        return subprocess.Popen([sys.executable, "-m", "rag.eval.ragas_eval", json.dumps(args)], stdout=subprocess.PIPE,
+        arg = json.dumps(args)
+        if module == "rag.eval.ragas_draft":
+            tmp = Path(self.settings.data_dir) / "eval" / f"ragas-draft-{os.getpid()}-{time.time_ns()}.json"
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(arg, encoding="utf-8")
+            arg = str(tmp)
+        return subprocess.Popen([sys.executable, "-m", module, arg], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True, env=env)
+
+    def _ragas_write(self, state: JobState, units: list[Any], n: int, email: str, guard: Any,
+                     used: dict[str, int]) -> tuple[list[dict[str, Any]], str]:
+        """RAGAS writes questions from the chosen text in its own process: (samples, why it stopped or ""). The
+        tokens it uses are kept in used["ragas"] as they come. Stop and the token limits end the process."""
+        pieces = [{"text": p.text, "file": u.file, "section": p.section, "page_start": p.page_start,
+                   "page_end": p.page_end} for u in units for p in u.pieces]
+        proc = self._spawn({"data_dir": str(self.settings.data_dir), "email": email, "pieces": pieces, "n": n},
+                           "rag.eval.ragas_draft")
+        samples: list[dict[str, Any]] = []
+        why = ""
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(0.5):
+                if state.cancel.is_set() and proc.poll() is None:
+                    proc.terminate()
+
+        threading.Thread(target=watch, daemon=True, name=f"ragas-draft-watch-{state.id}").start()
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                kind = msg.get("type")
+                if "tokens" in msg:
+                    used["ragas"] = int(msg["tokens"])
+                    state.tokens = used["ragas"]
+                if kind == "start":
+                    state.message = (f"RAGAS is reading {msg.get('passages')} passages and building its map of the "
+                                     f"text, then writes about {msg.get('asked')} questions. This takes minutes.")
+                elif kind == "sample":
+                    samples.append({k: msg.get(k) for k in ("question", "reference", "contexts", "synthesizer")})
+                elif kind == "error":
+                    why = f"RAGAS stopped: {str(msg.get('text', ''))[:200]}"
+                if kind in ("progress", "start", "sample"):
+                    try:
+                        guard()
+                    except permission.EvalPermissionError as exc:
+                        why = str(exc)
+                        proc.terminate()
+                        break
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        finally:
+            done.set()
+            if proc.poll() is None:
+                proc.kill()
+            for old in (Path(self.settings.data_dir) / "eval").glob("ragas-draft-*.json"):
+                old.unlink(missing_ok=True)
+        return samples, why
 
     def _ragas(self, state: JobState, store: AdminStore, run_id: str, opts: dict[str, Any], email: str,
                check_permission: bool = False) -> None:

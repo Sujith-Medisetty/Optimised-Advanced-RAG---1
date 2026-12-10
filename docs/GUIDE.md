@@ -1110,6 +1110,23 @@ model's; the page warns when the judge is the model being tested. Table files ar
 skipped (planned: the model writes a query, the query's result becomes the key). Drafting is checked against the
 per-run token limit before it starts, and its tokens count in the day's spend.
 
+#### Drafted by RAGAS (optional extra)
+
+Draft with AI → **Drafted by: RAGAS**. `src/rag/eval/ragas_draft.py` runs RAGAS's test-set generator in its own
+process (the server never loads RAGAS). It reads up to 40 passages spread over the chosen text (each at least 300
+characters), builds its knowledge graph (a summary, themes and named things per passage, about 4 model calls each:
+most of the cost) and writes about 1.6× the questions asked: **single-hop** (one passage) and **multi-hop** (several
+linked passages: the kind our drafter rarely writes). It does not write "not in the document" questions; difficulty,
+kinds and the owner's instructions do not apply.
+
+Each RAGAS question then goes through `draft.from_ragas`: one call turns it into our format (kind facts or judge,
+expected answer, required facts or rubric, evidence quotes copied from its passages; the question itself is never
+changed), and it must pass **our** checks: scorable (`_checkable`), grounded word for word in its own passages,
+not copying the text (`copied_run`), and, when double-checking is on, answered back from the text alone. Kept ones are
+pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table compares them), with
+"Drafted by RAGAS (…)" in their notes. The model is the drafter's (the saved judge model when there is one); RAGAS's
+tokens and ours count in the day's spend and the limits; Stop ends the RAGAS process.
+
 ### 13.4 Tests
 
 `pytest` runs about 1,070 tests against a **real Qdrant server**, with offline embeddings and a scripted fake chat

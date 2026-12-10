@@ -162,3 +162,27 @@ def test_citation_markers_leave_the_answer_and_asides_leave_the_expected_answer(
     assert ragas_eval.core_expected("MEASURE 2.8 (not MEASURE 2.7, which is security and resilience).") == "MEASURE 2.8."
     assert ragas_eval.core_expected("Robustness (or generalizability).") == "Robustness."
     assert ragas_eval.core_expected("(only an aside)") == "(only an aside)", "never empty"
+
+
+def test_ragas_drafting_picks_long_passages_spread_over_the_text_and_estimates_its_cost() -> None:
+    from rag.eval import ragas_draft
+
+    pieces = [{"text": ("x" * 400) if i % 2 == 0 else "short"} for i in range(200)]
+    chosen = ragas_draft.pick(pieces, limit=10)
+    assert len(chosen) == 10 and all(len(p["text"]) >= ragas_draft.MIN_PASSAGE_CHARS for p in chosen)
+    assert chosen[0] is pieces[0] and chosen[-1] is not pieces[2], "spread over the text, not the first ten"
+    est = ragas_draft.estimate(40, 10, True)
+    assert est["written"] == 16 and est["calls"] == 40 * 4 + 16 * 3 + 16 * 2 and est["tokens"]["mid"] > 0
+
+
+def test_the_ragas_drafting_adapters_answer_through_our_model() -> None:
+    from langchain_core.prompt_values import StringPromptValue
+
+    from rag.eval import ragas_draft
+
+    seen: list[str] = []
+    llm = ragas_draft.make_llm(lambda system, user: seen.append(user) or '{"ok": 1}')
+    out = asyncio.run(llm.agenerate_text(StringPromptValue(text="write a question"), n=2))
+    assert [g.text for g in out.generations[0]] == ['{"ok": 1}', '{"ok": 1}'] and seen == ["write a question"] * 2
+    emb = ragas_draft.make_embeddings(lambda texts: [[float(len(t))] for t in texts])
+    assert emb.embed_query("abc") == [3.0] and asyncio.run(emb.aembed_documents(["a", "bb"])) == [[1.0], [2.0]]

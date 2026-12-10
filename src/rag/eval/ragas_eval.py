@@ -318,15 +318,33 @@ def emit(**fields: Any) -> None:
     print(json.dumps(fields), flush=True)
 
 
-def run(args: dict[str, Any]) -> int:
-    """Score one stored run. `args`: run_id, data_dir, email, judge {mode, effort}, metrics, workers,
-    check_permission. Writes progress lines; returns the exit code."""
+def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]], list[list[float]]], Any]:
+    """(the app's embedder as texts -> vectors, with the person's own saved Voyage key; the database to close)."""
     from rag import credentials
     from rag.api.db import AppDB
-    from rag.api.evals_view import store_path
     from rag.api.settings import SettingsService
     from rag.api.vault import load_box
     from rag.app import build_embedder
+
+    db = AppDB(settings.data_dir / "app.db")
+    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+    effective = settings.model_copy(update=prefs.workspace_overrides())
+    found = db.user_by_email(email) if email else None
+    user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
+    creds = prefs.service_credentials(user.id) if user else {}
+    embedder = build_embedder(effective, deferred=True)
+    lock = threading.Lock()
+
+    def embed_texts(texts: list[str]) -> list[list[float]]:
+        with lock, credentials.using(creds):
+            return [list(v) for v in embedder.embed_documents(texts)]
+    return embed_texts, db
+
+
+def run(args: dict[str, Any]) -> int:
+    """Score one stored run. `args`: run_id, data_dir, email, judge {mode, effort}, metrics, workers,
+    check_permission. Writes progress lines; returns the exit code."""
+    from rag.api.evals_view import store_path
     from rag.config import Settings
     from rag.eval import qsets
     from rag.eval.failures import explain
@@ -363,22 +381,7 @@ def run(args: dict[str, Any]) -> int:
     except Exception as exc:  # noqa: BLE001
         emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
         return 2
-    embed_fn = None
-    db = None
-    if "answer_relevancy" in metrics:
-        db = AppDB(data_dir / "app.db")
-        prefs = SettingsService(db, load_box(settings.settings_key, data_dir), settings)
-        effective = settings.model_copy(update=prefs.workspace_overrides())
-        found = db.user_by_email(args["email"]) if args.get("email") else None
-        user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
-        creds = prefs.service_credentials(user.id) if user else {}
-        embedder = build_embedder(effective, deferred=True)
-        lock = threading.Lock()
-
-        def embed_texts(texts: list[str]) -> list[list[float]]:
-            with lock, credentials.using(creds):
-                return [list(v) for v in embedder.embed_documents(texts)]
-        embed_fn = embed_texts
+    embed_fn, db = open_embedder(settings, args.get("email")) if "answer_relevancy" in metrics else (None, None)
 
     llm = make_llm(lj.ask)
     emb = make_embeddings(embed_fn) if embed_fn else None

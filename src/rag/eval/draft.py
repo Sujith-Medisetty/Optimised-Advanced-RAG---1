@@ -740,3 +740,168 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
                            "the checks. Choose more documents, or another difficulty or kind.")
     total.notes = list(dict.fromkeys(total.notes))
     return total
+
+
+# ------------------------------------------------------------------------------------------------ from RAGAS
+# RAGAS (eval/ragas_draft.py, its own process) writes questions with a free-text reference answer and the passages
+# behind them. Each is turned into our format by one call, then put through exactly the checks our own drafts pass.
+RAGAS_GROUPS = {"single": "ragas-single-hop", "multi": "ragas-multi-hop"}
+
+_FROM_RAGAS = """You turn a test question, already written, into a scorable test item, using ONLY the text given.
+Do not change the question. Return ONE JSON object and nothing else.
+Decide "kind":
+- "facts" when the right answer is made of short exact facts (numbers, dates, names, terms of at most 3 words);
+- "judge" when the answer is an explanation, a reason, a comparison or a description.
+Always give "expected": the right answer in one or two sentences, from the text, and "evidence": a list of short
+quotes copied EXACTLY from the text that hold the answer (one per place the answer needs).
+For "facts" add "must_include": one group per required fact, a group being the ways that fact may be written
+(copied exactly as in the text).
+For "judge" add "rubric": 2 to 4 short points a correct answer must cover, each one fact from the text answering
+part of the question as asked; and "mistakes": 1 or 2 plausible wrong statements.
+If the text does not hold a clear answer to the question, return {"kind": "none"}.
+"""
+
+
+def _ragas_job(sample: dict[str, Any], pieces: Mapping[str, tuple[str, Piece]]) -> Job | None:
+    """The passages a RAGAS question was written from, found among the chosen ones (RAGAS was given their exact
+    text). None when none is found."""
+    units: list[Unit] = []
+    for ctx in sample.get("contexts", []):
+        hit = pieces.get(" ".join(str(ctx).split()))
+        if hit is not None:
+            units.append(Unit(hit[0], hit[1].section, [hit[1]]))
+    return Job("judge", 1, units) if units else None
+
+
+def _hops(sample: dict[str, Any]) -> str:
+    return "multi" if "multi" in str(sample.get("synthesizer", "")).lower() else "single"
+
+
+def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tuple[dict[str, Any] | None, str]:
+    """(our item, "") or (None, why it was left out): conversion, then our grounding, scorability and copy checks,
+    then (when asked) the answer-back from the text alone."""
+    question = str(sample["question"]).strip()
+    try:
+        raw = parse_object_reply(ask(_FROM_RAGAS, f"Text:\n\n{job.text}\n\nQuestion: {question}\n\n"
+                                                  f"Answer written with it: {sample.get('reference', '')}"))
+    except ValueError:
+        return None, "the model's reply could not be read"
+    kind = str(raw.get("kind", "")).strip()
+    if kind not in ("facts", "judge"):
+        return None, "no clear answer in its passages"
+    item = {**raw, "question": question}
+    if len(question) < 12 or not str(item.get("expected", "")).strip():
+        return None, "unusable"
+    if why := _checkable(item, kind):
+        return None, why
+    if not _grounded(item, kind, norm(job.text)):
+        return None, "not found word for word in the text"
+    if copied_run(question, job.text) >= COPIED_RUN:
+        return None, "copies the document's wording"
+    if opts.check:
+        try:
+            answers = {int(a["n"]): str(a.get("answer", "")) for a in parse_json_list(
+                ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n1. {question}")) if isinstance(a, dict) and "n" in a}
+        except (ValueError, TypeError):
+            answers = {}
+        if not answers.get(1) or not _matches(item, kind, answers[1]):
+            return None, "answer key did not survive the answer-back check"
+    return {"raw": item, "kind": kind}, ""
+
+
+def parse_object_reply(reply: str) -> dict[str, Any]:
+    """The one JSON object of a reply (a list holding one object is accepted)."""
+    text = re.sub(r"<think>.*?</think>", "", reply, flags=re.S | re.I).strip()
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fenced:
+        text = fenced.group(1).strip()
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch in "{[":
+            try:
+                val = dec.raw_decode(text[i:])[0]
+            except ValueError:
+                continue
+            if isinstance(val, list) and val and isinstance(val[0], dict):
+                val = val[0]
+            if isinstance(val, dict):
+                return val
+    raise ValueError("no JSON object in the reply")
+
+
+def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit], opts: Options,
+               existing: Sequence[dict[str, Any]], *, workers: int = 3, step: Callable[[], None] | None = None,
+               on_batch: Callable[[list[dict[str, Any]]], None] | None = None,
+               cancelled: Callable[[], bool] | None = None) -> Result:
+    """RAGAS's questions as pending questions of the set: at most `opts.n`, each passing our checks. Grouped by
+    single-hop and multi-hop, so a run shows how each kind does; the notes say they came from RAGAS."""
+    pieces = {" ".join(p.text.split()): (u.file, p) for u in units for p in u.pieces}
+    total = Result(asked=opts.n)
+    taken_ids = {str(q.get("id")) for q in existing}
+    texts = [str(q.get("question", "")) for q in existing]
+    counter = len(taken_ids)
+    lock = threading.Lock()
+    tick = step or (lambda: None)
+    fatal: list[Failure] = []
+
+    def one(sample: dict[str, Any]) -> tuple[dict[str, Any], Job | None, dict[str, Any] | None, str]:
+        job = _ragas_job(sample, pieces)
+        if job is None:
+            return sample, None, None, "its passages were not found in the chosen files"
+        if fatal or (cancelled and cancelled()):
+            return sample, job, None, ""
+        try:
+            got, why = check_ragas(ask, sample, job, opts)
+        except Exception as exc:  # noqa: BLE001 - never keep the message
+            f = explain(exc)
+            if not f.retry:
+                with lock:
+                    fatal.append(f)
+            got, why = None, "the model call failed"
+        finally:
+            with lock:
+                tick()
+        return sample, job, got, why
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for fut in as_completed([pool.submit(one, s) for s in samples]):
+            sample, job, got, why = fut.result()
+            if got is None or job is None:
+                if why:
+                    total.dropped[why] += 1
+                continue
+            if len(total.drafted) >= opts.n:
+                total.dropped["more than asked for"] += 1
+                continue
+            if any(similar(str(got["raw"]["question"]), t) for t in texts):
+                total.dropped["duplicate of another question"] += 1
+                continue
+            counter += 1
+            qid = f"ragas-{counter}"
+            while qid in taken_ids:
+                counter += 1
+                qid = f"ragas-{counter}"
+            q = finalize(got["raw"], got["kind"], job, qid, opts)
+            if q is None:
+                total.dropped["unusable"] += 1
+                continue
+            hops = _hops(sample)
+            q["group"] = RAGAS_GROUPS[hops]
+            q["notes"] = (f"Drafted by RAGAS ({sample.get('synthesizer') or hops + '-hop'}) from: "
+                          + " + ".join(dict.fromkeys(u.label for u in job.units))[:160]
+                          + (", answer-back checked" if opts.check else ", not double-checked"))[:500]
+            taken_ids.add(qid)
+            texts.append(str(q["question"]))
+            total.drafted.append(q)
+            if on_batch:
+                on_batch([q])
+    if fatal:
+        total.notes.append(f"Drafting stopped: {fatal[0].text}.")
+    short = opts.n - len(total.drafted)
+    if short > 0 and not fatal and not (cancelled and cancelled()):
+        total.notes.append(f"{short} could not be made: RAGAS wrote {len(samples)} and the rest did not pass our "
+                           "checks. Choose more text, or ask for fewer.")
+    multi = sum(1 for q in total.drafted if q["group"] == RAGAS_GROUPS["multi"])
+    if total.drafted:
+        total.notes.append(f"{multi} of the {len(total.drafted)} kept need more than one passage (multi-hop).")
+    return total

@@ -146,6 +146,7 @@ class DraftBody(BaseModel):
     check: bool = True  # a second pass answers each question from the text alone and drops the ones that disagree
     instructions: str = Field("", max_length=1000)  # the owner's own guidance for the question writer
     acknowledged: bool = False
+    source: str = Field("ours", pattern="^(ours|ragas)$")  # who writes: our drafter, or RAGAS (optional extra)
 
 
 class SetupBody(BaseModel):
@@ -1583,6 +1584,22 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(400, " ".join(["None of the chosen files has readable text yet.", *notes]))
         return units, notes, versions
 
+    def ragas_draft_estimate(units: list[Any], opts: Any) -> tuple[dict[str, Any], list[str]]:
+        """Calls and tokens of drafting with RAGAS (refused when it is not installed)."""
+        from rag.eval import ragas_draft, ragas_eval
+
+        if not ragas_eval.available():
+            raise HTTPException(400, {"message": 'RAGAS is not installed on this server. Install it with: '
+                                                 'pip install -e ".[ragas]"', "code": "ragas"})
+        pieces = [{"text": p.text} for u in units for p in u.pieces]
+        est = ragas_draft.estimate(len(ragas_draft.pick(pieces)), opts.n, opts.check)
+        notes = [f"RAGAS reads {est['passages']} passages spread over the chosen text (about 4 model calls each: "
+                 "most of the cost), then writes about "
+                 f"{est['written']} questions; each is turned into our format and checked like our own drafts.",
+                 "RAGAS writes exact-fact and explanation questions, single-hop and multi-hop; it does not write "
+                 "'not in the document' questions, and difficulty, kinds and your own instructions do not apply."]
+        return est, notes
+
     def draft_options(body: DraftBody, existing: int) -> Any:
         from rag.eval.draft import KINDS, Options
 
@@ -1605,6 +1622,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 raise HTTPException(404, "No such custom set.")
             units, notes, _versions = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
+            if body.source == "ragas":
+                est, rnotes = ragas_draft_estimate(units, opts)
+                return {**est, "questions": opts.n, "sections": len(units), "notes": [*notes, *rnotes],
+                        "limits": evals_view.limits_view(store)["values"]}
             jobs, pnotes = draft.plan(units, opts)
             est = draft.estimate(jobs, opts.check)
             return {**est, "questions": sum(j.k for j in jobs), "sections": len(units), "notes": [*notes, *pnotes],
@@ -1628,8 +1649,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                                      "and costs money.", "code": "invalid"})
             units, _notes, versions = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
-            jobs, _pnotes = draft.plan(units, opts)
-            est = draft.estimate(jobs, opts.check)
+            if body.source == "ragas":
+                est, _rnotes = ragas_draft_estimate(units, opts)
+            else:
+                jobs, _pnotes = draft.plan(units, opts)
+                est = draft.estimate(jobs, opts.check)
             lim = evals_view.limits_view(store)["values"]
             if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                 raise HTTPException(400, {"message": f"This would use about {est['tokens']['mid']:,} tokens, over your "
@@ -1639,7 +1663,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             store.close()
         try:
             return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions,
-                                                   int(est["tokens"]["mid"]))
+                                                   int(est["tokens"]["mid"]), source=body.source)
         except JobError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 

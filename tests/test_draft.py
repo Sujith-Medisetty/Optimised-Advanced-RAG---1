@@ -280,3 +280,76 @@ def test_drafts_that_cannot_be_scored_fairly_are_left_out() -> None:
                          "old manor house."]}
     assert _checkable(bundle, "judge") == "a rubric point that bundles several facts"
     assert _checkable({"rubric": ["Roylott bends the poker into a curve"]}, "judge") == ""
+
+
+# ------------------------------------------------------------------------------------------------ from RAGAS
+def ragas_units() -> list[Unit]:
+    return [Unit("rules.pdf", "1. Returns", [Piece("Customers may return goods within 45 days of delivery. "
+                                                   "Refunds are paid to the original card.", 3, 3, "1. Returns")]),
+            Unit("rules.pdf", "2. Shipping", [Piece("Shipping is free on orders above 50 euros. Express delivery "
+                                                    "costs 9 euros.", 5, 5, "2. Shipping")])]
+
+
+def ragas_sample(question: str, contexts: list[str], synth: str = "single_hop_specific_query_synthesizer") -> Any:
+    return {"question": question, "reference": "…", "contexts": contexts, "synthesizer": synth}
+
+
+def converter(system: str, prompt: str) -> str:
+    """Turns RAGAS's question into our format from the text it is shown; answers back from the text."""
+    if "NOT STATED" in system:
+        return json.dumps([{"n": 1, "answer": "45 days, and free shipping above 50 euros"}])
+    assert "Do not change the question" in system
+    if "colour" in prompt:
+        return json.dumps({"kind": "none"})
+    if "warranty" in prompt:  # a fact the text does not hold: the grounding check must drop it
+        return json.dumps({"kind": "facts", "expected": "2 years", "must_include": [["2 years"]],
+                           "evidence": ["2 years"]})
+    if "Shipping is free" in prompt:
+        return json.dumps({"kind": "judge", "expected": "45 days; shipping free above 50 euros.",
+                           "rubric": ["45 days to return", "free shipping above 50 euros"], "mistakes": ["30 days"],
+                           "evidence": ["within 45 days of delivery", "free on orders above 50 euros"]})
+    return json.dumps({"kind": "facts", "expected": "45 days.", "must_include": [["45 days"]],
+                       "evidence": ["within 45 days of delivery"]})
+
+
+def test_ragas_questions_are_turned_into_ours_and_pass_our_checks() -> None:
+    from rag.eval.draft import from_ragas
+
+    units = ragas_units()
+    a, b = units[0].pieces[0].text, units[1].pieces[0].text
+    samples = [ragas_sample("How long do I have to send something back after it arrives?", [a]),
+               ragas_sample("If I return an order, how long do I have, and when is delivery free of charge?", [a, b],
+                            "multi_hop_specific_query_synthesizer"),
+               ragas_sample("What colour are the delivery boxes in the shop?", [a]),
+               ragas_sample("How long is the warranty on goods I buy here?", [a]),
+               ragas_sample("Where is the head office located these days?", ["text that is in no chosen file"])]
+    calls = Counter[str]()
+    res = from_ragas(converter, samples, units, Options(n=5, check=True), [], step=lambda: calls.update(["x"]))
+    got = {q["question"]: q for q in res.drafted}
+    assert len(got) == 2
+    single = got[samples[0]["question"]]
+    assert single["group"] == "ragas-single-hop" and single["kind"] == "facts" and single["pages"] == [3]
+    assert single["status"] == "pending" and single["id"].startswith("ragas-") and "Drafted by RAGAS" in single["notes"]
+    multi = got[samples[1]["question"]]
+    assert multi["group"] == "ragas-multi-hop" and multi["kind"] == "judge" and len(multi["rubric"]) == 2
+    assert res.dropped == Counter({"no clear answer in its passages": 1, "not found word for word in the text": 1,
+                                   "its passages were not found in the chosen files": 1})
+    assert any("1 of the 2 kept need more than one passage" in n for n in res.notes)
+
+
+def test_ragas_questions_failing_the_answer_back_or_over_the_count_are_left_out() -> None:
+    from rag.eval.draft import from_ragas
+
+    units = ragas_units()
+    a = units[0].pieces[0].text
+
+    def wrong_back(system: str, prompt: str) -> str:
+        return json.dumps([{"n": 1, "answer": "NOT STATED"}]) if "NOT STATED" in system else converter(system, prompt)
+    res = from_ragas(wrong_back, [ragas_sample("How long do I have to send something back after it arrives?", [a])],
+                     units, Options(n=5, check=True), [])
+    assert not res.drafted and res.dropped["answer key did not survive the answer-back check"] == 1
+    many = [ragas_sample(f"How long do I have to send item number {i} back after it arrives home?", [a])
+            for i in range(3)]
+    capped = from_ragas(converter, many, units, Options(n=1, check=False), [])
+    assert len(capped.drafted) == 1 and capped.dropped["more than asked for"] + capped.dropped[
+        "duplicate of another question"] == 2

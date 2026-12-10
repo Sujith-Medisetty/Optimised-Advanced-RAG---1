@@ -44,8 +44,9 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   inside the cost guards. Installed as an optional extra, run as its own process (never loaded by the server's chat).
   **Built 2026-12-10: part (2), RAGAS scores** (`src/rag/eval/ragas_eval.py`, GUIDE 13.2 "RAGAS scores"): Run a
   test → "Also score with RAGAS", the sparkle button on a stored run, the Results panel with unsupported claims. Not yet
-  tested with a real model (needs the user's OK). Still to build: RAGAS scores in Compare; part (1), RAGAS as a second
-  drafter; then the comparison test and Golden-v1 (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
+  tested with a real model (needs the user's OK). **Built 2026-12-10:** RAGAS v3 cleaning, RAGAS in Compare, per-answer
+  RAGAS scores, and part (1), RAGAS as a second drafter (`src/rag/eval/ragas_draft.py`, `draft.from_ragas`; GUIDE 13.3).
+  Still to do: the comparison test (with the user's OK) and Golden-v1 (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
   held out; test with the chat model since both drafters use the judge model).
 - [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one

@@ -804,3 +804,72 @@ def test_compare_shows_ragas_changes_over_the_questions_both_runs_have(
     finally:
         store.close()
     assert "ragas" in c.get(f"/api/evals/compare?a={first}&b={second}").json()
+
+
+class FakeDraftProcess:
+    """Stands in for RAGAS's drafting process: prints a start line, one question written from the chosen text, and
+    done, as the real one does."""
+    def __init__(self, args: dict[str, Any], tokens: int = 50_000) -> None:
+        passage = next(p["text"] for p in args["pieces"] if "45 days" in p["text"])
+        lines = [{"type": "start", "passages": len(args["pieces"]), "asked": 2, "tokens": 0},
+                 {"type": "sample", "question": "How many days do customers have to return physical goods?",
+                  "reference": "45 days", "contexts": [passage], "synthesizer": "single_hop_specific"},
+                 {"type": "done", "written": 1, "tokens": tokens}]
+        self.args = args
+        self.stdout = iter(json.dumps(x) + "\n" for x in lines)
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def terminate(self) -> None: ...
+
+    def kill(self) -> None: ...
+
+
+def test_drafting_with_ragas_runs_our_checks_on_its_questions_and_counts_its_tokens(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import jobs, live_judge, ragas_eval
+    from test_api import POLICY, upload
+
+    _, ctx = stack
+
+    class Converter(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            if "NOT STATED" in system:
+                return json.dumps([{"n": 1, "answer": "45 days"}])
+            assert "Do not change the question" in system and "45 days" in prompt
+            return json.dumps({"kind": "facts", "expected": "45 days", "must_include": [["45 days"]],
+                               "evidence": ["45 days"]})
+
+    spawned: list[tuple[dict[str, Any], str]] = []
+
+    def spawn(self: Any, args: dict[str, Any], module: str = "") -> FakeDraftProcess:
+        spawned.append((args, module))
+        return FakeDraftProcess(args)
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Converter())
+    monkeypatch.setattr(jobs.EvalJobs, "_spawn", spawn)
+    monkeypatch.setattr(ragas_eval, "available", lambda: True)
+    c = admin(stack)
+    doc = upload(c, ctx, "policy.md", POLICY)
+    make_set(c, questions=[])
+    body = {"file_ids": [doc["id"]], "n": 1, "source": "ragas"}
+    est = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H).json()
+    assert est["written"] == 2 and any("RAGAS reads" in n for n in est["notes"])
+    r = c.post("/api/evals/sets/mine/draft", json={**body, "acknowledged": True}, headers=H)
+    assert r.status_code == 200, r.text
+    job = wait_job(ctx)
+    assert job["status"] == "done" and "Drafted 1 of 1" in job["message"] and "written by RAGAS" in job["message"]
+    assert spawned[0][1] == "rag.eval.ragas_draft" and spawned[0][0]["n"] == 1
+    q = c.get("/api/evals/sets/mine").json()["items"][0]
+    assert q["status"] == "pending" and q["group"] == "ragas-single-hop" and q["must_include"] == [["45 days"]]
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    try:
+        assert sum(t for t, _ in store.spend_rows("draft")) >= 50_000, "RAGAS's own tokens count in the day's spend"
+    finally:
+        store.close()
+    monkeypatch.setattr(ragas_eval, "available", lambda: False)
+    off = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H)
+    assert off.status_code == 400 and "not installed" in off.json()["detail"]["message"]
