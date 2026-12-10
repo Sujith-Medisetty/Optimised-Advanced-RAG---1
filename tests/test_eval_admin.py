@@ -778,3 +778,29 @@ def test_ragas_is_refused_when_it_is_not_installed(
     monkeypatch.setattr(ragas_eval, "available", lambda: False)
     r = admin(stack).post(f"/api/evals/{run_id}/ragas", json={}, headers=H)
     assert r.status_code == 400 and "not installed" in r.json()["detail"]["message"]
+
+
+def test_compare_shows_ragas_changes_over_the_questions_both_runs_have(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, ctx = stack
+    first = finished_run(stack, monkeypatch)
+    c = admin(stack)
+    start(c)
+    second = str(wait_job(ctx)["run_id"])
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    try:
+        assert evals_view.compare_ragas(store, first, second) is None, "nothing to compare without RAGAS scores"
+        qids = [r.qid for r in store.answers(first)]
+        for run, v, grader in ((first, 0.5, "m@medium|ragas3"), (second, 1.0, "m@medium|ragas3")):
+            for q in qids:
+                store.put_ragas(run, q, 1, grader, {"scores": {"faithfulness": v}})
+        got = evals_view.compare_ragas(store, first, second)
+        assert got is not None and got["same_grader"]
+        assert got["metrics"] == [{"metric": "faithfulness", "label": got["metrics"][0]["label"],
+                                   "questions": len(set(qids)), "before": 0.5, "after": 1.0}]
+        store.put_ragas(second, qids[0], 1, "other@medium|ragas3", {"scores": {"faithfulness": 0.0}})
+        later = evals_view.compare_ragas(store, first, second)
+        assert later is not None and not later["same_grader"], "another grader is said"
+    finally:
+        store.close()
+    assert "ragas" in c.get(f"/api/evals/compare?a={first}&b={second}").json()

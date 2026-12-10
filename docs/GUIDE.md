@@ -1029,6 +1029,12 @@ page: the server never imports RAGAS (checked by a test), so chat and search are
   run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
 - **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each answer's searches returned and its read tools returned (at most 30;
   context precision uses the first 10, one model call each).
+- **Cleaning (version 3):** citation markers (`[1]`, `[2, 3]`) are taken out of the answer (RAGAS read them as
+  claims about a source it cannot see), and bracketed asides out of the expected answer (`MEASURE 2.8 (not MEASURE
+  2.7, …)`: a good answer need not repeat a side note). Our own scoring and the judge still see both whole.
+- **Per answer and in Compare:** each answer in Results shows its RAGAS scores under the question, its details when
+  opened, a "RAGAS below 70%" filter and `ragas_…` columns in the CSV; Compare shows each RAGAS average before → after
+  over the questions both runs have, and says when the two were graded differently.
 - **Not scored:** not-in-the-document questions (a refusal has no claims), answers with errors. A score that cannot
   apply is left out with the reason (no passages, no expected answer).
 - **Cost:** about 25,000 tokens per answer for the default three (an assumption until scored runs give a real average

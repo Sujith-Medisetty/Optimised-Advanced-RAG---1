@@ -301,7 +301,37 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
                       "spend": spend_of(rb)},
             "comparison": cmp, "verdict": {"kind": kind, "why": why}, "changed": changed, "groups": groups,
             "same_judge": ja == jb, "warnings": [*blockers, *notes], "blockers": blockers, "notes": notes,
-            "setup_differences": diff}
+            "setup_differences": diff, "ragas": compare_ragas(store, before, after)}
+
+
+def compare_ragas(store: AdminStore, before: str, after: str) -> dict[str, Any] | None:
+    """RAGAS averages of two runs over the questions both have RAGAS scores for (None when either has none). A
+    different grader (another model, effort or RAGAS version) is said, not blocked: RAGAS is a second opinion."""
+    from rag.eval.ragas_eval import LABELS, METRICS
+
+    ga, sa = store.ragas(before)
+    gb, sb = store.ragas(after)
+    if not sa or not sb:
+        return None
+
+    def per_question(scored: dict[tuple[str, int], dict[str, Any]], metric: str) -> dict[str, float]:
+        vals: dict[str, list[float]] = defaultdict(list)
+        for (qid, _), d in scored.items():
+            v = d.get("scores", {}).get(metric)
+            if v is not None:
+                vals[qid].append(float(v))
+        return {q: sum(v) / len(v) for q, v in vals.items()}
+
+    rows = []
+    for m in METRICS:
+        qa, qb = per_question(sa, m), per_question(sb, m)
+        both = sorted(set(qa) & set(qb))
+        if not both:
+            continue
+        rows.append({"metric": m, "label": LABELS[m], "questions": len(both),
+                     "before": round(sum(qa[q] for q in both) / len(both), 4),
+                     "after": round(sum(qb[q] for q in both) / len(both), 4)})
+    return {"before_grader": ga, "after_grader": gb, "same_grader": ga == gb, "metrics": rows}
 
 
 # ------------------------------------------------------------------------------------------------ sets

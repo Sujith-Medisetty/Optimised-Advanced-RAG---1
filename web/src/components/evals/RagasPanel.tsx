@@ -23,7 +23,8 @@ export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: R
   const [open, setOpen] = useState(false), [openMiss, setOpenMiss] = useState(false);
   if (!r?.summary) return null;
   const s = r.summary;
-  const old = (r.grader ?? "").endsWith("|ragas1");  // scored before the 10 Dec fixes
+  const version = Number((r.grader ?? "").split("|ragas")[1] ?? "0");
+  const old = version === 1;  // scored before the 10 Dec fixes
   const missed = answers.filter((a) => (a.ragas?.missing?.length ?? 0) > 0)
     .sort((a, b) => (a.ragas?.scores.factual_correctness ?? 1) - (b.ragas?.scores.factual_correctness ?? 1));
   const flagged = answers.filter((a) => (a.ragas?.unsupported?.length ?? 0) > 0)
@@ -42,6 +43,7 @@ export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: R
           </div>
         ); })}
       </div>
+      {version === 2 && <div className="text-xs text-muted mt-2">Scored with version 2: citation markers like [1] and bracketed asides in expected answers could still cause a few false flags (fixed in version 3). Score again to update.</div>}
       {old && <div className="text-sm text-warn mt-2">Scored with the first version (before 10 Dec): its factual correctness is wrong (short expected answers were checked without their question, and correct extra detail counted against the answer), and passages lacked their section names. Score this run with RAGAS again.</div>}
       {missed.length > 0 && <div className="mt-3">
         <button className="text-sm text-accent cursor-pointer" onClick={() => setOpenMiss(!openMiss)}>{openMiss ? "Hide" : "Show"} the {missed.length} answer{missed.length === 1 ? "" : "s"} missing part of the expected answer</button>

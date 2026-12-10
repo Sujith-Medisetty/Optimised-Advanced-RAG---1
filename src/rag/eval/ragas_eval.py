@@ -46,7 +46,8 @@ LABELS = {
 }
 # part of the grader id: scores of another version are kept apart. 2: passages carry their document, section and
 # pages (as the assistant saw them); factual correctness = expected facts covered, judged with the question
-VERSION = 2
+# 3: citation markers ("[1]", "[2, 3]") are taken out of the answer, and bracketed asides out of the expected answer
+VERSION = 3
 MAX_CONTEXTS = 30  # passages given to one answer that are graded against (in the order it got them)
 MAX_PRECISION_CONTEXTS = 10  # context precision costs one call per passage: the first ones only
 SKIP_KINDS = ("abstain",)
@@ -279,6 +280,25 @@ def passage_text(title: str, section: tuple[str, ...], page_start: int | None, p
     return ("\n".join(head) + "\n\n" + text) if head else text
 
 
+_CITE = re.compile(r"\s*\[\d+(?:\s*[,;–-]\s*\d+)*\](?:\s*\[\d+(?:\s*[,;–-]\s*\d+)*\])*")
+_ASIDE = re.compile(r"\s*\([^()]*\)")
+
+
+def clean_answer(text: str) -> str:
+    """The answer without its citation markers: RAGAS's checker reads "[1]" as a claim about a source it cannot see
+    ("the context does not identify a citation [1]") and marks a correct sentence unsupported."""
+    return _CITE.sub("", text).strip()
+
+
+def core_expected(text: str) -> str:
+    """The expected answer without bracketed asides. In our sets a bracket holds a side note ("MEASURE 2.8 (not
+    MEASURE 2.7, which is security)"), another wording ("Robustness (or generalizability)") or an expansion; a good
+    answer need not repeat it, so it is not a fact to find. The judge and the reports still see it whole."""
+    core = _ASIDE.sub("", text)
+    core = re.sub(r"\s+([.,;:])", r"\1", core).strip()
+    return core or text.strip()
+
+
 def summarize(scored: dict[tuple[str, int], dict[str, Any]]) -> dict[str, Any] | None:
     """Mean of each metric over the answers that have it."""
     if not scored:
@@ -371,7 +391,8 @@ def run(args: dict[str, Any]) -> int:
             if state["stop"]:
                 return
             q = questions.get(rec.qid)
-            sample = Sample(rec.question, rec.answer, contexts_of(rec.retrieval, text_of), q.expected if q else "")
+            sample = Sample(rec.question, clean_answer(rec.answer), contexts_of(rec.retrieval, text_of),
+                            core_expected(q.expected) if q and q.expected else "")
             try:
                 data = await score_sample(sample, metrics, llm, emb)
             except Fatal as exc:

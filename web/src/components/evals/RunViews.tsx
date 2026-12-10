@@ -119,6 +119,7 @@ type Compare = {
   before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; same_judge: boolean;
   comparison: Record<string, number | [number, number] | null | SplitRow>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
   changed: { qid: string; question: string; before: number; after: number }[]; groups: { group: string; questions: number; before: number; after: number }[];
+  ragas?: { before_grader: string; after_grader: string; same_grader: boolean; metrics: { metric: string; label: string; questions: number; before: number; after: number }[] } | null;
 };
 
 function Answers({ answers }: { answers: Ans[] }) {
@@ -320,6 +321,13 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
         <Card className="p-4 space-y-1.5"><div className="text-[13px] text-muted mb-1">Change (lower is better)</div>
           <Change label="Median time" pctChange={c.seconds_median_change_pct} /><Change label="Slowest 5% time" pctChange={c.seconds_p95_change_pct} /><Change label="Tokens in" pctChange={c.input_tokens_mean_change_pct} /><Change label="Tokens out" pctChange={c.output_tokens_mean_change_pct} /><Change label="Tokens cached" pctChange={c.cache_read_tokens_mean_change_pct} /><Change label="Searches" pctChange={c.searches_mean_change_pct} /><Change label="Model calls" pctChange={c.model_calls_mean_change_pct} /><Change label="Cost" pctChange={c.cost_usd_mean_change_pct} /></Card>
       </div>
+      {d.ragas && d.ragas.metrics.length > 0 && <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">RAGAS scores (second opinion, over the questions both runs have RAGAS scores for)</div>
+        <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{d.ragas.metrics.map((m) => { const delta = (m.after - m.before) * 100; return (
+          <div key={m.metric} className="flex justify-between text-sm"><span>{m.label} <span className="text-muted">({m.questions})</span></span><span className="tabular">{pct(m.before)} → {pct(m.after)} <span className={cx(delta > 2 && "text-ok", delta < -2 && "text-bad", Math.abs(delta) <= 2 && "text-muted")}>({delta > 0 ? "+" : ""}{delta.toFixed(0)} pts)</span></span></div>
+        ); })}</div>
+        {!d.ragas.same_grader && <div className="text-xs text-warn mt-2">Graded differently ({d.ragas.before_grader} vs {d.ragas.after_grader}): score both runs with the same grader for a fair comparison.</div>}
+        <div className="text-xs text-muted mt-1">RAGAS grades with a model, so a change of a few points can be noise.</div>
+      </Card>}
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">By kind of question</div>
         <div className="space-y-1.5">{d.groups.map((g) => <div key={g.group} className="flex justify-between text-sm"><span>{g.group} <span className="text-muted">({g.questions})</span></span><span className={cx("tabular", g.after < g.before && "text-bad", g.after > g.before && "text-ok")}>{pct(g.before)} → {pct(g.after)}</span></div>)}</div></Card>
       <div className="mt-5 mb-2 text-[13px] text-muted">Questions whose result changed ({d.changed.length})</div>

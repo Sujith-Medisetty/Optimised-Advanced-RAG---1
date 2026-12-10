@@ -154,3 +154,11 @@ def test_summary_averages_each_metric_over_the_answers_that_have_it() -> None:
     assert s is not None and s["metrics"]["faithfulness"] == {"mean": 0.75, "n": 2, "failed": 1,
                                                               "label": ragas_eval.LABELS["faithfulness"]}
     assert s["order"] == ["faithfulness", "answer_relevancy"]
+
+
+def test_citation_markers_leave_the_answer_and_asides_leave_the_expected_answer() -> None:
+    assert ragas_eval.clean_answer('… as an example [1]. Also this [2, 3][4].') == "… as an example. Also this."
+    assert ragas_eval.clean_answer("a list [s] stays") == "a list [s] stays", "only numbered markers go"
+    assert ragas_eval.core_expected("MEASURE 2.8 (not MEASURE 2.7, which is security and resilience).") == "MEASURE 2.8."
+    assert ragas_eval.core_expected("Robustness (or generalizability).") == "Robustness."
+    assert ragas_eval.core_expected("(only an aside)") == "(only an aside)", "never empty"
