@@ -4,12 +4,13 @@ import { api } from "../api";
 import { Badge, Button, Card, PageHeader, Segmented, Skeleton, fmtTok, tokenLine, useToast } from "../ui";
 import { Results } from "./evals/Results";
 import { CompareView, RunView } from "./evals/RunViews";
+import { Grading } from "./evals/Grading";
 import { RunPage } from "./evals/RunPage";
 import { Sets } from "./evals/Sets";
 import { type Job, type RunRow, type SetInfo, Progress, hms, useJob, usd } from "./evals/shared";
 
-type Tab = "run" | "results" | "sets";
-const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, { id: "results", label: "Results" }, { id: "sets", label: "Question sets" }];
+type Tab = "run" | "results" | "sets" | "grade";
+const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, { id: "results", label: "Results" }, { id: "sets", label: "Question sets" }, { id: "grade", label: "Grade answers" }];
 
 function JobPanel({ job, stop, open }: { job: Job; stop: () => void; open: (id: string) => void }) {
   const failed = job.status === "failed" || job.status === "aborted";
@@ -100,6 +101,7 @@ export function EvalsPage() {
           <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} active={tab === "run" && view.kind === "tabs"} /></div>
           {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />}</div>}
           {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}
+          {visited.has("grade") && <div hidden={tab !== "grade"} className={tab === "grade" ? "fade-in" : undefined}><Grading /></div>}
       </div>
     </div></div>
   );
