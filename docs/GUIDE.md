@@ -1011,6 +1011,35 @@ all, tries per question, per-run search overrides), *Results* (every answer with
 export, compare), *Question sets* (custom sets tied to documents by file name, JSON import, AI drafting). Kept in the
 backend but not on the page: saved setups with make-default and rollback, blind grading, the audit log.
 
+#### RAGAS scores (optional extra)
+
+RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own scores; it never
+replaces them. Install with `pip install -e ".[ragas]"` (about 470 MB of packages: pandas, pyarrow, scipy, datasets).
+`src/rag/eval/ragas_eval.py` runs in **its own process** (`python -m rag.eval.ragas_eval`), started by the Evals
+page: the server never imports RAGAS (checked by a test), so chat and search are not slowed or enlarged.
+
+| Score | What it measures | Needs |
+|---|---|---|
+| Faithfulness | share of the answer's claims backed by the passages it was given: **made-up content** | passages |
+| Answer relevancy | does the answer address the question (questions generated back from it, compared by embedding) | embedder |
+| Factual correctness | the answer's claims against the expected answer (F1) | expected answer |
+| Context recall / precision | a model's view of the passages given (our search-only scores stay the measured ones) | both |
+
+- **Where:** Run a test → "Also score with RAGAS" (ticks for the scores; the first three by default), or on a stored
+  run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
+- **Passages:** rebuilt from the chunk ids each answer's searches returned and its read tools returned (at most 30;
+  context precision uses the first 10, one model call each).
+- **Not scored:** not-in-the-document questions (a refusal has no claims), answers with errors. A score that cannot
+  apply is left out with the reason (no passages, no expected answer).
+- **Cost:** about 25,000 tokens per answer for the default three (an assumption until scored runs give a real average
+  from the spend ledger); added to the run's estimate, counted in the day's spend, stopped by Stop and the limits. A
+  key or credit failure stops the scoring at once.
+- **Results:** a RAGAS panel with the average of each score and, per answer, the claims the passages did not back up
+  with RAGAS's reason. Stored in the `ragas` table beside the judge's verdicts (`grader` = model@effort|ragas1), deleted
+  with the run.
+- The model calls go through the app's own provider code (`open_judge`): RAGAS's prompts, our model. Its structured
+  replies are read as JSON (a bad reply is asked once more).
+
 ### 13.3 AI-drafted questions
 
 `eval/draft.py` answers one worry: *a model that looks at random chunks tests only those chunks, and its answer keys

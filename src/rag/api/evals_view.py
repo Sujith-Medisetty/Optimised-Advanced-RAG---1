@@ -210,12 +210,31 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     labels = store.labels()
     qs = questions_of(store, run["set"])
     meta = store.meta(run_id)
+    grader, rg = store.ragas(run_id)
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
+            "ragas": ragas_view(grader, rg, store.ragas_graders(run_id)),
             "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
-            "answers": [_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
-                                     labels.get((run_id, r.qid, r.repeat))) for r in records]}
+            "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
+                                        labels.get((run_id, r.qid, r.repeat))),
+                         "ragas": rg.get((r.qid, r.repeat))} for r in records]}
+
+
+def ragas_options() -> dict[str, Any]:
+    """What the Run tab offers for RAGAS: whether it is installed, its metrics and the default ones."""
+    from rag.eval.ragas_eval import DEFAULT_METRICS, LABELS, METRICS, available
+
+    return {"available": available(), "metrics": list(METRICS), "defaults": list(DEFAULT_METRICS), "labels": LABELS}
+
+
+def ragas_view(grader: str | None, scored: dict[tuple[str, int], dict[str, Any]],
+               graders: list[str]) -> dict[str, Any]:
+    """The run's RAGAS scores for the Results panel (the averages; each answer carries its own)."""
+    from rag.eval.ragas_eval import DEFAULT_METRICS, LABELS, METRICS, available, summarize
+
+    return {"available": available(), "grader": grader, "graders": graders, "summary": summarize(scored),
+            "metrics": list(METRICS), "defaults": list(DEFAULT_METRICS), "labels": LABELS}
 
 
 def export_run(store: AdminStore, run_id: str, fmt: str) -> tuple[str, str, str] | None:

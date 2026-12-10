@@ -11,7 +11,11 @@ One job runs at a time. A run can be stopped; answers already started finish and
 
 from __future__ import annotations
 
+import json
+import os
 import statistics
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -200,6 +204,48 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
     return out
 
 
+def check_ragas(opts: dict[str, Any]) -> None:
+    """RAGAS was asked for: it must be installed, with known metrics."""
+    from rag.eval import ragas_eval
+
+    if not ragas_eval.available():
+        raise JobError('RAGAS is not installed on this server. Install it with: pip install -e ".[ragas]"', "ragas")
+    try:
+        ragas_eval.check_metrics(opts.get("metrics") or [])
+    except ValueError as exc:
+        raise JobError(str(exc)) from exc
+
+
+def ragas_answers(questions: list[EvalQuestion], repeats: int) -> int:
+    """Answers a run will have that RAGAS scores (not-in-the-document ones are not)."""
+    return sum(q.kind != "abstain" for q in questions) * repeats
+
+
+def ragas_count(store: AdminStore, run_id: str) -> int:
+    """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question)."""
+    return sum(1 for r in store.answers(run_id) if r.verdict != "error" and r.answer.strip() and r.kind != "abstain")
+
+
+def ragas_tokens_per_answer(store: AdminStore) -> int:
+    """From earlier RAGAS scoring (the spend ledger), or the assumed figure."""
+    from rag.eval import ragas_eval
+
+    rows = [(t, (d or {}).get("answers", 0)) for t, d in store.spend_rows("ragas")]
+    answers = sum(n for _, n in rows)
+    return int(sum(t for t, _ in rows) / answers) if answers else ragas_eval.TOKENS_PER_ANSWER
+
+
+def add_ragas_estimate(est: dict[str, Any], store: AdminStore, answers: int) -> None:
+    """Adds RAGAS's tokens to a run estimate (graded by the judge model: no dollar figure is known for it)."""
+    tokens = answers * ragas_tokens_per_answer(store)
+    est["ragas"] = {"answers": answers, "tokens": tokens}
+    for k, f in (("low", 0.7), ("mid", 1.0), ("high", 1.5)):
+        est["tokens"][k] = int(est["tokens"][k] + tokens * f)
+    est["minutes"] = {k: round(v + answers * 20 / 3 / 60, 1) for k, v in est["minutes"].items()}
+    est.setdefault("notes", []).append(f"RAGAS scores about {answers} answers with the judge model: about "
+                                       f"{tokens:,} tokens more (included above).")
+
+
 def estimate_search(store: AdminStore, searches: int, workers: int, voyage_rerank_price: float | None,
                     voyage_embed_price: float | None) -> dict[str, Any]:
     """A search-only test: no model tokens, one search (an embedding and a rerank) per question."""
@@ -242,6 +288,9 @@ class RunRequest:
     judge: dict[str, Any] = field(default_factory=lambda: {"mode": "none", "model": "", "repeats": 1})
     answer_with: str = "chat"  # chat: the chat model in Settings; judge: the judge model saved in Settings
     mode: str = "answers"  # answers: the assistant answers; search: one search per question, no model (retrieval.py)
+    # RAGAS scores after the run (eval/ragas_eval.py, an optional extra): {"metrics": [...]}; None = not wanted. Graded
+    # by the run's judge choice (the saved judge model when the run has none)
+    ragas: dict[str, Any] | None = None
     price_in: float | None = None
     price_out: float | None = None
     voyage_rerank_price: float | None = None
@@ -271,7 +320,7 @@ class JobState:
     kind: str  # run | judge
     label: str
     set_name: str
-    status: str = "starting"  # starting | running | judging | done | stopped | aborted | failed
+    status: str = "starting"  # starting | running | judging | grading (RAGAS) | done | stopped | aborted | failed
     run_id: str = ""
     run_ids: list[str] = field(default_factory=list)
     check_permission: bool = False
@@ -312,7 +361,7 @@ class JobState:
                 "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
-                "active": self.status in ("starting", "running", "judging")}
+                "active": self.status in ("starting", "running", "judging", "grading")}
 
 
 def select_questions(questions: list[EvalQuestion], req: RunRequest) -> list[EvalQuestion]:
@@ -429,7 +478,9 @@ class EvalJobs:
                 if req.mode not in ("answers", "search"):
                     raise JobError("What to test: choose the answers or the search only.")
                 if req.mode == "search":  # no model answers, so nothing to judge and nothing to try twice
-                    req.judge, req.repeats = {"mode": "none"}, 1
+                    req.judge, req.repeats, req.ragas = {"mode": "none"}, 1, None
+                if req.ragas is not None:
+                    check_ragas(req.ragas)
                 if req.answer_with not in ("chat", "judge"):
                     raise JobError("Model to test: choose the chat model or the judge model.")
                 est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
@@ -438,6 +489,8 @@ class EvalJobs:
                                price_in=req.price_in, price_out=req.price_out,
                                voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price,
                                search_only=req.mode == "search")
+                if req.ragas is not None:
+                    add_ragas_estimate(est, store, ragas_answers(questions, req.repeats))
                 day = ledger(store)["today"]
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
@@ -575,6 +628,15 @@ class EvalJobs:
                     if state.cancel.is_set():  # stopped while judging: the job was stopped, not done
                         final = "stopped"
                         break
+                if status == "done" and req.ragas is not None and not state.cancel.is_set():
+                    graded_before = state.done
+                    judge = req.judge if req.judge.get("mode", "none") != "none" else {"mode": "saved"}
+                    self._ragas(state, store, run_id, {**req.ragas, "judge": judge}, email, req.check_permission)
+                    state.done = graded_before
+                    state.status = "running"
+                    if state.cancel.is_set():
+                        final = "stopped"
+                        break
                 if status != "done":
                     final = status
                     break
@@ -585,7 +647,7 @@ class EvalJobs:
         finally:
             live.close()
             state.finished = time.time()
-            if state.status in ("running", "judging"):
+            if state.status in ("running", "judging", "grading"):
                 state.status = "done"
             try:
                 store.add_audit(who, f"run {state.status}", {"run": state.run_id, "answers": state.done,
@@ -749,6 +811,139 @@ class EvalJobs:
                     st.close()
 
             self._thread = threading.Thread(target=work, daemon=True, name=f"draft-{state.id}")
+            self._thread.start()
+            return state.public()
+
+    # ------------------------------------------------------------------------------------------- RAGAS
+    def _spawn(self, args: dict[str, Any]) -> subprocess.Popen[str]:
+        """The RAGAS process (its own: the server never loads RAGAS). Its error output is dropped: it could carry
+        request details; it reports failures on its own output as {"type": "error", ...}."""
+        src = str(Path(__file__).resolve().parents[2])  # the directory holding the `rag` package
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(x for x in (src, os.environ.get("PYTHONPATH", "")) if x)}
+        return subprocess.Popen([sys.executable, "-m", "rag.eval.ragas_eval", json.dumps(args)], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True, env=env)
+
+    def _ragas(self, state: JobState, store: AdminStore, run_id: str, opts: dict[str, Any], email: str,
+               check_permission: bool = False) -> None:
+        """RAGAS-score one stored run in its own process, inside the job's stop button and token limits."""
+        from rag.eval import ragas_eval
+
+        todo = ragas_count(store, run_id)
+        if not todo:
+            return
+        saved = (state.total, state.done)
+        state.status, state.total, state.done = "grading", todo, 0
+        args = {"run_id": run_id, "data_dir": str(self.settings.data_dir), "email": email,
+                "judge": {"mode": str((opts.get("judge") or {}).get("mode", "saved")),
+                          "effort": judge_effort(opts.get("judge") or {})},
+                "metrics": ragas_eval.check_metrics(opts.get("metrics") or []), "workers": 3,
+                "check_permission": check_permission}
+        live = {"tokens": 0}
+        guard = self._guard(state, lambda: live["tokens"])
+        proc = self._spawn(args)
+        done = threading.Event()
+        why = {"text": ""}
+
+        def watch() -> None:  # Stop pressed while a grading call is under way: end the process at once
+            while not done.wait(0.5):
+                if state.cancel.is_set() and proc.poll() is None:
+                    proc.terminate()
+
+        threading.Thread(target=watch, daemon=True, name=f"ragas-watch-{state.id}").start()
+        graded = 0
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                kind = msg.get("type")
+                if kind == "progress":
+                    graded = int(msg.get("done", graded))
+                    state.done = graded
+                    live["tokens"] = int(msg.get("tokens", 0))
+                    try:
+                        guard()
+                    except permission.EvalPermissionError as exc:
+                        why["text"] = str(exc)
+                        proc.terminate()
+                        break
+                elif kind == "done":
+                    live["tokens"] = int(msg.get("tokens", live["tokens"]))
+                elif kind == "error":
+                    why["text"] = f"RAGAS stopped: {str(msg.get('text', ''))[:200]}"
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        finally:
+            done.set()
+            if proc.poll() is None:
+                proc.kill()
+            spent = live["tokens"]
+            state.tokens += spent
+            state.judge_tokens += spent
+            if spent:
+                store.add_spend("ragas", run_id, spent, None, {"answers": graded})
+            if state.kind == "run":
+                state.total, state.done = saved
+        stopped = state.cancel.is_set()
+        note = (f"RAGAS scored {graded} of {todo} answers" + ("; stopped" if stopped else "")
+                + (f". {why['text']}" if why["text"] else "."))
+        state.message = f"{state.message} {note}".strip() if state.kind == "run" else note
+
+    def start_ragas(self, run_id: str, opts: dict[str, Any], email: str, who: str,
+                    check_permission: bool = False) -> dict[str, Any]:
+        """RAGAS-score an already stored run (again, or with other metrics or another grader)."""
+        with self._lock:
+            if self.active():
+                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            store = self.store()
+            try:
+                run = store.run(run_id)
+                if run is None:
+                    raise JobError("Unknown run.")
+                if (run["fingerprint"].get("mode") or "answers") == "search":
+                    raise JobError("A search-only run has no answers to score.")
+                check_ragas(opts)
+                judge_effort(opts.get("judge") or {})
+                n = ragas_count(store, run_id)
+                if not n:
+                    raise JobError("This run has no answers RAGAS can score.")
+                lim = limits(store)
+                tokens = n * ragas_tokens_per_answer(store)
+                if over(lim["per_run_tokens"], tokens):
+                    raise JobError(f"That is about {tokens:,} tokens, over the per-run token limit.", "limit")
+                day = ledger(store)["today"]
+                if over(lim["per_day_tokens"], day["tokens"] + tokens):
+                    raise JobError("That would go over today's token limit.", "limit")
+                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="ragas", label=f"RAGAS {run['label']}",
+                                 set_name=run["set"], run_id=run_id, run_ids=[run_id], total=n,
+                                 check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
+                                 day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),
+                                 day_cap_tokens=int(lim["per_day_tokens"]), day_cap_usd=lim["per_day_usd"])
+                store.add_audit(who, "ragas started", {"run": run_id, "answers": n, "metrics": opts.get("metrics"),
+                                                        "judge": opts.get("judge")})
+            finally:
+                store.close()
+            self._thread = None
+            self._job = state
+
+            def work() -> None:
+                st = self.store()
+                try:
+                    self._ragas(state, st, run_id, opts, email, check_permission)
+                    state.status = "stopped" if state.cancel.is_set() else "done"
+                except Exception as exc:  # noqa: BLE001
+                    state.status, state.message = "failed", f"RAGAS stopped unexpectedly ({type(exc).__name__})"
+                finally:
+                    state.finished = time.time()
+                    try:
+                        st.add_audit(who, f"ragas {state.status}", {"run": run_id, "tokens": state.tokens})
+                    finally:
+                        st.close()
+
+            self._thread = threading.Thread(target=work, daemon=True, name=f"ragas-{state.id}")
             self._thread.start()
             return state.public()
 

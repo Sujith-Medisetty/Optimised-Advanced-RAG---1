@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS judgments (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, judge_id TEXT NOT NULL, created REAL NOT NULL,
   data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, judge_id));
 CREATE TABLE IF NOT EXISTS eval_cfg (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ragas (
+  run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, grader TEXT NOT NULL, created REAL NOT NULL,
+  data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, grader));
 CREATE TABLE IF NOT EXISTS setups (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, overrides TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '');
@@ -171,6 +174,27 @@ class ResultStore:
                          (run_id, qid, repeat, judge_id, time.time(), json.dumps(data)))
         self._db.commit()
 
+    # ---- RAGAS scores (eval/ragas_eval.py), kept beside the answers like the judge's verdicts; `grader` names the
+    # model that graded and the metric version, so a run scored again by another grader keeps both
+    def put_ragas(self, run_id: str, qid: str, repeat: int, grader: str, data: dict[str, Any]) -> None:
+        self._db.execute("INSERT OR REPLACE INTO ragas VALUES (?,?,?,?,?,?)",
+                         (run_id, qid, repeat, grader, time.time(), json.dumps(data)))
+        self._db.commit()
+
+    def ragas_graders(self, run_id: str) -> list[str]:
+        rows = self._db.execute("SELECT grader, MAX(created) c FROM ragas WHERE run_id=? GROUP BY grader "
+                                "ORDER BY c DESC", (run_id,))
+        return [r[0] for r in rows]
+
+    def ragas(self, run_id: str,
+              grader: str | None = None) -> tuple[str | None, dict[tuple[str, int], dict[str, Any]]]:
+        """(grader, {(question id, repeat): scores}) of the most recent grader (or the one named)."""
+        g = grader or next(iter(self.ragas_graders(run_id)), None)
+        if g is None:
+            return None, {}
+        rows = self._db.execute("SELECT qid, repeat, data FROM ragas WHERE run_id=? AND grader=?", (run_id, g))
+        return g, {(r[0], r[1]): json.loads(r[2]) for r in rows}
+
     def judge_ids(self, run_id: str) -> list[str]:
         """Judges that scored this run, most recent first."""
         rows = self._db.execute("SELECT judge_id, MAX(created) c FROM judgments WHERE run_id=? GROUP BY judge_id "
@@ -191,6 +215,11 @@ class ResultStore:
         self._db.execute("INSERT INTO spend (at, kind, run_id, tokens, usd, detail) VALUES (?,?,?,?,?,?)",
                          (time.time(), kind, run_id, int(tokens), usd, json.dumps(detail or {})))
         self._db.commit()
+
+    def spend_rows(self, kind: str) -> list[tuple[int, dict[str, Any]]]:
+        """(tokens, detail) of every spend of one kind."""
+        rows = self._db.execute("SELECT tokens, detail FROM spend WHERE kind=?", (kind,))
+        return [(int(r[0]), json.loads(r[1] or "{}")) for r in rows]
 
     def spends(self, since: float = 0.0) -> list[dict[str, Any]]:
         rows = self._db.execute("SELECT at, kind, run_id, tokens, usd FROM spend WHERE at >= ? ORDER BY at", (since,))
@@ -304,7 +333,7 @@ class AdminStore(ResultStore):
         self._db.commit()
 
     def delete_run(self, run_id: str) -> None:
-        for table in ("answers", "judgments", "labels", "run_meta"):
+        for table in ("answers", "judgments", "labels", "run_meta", "ragas"):
             col = "run_id"
             self._db.execute(f"DELETE FROM {table} WHERE {col}=?", (run_id,))
         self._db.execute("DELETE FROM runs WHERE id=?", (run_id,))

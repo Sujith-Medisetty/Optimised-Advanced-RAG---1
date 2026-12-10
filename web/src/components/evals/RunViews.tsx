@@ -1,9 +1,10 @@
-import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
+import { type RagasRun, RagasPanel } from "./RagasPanel";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
@@ -17,7 +18,7 @@ type Ans = {
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; answers: Ans[] };
+type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -183,6 +184,8 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const [choice, setChoice] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [info, setInfo] = useState<JudgeInfo>({ answering_model: "", saved_model: "", saved_provider: "" });
   const [failed, setFailed] = useState("");
+  const [grading, setGrading] = useState(false), [rMetrics, setRMetrics] = useState<string[]>([]);
+  const [rJudge, setRJudge] = useState<JudgeChoice>({ mode: "saved", model: "", repeats: 1 });
   const fill = (r: Detail) => { setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); };
   const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); fill(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
   // again when a job ends (a re-judge of this run changes its verdicts)
@@ -198,6 +201,14 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", (e as Error).message); setDel(false); } };
   const rejudge = async () => {
     try { await api(`/api/evals/${id}/judge`, { method: "POST", json: { judge: choice } }); setJudging(false); toast("ok", "Judging started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+  };
+  const openRagas = async () => {
+    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
+    if (o) { setInfo(o.judge); setRJudge((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
+    setRMetrics(d?.ragas?.defaults ?? []); setGrading(true);
+  };
+  const startRagas = async () => {
+    try { await api(`/api/evals/${id}/ragas`, { method: "POST", json: { metrics: rMetrics, judge: rJudge } }); setGrading(false); toast("ok", "RAGAS scoring started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
   };
   if (!d) return (
     <div>
@@ -215,6 +226,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         actions={<>
           <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
           {!search && <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>}
+          {!search && d.ragas?.available && <Button size="icon" aria-label={busy ? "Score with RAGAS (wait: a job is running)" : d.ragas.summary ? "Score with RAGAS again" : "Score with RAGAS"} disabled={busy} onClick={openRagas}><Sparkles className="size-4" /></Button>}
           <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => { fill(d); setEdit(true); /* cancelled typing is not kept */ }}><Pencil className="size-4" /></Button>
           <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
         </>} />
@@ -233,6 +245,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
+      <RagasPanel r={d.ragas} answers={d.answers as unknown as Parameters<typeof RagasPanel>[0]["answers"]} />
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
       </>}
@@ -247,6 +260,12 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       <Dialog open={del} onClose={() => setDel(false)} title="Delete this run?">
         <p className="text-sm text-muted">The answers and judgments of “{d.run.label}” are removed for good. Your grades of its answers stay but no longer count.</p>
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(false)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div>
+      </Dialog>
+      <Dialog open={grading} onClose={() => setGrading(false)} title="Score this run with RAGAS" wide>
+        <p className="text-sm text-muted mb-3">RAGAS grades the stored answers with a model, as a second opinion beside our scores. Nothing is asked again of the tested model. It uses your saved key: roughly 25,000 tokens per answer for the first three scores.</p>
+        <div className="grid gap-1 mb-3">{(d.ragas?.metrics ?? []).map((m) => <label key={m} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={rMetrics.includes(m)} onChange={() => setRMetrics(rMetrics.includes(m) ? rMetrics.filter((x) => x !== m) : [...rMetrics, m])} />{d.ragas?.labels[m] ?? m}</label>)}</div>
+        <JudgePicker value={rJudge} onChange={setRJudge} info={info} allowNone={false} />
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setGrading(false)}>Cancel</Button><Button variant="primary" disabled={!rMetrics.length} onClick={startRagas}>Start scoring</Button></div>
       </Dialog>
       <Dialog open={judging} onClose={() => setJudging(false)} title="Judge this run" wide>
         <p className="text-sm text-muted mb-3">Only explanation answers are judged. This uses your saved key and costs a little: about 2,500 tokens per answer per repeat.</p>

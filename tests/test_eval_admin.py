@@ -703,3 +703,76 @@ def test_the_model_to_test_and_the_judges_effort_are_chosen_per_run(stack: Any, 
     assert wait_job(ctx)["status"] == "done"
     assert opened["use_judge_model"] is True and seen["effort"] == "high" and seen["use_separate"] is True
     assert c.post("/api/evals/start", json=run_body(answer_with="other"), headers=H).status_code == 422
+
+
+# ------------------------------------------------------------------------------------------------ RAGAS
+class FakeRagasProcess:
+    """Stands in for the RAGAS process: stores scores for each answer as the real one does, prints its progress."""
+    def __init__(self, args: dict[str, Any], store_file: Any, tokens: int = 3000) -> None:
+        store = AdminStore(store_file)
+        lines = []
+        todo = [r for r in store.answers(args["run_id"]) if r.kind != "abstain"]
+        for i, r in enumerate(todo, 1):
+            store.put_ragas(args["run_id"], r.qid, r.repeat, "fake@medium|ragas1",
+                            {"version": 1, "scores": {"faithfulness": 0.5}, "skipped": {}, "failed": {},
+                             "unsupported": [{"claim": "made up", "why": "not in the passages"}]})
+            lines.append(json.dumps({"type": "progress", "done": i, "total": len(todo), "tokens": tokens * i}))
+        lines.append(json.dumps({"type": "done", "done": len(todo), "total": len(todo), "tokens": tokens * len(todo)}))
+        store.close()
+        self.args = args
+        self.stdout = iter(line + "\n" for line in lines)
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def terminate(self) -> None: ...
+
+    def kill(self) -> None: ...
+
+
+def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import jobs, ragas_eval
+
+    _, ctx = stack
+    run_id = finished_run(stack, monkeypatch)
+    seen: list[dict[str, Any]] = []
+    path = evals_view.store_path(ctx.settings.data_dir)
+
+    def spawn(self: Any, args: dict[str, Any]) -> FakeRagasProcess:
+        seen.append(args)
+        return FakeRagasProcess(args, path)
+    monkeypatch.setattr(jobs.EvalJobs, "_spawn", spawn)
+    monkeypatch.setattr(ragas_eval, "available", lambda: True)
+    c = admin(stack)
+    assert c.post(f"/api/evals/{run_id}/ragas", json={"metrics": ["vibes"]}, headers=H).status_code == 400
+    r = c.post(f"/api/evals/{run_id}/ragas", json={"metrics": ["faithfulness"]}, headers=H)
+    assert r.status_code == 200, r.text
+    job = wait_job(ctx)
+    assert job["status"] == "done" and "RAGAS scored" in job["message"]
+    assert seen[0]["metrics"] == ["faithfulness"] and seen[0]["run_id"] == run_id
+    detail = c.get(f"/api/evals/{run_id}").json()
+    assert detail["ragas"]["grader"] == "fake@medium|ragas1"
+    assert detail["ragas"]["summary"]["metrics"]["faithfulness"]["mean"] == 0.5
+    scored = [a for a in detail["answers"] if a["ragas"]]
+    assert scored and scored[0]["ragas"]["unsupported"][0]["claim"] == "made up"
+    store = AdminStore(path)
+    try:
+        assert sum(t for t, _ in store.spend_rows("ragas")) > 0, "RAGAS's tokens count in the day's spend"
+        store.delete_run(run_id)
+        assert store.ragas(run_id) == (None, {}), "deleting a run deletes its RAGAS scores"
+    finally:
+        store.close()
+
+
+def test_ragas_is_refused_when_it_is_not_installed(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import ragas_eval
+
+    run_id = finished_run(stack, monkeypatch)
+    monkeypatch.setattr(ragas_eval, "available", lambda: False)
+    r = admin(stack).post(f"/api/evals/{run_id}/ragas", json={}, headers=H)
+    assert r.status_code == 400 and "not installed" in r.json()["detail"]["message"]

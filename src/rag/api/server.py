@@ -39,7 +39,17 @@ from rag.app import App, build_app, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.eval import qsets, setups
 from rag.eval.agent_eval import missing_files
-from rag.eval.jobs import EvalJobs, JobError, RunRequest, judge_repeats, ledger, over, set_limits
+from rag.eval.jobs import (
+    EvalJobs,
+    JobError,
+    RunRequest,
+    add_ragas_estimate,
+    judge_repeats,
+    ledger,
+    over,
+    ragas_answers,
+    set_limits,
+)
 from rag.eval.jobs import estimate as estimate_run
 from rag.eval.questions import parse_question, question_dict
 from rag.interfaces import EmbeddingError
@@ -95,6 +105,7 @@ class RunBody(BaseModel):
     judge: dict[str, Any] = Field(default_factory=lambda: {"mode": "none"})
     answer_with: str = Field("chat", pattern="^(chat|judge)$")
     mode: str = Field("answers", pattern="^(answers|search)$")
+    ragas: dict[str, Any] | None = None  # {"metrics": [...]}: RAGAS scores after the run (optional extra)
     price_in: float | None = Field(None, ge=0, le=100000)
     price_out: float | None = Field(None, ge=0, le=100000)
     voyage_rerank_price: float | None = Field(None, ge=0, le=100000)
@@ -160,6 +171,11 @@ class LabelBody(BaseModel):
 
 class JudgeBody(BaseModel):
     judge: dict[str, Any]
+
+
+class RagasBody(BaseModel):
+    metrics: list[str] = []
+    judge: dict[str, Any] = {"mode": "saved"}
 
 
 class RunMetaBody(BaseModel):
@@ -1244,7 +1260,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return RunRequest(
             set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
             groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
-            overrides=body.overrides, answer_with=body.answer_with, mode=body.mode,
+            overrides=body.overrides, answer_with=body.answer_with, mode=body.mode, ragas=body.ragas,
             setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
@@ -1286,7 +1302,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                            "price_out": model.price_out if model else None,
                            "voyage_rerank": c.settings.voyage_rerank_price_per_mtok,
                            "voyage_embed": c.settings.voyage_embed_price_per_mtok},
-                "limits": evals_view.limits_view(store), "job": jobs_of(request).status()}
+                "limits": evals_view.limits_view(store), "job": jobs_of(request).status(),
+                "ragas": evals_view.ragas_options()}
         finally:
             store.close()
 
@@ -1306,6 +1323,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                and not search else 0, price_in=body.price_in, price_out=body.price_out,
                                voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price,
                                search_only=search)
+            if body.ragas is not None and not search:
+                add_ragas_estimate(est, store, ragas_answers(chosen, body.repeats))
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []
@@ -1805,6 +1824,16 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                       _: None = Depends(csrf)) -> dict[str, Any]:
         try:
             return jobs_of(request).start_judging(run_id, body.judge, user.email, user.name)
+        except JobError as exc:
+            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
+                                {"message": str(exc), "code": exc.code}) from exc
+
+    @api.post("/api/evals/{run_id}/ragas")
+    def evals_ragas(run_id: str, body: RagasBody, request: Request, user: User = Depends(admin_only),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        try:
+            return jobs_of(request).start_ragas(run_id, {"metrics": body.metrics, "judge": body.judge},
+                                                user.email, user.name)
         except JobError as exc:
             raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
                                 {"message": str(exc), "code": exc.code}) from exc

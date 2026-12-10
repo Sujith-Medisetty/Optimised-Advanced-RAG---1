@@ -1,0 +1,55 @@
+import { useState } from "react";
+import { Card, cx } from "../../ui";
+
+// RAGAS scores of a run (eval/ragas_eval.py): a second opinion from an outside library, beside our own scores.
+export type RagasScores = { version: number; scores: Record<string, number | null>; skipped: Record<string, string>; failed: Record<string, string>; contexts?: number; claims?: number; unsupported?: { claim: string; why: string }[] };
+export type RagasRun = {
+  available: boolean; grader: string | null; graders: string[]; metrics: string[]; defaults: string[]; labels: Record<string, string>;
+  summary: { answers: number; order: string[]; metrics: Record<string, { mean: number | null; n: number; failed: number; label: string }> } | null;
+};
+type RagasAns = { qid: string; repeat: number; question: string; verdict: string; ragas?: RagasScores | null };
+
+const HELP: Record<string, string> = {
+  faithfulness: "Share of each answer's claims that the passages it was given back up. Below 1 = something in the answer is not in the sources (made up, or from the model's own knowledge).",
+  answer_relevancy: "Does the answer address the question asked. Low = it drifts or dodges.",
+  factual_correctness: "The answer's claims against the question's expected answer (both ways: wrong and missing claims lower it).",
+  context_recall: "Share of the expected answer that the passages given contain. A model's opinion: the search scores are measured.",
+  context_precision: "Were the passages given useful, the best first. A model's opinion.",
+};
+const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v * 100)}%`);
+const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0.9 ? "text-ok" : v >= 0.7 ? "" : "text-bad");
+
+export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: RagasAns[] }) {
+  const [open, setOpen] = useState(false);
+  if (!r?.summary) return null;
+  const s = r.summary;
+  const flagged = answers.filter((a) => (a.ragas?.unsupported?.length ?? 0) > 0)
+    .sort((a, b) => (a.ragas?.scores.faithfulness ?? 1) - (b.ragas?.scores.faithfulness ?? 1));
+  return (
+    <Card className="mt-3 p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="text-[13px] text-muted">RAGAS scores <span className="text-xs">(a second opinion from the RAGAS library · {s.answers} answers · graded by {r.grader?.split("|")[0]})</span></div>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mt-2">
+        {s.order.map((m) => { const v = s.metrics[m]; return (
+          <div key={m} title={HELP[m]} className="rounded-lg border border-line p-3">
+            <div className="text-xs text-muted">{v.label}</div>
+            <div className={cx("text-xl font-semibold tabular", tone(v.mean))}>{pct(v.mean)}</div>
+            <div className="text-xs text-muted">{v.n} scored{v.failed ? `, ${v.failed} failed` : ""}</div>
+          </div>
+        ); })}
+      </div>
+      {flagged.length > 0 && <div className="mt-3">
+        <button className="text-sm text-accent cursor-pointer" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} the {flagged.length} answer{flagged.length === 1 ? "" : "s"} with claims the passages do not back up</button>
+        {open && <div className="mt-2 space-y-3">{flagged.map((a) => (
+          <div key={`${a.qid}-${a.repeat}`} className="text-sm border-l-2 border-warn pl-3">
+            <div><span className="text-muted">{a.qid}</span> · faithfulness {pct(a.ragas?.scores.faithfulness)} · our verdict: {a.verdict}</div>
+            <div className="text-muted">{a.question}</div>
+            <ul className="mt-1 list-disc pl-5">{a.ragas?.unsupported?.map((u, i) => <li key={i}>{u.claim}<span className="block text-xs text-muted">{u.why}</span></li>)}</ul>
+          </div>
+        ))}</div>}
+      </div>}
+      <div className="text-xs text-muted mt-3">RAGAS grades with a model, so its scores move a little between gradings. Not-in-the-document questions are not RAGAS-scored. A claim flagged here can still be true (the model may know it); it means the sources given did not say it.</div>
+    </Card>
+  );
+}

@@ -32,6 +32,9 @@ dependencies = [
 [project.optional-dependencies]
 # Local parser (heavy: pulls in PyTorch + model files). Needed only if Docling is a configured parser.
 docling = ["docling>=2.0"]
+# Evals only: RAGAS question drafting and scores (heavy: pandas, pyarrow, scipy, datasets). Run as its own process by
+# the Evals page; the server never imports it. pip install -e ".[ragas]"
+ragas = ["ragas>=0.4.4,<0.5"]
 dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.5",  # run the suite on several cores: pytest -n 4

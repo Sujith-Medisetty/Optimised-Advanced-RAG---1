@@ -1,0 +1,359 @@
+"""RAGAS scores for a stored run (an optional extra: `pip install -e ".[ragas]"`).
+
+RAGAS (github.com/explodinggradients/ragas) grades RAG answers with a model. We use it for what our own scoring does
+not measure, beside it, never instead of it:
+
+  faithfulness         share of the answer's claims that the passages it was given support (made-up content)
+  answer_relevancy     does the answer address the question (questions generated back from the answer, compared with
+                       the real one by embedding similarity)
+  factual_correctness  claims of the answer vs claims of the expected answer (F1)
+  context_recall       share of the expected answer's claims found in the passages given (optional)
+  context_precision    were the passages given useful, ranked (optional: one model call per passage, so it costs most)
+
+Our measured search scores (eval/retrieval.py) stay the main retrieval numbers: RAGAS's context scores are a model's
+opinion, shown as a second one. Not-in-the-document questions are not RAGAS-scored (a refusal has no claims to check).
+
+This module runs in its OWN process, started by the Evals page (`python -m rag.eval.ragas_eval '<json>'`), so the
+server never loads RAGAS (about 175 MB and 5 s). It reads the run's answers, rebuilds the passages each answer was
+given from the chunk ids its lookups recorded, grades through the saved judge model with the app's own provider code
+(its tokens are counted, the run's limits apply) and the app's embedder, and stores the scores beside the answers.
+Progress goes to stdout, one JSON object per line; the parent stops the process to cancel.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import math
+import re
+import sys
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+METRICS = ("faithfulness", "answer_relevancy", "factual_correctness", "context_recall", "context_precision")
+DEFAULT_METRICS = METRICS[:3]
+LABELS = {
+    "faithfulness": "Faithfulness (no made-up content)",
+    "answer_relevancy": "Answer relevancy",
+    "factual_correctness": "Factual correctness",
+    "context_recall": "Context recall (RAGAS)",
+    "context_precision": "Context precision (RAGAS)",
+}
+VERSION = 1  # part of the grader id: scores of another version are kept apart
+MAX_CONTEXTS = 30  # passages given to one answer that are graded against (in the order it got them)
+MAX_PRECISION_CONTEXTS = 10  # context precision costs one call per passage: the first ones only
+SKIP_KINDS = ("abstain",)
+TOKENS_PER_ANSWER = 25_000  # estimate for the default metrics until scored runs give a real average
+
+
+def available() -> bool:
+    """RAGAS is installed (checked without importing it)."""
+    return importlib.util.find_spec("ragas") is not None
+
+
+def check_metrics(names: Sequence[str]) -> list[str]:
+    wrong = [n for n in names if n not in METRICS]
+    if wrong:
+        raise ValueError(f"unknown RAGAS metric(s): {', '.join(wrong)}")
+    return list(dict.fromkeys(names)) or list(DEFAULT_METRICS)
+
+
+def grader_id(judge_name: str) -> str:
+    return f"{judge_name}|ragas{VERSION}"
+
+
+def contexts_of(retrieval: dict[str, Any] | None, text_of: dict[str, str]) -> list[str]:
+    """The passages one answer was given, in order, without repeats: every search's returned passages, then what the
+    read tools returned."""
+    if not retrieval:
+        return []
+    ids: list[str] = []
+    for s in retrieval.get("searches", []):
+        ids.extend(s.get("returned", []))
+    ids.extend(retrieval.get("read", []))
+    seen: set[str] = set()
+    out: list[str] = []
+    for cid in ids:
+        if cid in seen or cid not in text_of:
+            continue
+        seen.add(cid)
+        out.append(text_of[cid])
+    return out[:MAX_CONTEXTS]
+
+
+# ------------------------------------------------------------------------------------------------ the model
+_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
+
+
+def parse_object(reply: str) -> Any:
+    """The JSON object (or list) in a model's reply: thinking and code fences are dropped, the first value that
+    parses is taken."""
+    text = _THINK.sub("", reply).strip()
+    fenced = _FENCE.search(text)
+    if fenced:
+        text = fenced.group(1).strip()
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch in "{[":
+            try:
+                return dec.raw_decode(text[i:])[0]
+            except ValueError:
+                continue
+    raise ValueError("no JSON in the reply")
+
+
+SYSTEM = ("You are a careful, strict evaluator. Reply with ONE JSON object that matches this JSON schema, and nothing "
+          "else (no explanation, no code fence):\n{schema}")
+
+
+def make_llm(ask: Callable[[str, str], str]) -> Any:
+    """A RAGAS model that answers through `ask(system, user)`: our judge, with its tokens counted."""
+    from pydantic import BaseModel, ValidationError
+    from ragas.llms.base import InstructorBaseRagasLLM
+
+    class JudgeLLM(InstructorBaseRagasLLM):
+        def generate(self, prompt: str, response_model: type[Any]) -> Any:
+            assert issubclass(response_model, BaseModel)
+            system = SYSTEM.format(schema=json.dumps(response_model.model_json_schema()))
+            reply = ask(system, prompt)
+            try:
+                return response_model.model_validate(parse_object(reply))
+            except (ValueError, ValidationError) as exc:  # once more, saying what was wrong
+                again = ask(system, f"{prompt}\n\nYour previous reply could not be used ({type(exc).__name__}: "
+                                    f"{str(exc)[:300]}). Reply again with only the JSON object.")
+                return response_model.model_validate(parse_object(again))
+
+        async def agenerate(self, prompt: str, response_model: type[Any]) -> Any:
+            return await asyncio.to_thread(self.generate, prompt, response_model)
+
+    return JudgeLLM()
+
+
+def make_embeddings(embed: Callable[[list[str]], list[list[float]]]) -> Any:
+    """RAGAS embeddings through the app's embedder (`embed` takes texts, returns vectors)."""
+    from ragas.embeddings.base import BaseRagasEmbedding
+
+    class AppEmbeddings(BaseRagasEmbedding):
+        def embed_text(self, text: str, **kwargs: Any) -> list[float]:
+            return embed([text])[0]
+
+        async def aembed_text(self, text: str, **kwargs: Any) -> list[float]:
+            return await asyncio.to_thread(self.embed_text, text)
+
+        def embed_texts(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
+            return embed(list(texts))
+
+        async def aembed_texts(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
+            return await asyncio.to_thread(self.embed_texts, texts)
+
+    return AppEmbeddings()
+
+
+# ------------------------------------------------------------------------------------------------ scoring
+@dataclass
+class Sample:
+    question: str
+    answer: str
+    contexts: list[str]
+    reference: str  # the expected answer ("" when the question has none)
+
+
+class Fatal(Exception):
+    """A failure every further call would repeat (wrong key, no credit): the scoring stops."""
+
+
+def _num(v: Any) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) else round(f, 4)
+
+
+async def score_sample(s: Sample, metrics: Sequence[str], llm: Any, embeddings: Any = None) -> dict[str, Any]:
+    """RAGAS scores of one answer. A metric that cannot be computed (no passages, no expected answer) is left out
+    with the reason; one that fails is recorded as failed, and a failure that would repeat stops everything."""
+    from ragas.metrics.collections import (
+        AnswerRelevancy,
+        ContextPrecisionWithReference,
+        ContextRecall,
+        FactualCorrectness,
+        Faithfulness,
+    )
+
+    from rag.eval.failures import explain
+
+    out: dict[str, Any] = {"version": VERSION, "scores": {}, "skipped": {}, "failed": {}, "contexts": len(s.contexts)}
+    for name in metrics:
+        if name in ("faithfulness", "context_recall", "context_precision") and not s.contexts:
+            out["skipped"][name] = "the answer was given no passages"
+            continue
+        if name in ("factual_correctness", "context_recall", "context_precision") and not s.reference.strip():
+            out["skipped"][name] = "the question has no expected answer"
+            continue
+        if name == "answer_relevancy" and embeddings is None:
+            out["skipped"][name] = "no embedder"
+            continue
+        try:
+            if name == "faithfulness":
+                # the steps of RAGAS's own metric, kept apart so the unsupported claims can be shown
+                m = Faithfulness(llm=llm)
+                statements = await m._create_statements(s.question, s.answer)
+                if not statements:
+                    out["skipped"][name] = "no claims found in the answer"
+                    continue
+                verdicts = await m._create_verdicts(statements, "\n".join(s.contexts))
+                out["scores"][name] = _num(m._compute_score(verdicts))
+                out["claims"] = len(verdicts.statements)
+                out["unsupported"] = [{"claim": v.statement[:400], "why": v.reason[:300]}
+                                      for v in verdicts.statements if not v.verdict][:12]
+            elif name == "answer_relevancy":
+                r = await AnswerRelevancy(llm=llm, embeddings=embeddings).ascore(user_input=s.question,
+                                                                                 response=s.answer)
+                out["scores"][name] = _num(r.value)
+            elif name == "factual_correctness":
+                r = await FactualCorrectness(llm=llm).ascore(response=s.answer, reference=s.reference)
+                out["scores"][name] = _num(r.value)
+            elif name == "context_recall":
+                r = await ContextRecall(llm=llm).ascore(user_input=s.question, retrieved_contexts=s.contexts,
+                                                        reference=s.reference)
+                out["scores"][name] = _num(r.value)
+            elif name == "context_precision":
+                r = await ContextPrecisionWithReference(llm=llm).ascore(
+                    user_input=s.question, reference=s.reference,
+                    retrieved_contexts=s.contexts[:MAX_PRECISION_CONTEXTS])
+                out["scores"][name] = _num(r.value)
+        except Exception as exc:  # noqa: BLE001 - never keep the message: it could carry request details
+            f = explain(exc)
+            if f.kind in ("key", "quota"):
+                raise Fatal(f.text) from exc
+            out["failed"][name] = f.kind
+    return out
+
+
+def summarize(scored: dict[tuple[str, int], dict[str, Any]]) -> dict[str, Any] | None:
+    """Mean of each metric over the answers that have it."""
+    if not scored:
+        return None
+    means: dict[str, Any] = {}
+    for name in METRICS:
+        vals = [d["scores"][name] for d in scored.values() if d.get("scores", {}).get(name) is not None]
+        failed = sum(1 for d in scored.values() if name in d.get("failed", {}))
+        if vals or failed:
+            means[name] = {"mean": round(sum(vals) / len(vals), 4) if vals else None, "n": len(vals),
+                           "failed": failed, "label": LABELS[name]}
+    return {"metrics": means, "answers": len(scored), "order": [m for m in METRICS if m in means]}
+
+
+# ------------------------------------------------------------------------------------------------ the process
+def emit(**fields: Any) -> None:
+    print(json.dumps(fields), flush=True)
+
+
+def run(args: dict[str, Any]) -> int:
+    """Score one stored run. `args`: run_id, data_dir, email, judge {mode, effort}, metrics, workers,
+    check_permission. Writes progress lines; returns the exit code."""
+    from rag import credentials
+    from rag.api.db import AppDB
+    from rag.api.evals_view import store_path
+    from rag.api.settings import SettingsService
+    from rag.api.vault import load_box
+    from rag.app import build_embedder
+    from rag.config import Settings
+    from rag.eval import qsets
+    from rag.eval.failures import explain
+    from rag.eval.live_judge import open_judge
+    from rag.eval.results import AdminStore
+    from rag.eval.trace import docs_from_manifest
+    from rag.store.manifest import SqliteManifest, SqliteStore
+
+    data_dir = Path(args["data_dir"])
+    settings = Settings(data_dir=data_dir)
+    metrics = check_metrics(args.get("metrics") or [])
+    store = AdminStore(store_path(data_dir))
+    run_id = str(args["run_id"])
+    meta = store.run(run_id)
+    if meta is None:
+        emit(type="error", kind="other", text="there is no such run")
+        return 2
+    questions = qsets.questions_by_id(store, meta["set"])
+    todo = [r for r in store.answers(run_id)
+            if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS]
+    man_store = SqliteStore(settings.store_path or data_dir / "store.sqlite")
+    text_of = {c.chunk_id: c.text for d in docs_from_manifest(SqliteManifest(man_store)) for c in d.chunks}
+    judge = args.get("judge") or {}
+    try:
+        lj = open_judge(settings, args.get("email") or None, None, use_separate=judge.get("mode", "saved") == "saved",
+                        check_permission=bool(args.get("check_permission")), effort=judge.get("effort") or None)
+    except Exception as exc:  # noqa: BLE001
+        emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
+        return 2
+    embed_fn = None
+    db = None
+    if "answer_relevancy" in metrics:
+        db = AppDB(data_dir / "app.db")
+        prefs = SettingsService(db, load_box(settings.settings_key, data_dir), settings)
+        effective = settings.model_copy(update=prefs.workspace_overrides())
+        found = db.user_by_email(args["email"]) if args.get("email") else None
+        user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
+        creds = prefs.service_credentials(user.id) if user else {}
+        embedder = build_embedder(effective, deferred=True)
+        lock = threading.Lock()
+
+        def embed_texts(texts: list[str]) -> list[list[float]]:
+            with lock, credentials.using(creds):
+                return [list(v) for v in embedder.embed_documents(texts)]
+        embed_fn = embed_texts
+
+    llm = make_llm(lj.ask)
+    emb = make_embeddings(embed_fn) if embed_fn else None
+    grader = grader_id(lj.judge_id_name)
+    emit(type="start", total=len(todo), grader=grader, metrics=metrics)
+    state: dict[str, Any] = {"done": 0, "stop": ""}
+
+    async def one(sem: asyncio.Semaphore, rec: Any) -> None:
+        async with sem:
+            if state["stop"]:
+                return
+            q = questions.get(rec.qid)
+            sample = Sample(rec.question, rec.answer, contexts_of(rec.retrieval, text_of), q.expected if q else "")
+            try:
+                data = await score_sample(sample, metrics, llm, emb)
+            except Fatal as exc:
+                state["stop"] = str(exc)
+                return
+            store.put_ragas(run_id, rec.qid, rec.repeat, grader, data)
+            state["done"] += 1
+            emit(type="progress", done=state["done"], total=len(todo), tokens=lj.tokens,
+                 input_tokens=lj.used["input_tokens"], output_tokens=lj.used["output_tokens"])
+
+    async def main() -> None:
+        sem = asyncio.Semaphore(max(1, min(8, int(args.get("workers") or 3))))
+        await asyncio.gather(*(one(sem, r) for r in todo))
+
+    code = 0
+    try:
+        asyncio.run(main())
+        if state["stop"]:
+            emit(type="error", kind="key", text=state["stop"])
+            code = 1
+        else:
+            emit(type="done", done=state["done"], total=len(todo), tokens=lj.tokens, grader=grader)
+    except Exception as exc:  # noqa: BLE001
+        emit(type="error", kind=explain(exc).kind, text=explain(exc).text)
+        code = 1
+    finally:
+        lj.close()
+        store.close()
+        if db is not None:
+            db.close()
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(run(json.loads(sys.argv[1])))

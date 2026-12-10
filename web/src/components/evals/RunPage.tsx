@@ -5,7 +5,8 @@ import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, useToast } from "../.
 import { type Field, Field2, NumberBox, SearchBox, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
 
 type Doc = { id: string; filename: string; space: string; size: number };
-type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null };
+type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null; ragas?: RagasOptions };
+type RagasOptions = { available: boolean; metrics: string[]; defaults: string[]; labels: Record<string, string> };
 type Estimate = {
   answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; split: { input: number; output: number; cached: number }; minutes: { low: number; mid: number; high: number };
   usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>; rerank_tokens?: number; search_only?: boolean;
@@ -33,6 +34,8 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [effort, setEffort] = useState("default");  // "default" = use what Settings says, change nothing
   const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [more, setMore] = useState(false);
+  const [ragasOn, setRagasOn] = useState(false);  // also score the answers with RAGAS after the run
+  const [ragasMetrics, setRagasMetrics] = useState<string[] | null>(null);  // null = the defaults
   const [prices, setPrices] = useState({ price_in: "", price_out: "", voyage_rerank: "", voyage_embed: "" });
   const [workers, setWorkers] = useState(2);
   const [over, setOver] = useState<Record<string, unknown>>({});
@@ -109,8 +112,9 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: mode === "search" ? 1 : tries, workers, overrides, answer_with: answerWith, mode, setup_name: "", scope_files: docs,
     judge: mode === "search" ? { mode: "none" } : judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
+    ragas: mode === "answers" && ragasOn ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode]);
+  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
@@ -232,6 +236,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {EFFORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
+          {o.ragas && <RagasChoice opts={o.ragas} on={ragasOn} setOn={setRagasOn} metrics={ragasMetrics ?? o.ragas.defaults} setMetrics={setRagasMetrics} judgeNone={judge.mode === "none"} />}
           </>}
           <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
           {mode === "answers" && <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>}
@@ -285,12 +290,36 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
             {est?.needs_confirm && <label className="flex items-start gap-2 text-sm cursor-pointer text-bad"><input type="checkbox" className="mt-1" checked={confirmHigh} onChange={(e) => setConfirmHigh(e.target.checked)} /> This is above ${o.limits.values.confirm_over_usd}. I confirm that I want to spend it.</label>}
             {msg && <div className="text-sm text-bad">{msg}</div>}
             {job?.active && mine && <div className="text-sm text-ok">Your test is running. Follow it at the top of the page; its result opens from there when it finishes.</div>}
-            {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
+            {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : job.status === "grading" ? "RAGAS is scoring answers" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
             <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
             {est && <div className="text-xs text-muted">{fmtNum(est.answers)} {mode === "search" ? "searches" : "answers"}. You can stop it any time; {mode === "search" ? "searches" : "answers"} already started are kept.</div>}
           </div>
         </div>
       </Card>
     </div>
+  );
+}
+
+
+// "Also score with RAGAS": RAGAS (an outside, well-known scoring library) grades the stored answers after the run, as a
+// second opinion beside our own scores. Faithfulness is the one we have nowhere else: are the answer's claims backed
+// by the passages it was given?
+const RAGAS_HINTS: Record<string, string> = {
+  faithfulness: "Share of the answer's claims that its passages back up. Low = made-up content.",
+  answer_relevancy: "Does the answer address the question that was asked.",
+  factual_correctness: "The answer's claims against the question's expected answer.",
+  context_recall: "Share of the expected answer found in the passages given (a model's opinion; our search scores are measured).",
+  context_precision: "Were the passages given useful, best first. Costs most: one call per passage.",
+};
+function RagasChoice({ opts, on, setOn, metrics, setMetrics, judgeNone }: { opts: RagasOptions; on: boolean; setOn: (v: boolean) => void; metrics: string[]; setMetrics: (m: string[]) => void; judgeNone: boolean }) {
+  if (!opts.available) return <Field2 label="RAGAS scores"><span className="text-xs text-muted">RAGAS is not installed on this server (it is optional): <code>pip install -e ".[ragas]"</code></span></Field2>;
+  const flip = (m: string) => setMetrics(metrics.includes(m) ? metrics.filter((x) => x !== m) : [...metrics, m]);
+  return (
+    <Field2 group label="RAGAS scores" hint={`A second opinion from RAGAS, graded by ${judgeNone ? "the saved judge model" : "the judge chosen above"} after the answers are in. Adds model tokens (in the estimate).`}>
+      <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />Also score with RAGAS</label>
+      {on && <div className="mt-2 grid gap-1">{opts.metrics.map((m) => (
+        <label key={m} className="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={metrics.includes(m)} onChange={() => flip(m)} /><span>{opts.labels[m] ?? m}<span className="block text-xs text-muted">{RAGAS_HINTS[m]}</span></span></label>
+      ))}{!metrics.length && <span className="text-xs text-warn">Tick at least one score.</span>}</div>}
+    </Field2>
   );
 }

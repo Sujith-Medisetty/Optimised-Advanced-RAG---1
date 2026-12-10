@@ -42,6 +42,11 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   precision/recall shown as a second opinion beside our measured search scores, which stay the main ones; a RAGAS
   panel in Results with unsupported sentences per answer; RAGAS scores in Compare). Graded by the saved judge model,
   inside the cost guards. Installed as an optional extra, run as its own process (never loaded by the server's chat).
+  **Built 2026-12-10: part (2), RAGAS scores** (`src/rag/eval/ragas_eval.py`, GUIDE 13.2 "RAGAS scores"): Run a
+  test → "Also score with RAGAS", the sparkle button on a stored run, the Results panel with unsupported claims. Not yet
+  tested with a real model (needs the user's OK). Still to build: RAGAS scores in Compare; part (1), RAGAS as a second
+  drafter; then the comparison test and Golden-v1 (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
+  held out; test with the chat model since both drafters use the judge model).
 - [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
   search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
