@@ -474,10 +474,12 @@ def _scoped_docs(rag: Any, scope_files: Sequence[str] | None) -> frozenset[str] 
 
 def open_search(settings: Settings, email: str | None = None, overrides: dict[str, Any] | None = None,
                 scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
-                voyage_embed_price: float | None = None, check_permission: bool = True) -> LiveSearch:
+                voyage_embed_price: float | None = None, check_permission: bool = True,
+                index_copy: dict[str, Any] | None = None) -> LiveSearch:
     """Search-only tests (eval/retrieval.py): the app's own search with the saved settings and the person's own
     access, one search per question, no chat model. Only the embedding and the reranker (Voyage) are paid for.
-    `overrides` (search settings, see setups.py) change the search for this run only."""
+    `overrides` (search settings, see setups.py) change the search for this run only. `index_copy` (chunk_exp.py)
+    searches an experiment copy of the index (its own folder and collection) instead of the live one."""
     if check_permission:
         permission.require(settings.data_dir)
     from rag import credentials
@@ -501,6 +503,10 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
     if user is None or user.disabled:
         db.close()
         raise ValueError("no such active account to search as")
+    if index_copy:
+        if index_copy.get("qdrant_collection") == settings.qdrant_collection:
+            raise ValueError("an index copy cannot use the live collection")
+        effective = effective.model_copy(update=index_copy)
     rag = build_app(effective, deferred=True)
     try:
         only_docs = _scoped_docs(rag, scope_files)
@@ -553,5 +559,6 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
           "chunk": {k: getattr(effective, k) for k in ("chunk_target_tokens", "chunk_max_tokens", "chunk_min_tokens",
                                                        "chunk_overlap_ratio", "chunker_version")},
           "voyage_rerank_price": effective.voyage_rerank_price_per_mtok,
-          "voyage_embed_price": effective.voyage_embed_price_per_mtok}
+          "voyage_embed_price": effective.voyage_embed_price_per_mtok,
+          **({"index_copy": effective.qdrant_collection} if index_copy else {})}
     return LiveSearch(answer, record, fp, effective.search_rerank_candidates, close)
