@@ -76,7 +76,7 @@ export const ragasFlagged = (r: RagasScores | null | undefined) => !!r && Object
 
 export function RagasChips({ r }: { r: RagasScores | null | undefined }) {
   if (!r) return null;
-  return <span className="hidden md:flex items-center gap-1">{ORDER.filter((m) => m in r.scores).map((m) => { const v = r.scores[m];
+  return <span className="flex flex-wrap items-center gap-1">{ORDER.filter((m) => m in r.scores).map((m) => { const v = r.scores[m];
     return <span key={m} title={`RAGAS ${RAGAS_SHORT[m]}: ${pct(v)}. ${HELP[m]}`} className={cx("rounded border border-line px-1.5 py-0.5 text-[11px] tabular", v != null && v < RAGAS_LOW ? "text-bad border-bad/40" : v != null && v >= 0.9 ? "text-ok" : "text-muted")}>{RAGAS_SHORT[m]} {pct(v)}</span>; })}</span>;
 }
 
