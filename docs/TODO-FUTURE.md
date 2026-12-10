@@ -52,7 +52,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 1b.2 Parse: text fidelity by edit distance (P2), table fidelity TEDS (P3), reading order (P4), small and margin text (P7), scans/OCR (P9), time and cost per page (P8). Parser variance is item 11.
 - [ ] 1b.3 Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison on our questions (E1, item 4), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
-- [ ] 1b.5 Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
+- [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
 - [ ] 1b.6 Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
 
 ### Phase 2: Answers
