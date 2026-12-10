@@ -1281,7 +1281,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Passages given to the assistant | `search_top_k` | admin | 8 |  |
 | Candidates fetched per question | `search_candidates` | admin | 60 |  |
 | Candidates that get reranked | `search_rerank_candidates` | admin | 40 |  |
-| Weight of meaning-based matching | `search_dense_weight` | admin | 1.0 |  |
+| Weight of meaning-based matching | `search_dense_weight` | admin | 2.0 |  |
 | Weight of exact-word matching | `search_sparse_weight` | admin | 1.0 |  |
 | Neighbouring passages to include | `search_expand` | admin | 1 |  |
 | Merge duplicate passages | `search_group_duplicates` | admin | True |  |
@@ -1380,6 +1380,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `POST /api/evals/grading` | admin | Save one pass / fail / unsure grade. |
 | `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, a keep / reject / inconclusive verdict and warnings. |
 | `POST /api/evals/{run_id}/judge` | admin | Judge (or re-judge) a stored run with the saved, answering or a named model. |
+| `POST /api/evals/{run_id}/ragas` | admin | Score a stored run with RAGAS (optional extra), as a second opinion. |
 | `GET /api/evals/{run_id}/export` | admin | Download a run's answers as CSV or JSON. |
 | `PATCH /api/evals/{run_id}` | admin | Rename a run, add a note or tags, archive or restore it. |
 | `DELETE /api/evals/{run_id}` | admin | Delete a stored run. |
