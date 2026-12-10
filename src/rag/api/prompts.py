@@ -161,6 +161,25 @@ def _v7(v4: str) -> str:
 
 
 PROMPTS["answer"]["v7"] = _v7(PROMPTS["answer"]["v4"])
+
+WRONG_PREMISE = """\
+Questions built on a wrong assumption
+- If the question assumes something your sources contradict (a wrong number, name, order, role or claim), say so in \
+your first sentence and give what the sources actually say, then answer the rest. Never explain or justify a claim the \
+sources do not support just because the question states it.
+
+"""
+
+
+def _v8(v4: str) -> str:
+    """v8 = v4 + correct a wrong premise first (Golden-v1 gn-07, 09 Dec: asked why "Accountable & Transparent" is the
+    foundation, the answer explained it instead of saying the base is "Valid & Reliable")."""
+    if v4.count("When you cannot answer\n") != 1:
+        raise RuntimeError("prompt v4 changed; cannot build v8")
+    return v4.replace("When you cannot answer\n", WRONG_PREMISE + "When you cannot answer\n", 1)
+
+
+PROMPTS["answer"]["v8"] = _v8(PROMPTS["answer"]["v4"])
 CURRENT = {"answer": "v4"}
 
 

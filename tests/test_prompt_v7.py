@@ -3,7 +3,7 @@ compare the two, so this only checks that v7 is built as described and can be ch
 
 from __future__ import annotations
 
-from rag.api.prompts import CURRENT, FOLLOW_UPS, PROMPTS, SAFETY, system_prompt
+from rag.api.prompts import CURRENT, FOLLOW_UPS, PROMPTS, SAFETY, WRONG_PREMISE, system_prompt
 from rag.eval import setups
 
 
@@ -20,5 +20,12 @@ def test_v7_is_v4_with_the_follow_up_rule_and_the_safety_section() -> None:
 def test_v7_can_be_chosen_for_an_evaluation_and_v4_stays_live() -> None:
     assert CURRENT["answer"] == "v4"
     assert system_prompt(version="v7")[1] == "answer.v7"
-    assert sorted(PROMPTS["answer"]) == ["v4", "v5", "v6", "v7"]
+    assert sorted(PROMPTS["answer"]) == ["v4", "v5", "v6", "v7", "v8"]
     assert "v7" in str(setups.validate({"prompt_version": "v7"}))
+
+
+def test_v8_is_v4_plus_the_wrong_premise_rule() -> None:
+    v4, v8 = PROMPTS["answer"]["v4"], PROMPTS["answer"]["v8"]
+    assert v8.replace(WRONG_PREMISE, "") == v4 and v8.index("Questions built on a wrong assumption") < v8.index(
+        "When you cannot answer")
+    assert "v8" in str(setups.validate({"prompt_version": "v8"}))
