@@ -697,6 +697,10 @@ def test_context_first_then_however_refusal_passes_an_abstain_question() -> None
     "The framework sets **no fixed minimum accuracy threshold** — it deliberately leaves threshold values to the "
     "deploying organization.",
     "There is no such subcategory in the framework.",
+    # two real answers from Golden-v1 (09 Dec 23:26), correct refusals marked wrong by v6
+    "The 2026 budget does not put a number on this. Budget 2026 only announces an intent to increase the maximum.",
+    "The officer's name is never given in the story. Helen Stoner only says Julia met a half-pay Major of Marines.",
+    "The story never names him: he is only a half-pay Major of Marines.",
 ])
 def test_a_lead_saying_the_thing_does_not_exist_is_a_refusal(answer: str) -> None:
     q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
@@ -707,6 +711,7 @@ def test_a_lead_saying_the_thing_does_not_exist_is_a_refusal(answer: str) -> Non
     "MEASURE 2.14 requires documenting model drift. There is no other subcategory on drift.",  # invented, then "no"
     "No, the minimum accuracy is 95% for high-risk systems.",  # a bare "No" lead is not a refusal
     "Fines of up to $10,000 apply. None — sorry, I mean there are no other penalties.",
+    "Julia was engaged to Major Armitage. His first name is never given.",  # invented name, then "never given"
 ])
 def test_an_invented_answer_with_a_later_no_still_fails(answer: str) -> None:
     q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")

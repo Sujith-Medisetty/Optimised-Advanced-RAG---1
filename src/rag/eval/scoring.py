@@ -54,14 +54,15 @@ def norm(text: str) -> str:
 # 4 = a refusal after one sentence of context counts; 5 = Unicode compatibility forms, every dash and minus sign,
 # curly quotes and inline tags are made the same on both sides ("CO₂" = "CO<sub>2</sub>" = "CO2", "21–57" = "21-57");
 # 6 = a lead that says the thing does not exist counts as a refusal ("There's no MEASURE 2.14", "None — it defines no
-# fines", "It sets no minimum threshold", "no such rule"), whatever the noun
-SCORER_VERSION = 6
+# fines", "It sets no minimum threshold", "no such rule"), whatever the noun; 7 = "never" refusals ("the name is never
+# given", "the story never names him") and "does not put a number on it"
+SCORER_VERSION = 7
 
 _NEG = r"(?:does not|do not|did not|is not|are not|was not|were not|has not|have not|cannot|can not|will not|" \
        r"doesn't|don't|didn't|isn't|aren't|wasn't|weren't|hasn't|haven't|can't|couldn't|could not|unable to)"
 _VERB = (r"(?:name|give|fix|state|say|specify|list|contain|provide|identify|mention|include|disclose|offer|show|set|"
          r"publish|report|reveal|define|indicate|address|cover|record|supply|detail|determine|find|know|derive|"
-         r"calculate|compute|quantify|attribute|break down|have|enumerate|itemi[sz]e|exist|appear)")
+         r"calculate|compute|quantify|attribute|break down|have|enumerate|itemi[sz]e|exist|appear|put|attach)")
 ABSTAIN_PATTERNS = (
     re.compile(rf"\b{_NEG}\s+(?:\w+\s+){{0,3}}?{_VERB}\b"),  # "does not fix a calendar date", "do not contain a figure"
     re.compile(r"\bno\s+(?:\w+\s+){0,4}?(?:is|are|was|were)\s+(?:given|stated|named|specified|provided|listed|"
@@ -79,6 +80,11 @@ ABSTAIN_PATTERNS = (
                r"imposes|impose|prescribes|prescribe|establishes|establish|includes|include|lists|list|contains|"
                r"contain|gives|provides|names|mentions|creates|carries) no\b"),
     re.compile(r"\bno such\b"),  # "there is no such subcategory"
+    # "the officer's name is never given", "the story never names him" (only the lead is read, as above)
+    re.compile(r"\b(?:is|are|was|were)\s+never\s+(?:given|stated|named|mentioned|specified|revealed|identified|"
+               r"disclosed|provided|listed|set)\b"),
+    re.compile(r"\bnever\s+(?:names?|gives?|says?|states?|mentions?|reveals?|identif(?:y|ies)|specif(?:y|ies)|"
+               r"discloses?|provides?|lists?)\b"),
     re.compile(r"^\W*none\b\s*[—–\-:,.;]"),  # "None — the framework defines no penalties" (a lead of "None", not "No")
 )
 
