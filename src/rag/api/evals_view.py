@@ -249,11 +249,20 @@ def export_run(store: AdminStore, run_id: str, fmt: str) -> tuple[str, str, str]
             "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "rerank_tokens",
             "page_ok", "page_exact", "judge_failed", "error", "question",
             "answer"]
+    from rag.eval.ragas_eval import METRICS
+
+    has_ragas = any(a.get("ragas") for a in detail["answers"])
+    if has_ragas:  # each answer's RAGAS scores beside ours, before the long text columns
+        cols[-2:-2] = [f"ragas_{m}" for m in METRICS]
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     writer.writeheader()
     for a in detail["answers"]:
-        writer.writerow({k: (str(v).replace("\r", " ") if isinstance(v, str) else v) for k, v in a.items()})
+        row = {k: (str(v).replace("\r", " ") if isinstance(v, str) else v) for k, v in a.items()}
+        if has_ragas:
+            scores = (a.get("ragas") or {}).get("scores", {})
+            row.update({f"ragas_{m}": scores.get(m) for m in METRICS})
+        writer.writerow(row)
     return buf.getvalue(), "text/csv", f"{stem}.csv"
 
 

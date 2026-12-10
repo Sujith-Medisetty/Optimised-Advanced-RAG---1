@@ -759,6 +759,8 @@ def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
     assert detail["ragas"]["summary"]["metrics"]["faithfulness"]["mean"] == 0.5
     scored = [a for a in detail["answers"] if a["ragas"]]
     assert scored and scored[0]["ragas"]["unsupported"][0]["claim"] == "made up"
+    csv_text = c.get(f"/api/evals/{run_id}/export?format=csv").text
+    assert "ragas_faithfulness" in csv_text.splitlines()[0] and ",0.5," in csv_text, "RAGAS scores in the download"
     store = AdminStore(path)
     try:
         assert sum(t for t, _ in store.spend_rows("ragas")) > 0, "RAGAS's tokens count in the day's spend"

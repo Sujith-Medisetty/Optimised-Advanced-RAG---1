@@ -67,3 +67,32 @@ export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: R
     </Card>
   );
 }
+
+// Per answer: the RAGAS scores beside our verdict (collapsed row) and their details (opened answer).
+export const RAGAS_SHORT: Record<string, string> = { faithfulness: "Faithful", answer_relevancy: "Relevant", factual_correctness: "Facts", context_recall: "Ctx recall", context_precision: "Ctx precision" };
+const ORDER = ["faithfulness", "answer_relevancy", "factual_correctness", "context_recall", "context_precision"];
+export const RAGAS_LOW = 0.7;  // below this a score is shown red and the answer counts as "RAGAS flags"
+export const ragasFlagged = (r: RagasScores | null | undefined) => !!r && Object.values(r.scores).some((v) => v != null && v < RAGAS_LOW);
+
+export function RagasChips({ r }: { r: RagasScores | null | undefined }) {
+  if (!r) return null;
+  return <span className="hidden md:flex items-center gap-1">{ORDER.filter((m) => m in r.scores).map((m) => { const v = r.scores[m];
+    return <span key={m} title={`RAGAS ${RAGAS_SHORT[m]}: ${pct(v)}. ${HELP[m]}`} className={cx("rounded border border-line px-1.5 py-0.5 text-[11px] tabular", v != null && v < RAGAS_LOW ? "text-bad border-bad/40" : v != null && v >= 0.9 ? "text-ok" : "text-muted")}>{RAGAS_SHORT[m]} {pct(v)}</span>; })}</span>;
+}
+
+export function RagasDetail({ r }: { r: RagasScores | null | undefined }) {
+  if (!r) return null;
+  const skipped = Object.entries(r.skipped ?? {}), failed = Object.entries(r.failed ?? {});
+  return (
+    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">RAGAS (second opinion)</div>
+      <div className="grid sm:grid-cols-2 gap-x-6 gap-y-0.5">{ORDER.filter((m) => m in r.scores).map((m) => (
+        <div key={m} className="flex justify-between" title={HELP[m]}><span>{RAGAS_SHORT[m]}</span><span className={cx("tabular", tone(r.scores[m]))}>{pct(r.scores[m])}</span></div>
+      ))}</div>
+      <div className="text-xs text-muted mt-1">{r.claims != null ? `${r.claims} claims checked against ${r.contexts ?? 0} passages` : ""}{r.expected_facts != null ? `${r.claims != null ? " · " : ""}${r.expected_facts} expected facts` : ""}</div>
+      {(r.unsupported?.length ?? 0) > 0 && <div className="mt-1.5"><div className="text-warn">Not backed by its passages:</div><ul className="list-disc pl-5">{r.unsupported!.map((u, i) => <li key={i}>{u.claim}<span className="block text-xs text-muted">{u.why}</span></li>)}</ul></div>}
+      {(r.missing?.length ?? 0) > 0 && <div className="mt-1.5"><div className="text-warn">Expected, but not in the answer:</div><ul className="list-disc pl-5">{r.missing!.map((u, i) => <li key={i}>{u.claim}<span className="block text-xs text-muted">{u.why}</span></li>)}</ul></div>}
+      {skipped.length > 0 && <div className="text-xs text-muted mt-1">Not scored: {skipped.map(([m, why]) => `${RAGAS_SHORT[m] ?? m} (${why})`).join("; ")}</div>}
+      {failed.length > 0 && <div className="text-xs text-bad mt-1">Failed: {failed.map(([m, why]) => `${RAGAS_SHORT[m] ?? m} (${why})`).join("; ")}</div>}
+    </div>
+  );
+}

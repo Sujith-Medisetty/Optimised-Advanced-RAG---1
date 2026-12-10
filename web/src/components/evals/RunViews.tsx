@@ -4,7 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
-import { type RagasRun, RagasPanel } from "./RagasPanel";
+import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
@@ -13,6 +13,7 @@ type Ans = {
   input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
   lost_at?: string | null;
+  ragas?: RagasScores | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
   path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[]; closest?: Closest[] } | null;
 };
@@ -121,15 +122,16 @@ type Compare = {
 };
 
 function Answers({ answers }: { answers: Ans[] }) {
-  const [show, setShow] = useState<"all" | "fail" | "unscored" | "differs">("fail");
+  const hasRagas = answers.some((a) => a.ragas);
+  const [show, setShow] = useState<"all" | "fail" | "unscored" | "differs" | "ragas">("fail");
   const [open, setOpen] = useState<string | null>(null);
   const [group, setGroup] = useState("all");
   const groups = useMemo(() => ["all", ...Array.from(new Set(answers.map((a) => a.group))).sort()], [answers]);
-  const rows = answers.filter((a) => (group === "all" || a.group === group) && (show === "all" || (show === "fail" ? a.verdict === "fail" || a.verdict === "error" : show === "unscored" ? a.verdict === "unscored" : a.human != null && a.human !== a.verdict)));
+  const rows = answers.filter((a) => (group === "all" || a.group === group) && (show === "all" || (show === "fail" ? a.verdict === "fail" || a.verdict === "error" : show === "unscored" ? a.verdict === "unscored" : show === "ragas" ? ragasFlagged(a.ragas) : a.human != null && a.human !== a.verdict)));
   return (
     <div className="mt-6">
       <div className="flex flex-wrap items-center gap-3 mb-3">
-        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Unscored", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, { id: "all", label: "All", count: answers.length }]} />
+        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Unscored", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, ...(hasRagas ? [{ id: "ragas" as const, label: "RAGAS below 70%", count: answers.filter((a) => ragasFlagged(a.ragas)).length }] : []), { id: "all", label: "All", count: answers.length }]} />
         <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Question group" className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px]">{groups.map((g) => <option key={g} value={g}>{g === "all" ? "All groups" : g}</option>)}</select>
       </div>
       {rows.length === 0 ? <div className="text-sm text-muted py-6 text-center">Nothing to show here.</div> : (
@@ -142,7 +144,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                 <button className="w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-surface2/60" onClick={() => setOpen(isOpen ? null : key)}>
                   {isOpen ? <ChevronDown className="size-4 mt-1 shrink-0" /> : <ChevronRight className="size-4 mt-1 shrink-0" />}
                   <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span>{a.lost_at && <span className="text-warn font-normal"> · {LOST[a.lost_at] ?? a.lost_at}</span>}{a.pieces && a.pieces.given < a.pieces.total && <span className="text-muted font-normal"> · evidence given {a.pieces.given}/{a.pieces.total}</span>}</div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div></div>
-                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
+                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span><RagasChips r={a.ragas} />{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
@@ -158,6 +160,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                         {a.judgment.unsupported.length > 0 && <div className="text-warn mt-1">Not backed by the sources: {a.judgment.unsupported.join("; ")}</div>}
                         <div className="text-muted mt-1">{a.judgment.reason || a.judgment.error}</div></div>
                     )}
+                    <RagasDetail r={a.ragas} />
                   </div>
                 )}
               </Card>
