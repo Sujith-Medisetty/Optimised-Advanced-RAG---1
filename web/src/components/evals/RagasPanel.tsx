@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Card, cx } from "../../ui";
 
 // RAGAS scores of a run (eval/ragas_eval.py): a second opinion from an outside library, beside our own scores.
-export type RagasScores = { version: number; scores: Record<string, number | null>; skipped: Record<string, string>; failed: Record<string, string>; contexts?: number; claims?: number; unsupported?: { claim: string; why: string }[] };
+export type RagasScores = { version: number; scores: Record<string, number | null>; skipped: Record<string, string>; failed: Record<string, string>; contexts?: number; claims?: number; unsupported?: { claim: string; why: string }[]; missing?: { claim: string; why: string }[]; expected_facts?: number };
 export type RagasRun = {
   available: boolean; grader: string | null; graders: string[]; metrics: string[]; defaults: string[]; labels: Record<string, string>;
   summary: { answers: number; order: string[]; metrics: Record<string, { mean: number | null; n: number; failed: number; label: string }> } | null;
@@ -12,7 +12,7 @@ type RagasAns = { qid: string; repeat: number; question: string; verdict: string
 const HELP: Record<string, string> = {
   faithfulness: "Share of each answer's claims that the passages it was given back up. Below 1 = something in the answer is not in the sources (made up, or from the model's own knowledge).",
   answer_relevancy: "Does the answer address the question asked. Low = it drifts or dodges.",
-  factual_correctness: "The answer's claims against the question's expected answer (both ways: wrong and missing claims lower it).",
+  factual_correctness: "Share of the expected answer's facts that the answer gives (judged with the question). Extra correct detail does not lower it.",
   context_recall: "Share of the expected answer that the passages given contain. A model's opinion: the search scores are measured.",
   context_precision: "Were the passages given useful, the best first. A model's opinion.",
 };
@@ -20,9 +20,12 @@ const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round
 const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0.9 ? "text-ok" : v >= 0.7 ? "" : "text-bad");
 
 export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: RagasAns[] }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), [openMiss, setOpenMiss] = useState(false);
   if (!r?.summary) return null;
   const s = r.summary;
+  const old = (r.grader ?? "").endsWith("|ragas1");  // scored before the 10 Dec fixes
+  const missed = answers.filter((a) => (a.ragas?.missing?.length ?? 0) > 0)
+    .sort((a, b) => (a.ragas?.scores.factual_correctness ?? 1) - (b.ragas?.scores.factual_correctness ?? 1));
   const flagged = answers.filter((a) => (a.ragas?.unsupported?.length ?? 0) > 0)
     .sort((a, b) => (a.ragas?.scores.faithfulness ?? 1) - (b.ragas?.scores.faithfulness ?? 1));
   return (
@@ -39,6 +42,17 @@ export function RagasPanel({ r, answers }: { r: RagasRun | undefined; answers: R
           </div>
         ); })}
       </div>
+      {old && <div className="text-sm text-warn mt-2">Scored with the first version (before 10 Dec): its factual correctness is wrong (short expected answers were checked without their question, and correct extra detail counted against the answer), and passages lacked their section names. Score this run with RAGAS again.</div>}
+      {missed.length > 0 && <div className="mt-3">
+        <button className="text-sm text-accent cursor-pointer" onClick={() => setOpenMiss(!openMiss)}>{openMiss ? "Hide" : "Show"} the {missed.length} answer{missed.length === 1 ? "" : "s"} missing part of the expected answer</button>
+        {openMiss && <div className="mt-2 space-y-3">{missed.map((a) => (
+          <div key={`${a.qid}-${a.repeat}`} className="text-sm border-l-2 border-warn pl-3">
+            <div><span className="text-muted">{a.qid}</span> · factual correctness {pct(a.ragas?.scores.factual_correctness)} · our verdict: {a.verdict}</div>
+            <div className="text-muted">{a.question}</div>
+            <ul className="mt-1 list-disc pl-5">{a.ragas?.missing?.map((u, i) => <li key={i}>{u.claim}<span className="block text-xs text-muted">{u.why}</span></li>)}</ul>
+          </div>
+        ))}</div>}
+      </div>}
       {flagged.length > 0 && <div className="mt-3">
         <button className="text-sm text-accent cursor-pointer" onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"} the {flagged.length} answer{flagged.length === 1 ? "" : "s"} with claims the passages do not back up</button>
         {open && <div className="mt-2 space-y-3">{flagged.map((a) => (

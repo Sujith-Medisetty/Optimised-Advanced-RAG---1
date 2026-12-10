@@ -6,7 +6,8 @@ not measure, beside it, never instead of it:
   faithfulness         share of the answer's claims that the passages it was given support (made-up content)
   answer_relevancy     does the answer address the question (questions generated back from the answer, compared with
                        the real one by embedding similarity)
-  factual_correctness  claims of the answer vs claims of the expected answer (F1)
+  factual_correctness  share of the expected answer's facts that the answer states (RAGAS's claim splitting and
+                       checking prompts; the question is given with the expected answer, see `expected_facts`)
   context_recall       share of the expected answer's claims found in the passages given (optional)
   context_precision    were the passages given useful, ranked (optional: one model call per passage, so it costs most)
 
@@ -39,11 +40,13 @@ DEFAULT_METRICS = METRICS[:3]
 LABELS = {
     "faithfulness": "Faithfulness (no made-up content)",
     "answer_relevancy": "Answer relevancy",
-    "factual_correctness": "Factual correctness",
+    "factual_correctness": "Factual correctness (expected facts given)",
     "context_recall": "Context recall (RAGAS)",
     "context_precision": "Context precision (RAGAS)",
 }
-VERSION = 1  # part of the grader id: scores of another version are kept apart
+# part of the grader id: scores of another version are kept apart. 2: passages carry their document, section and
+# pages (as the assistant saw them); factual correctness = expected facts covered, judged with the question
+VERSION = 2
 MAX_CONTEXTS = 30  # passages given to one answer that are graded against (in the order it got them)
 MAX_PRECISION_CONTEXTS = 10  # context precision costs one call per passage: the first ones only
 SKIP_KINDS = ("abstain",)
@@ -217,8 +220,13 @@ async def score_sample(s: Sample, metrics: Sequence[str], llm: Any, embeddings: 
                                                                                  response=s.answer)
                 out["scores"][name] = _num(r.value)
             elif name == "factual_correctness":
-                r = await FactualCorrectness(llm=llm).ascore(response=s.answer, reference=s.reference)
-                out["scores"][name] = _num(r.value)
+                score, missing, total = await expected_facts(FactualCorrectness(llm=llm), s)
+                if score is None:
+                    out["skipped"][name] = "no facts found in the expected answer"
+                    continue
+                out["scores"][name] = score
+                out["expected_facts"] = total
+                out["missing"] = missing
             elif name == "context_recall":
                 r = await ContextRecall(llm=llm).ascore(user_input=s.question, retrieved_contexts=s.contexts,
                                                         reference=s.reference)
@@ -234,6 +242,41 @@ async def score_sample(s: Sample, metrics: Sequence[str], llm: Any, embeddings: 
                 raise Fatal(f.text) from exc
             out["failed"][name] = f.kind
     return out
+
+
+async def expected_facts(m: Any, s: Sample) -> tuple[float | None, list[dict[str, str]], int]:
+    """(share of the expected answer's facts that the answer states, the missing ones, how many facts).
+
+    RAGAS's own factual correctness (F1 of the answer's claims against the expected answer's) does not fit our sets:
+    1. our expected answers are short ("No later than 2028.", "MEASURE 2.8"): split alone they lose their subject,
+       and the metric never sees the question, so a correct answer's claims are judged "not in the reference" (an
+       answer starting with the exact expected words scored 0);
+    2. its precision half marks every correct, sourced detail the answer adds as a false claim (made-up detail is
+       what faithfulness measures, against the passages).
+    So: the expected answer is split into facts WITH the question, and each fact is checked against the answer
+    (with the question), using RAGAS's prompts. Only coverage is measured."""
+    claims = await m._decompose_claims(f"Question: {s.question}\nAnswer: {s.reference}")
+    if not claims:
+        return None, [], 0
+    verdicts = await m._verify_claims(claims, f"Question: {s.question}\nAnswer: {s.answer}")
+    got = verdicts.statements
+    if not got:
+        return None, [], 0
+    missing = [{"claim": v.statement[:400], "why": v.reason[:300]} for v in got if not v.verdict][:12]
+    return round(sum(1 for v in got if v.verdict) / len(got), 4), missing, len(got)
+
+
+def passage_text(title: str, section: tuple[str, ...], page_start: int | None, page_end: int | None,
+                 text: str) -> str:
+    """A passage as the assistant saw it: with its document, section and pages, so an answer that names them
+    ("§1.2.3 Framing Risk", "page 12") is not marked unsupported."""
+    head = [f"Document: {title}"] if title else []
+    if section:
+        head.append("Section: " + " > ".join(section))
+    if page_start:
+        head.append(f"Page {page_start}" if not page_end or page_end == page_start
+                    else f"Pages {page_start}-{page_end}")
+    return ("\n".join(head) + "\n\n" + text) if head else text
 
 
 def summarize(scored: dict[tuple[str, int], dict[str, Any]]) -> dict[str, Any] | None:
@@ -269,7 +312,6 @@ def run(args: dict[str, Any]) -> int:
     from rag.eval.failures import explain
     from rag.eval.live_judge import open_judge
     from rag.eval.results import AdminStore
-    from rag.eval.trace import docs_from_manifest
     from rag.store.manifest import SqliteManifest, SqliteStore
 
     data_dir = Path(args["data_dir"])
@@ -285,7 +327,15 @@ def run(args: dict[str, Any]) -> int:
     todo = [r for r in store.answers(run_id)
             if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS]
     man_store = SqliteStore(settings.store_path or data_dir / "store.sqlite")
-    text_of = {c.chunk_id: c.text for d in docs_from_manifest(SqliteManifest(man_store)) for c in d.chunks}
+    manifest = SqliteManifest(man_store)
+    text_of: dict[str, str] = {}
+    for doc_id in manifest.doc_ids():
+        found_doc = manifest.get_doc(doc_id)
+        if not found_doc or found_doc[0].source_kind == "code":
+            continue
+        for c in manifest.chunks(doc_id):
+            text_of[c.chunk_id] = passage_text(found_doc[0].title, tuple(c.section_path), c.page_start, c.page_end,
+                                               c.text)
     judge = args.get("judge") or {}
     try:
         lj = open_judge(settings, args.get("email") or None, None, use_separate=judge.get("mode", "saved") == "saved",

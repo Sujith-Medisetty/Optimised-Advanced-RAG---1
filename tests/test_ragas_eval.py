@@ -60,8 +60,39 @@ def test_every_metric_runs_through_the_fake_judge() -> None:
     s = out["scores"]
     assert s["answer_relevancy"] == pytest.approx(1.0)  # same vectors, not noncommittal
     assert s["context_recall"] == 1.0 and s["context_precision"] == pytest.approx(1.0)
-    assert s["factual_correctness"] is not None and not out["failed"]
+    assert s["factual_correctness"] == 0.5 and out["expected_facts"] == 2 and len(out["missing"]) == 1
+    assert not out["failed"]
     assert calls.count("ContextPrecisionOutput") == 2  # one call per passage
+
+
+def test_factual_correctness_checks_the_expected_facts_with_the_question_and_ignores_extra_detail() -> None:
+    """A short expected answer ("No later than 2028.") is split together with its question, and each of its facts is
+    checked against the answer (with the question): an answer that adds correct detail is not marked down."""
+    seen: list[str] = []
+
+    def split(user: str) -> str:
+        seen.append(user)
+        return json.dumps({"claims": ["A review is expected no later than 2028.", "The review is formal."]})
+
+    def check(user: str) -> str:
+        seen.append(user)
+        return json.dumps({"statements": [
+            {"statement": "A review is expected no later than 2028.", "reason": "stated", "verdict": 1},
+            {"statement": "The review is formal.", "reason": "the answer does not say formal", "verdict": 0}]})
+    sample = Sample("When is the AI RMF due for review?", "No later than 2028, with community input. [1]",
+                    ["…"], "No later than 2028.")
+    llm = ragas_eval.make_llm(fake_ask({**REPLIES, "ClaimDecompositionOutput": split, "NLIStatementOutput": check}))
+    out = asyncio.run(score_sample(sample, ["factual_correctness"], llm))
+    assert out["scores"]["factual_correctness"] == 0.5 and out["expected_facts"] == 2
+    assert out["missing"] == [{"claim": "The review is formal.", "why": "the answer does not say formal"}]
+    assert "When is the AI RMF due for review?" in seen[0] and "No later than 2028." in seen[0], "split with the question"
+    assert "When is the AI RMF due for review?" in seen[1] and "with community input" in seen[1], "checked on the answer"
+
+
+def test_a_passage_carries_its_document_section_and_pages() -> None:
+    got = ragas_eval.passage_text("NIST AI RMF", ("Part 1", "1.2.3 Risk Prioritization"), 12, 13, "Residual risk is…")
+    assert got == "Document: NIST AI RMF\nSection: Part 1 > 1.2.3 Risk Prioritization\nPages 12-13\n\nResidual risk is…"
+    assert ragas_eval.passage_text("", (), None, None, "x") == "x"
 
 
 def test_metrics_that_cannot_apply_are_skipped_with_the_reason() -> None:

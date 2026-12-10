@@ -1022,12 +1022,12 @@ page: the server never imports RAGAS (checked by a test), so chat and search are
 |---|---|---|
 | Faithfulness | share of the answer's claims backed by the passages it was given: **made-up content** | passages |
 | Answer relevancy | does the answer address the question (questions generated back from it, compared by embedding) | embedder |
-| Factual correctness | the answer's claims against the expected answer (F1) | expected answer |
+| Factual correctness | share of the expected answer's facts the answer gives, split and checked **with the question** (RAGAS's own F1 scored correct answers 0 on our short expected answers and counted correct extra detail as wrong; version 2) | expected answer |
 | Context recall / precision | a model's view of the passages given (our search-only scores stay the measured ones) | both |
 
 - **Where:** Run a test → "Also score with RAGAS" (ticks for the scores; the first three by default), or on a stored
   run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
-- **Passages:** rebuilt from the chunk ids each answer's searches returned and its read tools returned (at most 30;
+- **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each answer's searches returned and its read tools returned (at most 30;
   context precision uses the first 10, one model call each).
 - **Not scored:** not-in-the-document questions (a refusal has no claims), answers with errors. A score that cannot
   apply is left out with the reason (no passages, no expected answer).
