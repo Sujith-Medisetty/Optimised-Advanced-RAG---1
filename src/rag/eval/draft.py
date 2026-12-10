@@ -767,7 +767,9 @@ def _ragas_job(sample: dict[str, Any], pieces: Mapping[str, tuple[str, Piece]]) 
     text). None when none is found."""
     units: list[Unit] = []
     for ctx in sample.get("contexts", []):
-        hit = pieces.get(" ".join(str(ctx).split()))
+        # multi-hop passages come labelled "<1-hop>\n\n…", "<2-hop>\n\n…": the label is not part of the text
+        text = re.sub(r"^\s*<\d+-hop>\s*", "", str(ctx))
+        hit = pieces.get(" ".join(text.split()))
         if hit is not None:
             units.append(Unit(hit[0], hit[1].section, [hit[1]]))
     return Job("judge", 1, units) if units else None

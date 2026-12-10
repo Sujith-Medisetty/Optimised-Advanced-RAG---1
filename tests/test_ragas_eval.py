@@ -189,3 +189,4 @@ def test_the_ragas_drafting_adapters_answer_through_our_model() -> None:
 
     emb = ragas_draft.make_embeddings(lambda texts: [[float(len(t))] for t in texts])
     assert emb.embed_query("abc") == [3.0] and asyncio.run(emb.aembed_documents(["a", "bb"])) == [[1.0], [2.0]]
+    assert asyncio.run(emb.embed_text("abcd")) == [4.0], "RAGAS's graph step calls embed_text (needs its run config)"

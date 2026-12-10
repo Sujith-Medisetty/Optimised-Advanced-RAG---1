@@ -93,7 +93,13 @@ def make_embeddings(embed: Callable[[list[str]], list[list[float]]]) -> Any:
     """RAGAS's older embeddings interface, through the app's embedder."""
     from ragas.embeddings.base import BaseRagasEmbeddings
 
+    from ragas.run_config import RunConfig
+
     class AppEmbeddings(BaseRagasEmbeddings):
+        def __init__(self) -> None:
+            super().__init__()
+            self.set_run_config(RunConfig())  # RAGAS's own wrappers set this; its retry helper reads it
+
         def embed_query(self, text: str) -> list[float]:
             return embed([text])[0]
 
@@ -107,6 +113,39 @@ def make_embeddings(embed: Callable[[list[str]], list[list[float]]]) -> Any:
             return await asyncio.to_thread(self.embed_documents, texts)
 
     return AppEmbeddings()
+
+
+def where(exc: BaseException) -> str:
+    """Where an error was raised (file:line of the last frames and the error's class), never its message."""
+    import traceback
+
+    frames = traceback.extract_tb(exc.__traceback__)[-3:]
+    return " <- ".join(f"{f.filename.split('site-packages/')[-1].split('/src/')[-1]}:{f.lineno}"
+                       for f in reversed(frames)) + f" ({type(exc).__name__})"
+
+
+def cached(ask: Callable[[str, str], str], path: str | None) -> Callable[[str, str], str]:
+    """With a cache file (for repeated test runs only): the same prompt gets the stored reply, no model call."""
+    if not path:
+        return ask
+    import hashlib
+    import threading
+
+    file = Path(path)
+    store: dict[str, str] = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+    lock = threading.Lock()
+
+    def ask_cached(system: str, user: str) -> str:
+        key = hashlib.sha256(f"{system}\n\n{user}".encode()).hexdigest()
+        with lock:
+            if key in store:
+                return store[key]
+        reply = ask(system, user)
+        with lock:
+            store[key] = reply
+            file.write_text(json.dumps(store), encoding="utf-8")
+        return reply
+    return ask_cached
 
 
 def samples_of(testset: Any) -> list[dict[str, Any]]:
@@ -148,8 +187,10 @@ def run(args: dict[str, Any]) -> int:
     embed, db = open_embedder(settings, args.get("email"))
     calls = {"n": 0}
 
+    model = cached(lj.ask, args.get("cache"))
+
     def ask(system: str, user: str) -> str:
-        reply = lj.ask(system, user)
+        reply = model(system, user)
         calls["n"] += 1
         if calls["n"] % 5 == 0:
             emit(type="progress", calls=calls["n"], tokens=lj.tokens)
@@ -170,7 +211,7 @@ def run(args: dict[str, Any]) -> int:
         emit(type="done", written=len(samples), tokens=lj.tokens, calls=calls["n"])
     except Exception as exc:  # noqa: BLE001 - never print the message: it could carry request details
         f = explain(exc)
-        emit(type="error", kind=f.kind, text=f.text, tokens=lj.tokens)
+        emit(type="error", kind=f.kind, text=f.text, tokens=lj.tokens, where=where(exc))
         code = 1
     finally:
         lj.close()

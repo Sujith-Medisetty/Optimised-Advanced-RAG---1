@@ -318,7 +318,8 @@ def test_ragas_questions_are_turned_into_ours_and_pass_our_checks() -> None:
     units = ragas_units()
     a, b = units[0].pieces[0].text, units[1].pieces[0].text
     samples = [ragas_sample("How long do I have to send something back after it arrives?", [a]),
-               ragas_sample("If I return an order, how long do I have, and when is delivery free of charge?", [a, b],
+               ragas_sample("If I return an order, how long do I have, and when is delivery free of charge?",
+                            [f"<1-hop>\n\n{a}", f"<2-hop>\n\n{b}"],
                             "multi_hop_specific_query_synthesizer"),
                ragas_sample("What colour are the delivery boxes in the shop?", [a]),
                ragas_sample("How long is the warranty on goods I buy here?", [a]),
