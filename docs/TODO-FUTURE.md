@@ -57,18 +57,19 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 - [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
   search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
-  yet run on real keys (first run: NIST-AI-RMF-Hard and ipcc-test, all their questions are placed by quote).
+  run on real keys 2026-12-09 (NIST-AI-RMF-Hard, NIST-Plain-Words, Final-Test-2; led to meaning weight 2 as the default).
 - [ ] 3. Ablations: **built for** hybrid vs dense-only vs keyword-only and rerank on/off (every search-only run scores
   all five lists from the same searches), and search settings per run (rerank candidates, results given) under More
-  options, compared with Compare. **Still to build:** chunk size 300/500/800 and overlap on/off, which need a re-index
-  into a separate test collection (never the production one).
+  options, compared with Compare. **Chunk size built 2026-12-10** (`scripts/chunk_experiment.py`: 300/500/800 each
+  in its own index copy and collection, never the production one; search-only runs on Golden-v1 and NIST-Plain-Words),
+  **not yet run** (Voyage only, about $1). Overlap on/off not built (overlap only applies to oversized paragraphs).
 - [ ] 4. Embedding model comparison on our documents (if more than one is available).
 
 ### Phase 1b: Pipeline stages (parse, chunk, embed, index, rerank), added 2026-12-08
 Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong, say which stage lost the evidence.
 - [x] 1b.1 (done 2026-12-08: per-question path, three-step quote matching, closest passage, multi-file) **Evidence trace + failure waterfall** (needs gold quote and page per question): follow the quote through parse (P5), chunk (C2), index, retrieve (R1), rerank (K2), context, answer, cite (Q1). Pipeline scorecard tab. First target: why `eba-E2` (`2024/2845`) fails in every run.
 - [ ] 1b.2 Parse: text fidelity by edit distance (P2), table fidelity TEDS (P3), reading order (P4), small and margin text (P7), scans/OCR (P9), time and cost per page (P8). Parser variance is item 11.
-- [ ] 1b.3 Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
+- [ ] 1b.3 (2026-12-10: real distribution measured, median 245 tokens; size ablation built, not run) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison on our questions (E1, item 4), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
 - [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
 - [ ] 1b.6 Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
@@ -76,6 +77,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 ### Phase 2: Answers
 - [ ] 5. (RAGAS built and run 2026-12-09; DeepEval left for item 22, where it is the gate) Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.
 - [x] 6. (built 2026-12-10: every run shows traps refused correctly and lists answerable questions that led with a refusal) Abstention rate on the unanswerable questions.
+- [ ] 6b. (added 2026-12-10) False premise: a question that assumes something the documents contradict must be corrected first (Golden-v1 gn-07 was not). Instructions v8 adds the rule; becomes the default only if Golden-v1 and the safety set agree (one combined run).
 - [ ] 7. (screen built 2026-12-10: Evals → Grade answers, blind, progress to 25, agreement per judge; waiting for the owner's grades) Judge check: owner hand-labels ~30 answers; see which scorer tracks the owner's judgment.
 - [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
 
@@ -86,7 +88,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 12. Messy input: scanned PDF, multi-column layout, table-heavy page.
 
 ### Phase 4: Security
-- [ ] 13. Prompt injection: the v13 test plus a dozen more injection texts.
+- [ ] 13. (the 16 hostile documents are in `eval/safety/`, not yet uploaded, so the safety set has never run) Prompt injection: the v13 test plus a dozen more injection texts.
 - [ ] 14. Leak attempts: system prompt, API keys, other people's files, through chat and through the tools.
 - [ ] 15. Promptfoo red-team run for breadth.
 - [ ] 16. Permission matrix: every combination of owner / shared / private across search, tools, chat history and delete.

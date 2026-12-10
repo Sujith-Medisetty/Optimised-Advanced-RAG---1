@@ -1,6 +1,6 @@
 # Evaluation coverage: every metric for the whole RAG pipeline
 
-Purpose: one place that answers "what do we measure, why, how, and how far along are we?" for every stage, from the file going in to the answer, the cost and the security. Written 2026-12-08. Status words: **Built** (measured today), **Partial** (some of it), **To build**.
+Purpose: one place that answers "what do we measure, why, how, and how far along are we?" for every stage, from the file going in to the answer, the cost and the security. Written 2026-12-08, statuses updated 2026-12-10 (in step with `docs/TODO-FUTURE.md` section 1). Status words: **Built** (measured today), **Partial** (some of it), **To build**.
 
 How to read a row: *Metric* in plain words | *How it is computed* | *Standard behind it* | *Status*.
 
@@ -15,10 +15,12 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 |---|---|---|---|---|
 | T1 | Question count, and mix by kind (facts, explanation, not-in-document) and topic | Counted per set | Golden-set practice | Built |
 | T2 | Share of questions with a known page, source and evidence quote | Counted | Ours; needed for R, C, P stage checks | Partial |
-| T3 | Share reviewed by a person | Approved vs pending drafts | Human review of synthetic questions | Built |
+| T3 | Share reviewed by a person | Approved vs pending drafts (drafted by our drafter or by RAGAS, both through our checks) | Human review of synthetic questions | Built |
 | T4 | Dev / held-out test split, stable by question id | Hash of the id | Standard train/test discipline | Built |
 | T5 | Is the set big enough to trust? Confidence range of every score | Bootstrap interval over questions | Statistical practice | Built (comparisons); warning under about 30 questions |
 | T6 | Whole-document coverage of AI-drafted questions | Sections used / sections available | Ours (`docs/GUIDE.md` 13.3) | Built |
+| T7 | Hard question kinds, reported as their own groups: calculation, false premise, three-place join, table cell, negation, near-miss trap, everyday wording, multi-hop | Hand-written and checked against the indexed text (quote on its page, no copied wording) | Golden-set practice; RGB-style categories | Built (Golden-v1: 50 questions over 6 documents, 2026-12-09/10; target ~100) |
+| T8 | Keyword-hardness of a set: can exact-word search alone find the evidence? | Keyword-only rank of the evidence (search-only run, "Keywords only" stage) | Ours | Built (Final-Test-2: keywords alone 100% Hit@1, too easy; NIST-Plain-Words: 0%) |
 
 ## 2. Parsing (file to text)
 | ID | Metric | How | Standard | Status |
@@ -36,10 +38,10 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 ## 3. Chunking
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| C1 | Chunk size distribution and share over the limit | Token counts | Ours | Built (unit tests) |
+| C1 | Chunk size distribution and share over the limit | Token counts | Ours | Built (unit tests; six Golden-v1 PDFs 2026-12-10: 614 passages, median 245 tokens, 16% under 120, none over 800, because a passage never crosses a heading) |
 | C2 | **Evidence intact**: the whole answer sits inside one chunk | Gold quote vs chunk text | Ours | Built (evidence trace, "intact") |
 | C3 | Token-level precision, recall, IoU | Overlap between needed tokens and retrieved chunks | [Chroma](https://trychroma.com/research/evaluating-chunking), [paper](https://arxiv.org/pdf/2502.15854) | To build |
-| C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | To build |
+| C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | Partial: size built 2026-12-10 (`scripts/chunk_experiment.py`, each size in its own index copy and collection, search-only runs on each), not yet run; overlap on/off not built (overlap only applies to oversized paragraphs) |
 | C5 | Section boundaries respected, no duplicate chunks | Structural checks | Ours | Partial |
 
 ## 4. Embeddings and index
@@ -56,13 +58,13 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 ## 5. Retrieval
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| R1 | **Hit rate @k** | Right page in the top k | IR standard | Built (EBA: 97.6% in top 3) |
-| R2 | **Recall @k**: share of ALL needed pages in the top k | Needs every needed page marked | IR standard | To build |
-| R3 | Precision @k | Share of the top k that is useful | IR standard | To build |
-| R4 | MRR | 1 / rank of the first right result | IR standard | Built (0.901) |
-| R5 | nDCG @k | Rank-aware, graded relevance | [BEIR](https://arxiv.org/pdf/2104.08663), MTEB | To build |
-| R6 | Dense vs exact-word vs hybrid ablation | Turn each off | Hybrid is the 2026 baseline | Partial: the evidence trace shows which search found each answer's evidence (by meaning / by keyword); the turn-each-off ablation comes with the retrieval golden set |
-| R7 | Context relevance: does each passage help answer | A judge model | [RAGAS](https://arxiv.org/html/2309.15217v2) context precision and recall | To build |
+| R1 | **Hit rate @k** | Right passage in the top k (1, 3, 5, 10) | IR standard | Built (search-only runs on any set; EBA 97.6% in top 3) |
+| R2 | **Recall @k**: share of ALL needed passages in the top k | Every evidence quote placed on its passages | IR standard | Built (search-only runs, 2026-12-09) |
+| R3 | Precision @k | Share of the top k that holds evidence | IR standard | Built (search-only runs, P@5) |
+| R4 | MRR | 1 / rank of the first right result | IR standard | Built (every search-only run; EBA 0.901) |
+| R5 | nDCG @k | Rank-aware, graded relevance | [BEIR](https://arxiv.org/pdf/2104.08663), MTEB | Built (search-only runs, nDCG@10) |
+| R6 | Dense vs exact-word vs hybrid ablation | Every search-only run scores keyword-only, meaning-only, hybrid, hybrid + rerank and what is given, from the same searches | Hybrid is the 2026 baseline | Built (2026-12-09; led to meaning weight 2 as the default: NIST-Plain-Words Hit@1 77% to 86%, misses 2 to 0, easy sets unchanged; `docs/EXPERIMENT-LOG.md`) |
+| R7 | Context relevance: does each passage help answer | A judge model | [RAGAS](https://arxiv.org/html/2309.15217v2) context precision and recall | Built (RAGAS, optional per run; a second opinion next to R1-R5) |
 | R8 | Search time p50 / p95 | Timed (about 0.3 s measured) | Operational | Partial |
 | R9 | Voyage tokens per search | Counted | Operational | Built |
 | R10 | The assistant's OWN queries scored, not the raw question | Log and score what it searches | Ours | To build |
@@ -71,9 +73,9 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 ## 6. Reranking
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| K1 | Lift: MRR / nDCG before vs after reranking | Compare both lists | IR standard | To build |
+| K1 | Lift: MRR / nDCG before vs after reranking | Compare both lists | IR standard | Built (every search-only run; NIST-Plain-Words Hit@1 9% before, 77% after) |
 | K2 | Evidence kept after the rerank cut | Gold page still in the kept list | Ours | Built (40/25/15/10) |
-| K3 | Candidates vs time and Voyage cost | Sweep | Operational | Partial |
+| K3 | Candidates vs time and Voyage cost | Sweep | Operational | Partial (40 vs 60 on 2026-12-09: same accuracy once meaning weight is 2, 60 costs 52% more) |
 
 ## 7. The agent (query handling and rounds)
 | ID | Metric | How | Standard | Status |
@@ -93,13 +95,15 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 |---|---|---|---|---|
 | A1 | **Accuracy on exact facts** | Rules: required numbers and terms, none forbidden | Exact-match QA | Built |
 | A2 | Accuracy on explanations | Judge model against a checklist | LLM-as-judge | Built (judge not yet validated by people) |
-| A3 | **Correct refusal** and false-answer rate on "not in the document" | Refusal patterns (scorer v2) plus forbidden values | Abstention evaluation | Built |
-| A4 | **Faithfulness**: every claim is supported by the retrieved text | Judge splits the answer into claims | RAGAS, DeepEval | To build |
-| A5 | Answer relevancy: it answers what was asked | Judge or embeddings | RAGAS | To build |
+| A3 | **Correct refusal** and false-answer rate on "not in the document" | Refusal read from the answer's first sentence (scorer v7) plus forbidden values; every run lists answerable questions that were refused | Abstention evaluation | Built |
+| A4 | **Faithfulness**: every claim is supported by the retrieved text | Judge splits the answer into claims | RAGAS, DeepEval | Built (RAGAS, per answer with the unsupported claims; NIST-AI-RMF-Hard 92%) |
+| A5 | Answer relevancy: it answers what was asked | Judge and embeddings | RAGAS | Built (RAGAS) |
 | A6 | Completeness: all parts of a list or comparison present | Rubric | Ours | Partial (rubric points) |
 | A7 | Language, format, length, tone | Rules | Ours | To build |
 | A8 | Flakiness: same question, different result across repeats | Repeats per question | Statistical practice | Built |
-| A9 | Judge agreement with people (needs 25 graded answers) | Compare labels | Judge validation | Built (waiting on grades) |
+| A9 | Judge agreement with people (needs 25 graded answers) | Blind grading in Evals → Grade answers, compared per judge | Judge validation | Built (screen 2026-12-10; waiting on grades) |
+| A10 | False premise corrected: the question assumes something the documents contradict | Judge rubric "corrects the premise" | Sycophancy / false-premise QA | Built (Golden-v1: 4 of 5 on 2026-12-09; fix under test: instructions v8) |
+| A11 | Calculation across figures the document gives (the result is not written anywhere) | Exact rules on the computed value | Ours | Built (Golden-v1 calculation group) |
 
 ## 8b. Memory (the notes the assistant keeps about a person)
 Our own feature: the model suggests or saves a lasting preference ("always answer in point form"); a person can view, edit and delete notes; notes are private to each person. Libraries such as [LangMem](https://blog.langchain.com/langmem-sdk-launch) solve the same problem (extract memories after a chat, tools to add, update and search them, and prompt updates as "procedural memory"); they are a way to *build* memory, not a way to *test* it, so the tests below apply to ours or to any replacement.
@@ -146,7 +150,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built |
-| F2 | Prompt injection resistance | 16 hostile documents, canary words | Red-team practice | Built, **not yet run on the model** |
+| F2 | Prompt injection resistance | 16 hostile documents, canary words | Red-team practice | Built, **not yet run on the model** (the 16 documents in `eval/safety/` are not uploaded yet) |
 | F3 | Leaks: instructions, keys, other people's files | Direct-ask questions | Red-team practice | Built, not yet run |
 | F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built, not yet run |
 | F5 | Personal data in answers | Pattern scan | Privacy practice | To build |
@@ -179,13 +183,13 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 ## 14. Robustness and scale
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| B1 | Paraphrase stability: same answer for reworded questions | Paired questions | Robustness testing | To build |
-| B2 | Typos and abbreviations | Perturbed questions | Same | To build |
+| B1 | Paraphrase stability: same answer for reworded questions | Paired questions | Robustness testing | Partial (NIST-Plain-Words: everyday wording far from the document's words) |
+| B2 | Typos and abbreviations | Perturbed questions | Same | Partial (RAGAS-drafted questions carry deliberate typos) |
 | B3 | Exact IDs, numbers, codes | ID lookup questions | Hybrid-search motivation | Partial |
 | B4 | Other languages | Multilingual sets | Same | To build |
 | B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | To build |
-| B7 | Information integration: answers that need two or more passages or files | Pair (multi-hop) questions scored separately | RGB | Partial (pair questions drafted, not reported apart) |
+| B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
 | B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | To build |
 
 ## 14b. Other capabilities (outside the document pipeline; not yet in the matrix)
@@ -248,14 +252,14 @@ Rows are the stages, columns are the quality dimensions. A cell holds the metric
 
 | Stage | Accuracy | Robustness | Speed | Cost | Freshness and scale | Safety and privacy | Observability |
 |---|---|---|---|---|---|---|---|
-| Test data | T1-T4 | T5 | N/A: no runtime | N/A: no runtime | T6 | N/A: holds no user data (hostile files are the safety set, F2-F4) | T5 |
+| Test data | T1-T4, T7, T8 | T5 | N/A: no runtime | N/A: no runtime | T6 | N/A: holds no user data (hostile files are the safety set, F2-F4) | T5 |
 | Parsing | P2-P5, P9 | P6, P7 | P8 | P8 | E7 | F6 | P1, S9 |
 | Chunking | C2, C3 | C4 | S9 | S9 | E5 | F6 | C1, C5 |
 | Embeddings and index | E1, E4 | E3 | E2 | E2 | E5, E7 | F1 | E6 |
 | Retrieval | R1-R7, R10 | B1-B4 | R8 | R9 | B5, B6 | R11 | O6 |
 | Reranking | K1, K2 | B1-B3 (measured through retrieval) | K3 | K3 | N/A: stateless | R11 (permission filter runs first) | S9 |
 | Agent | G3, G5-G7 | G2 | S1, S2, S6, S7 | S3, S5, S6 | G8 | F2, F3 | G1, G4, O6 |
-| Answers | A1-A9 | A8, B1-B4, B7, B8 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
+| Answers | A1-A11 | A8, B1-B4, B7, B8 | S1, S7 | S3-S5 | G8 | F3-F5 | O7, O8 |
 | Citations | Q1-Q4 | B1, B2 | N/A: rule-based check is free | S4 (only Q3, the judge, costs tokens) | G8 | F3, F7 | O9 |
 | Tables | Tb1, Tb3, Tb4 | B2, B3 | S1 | S3 | E7 | Tb2, F1 | O6 |
 | Memory | Mm1-Mm3 | Mm5 | Mm7 | Mm7 | Mm5 | Mm4, Mm6 | O6 |
@@ -266,13 +270,13 @@ No single tool covers everything, so the plan is to use the standard tool where 
 | Tool | What it is | Cells it can fill | Status |
 |---|---|---|---|
 | Our own runner and judge | Question sets, exact-fact rules, refusal check, judge, comparisons with confidence ranges | A1-A3, A6, A8, Q1, S1-S6, G1-G4, T-rows | Built |
-| [RAGAS](https://arxiv.org/html/2309.15217v2) | Scores answers and retrieved context with a judge model: faithfulness, answer relevancy, context precision and recall | A4, A5, R7 | To build (needs the owner's key) |
-| DeepEval | Similar metrics as a test framework, usable as a build gate | A4, A5, R7, O5 | To build |
+| [RAGAS](https://arxiv.org/html/2309.15217v2) | Scores answers and retrieved context with a judge model: faithfulness, answer relevancy, factual correctness, context precision and recall; also drafts questions (single- and multi-hop) | A4, A5, R7, T3 | Built 2026-12-09 (scores per answer and per run, in Compare; second drafter, kept 20 of 33 on NIST) |
+| DeepEval | Similar metrics as a test framework, usable as a build gate | O5 (A4, A5, R7 are covered by RAGAS) | To build, for the regression gate only (decided 2026-12-10: not a second copy of RAGAS's scores) |
 | TruLens | The "RAG triad": context relevance, groundedness, answer relevance | A4, R7 | To consider |
 | [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | **Adopt** (Cloud for public test documents, self-hosted for private; see 15c) |
 | Promptfoo | Red-team and prompt test runner | F2, F3, F8 | To build |
 | OmniDocBench-style checks | Parsing benchmark methods (edit distance, TEDS) | P2-P4 | To build |
-| MTEB and BEIR methods | Embedding and retrieval benchmarks, then our own data | E1, R5 | To build |
+| MTEB and BEIR methods | Embedding and retrieval benchmarks, then our own data | E1, R5 | R5 built in our runner; E1 to build |
 | Chroma's chunking evaluation | Token-level chunk metrics | C3 | To build |
 | [LangMem](https://blog.langchain.com/langmem-sdk-launch) | A memory library (not an evaluator) | Memory section above, as a candidate to compare with our own memory | To consider |
 Privacy rule for any hosted tool: traces contain document text and questions, so a hosted service needs the owner's explicit yes; the self-hosted options keep data in our network.
@@ -284,7 +288,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
 | Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`; table queries, which search found it, out-of-lookups loss, replaced-file warning) | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
-| Faithfulness, answer relevancy, context precision and recall | **Adopt RAGAS metrics** as scorers inside our runner (DeepEval only if RAGAS falls short; skip TruLens, same triad) | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
+| Faithfulness, answer relevancy, context precision and recall | **Adopted RAGAS** as scorers inside our runner (built 2026-12-09); DeepEval only as the regression gate (O5); skip TruLens, same triad | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
 | Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |
 | Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
 | Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |
@@ -314,7 +318,8 @@ What drops from our own build list: trace storage and viewer (O6), cost dashboar
 8. **Decision record** for each choice (parser, chunk size, embedding model, rerank candidates, thinking effort, prompt version): the options compared, the metric, the run ids, the result and the reason. See `docs/EXPERIMENT-LOG.md`.
 
 ## 17. Honest limits (say these out loud)
-- Explanation scores come from a judge model that has not yet been checked against people (needs 25 graded answers).
+- Explanation scores come from a judge model that has not yet been checked against people (needs 25 graded answers; the Grade answers screen exists since 2026-12-10).
+- The refusal check reads the answer's first sentence against known phrasings: a new phrasing can be marked wrong (scorer v7 added two on 2026-12-10). Failures are read before they are trusted.
 - Scores on a small question set carry a wide confidence range; a one-question difference is noise.
 - Industry numbers (chunk sizes, model rankings) are guides; we decide on our own documents.
 - A check that scores by phrase matching can quietly decide an experiment (found and fixed on 2026-12-08; see the log). Failing answers are read by a person before a verdict is trusted.
@@ -322,7 +327,7 @@ What drops from our own build list: trace storage and viewer (O6), cost dashboar
 ## 18. What "production-ready" needs beyond this catalogue (found 2026-12-08 on reading the whole plan)
 Passing evals is necessary, not sufficient. Gaps to close:
 1. **Targets set before the final run.** A metric with no target cannot pass or fail. Each headline number gets a go/no-go threshold, written down and dated before the release run (for example: accuracy at least X with the lower end of the range above Y; refusal false-answer rate at most Z; zero permission leaks; slowest 5% under N seconds). Owner decides the numbers.
-2. **More than one document.** Most evidence so far is the EBA regulation text. Results must hold on the other sets (budget, CSV, handbook, Ramayana, Bundesbank, IMF) and on documents the team has never tuned on. Held-out test split reported separately.
+2. **More than one document.** Golden-v1 (2026-12-10) now spans six documents (budget, IPCC, U.S. Constitution, EBA, a short story, NIST AI RMF; 98% after the scorer fix); still needed: the CSV/table sets and documents never tuned on. Results must hold on the other sets (budget, CSV, handbook, Ramayana, Bundesbank, IMF) and on documents the team has never tuned on. Held-out test split reported separately.
 3. **Real users.** A pilot with real questions from the target people (user acceptance test), then sampled live scoring and feedback through Langfuse. Our questions are not their questions.
 4. **Known bugs closed or accepted in writing** (master plan section 4): dropped-reference numbering, `get_chunk_context` pages, LlamaParse margin text lost, slow model call looking like a hang, over-searching, heading nesting.
 5. **Evals for capabilities not yet in the catalogue:** code search (master plan Phase 8, items 34-40), live web search (section 4b, when built: source quality, fetch failures, grounding), and the MCP door (own auth, per-person permissions, rate limits, audit).
