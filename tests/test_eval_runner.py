@@ -716,3 +716,17 @@ def test_a_lead_saying_the_thing_does_not_exist_is_a_refusal(answer: str) -> Non
 def test_an_invented_answer_with_a_later_no_still_fails(answer: str) -> None:
     q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
     assert score_answer(q, answer).verdict == "fail"
+
+
+def test_abstention_counts_refused_traps_and_refused_answerable_questions() -> None:
+    from dataclasses import replace
+
+    from rag.eval.results import abstention
+
+    trap_ok = replace(rec("t1", "pass"), kind="abstain", answer="The document does not say. It only lists B.")
+    trap_bad = replace(rec("t2", "fail"), kind="abstain", answer="It is 42 days.")
+    refused = replace(rec("a1", "fail"), answer="The documents do not state the fee. I looked at the price list.")
+    answered = replace(rec("a2", "pass"), answer="The fee is $5. It is not refundable.")
+    got = abstention([trap_ok, trap_bad, refused, answered, replace(rec("e", "error"), answer="")])
+    assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"]}
+    assert abstention([replace(rec("s", "pass"), answer="")]) is None  # search-only runs have no answers

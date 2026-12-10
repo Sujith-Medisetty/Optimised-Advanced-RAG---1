@@ -457,7 +457,25 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "embed_tokens_mean": _mean([r.embed_tokens for r in ok]),
         "voyage_cost_usd_mean": (_mean([r.voyage_cost_usd for r in ok if r.voyage_cost_usd is not None])
                                  if ok and all(r.voyage_cost_usd is not None for r in ok) else None),
+        "abstention": abstention(records),
     }
+
+
+def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
+    """Plan item 6. Trap questions (not in the documents): how many answers refused, as they should. Answerable
+    questions: which answers LED with "not in the documents" anyway (a heuristic on the first sentence, the same one
+    the scorer uses: the list is for a person to check, e.g. a corrected false premise can read like a refusal).
+    None for a search-only run (no answers)."""
+    from rag.eval.scoring import lead, says_not_in_document
+
+    answered = [r for r in records if r.verdict != "error" and r.answer.strip()]
+    if not answered:
+        return None
+    traps = [r for r in answered if r.kind == "abstain"]
+    others = [r for r in answered if r.kind != "abstain"]
+    refused = sorted({r.qid for r in others if says_not_in_document(lead(r.answer))})
+    return {"traps": len(traps), "traps_refused": sum(r.verdict == "pass" for r in traps),
+            "answerable": len(others), "refused_answerable": refused}
 
 
 # ------------------------------------------------------------------------------------------ before / after

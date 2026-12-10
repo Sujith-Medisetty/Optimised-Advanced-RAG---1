@@ -247,6 +247,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
       <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
+      <Refusals a={(s as unknown as { abstention?: Abstention | null }).abstention} />
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
       <RagasPanel r={d.ragas} answers={d.answers as unknown as Parameters<typeof RagasPanel>[0]["answers"]} />
@@ -336,4 +337,16 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
       )}
     </div>
   );
+}
+
+type Abstention = { traps: number; traps_refused: number; answerable: number; refused_answerable: string[] };
+// plan item 6: refusing the trap questions (right) vs refusing answerable ones (a person checks the list)
+function Refusals({ a }: { a?: Abstention | null }) {
+  if (!a) return null;
+  const n = a.refused_answerable.length;
+  return <div className="text-[13px] text-muted mt-1">
+    {a.traps > 0 ? `Not-in-the-document questions: ${a.traps_refused} of ${a.traps} answers said so correctly. ` : ""}
+    {n === 0 ? `None of the ${a.answerable} answerable questions was refused.`
+      : <span className="text-warn">{n} answerable question{n > 1 ? "s" : ""} started by saying it is not in the documents: {a.refused_answerable.join(", ")}. Open {n > 1 ? "them" : "it"} to check (a corrected wrong premise can read like this too).</span>}
+  </div>;
 }

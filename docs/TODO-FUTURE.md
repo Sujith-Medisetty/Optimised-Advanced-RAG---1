@@ -74,9 +74,9 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 1b.6 Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
 
 ### Phase 2: Answers
-- [ ] 5. Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.
-- [ ] 6. Abstention rate on the unanswerable questions.
-- [ ] 7. Judge check: owner hand-labels ~30 answers; see which scorer tracks the owner's judgment.
+- [ ] 5. (RAGAS built and run 2026-12-09; DeepEval left for item 22, where it is the gate) Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.
+- [x] 6. (built 2026-12-10: every run shows traps refused correctly and lists answerable questions that led with a refusal) Abstention rate on the unanswerable questions.
+- [ ] 7. (screen built 2026-12-10: Evals → Grade answers, blind, progress to 25, agreement per judge; waiting for the owner's grades) Judge check: owner hand-labels ~30 answers; see which scorer tracks the owner's judgment.
 - [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
 
 ### Phase 3: Agent, tables, robustness
