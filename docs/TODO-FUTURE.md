@@ -36,6 +36,12 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   approval), compare how many survive, the mix of kinds and how hard each set is (pass rate of the chat model), and
   then either add RAGAS as a second drafting source or borrow its multi-hop idea into ours. Also try asking our
   drafter for the hard kinds above by name. Hand-written sets (NIST, IPCC) stay the reference for "hard".
+  **Agreed 2026-12-09 (UI, all on the Evals page):** RAGAS adds two things only: (1) a second drafter (Draft with AI →
+  "Drafted by: our drafter / RAGAS"; its questions pass the same checks and approval) and (2) extra scores on a run
+  (Run a test → "Also score with RAGAS": faithfulness, answer relevancy, factual correctness, and context
+  precision/recall shown as a second opinion beside our measured search scores, which stay the main ones; a RAGAS
+  panel in Results with unsupported sentences per answer; RAGAS scores in Compare). Graded by the saved judge model,
+  inside the cost guards. Installed as an optional extra, run as its own process (never loaded by the server's chat).
 - [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
   search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
