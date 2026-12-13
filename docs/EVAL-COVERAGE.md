@@ -101,7 +101,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | A6 | Completeness: all parts of a list or comparison present | Rubric | Ours | Partial (rubric points) |
 | A7 | Language, format, length, tone | Rules | Ours | To build |
 | A8 | Flakiness: same question, different result across repeats | Repeats per question | Statistical practice | Built |
-| A9 | Judge agreement with people (needs 25 graded answers) | Blind grading in Evals → Grade answers, compared per judge | Judge validation | Built (screen 2026-12-10; waiting on grades) |
+| A9 | Judge agreement: the judge checked by a second, stronger judge from another model family (owner's choice 2026-12-12: no grading by hand) | Re-judge a sample, report agreement, read the disagreements | Judge validation | To build |
 | A10 | False premise corrected: the question assumes something the documents contradict | Judge rubric "corrects the premise" | Sycophancy / false-premise QA | Built (Golden-v1: 4 of 5 on 2026-12-09; fix under test: instructions v8) |
 | A11 | Calculation across figures the document gives (the result is not written anywhere) | Exact rules on the computed value | Ours | Built (Golden-v1 calculation group) |
 | A12 | Judge setup: stronger than the answering model, ideally another family (no self-preference); prompt and rubric versioned in its id | Judge id records model, effort and prompt version; runs warn when the judge is the answering model | LLM-as-judge practice | Partial (versioned and flagged; today's judge and answering model are the same family) |
@@ -289,7 +289,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
 | Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`; table queries, which search found it, out-of-lookups loss, replaced-file warning) | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
-| Faithfulness, answer relevancy, context precision and recall | **Adopted RAGAS** as scorers inside our runner (built 2026-12-09); DeepEval only as the regression gate (O5); skip TruLens, same triad | Standard names; no need to write our own judge prompts. Check against the 25 human grades |
+| Faithfulness, answer relevancy, context precision and recall | **Adopted RAGAS** as scorers inside our runner (built 2026-12-09); DeepEval only as the regression gate (O5); skip TruLens, same triad | Standard names; no need to write our own judge prompts. Check against a second judge (A9) |
 | Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |
 | Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
 | Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |
@@ -319,7 +319,7 @@ What drops from our own build list: trace storage and viewer (O6), cost dashboar
 8. **Decision record** for each choice (parser, chunk size, embedding model, rerank candidates, thinking effort, prompt version): the options compared, the metric, the run ids, the result and the reason. See `docs/EXPERIMENT-LOG.md`.
 
 ## 17. Honest limits (say these out loud)
-- Explanation scores come from a judge model that has not yet been checked against people (needs 25 graded answers; the Grade answers screen exists since 2026-12-10).
+- Explanation scores come from a judge model that has not yet been checked against people (the owner chose on 2026-12-12 not to grade by hand; a second judge from another model family is the planned check, A9).
 - The refusal check reads the answer's first sentence against known phrasings: a new phrasing can be marked wrong (scorer v7 added two on 2026-12-10). Failures are read before they are trusted.
 - Scores on a small question set carry a wide confidence range; a one-question difference is noise.
 - Industry numbers (chunk sizes, model rankings) are guides; we decide on our own documents.
@@ -333,5 +333,5 @@ Passing evals is necessary, not sufficient. Gaps to close:
 4. **Known bugs closed or accepted in writing** (master plan section 4): dropped-reference numbering, `get_chunk_context` pages, LlamaParse margin text lost, slow model call looking like a hang, over-searching, heading nesting.
 5. **Evals for capabilities not yet in the catalogue:** code search (master plan Phase 8, items 34-40), live web search (section 4b, when built: source quality, fetch failures, grounding), and the MCP door (own auth, per-person permissions, rate limits, audit).
 6. **Non-eval production work** (master plan sections 2 and 3): HTTPS, sign-in, sessions, audit log, backups and restore, health checks, VM sizing, update and rollback. These are checklists, not scores, but management will ask.
-7. **Judge validated** (25+ human grades) and **question sets of 150-200** so a one-question change is not a 2-point swing.
+7. **Judge checked** (by a second judge from another model family, A9) and **question sets of 150-200** so a one-question change is not a 2-point swing.
 8. **A written statement of limits** (section 17) shown with every number.

@@ -1244,7 +1244,7 @@ activity view of an answer (every model call, tool call and result), and the ser
   routing (parked: each person keeps one model).
 - **Chat history is not rewritten** when a quoted file is deleted; freshness is per file, not per passage.
 - **Memory** is capped by size, has no admin view, and is not shared between people.
-- **Evaluations:** the judge is not yet validated (it needs about 25 human grades). The sets are small (EBA has 13
+- **Evaluations:** the judge is not yet validated (planned: a second judge from another model family re-judges a sample; grading by hand was dropped). The sets are small (EBA has 13
   test questions), so differences under about 5 points are noise; the plan is 150–200 questions per set. Drafting
   questions for tables is not built.
 - **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): a stage scorecard that follows each answer's
