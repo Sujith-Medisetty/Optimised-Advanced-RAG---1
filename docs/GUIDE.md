@@ -995,7 +995,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Tab | What it does |
 |---|---|
 | **Run a test** | Documents → the sets made for them → model to test, thinking effort, judge, sample or all, tries per question, answers at once, instructions version, per-run search settings |
-| **Results** | Every answer with the judge's checklist; judge again; RAGAS; export; Compare |
+| **Results** | Every answer with the judge's checklist; judge again; RAGAS; export; Compare; delete many at once |
 | **Question sets** | Custom sets tied to documents by file name; JSON import; AI drafting |
 
 Kept in the backend but not on the page: the audit log (`GET /api/evals/audit`) of who started, stopped, judged and deleted what.
@@ -1008,6 +1008,9 @@ Kept in the backend but not on the page: the audit log (`GET /api/evals/audit`) 
 - Document pickers have *Select all* and *Clear*; the document and set pickers scroll inside a fixed height.
 - Results, Question sets and the set picker have a search box; sets and runs are listed newest first, with when they
   were made.
+- In Results, tick any number of runs (or the box that selects every run shown by the search): **Compare** needs
+  exactly two; the **bin** deletes them all after a confirmation listing them (all or none: a run still going or
+  already gone refuses the lot; each deletion is audited).
 - *Approve all* approves a drafted set at once (with a warning). A question counts only once approved.
 - **One test runs at a time.** The page follows the live job: "a test is already running" shows only while its worker
   is alive, and choices made meanwhile are kept.
@@ -1705,6 +1708,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/evals/{run_id}/export` | admin | Download a run's answers as CSV or JSON. |
 | `PATCH /api/evals/{run_id}` | admin | Rename a run, add a note or tags, archive or restore it. |
 | `DELETE /api/evals/{run_id}` | admin | Delete a stored run. |
+| `POST /api/evals/delete` | admin | Delete several stored runs at once: all or none (an unknown or still-running run stops it); each is audited. |
 | `GET /api/evals/{run_id}` | admin | One run: its numbers, accuracy by kind of question, and every answer with the judge's checklist and reason. |
 | `GET /api/users` | admin | All people, with usage and what they hold. |
 | `POST /api/users` | admin | Add a person. |

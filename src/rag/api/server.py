@@ -114,6 +114,10 @@ class RunBody(BaseModel):
     confirmed_high: bool = False
 
 
+class DeleteRunsBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class LimitsBody(BaseModel):
     values: dict[str, Any]
 
@@ -1701,23 +1705,35 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
 
+    def delete_runs(request: Request, user: User, ids: list[str]) -> dict[str, Any]:
+        """Delete stored runs for good (answers, judgments, RAGAS scores, notes), each one audited. A run the live job
+        is still writing is refused, and so is an unknown id: nothing is deleted unless every id can be."""
+        status = jobs_of(request).status()
+        live = set(status.get("run_ids") or [status.get("run_id")]) if status and status["active"] else set()
+        if busy := [i for i in ids if i in live]:
+            raise HTTPException(409, f"{len(busy)} of these runs {'is' if len(busy) == 1 else 'are'} still going. "
+                                     "Stop it first.")
+        store = with_store(request)
+        try:
+            runs = {i: store.run(i) for i in dict.fromkeys(ids)}
+            if missing := [i for i, r in runs.items() if r is None]:
+                raise HTTPException(404, f"Unknown run: {missing[0]}.")
+            for i, r in runs.items():
+                store.delete_run(i)
+                store.add_audit(user.name, "run deleted", {"run": i, "label": r["label"] if r else ""})
+            return {"ok": True, "deleted": len(runs)}
+        finally:
+            store.close()
+
     @api.delete("/api/evals/{run_id}")
     def evals_delete(run_id: str, request: Request, user: User = Depends(admin_only),
                      _: None = Depends(csrf)) -> dict[str, Any]:
-        jobs = jobs_of(request)
-        status = jobs.status()
-        if status and status["active"] and status["run_id"] == run_id:
-            raise HTTPException(409, "This run is still going. Stop it first.")
-        store = with_store(request)
-        try:
-            run = store.run(run_id)
-            if run is None:
-                raise HTTPException(404, "Unknown run.")
-            store.delete_run(run_id)
-            store.add_audit(user.name, "run deleted", {"run": run_id, "label": run["label"]})
-            return {"ok": True}
-        finally:
-            store.close()
+        return {"ok": delete_runs(request, user, [run_id])["ok"]}
+
+    @api.post("/api/evals/delete")
+    def evals_delete_many(body: DeleteRunsBody, request: Request, user: User = Depends(admin_only),
+                          _: None = Depends(csrf)) -> dict[str, Any]:
+        return delete_runs(request, user, body.ids)
 
     @api.get("/api/evals/{run_id}")
     def evals_run(run_id: str, request: Request, judge: str | None = None,

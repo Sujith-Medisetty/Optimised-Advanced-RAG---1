@@ -97,6 +97,8 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/evals/{run_id}/export": "Download a run's answers as CSV or JSON.",
     "PATCH /api/evals/{run_id}": "Rename a run, add a note or tags, archive or restore it.",
     "DELETE /api/evals/{run_id}": "Delete a stored run.",
+    "POST /api/evals/delete": "Delete several stored runs at once: all or none (an unknown or still-running run "
+                              "stops it); each is audited.",
     "GET /api/evals/{run_id}": "One run: its numbers, accuracy by kind of question, and every answer with the judge's "
                                "checklist and reason.",
     "GET /api/users": "All people, with usage and what they hold.",

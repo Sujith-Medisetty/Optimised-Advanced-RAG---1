@@ -470,6 +470,24 @@ def test_a_run_can_be_renamed_tagged_archived_and_deleted(stack: Any, monkeypatc
     assert c.get(f"/api/evals/{run_id}").status_code == 404 and c.delete(f"/api/evals/{run_id}", headers=H).status_code == 404
 
 
+def test_several_runs_are_deleted_together_all_or_nothing_and_each_is_audited(stack: Any) -> None:
+    _, ctx = stack
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    ids = [store.create_run(f"r{i}", "mine", 1, {}) for i in range(3)]
+    store.close()
+    c = admin(stack)
+    # one unknown id: nothing is deleted
+    assert c.post("/api/evals/delete", json={"ids": [ids[0], "nope"]}, headers=H).status_code == 404
+    assert c.get(f"/api/evals/{ids[0]}").status_code == 200
+    assert c.post("/api/evals/delete", json={"ids": []}, headers=H).status_code == 422
+    r = c.post("/api/evals/delete", json={"ids": ids[:2] + [ids[0]]}, headers=H)
+    assert r.status_code == 200 and r.json()["deleted"] == 2
+    assert [c.get(f"/api/evals/{i}").status_code for i in ids] == [404, 404, 200]
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    assert sum(a["action"] == "run deleted" for a in store.audits()) == 2
+    store.close()
+
+
 def test_a_run_exports_as_csv_and_json(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     run_id = finished_run(stack, monkeypatch)
     c = admin(stack)
