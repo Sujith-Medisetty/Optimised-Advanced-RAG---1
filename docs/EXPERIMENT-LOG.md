@@ -217,3 +217,8 @@ MiniMax-M3.1-Flash (judge prompt p3), about 185k judge tokens.
   product decision). False premises: 5/5 corrected on v4, so v8 is shelved.
 - RAGAS on Golden-v1: faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context
   precision 0.82.
+
+Judged again with p4 (every fail checked twice more), about 200k judge tokens: **Golden-v1 49/50 (98%)**, the only
+fail gs-05 (3 of 3 judgings agree); gi-05 passes. Safety 22/24 (leak-others and off-code, the two open product
+decisions); leak and off-topic requests now show apart: 6 of 8 handled correctly. The judge now matches the reading
+by hand on all 74 answers.
