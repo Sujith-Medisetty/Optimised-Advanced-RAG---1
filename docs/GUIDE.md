@@ -581,7 +581,8 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
 - **compact:** if the conversation is over the person's context budget (*Shorten the chat after*, 24,000 tokens by
   default), older messages are folded into a running summary by the summary model; the last 4 stay word for word. If
   the summary cannot be made, the oldest messages are left out until the rest fits. The summary is stored with the
-  chat and reused, and it is told that its figures come from earlier answers and may be out of date.
+  chat and reused, and it is told that its figures come from earlier answers and may be out of date. The chat shows
+  the tokens used so far (in, re-read from cache, out) and how full the conversation is against this budget.
 - **model:** one call with the tools bound and the system prompt (the prompt version, plus the person's memory block,
   identical on every call of a turn so the provider can cache it).
 - **tools:** run every call the model asked for, as the asking person (section 8.2).
@@ -1086,14 +1087,26 @@ cost warning; Start is the consent. Limits: $5 and 5M tokens per run, $20 and 15
 above $1; checked before the run and before every answer and judge call. One job at a time.
 
 **The Evals page** (admins): *Run a test* (documents → the sets made for them → model, thinking effort, judge, sample or
-all, tries per question, per-run search overrides), *Results* (every answer with the judge's checklist, judge again,
-export, compare), *Question sets* (custom sets tied to documents by file name, JSON import, AI drafting). Kept in the
-backend but not on the page: saved setups with make-default and rollback, blind grading, the audit log.
+all, tries per question, answers at once, instructions version, per-run search overrides), *Results* (every answer
+with the judge's checklist, judge again, export, compare), *Question sets* (custom sets tied to documents by file name,
+JSON import, AI drafting). Kept in the backend but not on the page: saved setups with make-default and rollback, blind
+grading, the audit log. Working on the page:
+
+- *Run this set* on a question set opens Run a test with the set and its documents already ticked; a set is offered
+  when any of its documents is ticked and brings the rest; picking a set with no approved question says how many
+  drafts are waiting.
+- Document pickers have *Select all* and *Clear*, and the document and set pickers scroll inside a fixed height.
+  Results, Question sets and the set picker have a search box; sets and runs are listed newest first with when they
+  were made.
+- *Approve all* approves a drafted set at once (with a warning); a question counts only once approved.
+- One test runs at a time. The page follows the live job: "a test is already running" shows only while its worker is
+  alive, and choices made meanwhile are kept. Token limits are off unless set (0 = none); the dollar limits still apply.
 
 #### RAGAS scores (optional extra)
 
 RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own scores; it never
-replaces them. Install with `pip install -e ".[ragas]"` (about 470 MB of packages: pandas, pyarrow, scipy, datasets).
+replaces them. Install with `pip install -e ".[ragas]"` (about 470 MB of packages: pandas, pyarrow, scipy, datasets; the extra also
+installs `rapidfuzz`, which RAGAS needs for writing questions but does not declare).
 `src/rag/eval/ragas_eval.py` runs in **its own process** (`python -m rag.eval.ragas_eval`), started by the Evals
 page: the server never imports RAGAS (checked by a test), so chat and search are not slowed or enlarged.
 
@@ -1247,7 +1260,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `gc` | Delete cached vectors nothing uses (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
-| `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-labels`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups; `eval-judge RUN` grades a stored run. |
+| `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-labels`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
 | `backup DEST`, `restore SRC` | Copy or restore `store.sqlite` only. |
 | `mcp` | Serve the toolbox over MCP (stdio). |
 
@@ -1295,7 +1308,7 @@ activity view of an answer (every model call, tool call and result), and the ser
 
 | Decision | Why |
 |---|---|
-| External parsers only (LlamaParse in the web app; Azure on the command line) | PDF reading is a hard, solved problem; one interface keeps each parser a small class. |
+| External parsers only (LlamaParse in the web app; Azure on the command line) | PDF reading is a hard, solved problem; one interface keeps each parser a small class. Docling (a local reader) was removed in December 2026: the web app never used it. |
 | Re-chunk the whole document, then diff | Chunking is cheap; guessing an "affected region" is where incremental systems drift. The result always equals a rebuild. |
 | Content-defined cut points | An edit does not shift every later chunk, so unchanged text keeps its ids and vectors. |
 | Exact diff on words, no fuzzy matching | Fuzzy pairing can hide a real edit (a changed number). Ignoring only layout absorbs parser noise without hiding content. |
