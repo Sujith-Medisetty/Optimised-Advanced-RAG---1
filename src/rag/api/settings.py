@@ -217,8 +217,10 @@ SPECS: list[Spec] = [
          labels=(("closed", "Invite only (admins add people)"), ("approval", "Approval needed (you accept or reject)"),
                  ("open", "Open (anyone can sign up and use it)"))),
     Spec("member_storage_mb", "workspace", "number", "Storage for each member's own files (MB)",
-         "Protects the server on a public deployment. 0 = no limit.", "Accounts", lo=0, hi=1000000, integer=True,
-         default=500),
+         "Counts personal files only (chat attachments included); company files, which only admins add, have no "
+         "limit. A file that does not fit what is left is refused with how much is left, and a replaced file's old "
+         "size is given back. Lowering it keeps files already stored but stops new ones. 0 = no limit.", "Accounts",
+         lo=0, hi=1000000, integer=True, default=500),
 ]
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
 # workspace secrets that may still come from the server environment (older setups), and what they map to

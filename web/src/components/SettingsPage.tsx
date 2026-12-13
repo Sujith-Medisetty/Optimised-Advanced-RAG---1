@@ -93,21 +93,36 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   }
   const typedKey = (k: string) => (typeof draft[k] === "string" && draft[k] !== "" ? (draft[k] as string) : undefined);
   const itemOf = (k: string) => view?.user.find((x) => x.key === k);
-  const judgeOwnKey = Boolean(typedKey("judge_api_key") || itemOf("judge_api_key")?.set);
+  // a key counts when one is typed, or one is saved and not being removed (an emptied box means "remove it")
+  const hasKey = (k: string) => Boolean(typedKey(k) || (itemOf(k)?.set && draft[k] !== ""));
+  const urlOf = (k: string) => String((k in draft ? draft[k] : itemOf(k)?.value) ?? "").trim();
+  const judgeOwnKey = hasKey("judge_api_key");
+  const judgeProvider = String(get(itemOf("judge_provider") ?? ({ key: "judge_provider" } as SettingItem)) || "anthropic");
+  // why a list cannot be loaded yet ("" = it can): shown under the box instead of an old list
+  const missing: Record<Conn, string> = {
+    answer: !hasKey("api_key") ? "Save an API key above and the models it can use appear here to pick from."
+      : provider === "openai_compatible" && !urlOf("base_url") ? "Add the server URL above and the models it offers appear here."
+      : "",
+    judge: !isAdmin ? "Only admins set the judge."
+      : judgeOwnKey ? (judgeProvider === "openai_compatible" && !urlOf("judge_base_url") ? "Add the judge's server URL and its models appear here." : "")
+      : !hasKey("api_key") ? "Save an API key (the judge's or your own) and the models appear here."
+      : provider === "openai_compatible" && !urlOf("base_url") ? "Add the server URL above and the models appear here." : "",
+  };
   const conn: Record<Conn, { ready: boolean; body: Record<string, unknown>; sig: string }> = {
     answer: {
-      ready: Boolean(typedKey("api_key") || itemOf("api_key")?.set) && (provider !== "openai_compatible" || Boolean(String(get(itemOf("base_url") ?? ({} as SettingItem)) ?? ""))),
+      ready: !missing.answer,
       body: { provider, api_key: typedKey("api_key"), base_url: draft.base_url as string | undefined },
-      sig: [provider, typedKey("api_key") ?? "", String(draft.base_url ?? "")].join("|"),
+      sig: [provider, typedKey("api_key") ?? "", urlOf("base_url")].join("|"),
     },
     judge: {
-      ready: isAdmin && (judgeOwnKey || Boolean(typedKey("api_key") || itemOf("api_key")?.set)),
-      body: judgeOwnKey ? { judge: true, provider: get(itemOf("judge_provider") ?? ({} as SettingItem)), api_key: typedKey("judge_api_key"), base_url: draft.judge_base_url as string | undefined } : { judge: true },
-      sig: [judgeOwnKey, String(get(itemOf("judge_provider") ?? ({} as SettingItem)) ?? ""), typedKey("judge_api_key") ?? "", String(draft.judge_base_url ?? "")].join("|"),
+      ready: !missing.judge,
+      body: judgeOwnKey ? { judge: true, provider: judgeProvider, api_key: typedKey("judge_api_key"), base_url: draft.judge_base_url as string | undefined }
+        : { judge: true, provider, api_key: typedKey("api_key"), base_url: draft.base_url as string | undefined },
+      sig: [judgeOwnKey, judgeProvider, typedKey("judge_api_key") ?? "", urlOf("judge_base_url"), provider, typedKey("api_key") ?? "", urlOf("base_url")].join("|"),
     },
   };
   const fetchModels = useCallback(async (which: Conn, body: Record<string, unknown>) => {
-    setModels((m) => ({ ...m, [which]: { ...m[which], loading: true, error: "" } }));
+    setModels((m) => ({ ...m, [which]: { list: [], loading: true, error: "" } })); // never show the old list meanwhile
     try {
       const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: body });
       setModels((m) => ({ ...m, [which]: { list: r.models, loading: false, error: r.models.length ? "" : "the provider listed no models" } }));
@@ -119,12 +134,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const answerSig = conn.answer.ready ? conn.answer.sig : "";
   const judgeSig = conn.judge.ready ? conn.judge.sig : "";
   useEffect(() => {
-    if (!view || !answerSig) return;
+    if (!view) return;
+    if (!answerSig) { setModels((m) => ({ ...m, answer: EMPTY_LIST })); return; } // no key or URL: no list
     const t = setTimeout(() => void fetchModels("answer", conn.answer.body), 600);
     return () => clearTimeout(t);
   }, [view, answerSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!view || !judgeSig) return;
+    if (!view) return;
+    if (!judgeSig) { setModels((m) => ({ ...m, judge: EMPTY_LIST })); return; }
     const t = setTimeout(() => void fetchModels("judge", conn.judge.body), 600);
     return () => clearTimeout(t);
   }, [view, judgeSig]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -155,7 +172,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
         </div>
         {m.list.length === 0 && (m.loading ? <p className="text-xs text-muted flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" /> Loading the models your key can use…</p>
           : m.error ? <p className="text-xs text-muted flex items-center gap-1.5">Could not list models ({m.error}); type the id.<button type="button" className="underline cursor-pointer" onClick={() => void fetchModels(which, conn[which].body)}>Try again</button></p>
-          : !ready && <p className="text-xs text-muted">Save an API key above and the models it can use appear here to pick from.</p>)}
+          : !ready && <p className="text-xs text-muted">{missing[which]}</p>)}
       </div>);
   }
 

@@ -1364,7 +1364,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Smallest passage (tokens) | `chunk_min_tokens` | admin | 120 | A very short piece is joined to its neighbour instead of standing alone. |
 | **Accounts** (admins) | | | | |
 | Who can create an account | `signup_mode` | admin | closed | Admins can always add people themselves from the People page. |
-| Storage for each member's own files (MB) | `member_storage_mb` | admin | 500 | Protects the server on a public deployment. 0 = no limit. |
+| Storage for each member's own files (MB) | `member_storage_mb` | admin | 500 | Counts personal files only (chat attachments included); company files, which only admins add, have no limit. A file that does not fit what is left is refused with how much is left, and a replaced file's old size is given back. Lowering it keeps files already stored but stops new ones. 0 = no limit. |
 
 ## Appendix B · Web routes
 
