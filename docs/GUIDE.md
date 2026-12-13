@@ -1498,8 +1498,9 @@ below are PDFs only.
 
 #### Where to see it
 
-- **Pipeline page:** open a document's run → **Parse quality**. It shows words kept, numbers kept, possible misreads and
-  pages that cannot be checked, then each flagged page. Click a flag (or **Compare a page**) to see that page's text
+- **Pipeline page:** open a document's run → **Parse quality**. It shows every measure below: words kept, numbers
+  kept, possible misreads, pages that cannot be checked, reading order, words added, words moved and how long the
+  check took (hover any number for what it means), then every flagged page (the first 12, **Show all** for the rest). Click a flag (or **Compare a page**) to see that page's text
   in the file beside the parse, with the flagged words marked. The ↻ button checks again.
 - **When it runs:** automatically after every PDF, Word, PowerPoint or HTML file is read (in the background, so the next file does not wait); for a
   file read before this existed, the first time its panel is opened.

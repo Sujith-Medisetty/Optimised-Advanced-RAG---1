@@ -30,6 +30,7 @@ function findings(s: ParseCheck["summary"]): Finding[] {
   for (const m of s.possible_misreads) out.push({ page: m.page, tone: s.reference_weak ? "neutral" : "bad", text: `Possible misread: the file says ${m.file}, the parse says ${m.parse}`, marks: [m.file, m.parse] });
   for (const p of s.pages_losing_numbers) out.push({ page: p.page, tone: "warn", text: `${p.numbers.length === 12 ? "12+" : p.numbers.length} number${p.numbers.length === 1 ? "" : "s"} not in the parse: ${p.numbers.slice(0, 6).join(", ")}`, marks: p.numbers });
   for (const p of s.low_recall_pages) out.push({ page: p.page, tone: "warn", text: `Only ${Math.round(p.recall * 100)}% of the ${s.unit === "document" ? "text's" : `${s.unit}'s`} words kept`, marks: p.lost });
+  for (const n of s.order_low_pages) out.push({ page: n, tone: "neutral", text: "The words come in a different order than in the file (columns, a chart or a sidebar read differently)", marks: [] });
   for (const h of s.headings_not_on_page) out.push({ page: h.page, tone: "neutral", text: `Heading not in the file's own text (often read from a picture): ${h.headings.slice(0, 2).join(" · ")}`, marks: [] });
   const seen = new Set<string>();
   return out.filter((f) => { const k = `${f.page}|${f.text}`; if (seen.has(k)) return false; seen.add(k); return true; })
@@ -88,6 +89,7 @@ export function ParseQuality({ uploadId }: { uploadId: string }) {
   const [state, setState] = useState<"loading" | "ready" | "none" | "error">("loading");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ page: number; marks: string[] } | null>(null);
+  const [all, setAll] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -114,8 +116,14 @@ export function ParseQuality({ uploadId }: { uploadId: string }) {
     { label: "Numbers kept", value: pct(s.number_recall), sub: `of ${fmtNum(s.numbers)}`, tip: "Share of the file's numbers that the parse kept" },
     { label: "Possible misreads", value: String(s.possible_misreads.length), tip: "A number replaced by a different one with the same words around it" },
     s.unit === "document"
-      ? { label: "Words added", value: pct(s.word_precision == null ? null : 1 - s.word_precision), tip: "Share of the parse's words that are not in the file: descriptions of pictures, or text read from images" }
-      : { label: `${UNIT[s.unit]}s not checkable`, value: String(s.no_text_layer.length), tip: `Blank ${s.unit}s, pictures and scans: the file has no text there to compare with` },
+      ? { label: "Checked", value: "Whole text", tip: "Word and HTML files have no fixed pages, so the whole text is compared at once" }
+      : { label: `${UNIT[s.unit]}s not checkable`, value: String(s.no_text_layer.length), sub: `of ${s.pages_in_file}`, tip: `Blank ${s.unit}s, pictures and scans: the file has no text there to compare with` },
+  ] : [];
+  const more = s ? [
+    { label: "Reading order", value: s.order_median == null ? "–" : s.order_median.toFixed(2), tip: "How closely the parse keeps the file's word order (1.00 = the same order). Middle value over the checked pages" },
+    { label: "Words added", value: pct(s.word_precision == null ? null : 1 - s.word_precision), tip: "Share of the parse's words that are not in the file: descriptions of pictures, or text read from charts and images" },
+    { label: "Words moved", value: fmtNum(s.words_moved), tip: `Words the parse put on the ${s.unit === "document" ? "text" : `${s.unit} before or after`}: counted as kept` },
+    { label: "Check took", value: `${check?.seconds ?? 0}s`, tip: `Checked against the file's own text; parser: ${check?.parser ?? ""}` },
   ] : [];
 
   return (
@@ -137,18 +145,26 @@ export function ParseQuality({ uploadId }: { uploadId: string }) {
               </div>
             ))}
           </div>
+          <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {more.map((x) => (
+              <div key={x.label} tabIndex={0} data-tip={x.tip} className="rounded-lg px-3 py-1.5 border border-line cursor-help outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+                <div className="text-[11px] text-muted">{x.label}</div>
+                <div className="text-sm font-medium tabular">{x.value}</div>
+              </div>
+            ))}
+          </div>
           {s.reference_weak && <p className="mt-2.5 text-xs text-muted flex gap-1.5"><AlertTriangle className="size-3.5 shrink-0 mt-px" />The file's own text is out of order or a poor scan reading, so these numbers say more about the file than about the parse. Compare a page to see.</p>}
           {s.unit !== "document" && s.no_text_layer.length > 0 && <p className="mt-2 text-xs text-muted">Not checkable (no text of their own): {s.unit}{s.no_text_layer.length > 1 ? "s" : ""} {s.no_text_layer.join(", ")}.</p>}
           {list.length === 0 ? <p className="mt-2.5 text-xs text-muted">Nothing flagged: {s.unit === "document" ? "the parse kept the text's words and numbers" : `every checked ${s.unit} kept its words and numbers`}.</p> : (
             <ul className="mt-2.5 space-y-1">
-              {list.slice(0, 12).map((f, i) => (
+              {(all ? list : list.slice(0, 12)).map((f, i) => (
                 <li key={i}>
                   <button onClick={() => setOpen(open?.page === f.page && open.marks === f.marks ? null : { page: f.page, marks: f.marks })} className={cx("w-full text-left flex items-start gap-2 text-[13px] rounded-md px-2 py-1 cursor-pointer hover:bg-surface2", open?.page === f.page && open.marks === f.marks && "bg-surface2")}>
                     <Badge tone={f.tone} className="mt-px">{where(s.unit, f.page)}</Badge><span className="min-w-0 break-words">{f.text}</span>
                   </button>
                 </li>
               ))}
-              {list.length > 12 && <li className="text-xs text-muted px-2">and {list.length - 12} more</li>}
+              {list.length > 12 && <li><button onClick={() => setAll(!all)} className="text-xs text-accent px-2 cursor-pointer hover:underline">{all ? "Show fewer" : `Show all ${list.length}`}</button></li>}
             </ul>
           )}
           {!open && <button onClick={() => setOpen({ page: list[0]?.page ?? 1, marks: list[0]?.marks ?? [] })} className="mt-2 text-xs text-accent inline-flex items-center gap-1 cursor-pointer hover:underline"><Columns2 className="size-3.5" />{s.unit === "document" ? "Compare the text" : `Compare a ${s.unit}`}</button>}
