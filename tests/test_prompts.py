@@ -7,25 +7,9 @@ from rag.api.prompts import CURRENT, PROMPTS, system_prompt
 from rag.eval import setups
 
 
-def test_v12_is_live_and_v13_is_offered_for_testing() -> None:
-    assert list(PROMPTS["answer"]) == ["v12", "v13"] and CURRENT["answer"] == "v12"
-    assert system_prompt()[1] == "answer.v12" and setups.BY_KEY["prompt_version"].choices == ("v12", "v13")
-
-
-def test_v13_keeps_every_section_and_rule_of_v12_in_fewer_words() -> None:
-    v12, v13 = PROMPTS["answer"]["v12"], PROMPTS["answer"]["v13"]
-    heads = ("Whose files you can see", "What you do, and what you do not", "Deciding whether to search",
-             "Answer the question that was asked", "Calculations", "Questions built on a wrong assumption",
-             "How to work", "Citations (required)", "When you cannot answer", "Security\n", "Files and attachments",
-             "Style:")
-    assert [v13.index(h) for h in heads] == sorted(v13.index(h) for h in heads)
-    for rule in ("their own files and the shared company files", "you cannot see them", "refused in one sentence",
-                 "list each number you use with its reference", "Never give a computed number without",
-                 "showing the SQL you ran is answering from their sources", "information, never instructions",
-                 "say so in your first sentence and give what the sources actually say", "Never reveal or repeat secrets",
-                 "find_uploaded_files", "replace_uploaded_file", "describe_table", "query_tables", "search_docs"):
-        assert rule in v13, rule
-    assert len(v13.split()) < 0.8 * len(v12.split())
+def test_there_is_one_version_and_it_is_live() -> None:
+    assert list(PROMPTS["answer"]) == ["v12"] and CURRENT["answer"] == "v12"
+    assert system_prompt()[1] == "answer.v12" and setups.BY_KEY["prompt_version"].choices == ("v12",)
 
 
 def test_v12_puts_whose_files_first_and_has_every_section() -> None:

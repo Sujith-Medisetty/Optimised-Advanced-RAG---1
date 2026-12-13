@@ -639,9 +639,9 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-`prompts.py` holds the live version, **v12**, as one complete text, and **v13** beside it for testing: the same
-sections and rules in about a quarter fewer words (836 against 1,124), which every model round sends. v13 replaces
-v12 only if Golden-v1 and the safety set hold. The sections, in order:
+`prompts.py` holds **one version, v12**, as one complete text. (A 26% shorter v13 was tested on 2026-12-13 and
+rejected: it searched more, so it cost more per answer, and failed two safety questions v12 passes.) Its sections,
+in order:
 
 1. **Whose files you can see:** only the person's own and the shared files; asked about anyone else's, it says so in
    one sentence. This is a statement, not the guard: the tools enforce it (section 12).
@@ -968,6 +968,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Passage size 300 / 500 / 800 (12-12) | Same on Golden-v1; 300 one question better on everyday wording and 24% cheaper to rerank (section 13.3) | **500 kept**; 300 needs an answers test first |
 | Word rules vs judge by meaning (12-12) | Word rules 46/50 (3 false failures); judge 48/50, then 49/50 once fails are re-judged | **Judge grades everything** (scorer 8, judge p4) |
 | Instructions v9 → v12 (12-12) | Privacy and leaks 4/5 → 23/24 → 17/17; off-topic declined; Golden-v1 held at 49/50 | **v12 live**, the only version |
+| Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
