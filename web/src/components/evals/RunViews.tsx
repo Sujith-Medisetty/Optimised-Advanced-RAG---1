@@ -298,7 +298,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setGrading(false)}>Cancel</Button><Button variant="primary" disabled={!rMetrics.length} onClick={startRagas}>Start scoring</Button></div>
       </Dialog>
       <Dialog open={citing} onClose={() => setCiting(false)} title="Check this run's citations" wide>
-        <p className="text-sm text-muted mb-3">The judge reads each stored answer with the passages it cites and scores ALCE citation recall (is each statement backed by its citations?) and precision (does each citation help?). Nothing is asked again of the tested model. One call per answer, roughly 9,000 tokens each.</p>
+        <p className="text-sm text-muted mb-3">The judge reads each stored answer with the passages it cites and scores ALCE citation recall (is each statement backed by its citations?) and precision (does each citation help?). Nothing is asked again of the tested model. One call per answer, roughly 2,000 tokens each.</p>
         <JudgePicker value={cJudge} onChange={setCJudge} info={info} allowNone={false} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setCiting(false)}>Cancel</Button><Button variant="primary" onClick={startCites}>Start checking</Button></div>
       </Dialog>

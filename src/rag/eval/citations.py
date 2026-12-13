@@ -1,24 +1,26 @@
 """Citation quality of an answer: ALCE's citation recall and precision (Gao et al., 2023, "Enabling Large Language
-Models to Generate Text with Citations", arxiv.org/abs/2305.14627), judged by the judge model.
+Models to Generate Text with Citations", arxiv.org/abs/2305.14627), judged by the judge model in one call per answer.
 
-The answer is split into statements (sentences). The judge reads each statement with the passages it cites and says:
+The judge reads the whole answer with the full text of every passage it cites, splits it into statements itself, and
+for each statement gives the citations that cover it (a citation covers the text since the previous citation in its
+paragraph) and a label:
 
-- whether the statement states something taken from the documents (a **claim**), or is only framing ("Here is what
-  the documents say", "I could not find this in the documents"). Only claims are scored;
-- whether the cited passages, together, **support** the claim (yes / partly / no). A claim with no citation is not
-  supported;
-- for each citation, whether the passage **helps**: it supports the claim on its own, or gives part of the support.
+- **supported**: the covering passages, together, state it (wording may differ);
+- **derived**: it calculates or concludes from facts the answer's cited passages state ("3 + 4 = 7 years", "so the
+  premise does not hold"), every input is there and the reasoning is right. ALCE was built for copied facts and would
+  count these as unsupported; they are counted as backed, and shown as their own number so nothing is hidden;
+- **partly**: only part of it is stated (often a sentence mixing two sources that cites one);
+- **unsupported**: not stated, wrong, or a claim with no citation (and not derived);
+- **not a claim**: framing, "I could not find this", an offer or question to the reader. Not scored.
 
+For each citation on a claim it also says whether that passage **helps** (states all or part of the statement).
 Then plain counting:
 
-- **citation recall** = supported claims / claims (ALCE: the cited passages together entail the statement; "partly"
-  does not count);
-- **citation precision** = citations that help / citations on claims (ALCE: a citation is irrelevant when it neither
-  supports the statement alone nor is needed with the others).
+- **citation recall** = (supported + derived) / claims;
+- **citation precision** = citations that help / citations on claims.
 
-ALCE judged with an NLI model; an LLM judge is used here, as newer work does (NLI misses partial support). One judge
-call per answer, only in evaluation runs. The cited passages are the ones the answer was given (stored with the answer
-since citation version 1; for older runs they are found again in the index by file, page and snippet)."""
+Only in evaluation runs. The cited passages are the ones the answer was given (stored with the answer; for older runs
+found again in the index by file, page and snippet)."""
 
 from __future__ import annotations
 
@@ -31,53 +33,21 @@ from typing import Any
 
 from rag.thinking import strip_thinking
 
-VERSION = 2  # the grader id carries it (scores of another version are kept apart); 2: a citation covers its span
+VERSION = 3  # the grader id carries it (other versions' scores are kept apart); 3: the judge splits and labels itself
 PASSAGE_CHARS = 6000  # a cited passage longer than this is cut for the judge (passages are ~500 tokens)
-TOKENS_PER_ANSWER = 9000  # estimate before any run has measured it
+TOKENS_PER_ANSWER = 2500  # estimate before any run has measured it (version 2 measured about 1,600-2,400)
+LABELS = ("supported", "derived", "partly", "unsupported", "not_claim")
+BACKED = ("supported", "derived")
 _REF = re.compile(r"\[(\d{1,3})\]")
-_SENT = re.compile(r"(?<![A-Z]\.[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+(?=[A-Z0-9\"'“(])")
-_FENCE = re.compile(r"```.*?```", re.S)
 _MARK = re.compile(r"[*_`#>]+")
 
 Ask = Callable[[str], str]
 SYSTEM = "You check whether an answer's citations support its statements. Reply with JSON only."
 
 
-def statements(answer: str) -> list[tuple[str, list[int]]]:
-    """The answer's sentences with the reference numbers that cover each. A citation covers its span: the sentences
-    since the previous citation on its line (one `[n]` closing a paragraph from one source covers the paragraph). A
-    citation at the start of the next line or after the full stop ("... 2028. [3]") belongs to the sentence before it.
-    Headings, code and empty lines are skipped; a sentence after the line's last citation stays uncited."""
-    text = _FENCE.sub(" ", answer)
-    out: list[tuple[str, list[int]]] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or set(line) <= set("-|: "):
-            continue
-        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
-        start = len(out)
-        for piece in _SENT.split(line):
-            refs = [int(n) for n in _REF.findall(piece)]
-            plain = " ".join(_MARK.sub(" ", _REF.sub(" ", piece)).split())
-            if not re.search(r"[A-Za-z0-9]{2}", plain):
-                if refs and out:  # a lone "[3]": it cites the sentence before
-                    out[-1][1].extend(n for n in refs if n not in out[-1][1])
-                continue
-            out.append((plain, list(dict.fromkeys(refs))))
-        span: list[int] = []  # the span rule, read from the line's end: an uncited sentence takes the next citation
-        for i in range(len(out) - 1, start - 1, -1):
-            if out[i][1]:
-                span = out[i][1]
-            elif span:
-                out[i] = (out[i][0], list(span))
-    return out
-
-
-def build_prompt(question: str, items: Sequence[tuple[str, list[int]]], passages: dict[int, str]) -> str:
-    cited = sorted({n for _, refs in items for n in refs if n in passages})
+def build_prompt(question: str, answer: str, passages: dict[int, str]) -> str:
+    cited = sorted({int(n) for n in _REF.findall(answer)} & set(passages))
     shown = "\n\n".join(f"[{n}]\n{passages[n][:PASSAGE_CHARS]}" for n in cited) or "(none)"
-    lines = "\n".join(f"{i}. {text}  (cites: {', '.join(f'[{n}]' for n in refs) or 'nothing'})"
-                      for i, (text, refs) in enumerate(items, start=1))
     return f"""You check the citations of an answer, as in the ALCE benchmark. Judge only from the passages shown.
 
 Question: {question}
@@ -85,45 +55,46 @@ Question: {question}
 Passages the answer cites:
 {shown}
 
-Statements of the answer, each with what it cites:
-{lines}
+Answer:
+{answer}
 
-For each statement decide:
-- "claim": true if it states something taken from the documents (a fact, number, rule, date, name or description);
-  false if it only frames the answer ("Here is what the documents say"), says something was not found, asks the
-  reader something, or only repeats the question.
-- "supported" (claims only): "yes" if the passages it cites, taken together, fully support it; "partly" if they
-  support only part of it; "no" if they do not support it or it cites nothing. Wording may differ: judge meaning.
-- "helps": for each passage it cites, true if that passage supports the statement on its own or provides part of the
-  support; false if it is irrelevant to the statement.
+Split the answer into statements (usually one per sentence; keep a list item or a calculation line as one statement).
+A citation [n] covers the text written since the previous citation in the same paragraph or list item. For each
+statement give "refs", the citation numbers covering it ([] if none), and a "label":
+- "supported": the covering passages, together, state it. Wording may differ: judge meaning.
+- "derived": it calculates or concludes from facts that the cited passages state (a sum, a difference, "so the
+  premise does not hold"), every input is there and the reasoning is right.
+- "partly": the covering passages state only part of it.
+- "unsupported": they do not state it, it is wrong, or it has no citation and is not derived.
+- "not_claim": framing ("Here is what the documents say"), saying something was not found, an offer or a question to
+  the reader. Not scored.
+And "helps": for each covering citation, true if that passage states all or part of the statement, else false.
 
 Reply with JSON only:
-{{"statements": [{{"i": 1, "claim": true, "supported": "yes", "helps": {{"2": true}}}}]}}"""
+{{"statements": [{{"text": "...", "refs": [1], "label": "supported", "helps": {{"1": true}}}}]}}"""
 
 
 @dataclass
 class CitationCheck:
-    statements: list[dict[str, Any]] = field(default_factory=list)  # {text, refs, claim, supported, helps}
+    statements: list[dict[str, Any]] = field(default_factory=list)  # {text, refs, label, helps}
     error: str = ""
 
     def scores(self) -> dict[str, Any]:
-        claims = [s for s in self.statements if s.get("claim")]
+        claims = [s for s in self.statements if s.get("label") != "not_claim"]
+        count = {k: sum(s.get("label") == k for s in claims) for k in LABELS[:-1]}
         cites = [(s, n) for s in claims for n in s["refs"]]
         helped = sum(bool((s.get("helps") or {}).get(str(n))) for s, n in cites)
-        return {
-            "claims": len(claims), "supported": sum(s.get("supported") == "yes" for s in claims),
-            "partly": sum(s.get("supported") == "partly" for s in claims),
-            "uncited": sum(not s["refs"] for s in claims),
-            "citations": len(cites), "helpful": helped,
-            "recall": round(sum(s.get("supported") == "yes" for s in claims) / len(claims), 4) if claims else None,
-            "precision": round(helped / len(cites), 4) if cites else None,
-        }
+        backed = count["supported"] + count["derived"]
+        return {"claims": len(claims), **count, "uncited": sum(not s["refs"] for s in claims),
+                "citations": len(cites), "helpful": helped,
+                "recall": round(backed / len(claims), 4) if claims else None,
+                "precision": round(helped / len(cites), 4) if cites else None}
 
     def as_json(self) -> dict[str, Any]:
         return {"version": VERSION, "statements": self.statements, "scores": self.scores(), "error": self.error}
 
 
-def parse_reply(raw: str, items: Sequence[tuple[str, list[int]]], known: set[int]) -> CitationCheck:
+def parse_reply(raw: str, known: set[int]) -> CitationCheck:
     text = strip_thinking(raw).strip()
     start, end = text.find("{"), text.rfind("}")
     try:
@@ -132,34 +103,28 @@ def parse_reply(raw: str, items: Sequence[tuple[str, list[int]]], known: set[int
         data = None
     if not isinstance(data, dict) or not isinstance(data.get("statements"), list):
         return CitationCheck(error="the judge's reply was not the expected JSON")
-    by_i = {int(s.get("i", 0)): s for s in data.get("statements", []) if isinstance(s, dict)}
     out = []
-    for i, (sentence, refs) in enumerate(items, start=1):
-        got = by_i.get(i, {})
-        claim = bool(got.get("claim", True))
-        supported = str(got.get("supported", "no")).lower() if refs else "no"
-        if supported not in ("yes", "partly", "no"):
-            supported = "no"
-        helps = {str(n): bool((got.get("helps") or {}).get(str(n))) for n in refs}
-        # a number the answer cites that it was never given cannot help (renumbering normally drops these)
-        for n in refs:
-            if n not in known:
-                helps[str(n)] = False
-        out.append({"text": sentence, "refs": refs, "claim": claim, "supported": supported if claim else None,
-                    "helps": helps})
-    missing = sum(i not in by_i for i in range(1, len(items) + 1))
-    return CitationCheck(out, f"the judge skipped {missing} statement(s)" if missing else "")
+    for got in data["statements"]:
+        if not isinstance(got, dict) or not str(got.get("text", "")).strip():
+            continue
+        refs = list(dict.fromkeys(int(n) for n in got.get("refs") or [] if str(n).isdigit()))
+        label = str(got.get("label", "unsupported")).lower()
+        label = label if label in LABELS else "unsupported"
+        if not refs and label in ("supported", "partly"):
+            label = "unsupported"  # a claim with no citation is never backed by one
+        helps = {str(n): bool((got.get("helps") or {}).get(str(n))) and n in known for n in refs}
+        out.append({"text": str(got["text"]).strip(), "refs": refs, "label": label, "helps": helps})
+    return CitationCheck(out)
 
 
 def check_answer(ask: Ask, question: str, answer: str, passages: dict[int, str]) -> CitationCheck:
-    items = statements(answer)
-    if not items:
+    if not answer.strip():
         return CitationCheck()
     try:
-        raw = ask(build_prompt(question, items, passages))
+        raw = ask(build_prompt(question, answer, passages))
     except Exception as exc:  # noqa: BLE001 - a failed call leaves this answer unchecked, never the run
         return CitationCheck(error=f"the judge call failed: {type(exc).__name__}")
-    return parse_reply(raw, items, set(passages))
+    return parse_reply(raw, set(passages))
 
 
 def check_run(todo: Sequence[tuple[str, int, str, str, dict[int, str]]], ask: Ask, *, workers: int = 4,
@@ -186,12 +151,15 @@ def summarize(checked: dict[tuple[str, int], dict[str, Any]]) -> dict[str, Any]:
     scores = [d.get("scores") or {} for d in checked.values()]
     claims = sum(s.get("claims", 0) for s in scores)
     cites = sum(s.get("citations", 0) for s in scores)
-    supported = sum(s.get("supported", 0) for s in scores)
+    backed = sum(s.get("supported", 0) + s.get("derived", 0) for s in scores)
     helpful = sum(s.get("helpful", 0) for s in scores)
-    return {"answers": len(checked), "claims": claims, "supported": supported,
-            "partly": sum(s.get("partly", 0) for s in scores), "uncited": sum(s.get("uncited", 0) for s in scores),
+    return {"answers": len(checked), "claims": claims, "backed": backed,
+            "supported": sum(s.get("supported", 0) for s in scores),
+            "derived": sum(s.get("derived", 0) for s in scores), "partly": sum(s.get("partly", 0) for s in scores),
+            "unsupported": sum(s.get("unsupported", 0) for s in scores),
+            "uncited": sum(s.get("uncited", 0) for s in scores),
             "citations": cites, "helpful": helpful,
-            "recall": round(supported / claims, 4) if claims else None,
+            "recall": round(backed / claims, 4) if claims else None,
             "precision": round(helpful / cites, 4) if cites else None,
             "errors": sum(bool(d.get("error")) for d in checked.values())}
 

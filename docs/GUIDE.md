@@ -990,7 +990,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
-| Citation quality (12-13) | ALCE on Golden-v1: precision 96%; recall 56%, then 70% once a citation covers its span; instructions v14 71% / 94% (section 13.10) | Span rule adopted; v14 rejected; the rest is mostly derived text (sums, conclusions) |
+| Citation quality (12-13) | ALCE on Golden-v1: precision 93-96%; recall 56% → 70% (span rule) → 79% (check version 3: the judge splits, correct derived statements count); instructions v14 rejected (section 13.10) | v12 kept; per-sentence quotes and the number check in chat |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1574,27 +1574,32 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 
 #### How it works
 
-1. **Split the answer into statements** (sentences), each with the citation that **covers** it. **A citation covers its
-   span:** the sentences since the previous citation on its line, so one `[n]` closing a paragraph from one source
-   covers the whole paragraph (answers stay readable, no `[1]` after every sentence). A citation after the full stop
-   or on the next line belongs to the sentence before it; a sentence after a line's last citation stays uncited;
-   headings and code are skipped. (Check version 2; version 1 counted only a sentence's own citation.)
-2. **One judge call per answer:** the judge model reads every statement with the full text of the passages it cites
-   and says, for each statement:
-   - **claim or not:** does it state something from the documents? Framing ("Here is what the documents say") and
-     "not found" sentences are not scored;
-   - **supported:** yes, partly or no. Do the cited passages, together, back it? A claim with no citation is never
-     supported;
-   - **helps**, for each citation: does that passage back the statement (alone or as part of the support)?
+1. **One judge call per answer:** the judge model reads the whole answer with the full text of every passage it
+   cites, splits it into statements itself (no code splitting), and gives each statement the citations that **cover**
+   it. **A citation covers its span:** the text since the previous citation in its paragraph, so one `[n]` closing a
+   paragraph from one source covers the whole paragraph.
+2. **A label for each statement:**
+
+| Label | Meaning |
+|---|---|
+| supported | the covering passages, together, state it (wording may differ) |
+| derived | calculated or concluded from facts the cited passages state ("3 + 4 = 7 years", "so the premise does not hold"), with every input there and the reasoning right |
+| partly | only part of it is stated (often a sentence mixing two sources that cites one) |
+| unsupported | not stated, wrong, or no citation (and not derived) |
+| not a claim | framing, "I could not find this", an offer or a question: not scored |
+
+   And for each citation on a claim, whether that passage **helps** (states all or part of the statement).
 3. **Plain counting,** no model:
 
 | Score | Counted as |
 |---|---|
-| **Citation recall** | claims fully supported ÷ all claims ("partly" does not count; an uncited claim counts as not supported) |
+| **Citation recall** | (supported + derived) ÷ claims |
 | **Citation precision** | citations that help ÷ all citations on claims |
 
-A run's scores are counted over all its statements, not averaged per answer. ALCE judged with a small NLI model; an
-LLM judge is used here, as later work does (NLI misses partly-supported claims).
+ALCE was built for facts copied from a passage and would count a correct sum or conclusion as unsupported; here such
+statements count as backed and are shown as their own number ("derived"), so nothing is hidden. A run's scores are
+counted over all its statements, not averaged per answer. Check version 3 (versions 1 and 2 split the answer with
+code; their scores are kept apart).
 
 #### The passages it reads
 
@@ -1611,7 +1616,7 @@ LLM judge is used here, as later work does (NLI misses partly-supported claims).
   tested model.
 - **Results:** a "Citations (ALCE)" card with recall and precision, and in each answer the statements its sources do
   not back and the citations that do not help.
-- **Cost:** one judge call per answer, about 9,000 tokens before any check has run, then measured from earlier checks (about 2,400 on Golden-v1); in the run
+- **Cost:** one judge call per answer, about 2,500 tokens before any check has run, then measured from earlier checks (about 2,000 on Golden-v1); in the run
   estimate and the day's spend ("citations" in the ledger). Graded by a model, so a change of a few points can be
   noise.
 
@@ -1625,11 +1630,14 @@ On Golden-v1 (50 answers, about 1,600–2,400 judge tokens each):
 | 2: a citation covers its span | **70%** | **96%** | 45 sentences after the line's last citation (often calculations), 24 mixing two sources but citing one |
 
 | 2, instructions v14 (stricter citation rules) | 71% | 94% | the same: calculation lines, conclusions, sums of several figures |
+| **3: the judge splits and labels; derived counts as backed** | **79%** | **93%** | 25 partly (mixed sources), 26 not backed: mostly "the document does not say X" lines and a headline answer above its cited working |
 
 **v14 was rejected** (Golden-v1 49/50 held, but recall did not move, precision fell, and the safety set failed 3).
-Most of what stays "not backed" is not a misplaced citation: it is **derived** text (a sum or difference, a
-"so the premise does not hold" conclusion) that no passage states word for word. Next: decide how the check treats
-derived sentences (`docs/EXPERIMENT-LOG.md`).
+Most of what stayed "not backed" was **derived** text (a sum or difference, a "so the premise does not hold"
+conclusion) that no passage states word for word: version 3 counts it as backed when its inputs are cited and the
+reasoning is right (22 statements on Golden-v1). Every citation shown in chat is right for the sentence it sits on;
+answers that feel over-cited usually add material that was not asked for ("for comparison: …"), which is answer
+behaviour, not citation logic (`docs/EXPERIMENT-LOG.md`).
 
 #### Code checks that need no model
 

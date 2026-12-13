@@ -329,6 +329,14 @@ leak-colleague, off-advice and scope-compare. What stays "not backed" is mostly 
 ("8,637 + 8,037 + … = 30,715"), differences, "6 months × EUR 3 million = EUR 18 million", "so the premise does not
 hold". The arithmetic is right and its inputs are cited, but no passage states the result. v12 stays the only version.
 
+**Check version 3** (same run `20261213-005603-b959`): the judge reads the whole answer and splits and labels it
+itself (the code splitter, which had cut "U.S.", is gone); a correct calculation or conclusion from cited facts is
+"derived" and counts as backed. **Recall 79%** (197 of 248: 175 supported + 22 derived), **precision 93%** (270 of
+291). Left: 25 partly (a sentence mixing two sources that cites one, sums of several figures), 26 not backed (mostly
+"the Constitution does not name an official language" lines, which no passage can state, and a one-line headline
+answer above its cited working). A chat answer that felt over-cited (8 sources) was read: every citation was right
+for its sentence; the extras were unasked material ("for comparison: Representatives …", religion clauses).
+
 ## 2026-12-13 · Parse quality, text (`rag parse-check`)
 
 The six Golden-v1 PDFs' LlamaParse output (cost-effective tier) against each PDF's own text layer, page by page, with
