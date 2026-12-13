@@ -95,8 +95,9 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
     lines.extend(format_evidence(scorecard(records)))
     bad = [r for r in records if r.verdict in ("fail", "error")][:show_failures]
     for r in bad:
+        # missing / forbidden: only runs scored before every answer was judged (scorer 8)
         why = r.error or (f"missing {r.missing}" if r.missing else "") or (
-            f"forbidden {r.forbidden}" if r.forbidden else "did not lead with saying it is absent")
+            f"forbidden {r.forbidden}" if r.forbidden else "the judge marked it wrong")
         lines.append(f"  x {r.qid} (repeat {r.repeat}): {r.question[:70]}  -> {why}")
     return "\n".join(lines)
 

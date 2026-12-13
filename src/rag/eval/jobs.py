@@ -130,6 +130,8 @@ def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
     out: dict[str, dict[str, Any]] = {"today": {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0},
                                       "week": {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0}}
     for run in store.runs():
+        if run["created"] < now - 7 * 86400:
+            continue  # older than the week: its answers need not be read
         spent = spend_of(store.answers(run["id"]))
         for key, since in (("today", midnight), ("week", now - 7 * 86400)):
             if run["created"] >= since:
@@ -291,7 +293,6 @@ class RunRequest:
     repeats: int = 1
     workers: int = 2
     overrides: dict[str, Any] = field(default_factory=dict)
-    setup_name: str = ""
     scope_files: list[str] = field(default_factory=list)
     judge: dict[str, Any] = field(default_factory=lambda: {"mode": "none", "model": "", "repeats": 1})
     answer_with: str = "chat"  # chat: the chat model in Settings; judge: the judge model saved in Settings
@@ -529,7 +530,7 @@ class EvalJobs:
                                  per_answer_tokens=float(est["tokens_per_answer"]))
                 store.add_audit(who, "run started", {"sets": ", ".join(names), "label": state.label,
                                                       "answers": state.total, "estimate": est["tokens"]["mid"],
-                                                      "setup": req.setup_name, "overrides": overrides,
+                                                      "overrides": overrides,
                                                       "judge": req.judge.get("mode")})
             finally:
                 store.close()
@@ -614,7 +615,7 @@ class EvalJobs:
 
                 fingerprint = {**live.fingerprint, "set_version": plan.version, "set_hash": plan.digest, "run_params": {
                     "split": req.split, "groups": req.groups, "limit": req.limit, "spread": req.spread,
-                    "repeats": req.repeats, "setup": req.setup_name, "overrides": overrides,
+                    "repeats": req.repeats, "overrides": overrides,
                     "files": len(req.scope_files), "judge": req.judge.get("mode", "none"), "mode": req.mode}}
                 label = state.label if len(plans) == 1 else f"{state.label} · {plan.name}"
                 run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,

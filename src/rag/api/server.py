@@ -99,7 +99,6 @@ class RunBody(BaseModel):
     repeats: int = Field(1, ge=1, le=10)
     workers: int = Field(2, ge=1, le=8)
     overrides: dict[str, Any] = Field(default_factory=dict)
-    setup_name: str = Field("", max_length=60)
     scope_files: list[str] = Field(default_factory=list, max_length=200)
     judge: dict[str, Any] = Field(default_factory=lambda: {"mode": "none"})
     answer_with: str = Field("chat", pattern="^(chat|judge)$")
@@ -146,27 +145,6 @@ class DraftBody(BaseModel):
     instructions: str = Field("", max_length=1000)  # the owner's own guidance for the question writer
     acknowledged: bool = False
     source: str = Field("ours", pattern="^(ours|ragas)$")  # who writes: our drafter, or RAGAS (optional extra)
-
-
-class SetupBody(BaseModel):
-    name: str = Field(max_length=80)
-    overrides: dict[str, Any]
-    note: str = Field("", max_length=300)
-
-
-class PromoteBody(BaseModel):
-    run_id: str = ""
-    against: str = ""
-    reason: str = Field("", max_length=300)
-    preview: bool = False
-
-
-class LabelBody(BaseModel):
-    run: str
-    qid: str
-    repeat: int = Field(ge=0, le=100)
-    label: str
-    note: str = Field("", max_length=300)
 
 
 class JudgeBody(BaseModel):
@@ -652,7 +630,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         setup = c.prefs.user_model(user)
         forced = c.agent.llm is not None
         return {"user": user_json(user), "llm": forced or setup is not None,
-                "model": setup.model if setup else None, "model_source": setup.source if setup else None,
+                "model": setup.model if setup else None,
                 "model_hint": None if forced or setup else c.prefs.model_hint(user),
                 "missing_keys": c.prefs.missing_keys(user),
                 "pending_requests": (c.db.pending_requests() + c.db.reset_requests()) if user.is_admin else 0,
@@ -1253,7 +1231,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
             groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
             overrides=body.overrides, answer_with=body.answer_with, mode=body.mode, ragas=body.ragas,
-            setup_name=body.setup_name, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
+            scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
             acknowledged=body.acknowledged, confirmed_high=body.confirmed_high)
@@ -1658,168 +1636,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         except JobError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 
-    @api.get("/api/evals/setups")
-    def evals_setups(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
-            default_id = store.cfg("default_setup")
-            return {"setups": [{**s_, "default": s_["id"] == default_id,
-                                "promotable": setups.promotable(s_["overrides"])} for s_ in store.setups()],
-                    "history": store.cfg("default_history", [])}
-        finally:
-            store.close()
-
-    @api.post("/api/evals/setups")
-    def evals_save_setup(body: SetupBody, request: Request, user: User = Depends(admin_only),
-                         _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
-            name = body.name.strip()
-            if not 2 <= len(name) <= 60:
-                raise HTTPException(400, "Give the setup a name of 2 to 60 characters.")
-            if any(s_["name"] == name for s_ in store.setups()):
-                raise HTTPException(400, "A setup with that name already exists.")
-            try:
-                clean = setups.validate(body.overrides)
-            except setups.OverrideError as exc:
-                raise bad(exc) from exc
-            sid = store.add_setup(name, clean, body.note, user.name)
-            store.add_audit(user.name, "setup saved", {"name": name, "overrides": clean})
-            return {"id": sid}
-        finally:
-            store.close()
-
-    @api.delete("/api/evals/setups/{sid}")
-    def evals_delete_setup(sid: str, request: Request, user: User = Depends(admin_only),
-                           _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
-            if store.cfg("default_setup") == sid:
-                raise HTTPException(400, "This setup is the current default. Make another one the default first.")
-            if not store.delete_setup(sid):
-                raise HTTPException(404, "No such setup.")
-            store.add_audit(user.name, "setup deleted", {"id": sid})
-            return {"ok": True}
-        finally:
-            store.close()
-
-    def save_workspace_values(c: Ctx, user: User, values: dict[str, Any]) -> None:
-        before = {k: c.db.get_setting("workspace", k) for k in values}
-        try:
-            c.prefs.update(user, "workspace", values)
-            effective = effective_settings(c)
-            if embedding_identity(effective) != c.rag.identity:
-                raise SettingsError("That would change how files are embedded; it is not done from here.")
-            with credentials.using(c.prefs.service_credentials(user.id)):
-                apply_workspace(c, effective)
-        except (SettingsError, ValueError, EmbeddingError) as exc:
-            for key, row in before.items():
-                c.db.restore_setting("workspace", key, row)
-            raise HTTPException(400, f"Not applied: {str(exc)[:240]}") from exc
-
-    @api.post("/api/evals/setups/{sid}/default")
-    def evals_make_default(sid: str, body: PromoteBody, request: Request, user: User = Depends(admin_only),
-                           _: None = Depends(csrf)) -> dict[str, Any]:
-        c = ctx_of(request)
-        store = with_store(request)
-        try:
-            setup = store.setup(sid)
-            if setup is None:
-                raise HTTPException(404, "No such setup.")
-            values = setups.promotable(setup["overrides"])
-            values = {k: v for k, v in values.items() if v is not None}
-            recommended = {k: v for k, v in setup["overrides"].items() if k not in values}
-            changes = [{"key": k, "label": setups.BY_KEY[k].label, "from": getattr(c.settings, k, None), "to": v}
-                       for k, v in values.items() if getattr(c.settings, k, None) != v]
-            evidence = None
-            if body.run_id and body.against:
-                cmp = evals_view.compare_runs(store, body.against, body.run_id)
-                evidence = cmp["verdict"] if cmp else None
-                run = store.run(body.run_id)
-                made_with = run is not None and setups.same_overrides(
-                    ((run["fingerprint"].get("run_params") or {}).get("overrides") or {}), setup["overrides"])
-                if evidence is not None and not made_with:  # a "keep" for another setup is no evidence for this one
-                    evidence = {"kind": "not this setup", "why": "The winning run was not made with this setup."}
-            kept = bool(evidence and evidence["kind"] == "keep")
-            out = {"changes": changes, "recommended_only": recommended, "evidence": evidence,
-                   "needs_reason": not kept, "applied": False}
-            if body.preview:
-                return out
-            if not kept and len(body.reason.strip()) < 10:
-                raise HTTPException(400, "No comparison says this setup is better. Write a reason (at least 10 "
-                                         "characters) to make it the default anyway.")
-            if not changes:
-                raise HTTPException(400, "The workspace already uses these values.")
-            history = store.cfg("default_history", [])
-            history.append({"at": time.time(), "who": user.name, "setup": setup["name"], "setup_id": sid,
-                            "before": {ch["key"]: ch["from"] for ch in changes}, "reason": body.reason.strip(),
-                            "evidence": evidence})
-            save_workspace_values(c, user, {ch["key"]: ch["to"] for ch in changes})
-            store.set_cfg("default_history", history[-20:])
-            store.set_cfg("default_setup", sid)
-            store.add_audit(user.name, "default changed", {"setup": setup["name"], "changes": changes,
-                                                           "reason": body.reason.strip()})
-            return {**out, "applied": True}
-        finally:
-            store.close()
-
-    @api.post("/api/evals/default/rollback")
-    def evals_rollback(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
-        c = ctx_of(request)
-        store = with_store(request)
-        try:
-            history = store.cfg("default_history", [])
-            if not history:
-                raise HTTPException(400, "There is no earlier default to go back to.")
-            last = history.pop()
-            before = {k: v for k, v in last["before"].items() if v is not None}
-            save_workspace_values(c, user, before)
-            store.set_cfg("default_history", history)
-            store.set_cfg("default_setup", history[-1]["setup_id"] if history else None)
-            store.add_audit(user.name, "default rolled back", {"restored": before})
-            return {"restored": before}
-        finally:
-            store.close()
-
     @api.get("/api/evals/audit")
     def evals_audit(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
         store = with_store(request)
         try:
             return {"audit": evals_view.audit_view(store)}
-        finally:
-            store.close()
-
-    @api.get("/api/evals/judges")
-    def evals_judges(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
-        c = ctx_of(request)
-        store = with_store(request)
-        try:
-            model = c.prefs.user_model(user)
-            judge = c.prefs.judge_model(user)
-            return {"judges": evals_view.judges(store), "answering_model": model.model if model else "",
-                    "saved_judge": judge.model if judge else "", "labels": len(store.labels()),
-                    "needed": evals_view.VALIDATED_AFTER}
-        finally:
-            store.close()
-
-    @api.get("/api/evals/grading")
-    def evals_grading(request: Request, n: int = 20, runs: str = "", _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
-            return evals_view.grading_batch(store, [r for r in runs.split(",") if r] or None, n)
-        finally:
-            store.close()
-
-    @api.post("/api/evals/grading")
-    def evals_grade(body: LabelBody, request: Request, _: User = Depends(admin_only),
-                    __: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
-            try:
-                evals_view.save_label(store, body.run, body.qid, body.repeat, body.label, body.note)
-            except ValueError as exc:
-                raise bad(exc) from exc
-            return {"ok": True, "graded": len(store.labels())}
         finally:
             store.close()
 
@@ -1910,20 +1731,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             raise HTTPException(404, "Unknown run.")
         return out
 
-    @api.get("/api/stats")
-    def stats(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
-        c = ctx_of(request)
-        docs = [r for r in c.db.uploads() if can_see(r, user)]
-        out: dict[str, Any] = {
-            "documents": len(docs), "ready": sum(r["status"] == "ready" for r in docs),
-            "chunks": sum(r["chunks"] for r in docs), "mine": c.db.usage_summary(user.id)}
-        if user.is_admin:
-            out["everyone"] = c.db.usage_summary(None)
-            out["users"] = len(c.db.users())
-        return out
-
     def person_json(c: Ctx, u: User) -> dict[str, Any]:
-        return {**user_json(u), "reset_requested": u.reset_requested, "usage": c.db.usage_summary(u.id),
+        return {**user_json(u), "reset_requested": u.reset_requested,
                 **c.db.person_stats(u.id),
                 "keys": sorted(c.prefs.service_credentials(u.id)) + (["model"] if c.prefs.user_model(u) else [])}
 

@@ -14,7 +14,6 @@ from rag.eval import permission
 from rag.eval.judge import (
     SYSTEM,
     Judgment,
-    agreement,
     build_prompt,
     criteria,
     decide,
@@ -23,7 +22,6 @@ from rag.eval.judge import (
     parse_reply,
     to_judge,
 )
-from rag.eval.labels import export_html, parse_labels, pick_for_labelling
 from rag.eval.questions import EvalQuestion, find_set, load_questions, parse_question
 from rag.eval.results import AnswerRecord, ResultStore, apply_judgments, summarize
 
@@ -219,36 +217,6 @@ def test_an_answer_the_judge_never_reached_stays_ungraded_and_blocks_a_compariso
     assert any("not graded yet (2 before, 2 after)" in b for b in blockers), "a hidden answer could change the result"
     unjudged = summarize(store.answers(run_id))
     assert unjudged["accuracy"] is None and unjudged["unscored"] == 3, "with no judge at all they stay unscored"
-
-
-def test_agreement_with_a_person_counts_both_directions_of_error() -> None:
-    labels = {("r", "a", 1): "pass", ("r", "b", 1): "fail", ("r", "c", 1): "fail", ("r", "d", 1): "unsure",
-              ("r", "e", 1): "pass"}
-    judged = {("r", "a", 1): "pass", ("r", "b", 1): "pass", ("r", "c", 1): "fail", ("r", "d", 1): "pass",
-              ("r", "e", 1): "fail"}
-    ag = agreement(labels, judged)
-    assert (ag["compared"], ag["agree"], ag["false_pass"], ag["false_fail"]) == (4, 2, 1, 1)
-    assert sorted(ag["disagreements"]) == [("r", "b", 1), ("r", "e", 1)]
-    assert agreement({}, judged)["rate"] is None
-
-
-# ------------------------------------------------------------------------------------------- grading by a person
-def test_the_grading_page_hides_the_judge_and_cannot_be_broken_by_the_answer_text() -> None:
-    nasty = rec(answer="</script><script>alert(1)</script> & <b>bold</b>")
-    page = export_html([("run1", nasty)], {"j1": jq()})
-    assert "alert(1)" in page and "</script><script>alert" not in page, "the answer cannot close the script tag"
-    assert "verdict" not in page.lower().replace("verdict", "", 0) or "judge" not in page.split("const DATA=")[1][:50]
-    assert "Download my grades" in page and "It serves participants directly" in page
-
-
-def test_labels_are_picked_across_questions_and_read_back_safely() -> None:
-    cands = [(f"run{n}", rec(f"q{i}", repeat=n)) for i in range(10) for n in (1, 2, 3)]
-    picked = pick_for_labelling(cands, 10)
-    assert len(picked) == 10 and len({r.qid for _, r in picked}) == 10, "one answer from each question first"
-    assert pick_for_labelling(cands, 10) == picked, "the same pick every time"
-    rows = parse_labels(json.dumps([{"run": "r", "qid": "a", "repeat": 1, "label": "PASS"},
-                                    {"run": "r", "qid": "b", "repeat": 1, "label": "maybe"}]))
-    assert [r["label"] for r in rows] == ["pass"], "an unknown label is dropped"
 
 
 def test_find_set_looks_a_set_up_by_name() -> None:

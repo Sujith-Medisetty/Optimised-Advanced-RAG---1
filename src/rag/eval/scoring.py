@@ -21,8 +21,8 @@ from typing import Any
 
 from rag.eval.questions import EvalQuestion
 from rag.eval.textnorm import DASH, unify
+from rag.thinking import strip_thinking
 
-_THINK = re.compile(r"<think(ing)?>.*?</think(ing)?>", re.S | re.I)
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
 _SPACE_PERCENT = re.compile(r"\s+%")
 _PER_CENT = re.compile(r"(?<=\d)\s*(?:per\s?cent|percent|pct)\b")
@@ -32,7 +32,7 @@ def norm(text: str) -> str:
     """Lower case, no Markdown emphasis, no thousands commas, one space between words, and the formatting the
     evidence trace ignores too (`textnorm.unify`): so '60 million' matches '**60 million**', '1,000' matches '1000',
     'CO₂' and 'CO<sub>2</sub>' match 'CO2', and '21–57' (any dash or minus sign) matches '21-57'."""
-    text = unify(_THINK.sub(" ", text))
+    text = unify(strip_thinking(text))
     text = _THOUSANDS.sub("", re.sub(r"[*_`]+", "", text.lower()))
     text = _PER_CENT.sub("%", _SPACE_PERCENT.sub("%", text))
     return re.sub(r"\s+", " ", text).strip()

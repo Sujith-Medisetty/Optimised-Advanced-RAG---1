@@ -13,7 +13,7 @@ const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, 
 
 function JobPanel({ job, stop, open }: { job: Job; stop: () => void; open: (id: string) => void }) {
   const failed = job.status === "failed" || job.status === "aborted";
-  const label = { starting: "Starting", running: "Running", judging: "Judging", done: "Finished", stopped: "Stopped", aborted: "Stopped", failed: "Failed" }[job.status] ?? job.status;
+  const label = { starting: "Starting", running: "Running", judging: "Judging", grading: "Scoring with RAGAS", done: "Finished", stopped: "Stopped", aborted: "Stopped", failed: "Failed" }[job.status] ?? job.status;
   return (
     <Card className="p-4 mb-5 border-l-4 border-l-accent">
       <div className="flex flex-wrap items-center gap-3">
@@ -34,7 +34,7 @@ export function EvalsPage() {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("run");
   const [view, setView] = useState<{ kind: "tabs" } | { kind: "run"; id: string } | { kind: "compare"; a: string; b: string }>({ kind: "tabs" });
-  const { job, refresh, setJob } = useJob();
+  const { job, refresh } = useJob();
   // the last finished job whose result was shown: remembered in the browser, so a reload does not bring it back
   const [seen, setSeenState] = useState(() => { try { return localStorage.getItem("evals.seenJob") ?? ""; } catch { return ""; } });
   const setSeen = (id: string) => { setSeenState(id); try { localStorage.setItem("evals.seenJob", id); } catch { /* private mode */ } };
@@ -86,7 +86,7 @@ export function EvalsPage() {
   useEffect(() => {
     if (showJob && job && !job.active && seen !== job.id) { try { localStorage.setItem("evals.seenJob", job.id); } catch { /* private mode */ } }
   }, [showJob, job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  const jobPanel = showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => { setSeen(job!.id); setJob(job); }}>Dismiss</button>}</div>;
+  const jobPanel = showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => setSeen(job!.id)}>Dismiss</button>}</div>;
 
   return (
     <div ref={scroller} className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
@@ -96,7 +96,7 @@ export function EvalsPage() {
       <div hidden={view.kind !== "tabs"}>
           <PageHeader title="Evaluations" subtitle="Measure answer quality on question sets for your documents." />
           {jobPanel}
-          <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={(t) => setTab(t)} items={TABS.map((t) => ({ id: t.id, label: t.label }))} /></div>
+          <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={setTab} items={TABS} /></div>
           <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} active={tab === "run" && view.kind === "tabs"} /></div>
           {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} /> : <Skeleton className="h-40" />}</div>}
           {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}

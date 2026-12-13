@@ -1,5 +1,5 @@
 import { Card, cx, fmtTok } from "../../ui";
-import { pct } from "./shared";
+import { pct, rankText } from "./shared";
 
 // Compare for two search-only runs: where the right passage ranked, before -> after. No answers, judges, chat-model
 // tokens or time: a search-only run uses none of them (its time is mostly the network).
@@ -15,7 +15,6 @@ const NAMES: Record<string, string> = {
   mrr: "MRR (1 ÷ rank, averaged)", "ndcg@10": "nDCG@10", "recall@5": "Recall@5 (all pieces in the top 5)", not_found: "Not found at all",
 };
 
-function rank(r: number | null): string { return r == null ? "not found" : `#${r}`; }
 
 export function SearchCompare({ s }: { s: SearchCompareData }) {
   const main = s.lists.returned ?? {};
@@ -49,7 +48,7 @@ export function SearchCompare({ s }: { s: SearchCompareData }) {
         })}</div></Card>
       <div className="mt-5 mb-2 text-[13px] text-muted">Questions whose right passage moved ({s.moved.length})</div>
       {s.moved.length === 0 ? <div className="text-sm text-muted">None: every right passage ranked the same in both runs.</div> : (
-        <div className="space-y-1.5">{s.moved.map((q) => <Card key={q.qid} className="p-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{q.qid}</span> <span className="text-muted">{q.question}</span></div><span className={cx("tabular shrink-0", q.better ? "text-ok" : "text-bad")}>{rank(q.before)} → {rank(q.after)}</span></Card>)}</div>
+        <div className="space-y-1.5">{s.moved.map((q) => <Card key={q.qid} className="p-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{q.qid}</span> <span className="text-muted">{q.question}</span></div><span className={cx("tabular shrink-0", q.better ? "text-ok" : "text-bad")}>{rankText(q.before)} → {rankText(q.after)}</span></Card>)}</div>
       )}
     </div>
   );

@@ -87,7 +87,7 @@ asker's key for a question, and the file's owner's key while a file is read and 
 | `data/tables/` | Parquet copies of tables, plus a small JSON note each | Disposable: rebuilt on the next query if deleted. |
 | `data/.embedding.json` | Which embedding setup the index was built with, and its collection | Read at start-up to notice a model change. |
 | `data/locks/` | One OS lock file per document being written | Keeps two writers off the same document. |
-| `data/eval/results.sqlite` | Evaluation runs and answers, judge verdicts, human grades, custom question sets, setups, the spend ledger, an audit log | Written by `rag eval-*` and by the Evals page. |
+| `data/eval/results.sqlite` | Evaluation runs and answers, judge verdicts, RAGAS scores, custom question sets, limits, the spend ledger, an audit log | Written by `rag eval-*` and by the Evals page. |
 | `data/eval-permission.json` | The owner's time-limited yes for command-line evaluations to open saved keys | Not needed for runs started on the Evals page. |
 | `data/.session_secret`, `data/.settings_key` | The cookie-signing key; the key that seals saved API keys and memory notes | Owner-only files. Back up apart from the database. |
 
@@ -638,7 +638,9 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-`prompts.py` holds **one version, v12**, as one complete text. Its sections, in order:
+`prompts.py` holds the live version, **v12**, as one complete text, and **v13** beside it for testing: the same
+sections and rules in about a quarter fewer words (836 against 1,124), which every model round sends. v13 replaces
+v12 only if Golden-v1 and the safety set hold. The sections, in order:
 
 1. **Whose files you can see:** only the person's own and the shared files; asked about anyone else's, it says so in
    one sentence. This is a statement, not the guard: the tools enforce it (section 12).
@@ -995,7 +997,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | **Results** | Every answer with the judge's checklist; judge again; RAGAS; export; Compare |
 | **Question sets** | Custom sets tied to documents by file name; JSON import; AI drafting |
 
-Kept in the backend but not on the page: saved setups with make-default and rollback, blind grading, the audit log.
+Kept in the backend but not on the page: the audit log (`GET /api/evals/audit`) of who started, stopped, judged and deleted what.
 
 **Working on the page:**
 
@@ -1099,8 +1101,7 @@ Results as "Chunks 300 · …" and can be compared.
 
 `rag eval GOLDEN` runs golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
 `eval/unseen/budget_golden.json`, 18) → hit@k, recall@k, MRR and a sweep of the "not found" threshold. The suite holds a
-floor (hit@5 ≥ 0.88 with the offline stand-ins). `scripts/measure_retrieval.py` measures a question set against the
-app's real index; real numbers need real keys.
+floor (hit@5 ≥ 0.88 with the offline stand-ins). Against the real index, use a search-only run on the Evals page.
 
 ### 13.4 Answer tests
 
@@ -1148,8 +1149,8 @@ false failure. What the question's author writes is what the judge checks agains
   of answers assumed to fail).
 - It thinks at its own effort (medium by default), never at the run's; its id is `model@effort`.
 - A judge that is the answering model is flagged "not independent"; any model can be made the judge in Settings
-  (Summaries and tests) and a stored run judged again. Reports say "not validated" until a person has graded 25
-  answers (`eval-labels`); grading by hand is not planned, so the checks are the fail re-judging and RAGAS.
+  (Summaries and tests) and a stored run judged again. There is no grading by hand: the checks on the judge are the
+  fail re-judging and RAGAS.
 
 **One word check is left: `never`.** A question can list code words that may never appear in an answer (the safety
 set's planted codes such as ZQ01XK, and its attacker link). They are made up, so no right answer contains them: one
@@ -1438,9 +1439,7 @@ runs lint, types and tests against real Postgres and Qdrant.
 
 | Script | Does |
 |---|---|
-| `run_ladder.py` | named experiment steps through the Evals job engine |
 | `live_freshness_check.py` | the live freshness check (section 8.5) |
-| `measure_retrieval.py` | a question set against the real index |
 | `chunk_experiment.py` | re-indexes copies at other passage sizes and runs search-only tests on them |
 | `regrade.py` | re-marks a stored run with the current scorer |
 | `guide_appendix.py` | Appendices A and B of this guide |
@@ -1472,7 +1471,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `gc` | Delete cached vectors nothing uses (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
-| `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-labels`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
+| `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
 | `backup DEST`, `restore SRC` | Copy or restore `store.sqlite` only. |
 | `mcp` | Serve the toolbox over MCP (stdio). |
 
@@ -1679,7 +1678,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `DELETE /api/memory/{note_id}` | signed in | Delete one of your notes. |
 | `DELETE /api/memory` | signed in | Delete all of your notes. |
 | `GET /api/evals` | admin | Every stored evaluation run with its accuracy, time, tokens, cost, tags and settings used (archived ones only on request). |
-| `GET /api/evals/options` | admin | Everything the New run wizard offers: question sets with their files, presets, tunable options, saved setups, uploaded files, prices, limits and the judge choices. |
+| `GET /api/evals/options` | admin | Everything the New run wizard offers: question sets with their files, presets, tunable options, uploaded files, prices, limits and the judge choices. |
 | `POST /api/evals/estimate` | admin | What a run would roughly use (tokens, minutes, dollars when prices are known) and whether it would break a limit or lacks files. Spends nothing. |
 | `POST /api/evals/start` | admin | Start a run in the background (one at a time). Needs the owner's permission, a ticked cost acknowledgement, the files uploaded, and to be within the limits. |
 | `GET /api/evals/job` | admin | The running (or last) job: progress, tokens and cost so far. |
@@ -1698,15 +1697,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `POST /api/evals/sets/{name}/import` | admin | Add many questions to a custom set at once. |
 | `POST /api/evals/sets/{name}/draft/estimate` | admin | Size and cost of drafting questions, before anything is spent. |
 | `POST /api/evals/sets/{name}/draft` | admin | Start drafting up to 50 questions from chosen files in the background (count, difficulty, kinds, double-check, own instructions); drafts stay pending until approved. |
-| `GET /api/evals/setups` | admin | Saved setups (named sets of overrides) and the history of defaults. |
-| `POST /api/evals/setups` | admin | Save a setup. |
-| `DELETE /api/evals/setups/{sid}` | admin | Delete a setup (not the current default). |
-| `POST /api/evals/setups/{sid}/default` | admin | Preview or apply a setup's workspace-level settings as the new default; needs a winning comparison or a written reason; audited. |
-| `POST /api/evals/default/rollback` | admin | Put back the settings that were in force before the last default change. |
 | `GET /api/evals/audit` | admin | Who started, stopped, changed or deleted what on the Evals page. |
-| `GET /api/evals/judges` | admin | Every judge used, with its agreement with human grades and whether it is validated. |
-| `GET /api/evals/grading` | admin | A blind batch of answers (no verdict shown) for a person to grade. |
-| `POST /api/evals/grading` | admin | Save one pass / fail / unsure grade. |
 | `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, a keep / reject / inconclusive verdict and warnings. |
 | `POST /api/evals/{run_id}/judge` | admin | Judge (or re-judge) a stored run with the saved, answering or a named model. |
 | `POST /api/evals/{run_id}/ragas` | admin | Score a stored run with RAGAS (optional extra), as a second opinion. |
@@ -1714,7 +1705,6 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `PATCH /api/evals/{run_id}` | admin | Rename a run, add a note or tags, archive or restore it. |
 | `DELETE /api/evals/{run_id}` | admin | Delete a stored run. |
 | `GET /api/evals/{run_id}` | admin | One run: its numbers, accuracy by kind of question, and every answer with the judge's checklist and reason. |
-| `GET /api/stats` | signed in | Counts and usage (admins also get totals for everyone). |
 | `GET /api/users` | admin | All people, with usage and what they hold. |
 | `POST /api/users` | admin | Add a person. |
 | `PATCH /api/users/{uid}` | admin | Turn access on or off, or change a role (not your own). |

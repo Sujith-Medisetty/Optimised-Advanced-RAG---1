@@ -12,7 +12,7 @@ function withCitations(text: string) {
   return text.split(/(```[\s\S]*?```|`[^`\n]*`)/g).map((part, i) => (i % 2 ? part : part.replace(/\[(\d{1,3})\]/g, "[$1](cite:$1)"))).join("");
 }
 
-function stepInfo(s: Step): { icon: ReactNode; label: string; detail?: string } {
+function stepInfo(s: Step): { icon: ReactNode; label: string } {
   const i = s.input as Record<string, string | number | string[] | undefined>;
   const q = (v: unknown) => (typeof v === "string" ? `“${v.length > 60 ? v.slice(0, 60) + "…" : v}”` : "");
   const lines = i.start_line ? ` lines ${i.start_line}–${i.end_line ?? ""}` : "";
@@ -20,13 +20,13 @@ function stepInfo(s: Step): { icon: ReactNode; label: string; detail?: string } 
   switch (s.name) {
     case "search_docs": return { icon: <Search className={ic} />, label: `Searched documents for ${q(i.query)}` };
     case "get_chunk_context": return { icon: <FileText className={ic} />, label: "Read the text around a passage" };
-    case "read_section": return { icon: <FileText className={ic} />, label: `Read section ${q(i.section)}`, detail: String(i.path ?? "") };
-    case "get_document_outline": return { icon: <ListTree className={ic} />, label: "Looked at a document’s outline", detail: String(i.path ?? "") };
-    case "read_file_range": return { icon: <FileText className={ic} />, label: `Read${lines || " a file"}`, detail: String(i.path ?? "") };
+    case "read_section": return { icon: <FileText className={ic} />, label: `Read section ${q(i.section)}` };
+    case "get_document_outline": return { icon: <ListTree className={ic} />, label: "Looked at a document’s outline" };
+    case "read_file_range": return { icon: <FileText className={ic} />, label: `Read${lines || " a file"}` };
     case "list_documents": return { icon: <ListTree className={ic} />, label: "Listed documents" };
-    case "describe_table": return { icon: <Table2 className={ic} />, label: "Inspected a table", detail: String(i.path ?? "") };
-    case "query_table": return { icon: <Table2 className={ic} />, label: "Ran a query on a table", detail: String(i.sql ?? "") };
-    case "query_tables": return { icon: <Table2 className={ic} />, label: `Joined ${(i.files as string[] | undefined)?.length ?? "several"} tables`, detail: String(i.sql ?? "") };
+    case "describe_table": return { icon: <Table2 className={ic} />, label: "Inspected a table" };
+    case "query_table": return { icon: <Table2 className={ic} />, label: "Ran a query on a table" };
+    case "query_tables": return { icon: <Table2 className={ic} />, label: `Joined ${(i.files as string[] | undefined)?.length ?? "several"} tables` };
     default: return { icon: <Wrench className={ic} />, label: s.name };
   }
 }
@@ -129,7 +129,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                   );
                 }
                 const info = tools.get(t.id);
-                const meta = info ? stepInfo(info) : { icon: <Wrench className="size-3.5" />, label: t.name, detail: undefined };
+                const meta = info ? stepInfo(info) : { icon: <Wrench className="size-3.5" />, label: t.name };
                 return (
                   <motion.li key={`t${t.id}${i}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={ease} className="text-[13px] ml-[30px] pl-3 border-l border-line">
                     <ToolRow info={info} ms={t.ms} ok={t.ok} meta={meta} />

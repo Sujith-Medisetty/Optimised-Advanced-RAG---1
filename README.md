@@ -19,8 +19,8 @@ diagrams, the design decisions, and every setting and web route in the appendice
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
 - [x] Web app: accounts, chat with a cited agent, shared and personal files, settings with keys sealed in the app,
       live progress, stale-answer protection, per-person memory notes
-- [x] Answer evaluation runner (accuracy, speed, tokens, cost), model judge checked against a person's grades
-      (not yet validated: it needs 25 graded answers), Evals page where admins start, watch, judge and compare runs
+- [x] Answer evaluation runner (accuracy, speed, tokens, cost), a model judge that grades every answer by meaning
+      (each fail re-judged, RAGAS as a second opinion), Evals page where admins start, watch, judge and compare runs
       (results and decisions in `docs/EXPERIMENT-LOG.md`, the plan in `docs/TODO-FUTURE.md`)
 - [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person) and a safety set of
       24 prompt-injection and leak questions
@@ -57,8 +57,7 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 # Answer evaluation (uses your saved model and Voyage keys, so it needs your fresh yes first; see below)
 .venv/bin/rag eval-allow --hours 6         # your time-limited permission (--status, --revoke)
 .venv/bin/rag agent-eval eval/sets/eba.json --label baseline --workers 4 --price-in USD --price-out USD   # prices per million tokens
-.venv/bin/rag eval-judge RUN_ID            # grade the explanation answers with a judge model
-.venv/bin/rag eval-labels export --runs RUN_ID --n 30    # a page for a person to grade; then import / check
+.venv/bin/rag eval-judge RUN_ID            # grade every answer with the judge model
 .venv/bin/rag eval-report RUN_ID           # or: --compare BEFORE AFTER
 .venv/bin/rag watch                        # keep the index fresh (polls; cheap when nothing changed)
 .venv/bin/rag mcp                          # serve the knowledge base over MCP (stdio); deny-by-default: set TOOL_TRUSTED=true for local full access
@@ -216,18 +215,16 @@ Changing a password or resetting it signs out every other device.
   `--workers N` runs N answers at once; seconds are comparable only between equal worker counts.
 * **The judge** (`eval-judge`) answers only "which rubric points are covered, and is a listed mistake made"; pass or
   fail is decided in code, by majority over repeats. An admin can save a separate judge model in Settings (a different
-  model from the answerer is better). It is not trusted until a person has graded at least 25 answers and it agrees on at
-  least 90% with at most one wrong pass (`eval-labels export / import / check`); reports say "not validated" until
-  then. The judge thinks at its own effort (Settings, medium by default), never at the effort of the run it grades.
+  model from the answerer is better). Each fail is judged twice more and the majority decides; RAGAS grades the same
+  answers as a second opinion. The judge thinks at its own effort (Settings, medium by default), never at the effort of the run it grades.
 * **Verdict** (`eval-report --compare A B`, or the Results tab): a paired bootstrap over the shared questions.
   *Inconclusive* first when the runs are not comparable (different sets, scorer versions, judges or splits, or an
   unfinished run); *reject* if accuracy is clearly lower; *keep* only if accuracy's worst case is within 2 points AND
   time, tokens or cost fell at least 5% AND none of them rose more than 5%; else *inconclusive*. Accuracy is the gate;
-  speed and cost are optimised inside it. Runs scored by an older scorer (now version 4) are re-scored with
-  `scripts/rescore.py`.
-* **Scripts:** `scripts/run_ladder.py` runs named experiment steps through the Evals job engine (limits, ledger and
-  judge included); `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model;
-  `scripts/measure_retrieval.py` measures retrieval only. They spend the owner's keys and need their yes. Results and
+  speed and cost are optimised inside it. Runs scored by an older scorer are re-marked with
+  `scripts/regrade.py`.
+* **Scripts:** `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model;
+  `scripts/chunk_experiment.py` compares passage sizes on copies of the index. They spend the owner's keys and need their yes. Results and
   decisions are in `docs/EXPERIMENT-LOG.md`; the rest of the plan is in `docs/TODO-FUTURE.md`.
 
 ## Layout
@@ -253,5 +250,5 @@ Changing a password or resetting it signs out every other device.
   `.github/workflows/ci.yml`: lint, types, tests against real Postgres and Qdrant
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
 - `scripts/`: `make_sample_corpus.py` (synthetic pilot data), `guide_appendix.py` (the Guide's settings and routes
-  appendices), `rescore.py`, `run_ladder.py`, `live_freshness_check.py`, `measure_retrieval.py` (see above),
+  appendices), `regrade.py`, `live_freshness_check.py`, `chunk_experiment.py` (see above),
   `split_fake_secrets.py` (writes test fake keys as two joined strings)

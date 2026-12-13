@@ -109,20 +109,6 @@ def split(overrides: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], st
     return settings, setup, str(overrides.get("prompt_version", ""))
 
 
-def promotable(overrides: dict[str, Any]) -> dict[str, Any]:
-    """The part of a setup that can become the workspace default (the rest is only a recommendation)."""
-    return {k: v for k, v in overrides.items() if BY_KEY[k].workspace}
-
-
 def fields() -> list[dict[str, Any]]:
     return [{"key": o.key, "label": o.label, "kind": o.kind, "help": o.help, "lo": o.lo, "hi": o.hi,
              "choices": list(o.choices), "workspace": o.workspace, "nullable": o.nullable} for o in OPTIONS]
-
-
-def same_overrides(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Were two runs (or a run and a named setup) made with the same changes? Compared as validated values, so 5 and
-    5.0 or a left-empty field do not count as a difference."""
-    try:
-        return validate(a) == validate(b)
-    except OverrideError:
-        return False

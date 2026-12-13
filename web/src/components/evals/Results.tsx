@@ -1,9 +1,7 @@
 import { Archive, GitCompare } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Empty, fmtNum, tokenLine } from "../../ui";
-import { type RunRow, SearchBox, matches, pct, secs, usd } from "./shared";
-
-const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+import { type RunRow, SearchBox, fmtWhen, matches, pct, secs, usd } from "./shared";
 
 export function Results({ runs, open, compare, showArchived, setShowArchived, goRun }: { runs: RunRow[]; open: (id: string) => void; compare: (a: string, b: string) => void; showArchived: boolean; setShowArchived: (v: boolean) => void; goRun: () => void }) {
   const [pick, setPick] = useState<string[]>([]);
@@ -27,7 +25,7 @@ export function Results({ runs, open, compare, showArchived, setShowArchived, go
           <input type="checkbox" aria-label={`Compare ${r.label}`} checked={pick.includes(r.id)} onChange={() => toggle(r.id)} />
           <button className="min-w-0 flex-1 text-left cursor-pointer" onClick={() => open(r.id)}>
             <div className="font-medium truncate">{r.label} {r.params.mode === "search" && <Badge tone="accent" className="ml-1">search only</Badge>} {r.status !== "done" && <Badge tone="warn" className="ml-1">{r.status}</Badge>}</div>
-            <div className="text-xs text-muted mt-0.5">{when(r.created)} · {r.set} · {r.params.mode === "search" ? "no chat model" : r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} {r.params.mode === "search" ? "searches" : "answers"} · {usd(r.spend.usd)}</div>
+            <div className="text-xs text-muted mt-0.5">{fmtWhen(r.created)} · {r.set} · {r.params.mode === "search" ? "no chat model" : r.params.model ?? "model unknown"} · {fmtNum(Number(r.summary.answers ?? 0))} {r.params.mode === "search" ? "searches" : "answers"} · {usd(r.spend.usd)}</div>
             {r.params.mode !== "search" && <div className="text-xs text-muted">{tokenLine({ input: r.spend.input_tokens, cached: r.spend.cache_read_tokens, written: r.spend.cache_write_tokens, output: r.spend.output_tokens })}</div>}
           </button>
           {r.search ? <div className="text-right shrink-0"><div className="text-lg font-semibold tabular">{pct(r.search["hit@1"])}</div><div className="text-xs text-muted">ranked first · MRR {r.search.mrr.toFixed(2)}</div></div>

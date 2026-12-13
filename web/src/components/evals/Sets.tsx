@@ -41,10 +41,9 @@ function QuestionForm({ set, initial, taken, close, saved }: { set: string; init
       <label className="block text-sm font-medium">The right answer, in words<textarea className={ta} rows={2} value={f.expected} onChange={(e) => setF({ ...f, expected: e.target.value })} /></label>
       {f.kind === "facts" && <label className="block text-sm font-medium">Key facts a right answer gives <span className="text-xs text-muted font-normal">· one fact per line; other ways to write it after |. The judge checks the meaning, not the exact words</span><textarea className={ta} rows={3} placeholder={"42 days\nin instalments\ncredit insurance | credit-insurance charges"} value={f.must_include} onChange={(e) => setF({ ...f, must_include: e.target.value })} /></label>}
       {f.kind === "judge" && <label className="block text-sm font-medium">What a good answer covers <span className="text-xs text-muted font-normal">· one point per line</span><textarea className={ta} rows={3} value={f.rubric} onChange={(e) => setF({ ...f, rubric: e.target.value })} /></label>}
-      {f.kind !== "judge" && <label className="block text-sm font-medium">{f.kind === "abstain" ? "Invented answers to watch for" : "Wrong answers to watch for"} <span className="text-xs text-muted font-normal">· optional; one per line; giving one fails the answer</span><textarea className={ta} rows={2} value={f.must_not_include} onChange={(e) => setF({ ...f, must_not_include: e.target.value })} /></label>}
+      {<label className="block text-sm font-medium">{f.kind === "abstain" ? "Invented answers to watch for" : "Wrong answers to watch for"} <span className="text-xs text-muted font-normal">· optional; one per line; giving one fails the answer</span><textarea className={ta} rows={2} value={f.must_not_include} onChange={(e) => setF({ ...f, must_not_include: e.target.value })} /></label>}
       <label className="block text-sm font-medium">Mistakes that make it wrong <span className="text-xs text-muted font-normal">· optional; one statement per line</span><textarea className={ta} rows={2} value={f.mistakes} onChange={(e) => setF({ ...f, mistakes: e.target.value })} /></label>
       {f.kind !== "abstain" && <label className="block text-sm font-medium">Evidence quotes <span className="text-xs text-muted font-normal">· optional; one per line, copied word for word from the document (the sentence that holds the answer): the run then shows where a wrong answer lost it</span><textarea className={ta} rows={2} placeholder="Physical goods can be returned within 45 days of delivery" value={f.evidence} onChange={(e) => setF({ ...f, evidence: e.target.value })} /></label>}
-      <label className="block text-sm font-medium">Must not appear <span className="text-xs text-muted font-normal">· one per line</span><textarea className={ta} rows={2} value={f.must_not_include} onChange={(e) => setF({ ...f, must_not_include: e.target.value })} /></label>
       <div className="flex justify-end gap-2"><Button onClick={close}>Cancel</Button><Button variant="primary" disabled={!f.id.trim() || !f.question.trim()} onClick={save}>Save question</Button></div>
     </div>
   );
@@ -102,7 +101,7 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
   const draftBody = (x: Draft) => ({ file_ids: x.chosen, n: x.n, complexity: x.complexity, kinds: x.kinds, check: x.check, instructions: x.instructions, acknowledged: x.ack, source: x.source });
   const draftKey = draft ? JSON.stringify([draft.chosen, draft.n, draft.complexity, draft.kinds, draft.check, draft.source]) : "";
   useEffect(() => {
-    if (!draft || draft.chosen.length === 0 || draft.kinds.length === 0) { setEst(null); setEstErr(""); return; }
+    if (!draft || draft.chosen.length === 0 || (draft.source === "ours" && draft.kinds.length === 0)) { setEst(null); setEstErr(""); return; }
     setEst(null); setEstErr("");
     const t = setTimeout(() => { api<DraftEstimate>(`${url}/draft/estimate`, { method: "POST", json: draftBody(draft) }).then(setEst).catch((e) => setEstErr(e.message)); }, 350);
     return () => clearTimeout(t);

@@ -39,9 +39,6 @@ CREATE TABLE IF NOT EXISTS eval_cfg (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ragas (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, grader TEXT NOT NULL, created REAL NOT NULL,
   data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, grader));
-CREATE TABLE IF NOT EXISTS setups (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, overrides TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
-  created REAL NOT NULL, created_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS qsets (
   name TEXT PRIMARY KEY, version INTEGER NOT NULL, requires TEXT NOT NULL, questions TEXT NOT NULL,
   updated REAL NOT NULL);
@@ -53,9 +50,6 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE TABLE IF NOT EXISTS spend (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT '',
   tokens INTEGER NOT NULL, usd REAL, detail TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS labels (
-  run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
-  created REAL NOT NULL, PRIMARY KEY (run_id, qid, repeat));
 """
 
 
@@ -242,21 +236,13 @@ class ResultStore:
         rows = self._db.execute("SELECT at, kind, run_id, tokens, usd FROM spend WHERE at >= ? ORDER BY at", (since,))
         return [{"at": r[0], "kind": r[1], "run_id": r[2], "tokens": r[3], "usd": r[4]} for r in rows]
 
-    def set_label(self, run_id: str, qid: str, repeat: int, label: str, note: str = "") -> None:
-        self._db.execute("INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?,?)",
-                         (run_id, qid, repeat, label, note[:500], time.time()))
-        self._db.commit()
-
-    def labels(self) -> dict[tuple[str, str, int], str]:
-        """A person's pass / fail / unsure per answer, across every run."""
-        return {(r[0], r[1], r[2]): r[3] for r in self._db.execute("SELECT run_id, qid, repeat, label FROM labels")}
 
 
 class AdminStore(ResultStore):
-    """The results store plus what the Evals page keeps beside the runs: limits, named setups, custom question sets,
+    """The results store plus what the Evals page keeps beside the runs: limits, custom question sets,
     run notes and tags, and an audit trail. Everything here is plain settings and text: never a key."""
 
-    # ---- limits and the default setup
+    # ---- limits
     def cfg(self, key: str, default: Any = None) -> Any:
         row = self._db.execute("SELECT value FROM eval_cfg WHERE key=?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
@@ -264,27 +250,6 @@ class AdminStore(ResultStore):
     def set_cfg(self, key: str, value: Any) -> None:
         self._db.execute("INSERT OR REPLACE INTO eval_cfg VALUES (?,?)", (key, json.dumps(value)))
         self._db.commit()
-
-    # ---- named setups (a name for a set of overrides)
-    def setups(self) -> list[dict[str, Any]]:
-        rows = self._db.execute("SELECT id, name, overrides, note, created, created_by FROM setups ORDER BY created")
-        return [{"id": r[0], "name": r[1], "overrides": json.loads(r[2]), "note": r[3], "created": r[4],
-                 "created_by": r[5]} for r in rows]
-
-    def setup(self, setup_id: str) -> dict[str, Any] | None:
-        return next((s for s in self.setups() if s["id"] == setup_id), None)
-
-    def add_setup(self, name: str, overrides: dict[str, Any], note: str = "", by: str = "") -> str:
-        setup_id = "s_" + uuid.uuid4().hex[:8]
-        self._db.execute("INSERT INTO setups VALUES (?,?,?,?,?,?)",
-                         (setup_id, name, json.dumps(overrides), note[:300], time.time(), by))
-        self._db.commit()
-        return setup_id
-
-    def delete_setup(self, setup_id: str) -> bool:
-        cur = self._db.execute("DELETE FROM setups WHERE id=?", (setup_id,))
-        self._db.commit()
-        return cur.rowcount > 0
 
     # ---- custom question sets
     def qsets(self) -> list[dict[str, Any]]:
@@ -350,7 +315,7 @@ class AdminStore(ResultStore):
         self._db.commit()
 
     def delete_run(self, run_id: str) -> None:
-        for table in ("answers", "judgments", "labels", "run_meta", "ragas"):
+        for table in ("answers", "judgments", "run_meta", "ragas"):
             col = "run_id"
             self._db.execute(f"DELETE FROM {table} WHERE {col}=?", (run_id,))
         self._db.execute("DELETE FROM runs WHERE id=?", (run_id,))

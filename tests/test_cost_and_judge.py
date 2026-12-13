@@ -47,8 +47,6 @@ def test_a_turn_counts_its_voyage_tokens_and_costs_them_when_the_admin_set_both_
     assert put(admin, "workspace", voyage_rerank_price_per_mtok=0.05, voyage_embed_price_per_mtok=0.06).status_code == 200
     priced = ask_once(stack)
     assert priced["voyage_cost_usd"] == round((9000 * 0.05 + 40 * 0.06) / 1_000_000, 6)
-    totals = ctx.db.usage_summary()
-    assert totals["rerank_tokens"] == 18000 and totals["voyage_cost_usd"] == priced["voyage_cost_usd"]
 
 
 def test_one_price_alone_gives_no_dollar_figure() -> None:

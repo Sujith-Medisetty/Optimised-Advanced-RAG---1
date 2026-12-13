@@ -1,9 +1,9 @@
 export type User = { id: string; email: string; name: string; role: "admin" | "user"; disabled?: boolean; created?: number; must_change?: boolean };
 export type SignupMode = "closed" | "approval" | "open";
 export type MissingKey = { key: string; label: string; why: string };
-export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
+export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[] };
 export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
-export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; upload_max_mb: number; context_budget: number };
+export type Me = { user: User; llm: boolean; model: string | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; upload_max_mb: number; context_budget: number };
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
@@ -78,7 +78,7 @@ export function prettyPath(path: string) {
 
 export type SettingItem = {
   key: string; label: string; help: string; group: string; editable: boolean;
-  kind: "text" | "secret" | "number" | "choice" | "bool" | "list" | "map";
+  kind: "text" | "secret" | "number" | "choice" | "bool";
   choices: string[]; labels: Record<string, string>; integer: boolean; reindex: boolean;
   default: unknown; lo: number | null; hi: number | null;
   set: boolean; hint?: string; source?: "saved" | "none"; value?: unknown; needed_for?: string | null;

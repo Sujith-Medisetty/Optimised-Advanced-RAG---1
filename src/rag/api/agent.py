@@ -39,6 +39,7 @@ from rag.api.filetools import FileTools
 from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
 from rag.api.settings import ModelSetup
+from rag.thinking import strip_thinking
 from rag.tools import Tools
 
 log = logging.getLogger(__name__)
@@ -337,19 +338,6 @@ class AgentConfig:
     skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
     prompt_version: str = ""  # empty = the current prompt; an evaluation can try another version
     first_search: bool = False  # the system makes the first search itself: one model round trip less
-
-
-_THINK = re.compile(r"<think(ing)?>.*?</think(ing)?>", re.S | re.I)
-_THINK_END = re.compile(r"</think(ing)?>", re.I)
-
-
-def strip_thinking(text: str) -> str:
-    """The text without a reasoning model's thinking: <think>...</think> blocks, and everything before a lone
-    closing tag (some servers drop the opening one). Text with no such tags is returned unchanged."""
-    out = _THINK.sub("", text)
-    if (end := _THINK_END.search(out)) is not None:
-        out = out[end.end():]
-    return out.lstrip() if out != text else text
 
 
 def tidy_title(raw: str) -> str:

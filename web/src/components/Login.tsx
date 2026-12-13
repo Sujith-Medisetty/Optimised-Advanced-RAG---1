@@ -3,7 +3,9 @@ import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { SignupMode, User } from "../types";
-import { Button, Spinner } from "../ui";
+import { fieldCls, Button, Spinner } from "../ui";
+
+const field = `${fieldCls} mt-1.5 h-10`;
 
 export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [mode, setMode] = useState<SignupMode>("closed");
@@ -51,14 +53,14 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
         <div className="absolute inset-0 opacity-20" style={{ backgroundImage: "radial-gradient(circle at 20% 20%, white 0, transparent 40%), radial-gradient(circle at 80% 80%, white 0, transparent 35%)" }} />
         <div className="relative flex items-center gap-2.5 text-lg font-semibold"><BookMarked className="size-6" /> Knowledge workspace</div>
         <div className="relative max-w-md">
-          <h1 className="text-4xl font-semibold leading-tight tracking-tight">Ask your documents, tables and code. Get answers you can verify.</h1>
+          <h1 className="text-4xl font-semibold leading-tight tracking-tight">Ask your documents and tables. Get answers you can verify.</h1>
           <ul className="mt-8 space-y-4 text-white/90 text-[15px]">
             <li className="flex gap-3"><Sparkles className="size-5 shrink-0 mt-0.5" /> Every claim links to the exact page, section or line it came from.</li>
             <li className="flex gap-3"><ShieldCheck className="size-5 shrink-0 mt-0.5" /> Files shared with everyone, and personal files only you can see.</li>
             <li className="flex gap-3"><Lock className="size-5 shrink-0 mt-0.5" /> Secrets are redacted before anything is stored or sent to a model.</li>
           </ul>
         </div>
-        <p className="relative text-sm text-white/70">Hybrid search · incremental updates · exact table queries · live code search</p>
+        <p className="relative text-sm text-white/70">Hybrid search · incremental updates · exact table queries · cited answers</p>
       </aside>
 
       <main className="flex items-center justify-center p-6">
@@ -78,13 +80,13 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
             <p className="text-sm text-muted mt-1">{creating ? (mode === "approval" ? "An admin approves new accounts. You will be able to sign in once they do." : "You can start right away. You will add your own API keys in Settings: nothing here is shared.") : "Use your workspace account."}</p>
             <form onSubmit={creating ? create : submit} className="mt-6 space-y-4">
               {creating && <label className="block text-sm font-medium">Your name
-                <input required maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" />
+                <input required maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className={field} />
               </label>}
               <label className="block text-sm font-medium">Email
-                <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" placeholder="you@company.com" />
+                <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className={field} placeholder="you@company.com" />
               </label>
               <label className="block text-sm font-medium">Password{creating && <span className="text-muted font-normal"> (8 or more characters)</span>}
-                <input type="password" required minLength={creating ? 8 : undefined} autoComplete={creating ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" />
+                <input type="password" required minLength={creating ? 8 : undefined} autoComplete={creating ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className={field} />
               </label>
               {error && <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</motion.p>}
               <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : creating ? (mode === "approval" ? "Request access" : "Create account") : "Sign in"}</Button>
@@ -129,7 +131,7 @@ function Forgot({ email, setEmail, onBack }: { email: string; setEmail: (v: stri
     <p className="text-sm text-muted mt-1">This workspace does not send email. Tell the admins instead: they will give you a temporary password.</p>
     <form onSubmit={send} className="mt-6 space-y-4">
       <label className="block text-sm font-medium">Email
-        <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="field mt-1.5 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm" placeholder="you@company.com" />
+        <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className={field} placeholder="you@company.com" />
       </label>
       {error && <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</p>}
       <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : "Ask the admins"}</Button>

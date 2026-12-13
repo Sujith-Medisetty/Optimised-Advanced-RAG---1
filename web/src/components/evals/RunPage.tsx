@@ -1,8 +1,8 @@
 import { AlertTriangle, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
-import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, useToast } from "../../ui";
-import { type Field, Field2, NumberBox, SearchBox, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, tokens, usd } from "./shared";
+import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, fmtTok, useToast } from "../../ui";
+import { type Field, Field2, NumberBox, SearchBox, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, usd } from "./shared";
 
 type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null; ragas?: RagasOptions };
@@ -278,7 +278,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
             {picked.length === 0 ? <div className="text-sm text-muted">Choose documents and at least one question set to see the estimate.</div> : estErr ? <div className="text-sm text-bad">{estErr}</div> : !est ? <Skeleton className="h-14" /> : (
               <div className={cx("grid sm:grid-cols-4 gap-3 text-sm transition-opacity duration-200", estStale && "opacity-50")} aria-busy={estStale}>
                 <div><div className="text-xs text-muted">{mode === "search" ? "Searches" : "Answers"}</div><div className="text-lg font-semibold tabular">{est.answers}</div><div className="text-xs text-muted">{mode === "search" ? `${est.questions} questions, one search each` : `${est.questions} questions × ${tries}`}{est.judge_calls ? ` + ${est.judge_calls} judge calls` : ""}</div></div>
-                {mode === "search" ? <div><div className="text-xs text-muted">Rerank tokens (Voyage)</div><div className="text-lg font-semibold tabular">{tokens(est.rerank_tokens ?? 0)}</div><div className="text-xs text-muted">no model tokens</div></div> : <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{tokens(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{tokens(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${tokens(est.split.cached)} more re-read from cache · ` : ""}range {tokens(est.tokens.low)}–{tokens(est.tokens.high)} in + out</div></div>}
+                {mode === "search" ? <div><div className="text-xs text-muted">Rerank tokens (Voyage)</div><div className="text-lg font-semibold tabular">{fmtTok(est.rerank_tokens ?? 0)}</div><div className="text-xs text-muted">no model tokens</div></div> : <div><div className="text-xs text-muted">Model tokens</div><div className="text-lg font-semibold tabular">{fmtTok(est.split.input)} in</div><div className="text-lg font-semibold tabular -mt-0.5">{fmtTok(est.split.output)} out</div><div className="text-xs text-muted">{est.split.cached ? `${fmtTok(est.split.cached)} more re-read from cache · ` : ""}range {fmtTok(est.tokens.low)}–{fmtTok(est.tokens.high)} in + out</div></div>}
                 <div><div className="text-xs text-muted">Cost</div><div className="text-lg font-semibold tabular">{dollars ? `${usd(dollars.low)}–${usd(dollars.high)}` : "unknown"}</div><div className="text-xs text-muted">{dollars ? `about ${usd(dollars.mid)}` : "add prices under More options"}</div></div>
                 <div><div className="text-xs text-muted">Time</div><div className="text-lg font-semibold tabular">{mins(est.minutes.low)}–{mins(est.minutes.high)}</div><div className="text-xs text-muted">{workers} at once</div></div>
               </div>

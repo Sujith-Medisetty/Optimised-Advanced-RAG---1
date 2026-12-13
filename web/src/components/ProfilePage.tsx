@@ -2,9 +2,9 @@ import { CheckCircle2, KeyRound, LogOut, ShieldCheck, UserRound } from "lucide-r
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Me, User } from "../types";
-import { Badge, Button, Card, Dialog, PageHeader, Spinner, useToast } from "../ui";
+import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Spinner, useToast } from "../ui";
 
-const field = "field mt-1 block w-full h-10 rounded-lg border border-line bg-surface px-3 text-sm";
+const field = `${fieldCls} mt-1 h-10`;
 
 /** Current password, new password twice. Used on the profile page and on the screen that forces a new password. */
 export function PasswordForm({ onDone, submitLabel = "Change password" }: { onDone: (u: User) => void; submitLabel?: string }) {

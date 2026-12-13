@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Me, Person, SignupMode, SignupRequest } from "../types";
-import { Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, fmtAgo, fmtBytes, useToast } from "../ui";
+import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, fmtAgo, fmtBytes, useToast } from "../ui";
 
 type Listing = { users: Person[]; requests: SignupRequest[]; declined: SignupRequest[]; signup: SignupMode };
 
@@ -59,7 +59,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
     setBusy(false); setRemoving(null);
   }
 
-  const field = "field mt-1 block w-full h-9 rounded-lg border border-line bg-surface px-3 text-sm";
+  const field = `${fieldCls} mt-1 h-9`;
   const you = (p: Person) => p.id === me.user.id;
   return (
     <div className="h-full overflow-y-auto">

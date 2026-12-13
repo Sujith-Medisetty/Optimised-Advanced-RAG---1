@@ -1,13 +1,13 @@
-import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, FolderPlus, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "../api";
 import type { Me, SettingItem, SettingsView } from "../types";
-import { Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
+import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
-const field = "field block w-full h-9 rounded-lg border border-line bg-surface px-3 text-sm";
+const field = `${fieldCls} h-9`;
 
 type Conn = "answer" | "judge";
 type ModelList = { list: string[]; loading: boolean; error: string };
@@ -206,10 +206,6 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       control = <label className="inline-flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" className="switch" checked={Boolean(v)} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.checked })} />{Boolean(v) ? "On" : "Off"}</label>;
     } else if (i.kind === "number") {
       control = <input type="number" className={`${field} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step={i.integer ? 1 : "any"} placeholder={i.default == null ? "default" : String(i.default)} value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
-    } else if (i.kind === "list") {
-      control = <RootList value={(v as string[]) ?? []} onChange={(list) => setDraft({ ...draft, [i.key]: list })} />;
-    } else if (i.kind === "map") {
-      control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
       control = MODEL_KEYS.has(i.key) ? modelControl(i, v) : (
         <input className={field} value={String(v ?? "")} disabled={!i.editable} placeholder={i.key === "base_url" || i.key === "judge_base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />);
@@ -275,44 +271,4 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       </motion.div>
     </div>
   );
-}
-
-function RootList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const [text, setText] = useState("");
-  const add = () => { const t = text.trim(); if (t && !value.includes(t)) onChange([...value, t]); setText(""); };
-  return (
-    <div className="space-y-2">
-      {value.length === 0 && <div className="text-xs text-muted">No folders yet. Add the folder of a repository, for example <span className="font-mono">/Users/you/code/my-app</span>.</div>}
-      {value.map((p) => (
-        <div key={p} className="flex items-center gap-2 rounded-lg border border-line bg-surface2/40 pl-3 pr-1 h-9 text-sm">
-          <span className="font-mono truncate flex-1" title={p}>{p}</span>
-          <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => onChange(value.filter((x) => x !== p))} aria-label={`Remove ${p}`}><X className="size-4" /></Button>
-        </div>))}
-      <div className="flex items-center gap-2">
-        <input className={`${field} font-mono`} value={text} placeholder="/absolute/path/to/a/repository" spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-        <Button size="sm" onClick={add} disabled={!text.trim()}><FolderPlus className="size-4" /> Add</Button>
-      </div>
-      <div className="text-xs text-muted">Folders are checked when you save. Code is read live, never copied or indexed.</div>
-    </div>);
-}
-
-function PairList({ value, onChange, keyHint, options }: { value: Record<string, string>; onChange: (v: Record<string, string>) => void; keyHint: string; options: string[] }) {
-  const [k, setK] = useState("");
-  const [p, setP] = useState(options[0]);
-  const add = () => { const key = k.trim(); if (key) onChange({ ...value, [key]: p }); setK(""); };
-  const entries = Object.entries(value);
-  return (
-    <div className="space-y-2">
-      {entries.length === 0 && <div className="text-xs text-muted">None. Files use the default parser.</div>}
-      {entries.map(([key, parser]) => (
-        <div key={key} className="flex items-center gap-2 rounded-lg border border-line bg-surface2/40 pl-3 pr-1 h-9 text-sm">
-          <span className="font-mono truncate flex-1" title={key}>{key}</span><span className="text-muted">→</span><span className="w-24">{parser}</span>
-          <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => { const { [key]: _, ...rest } = value; onChange(rest); }} aria-label={`Remove ${key}`}><X className="size-4" /></Button>
-        </div>))}
-      <div className="flex items-center gap-2">
-        <input className={`${field} font-mono`} value={k} placeholder={keyHint} spellCheck={false} onChange={(e) => setK(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-        <select className={`${field} max-w-36`} value={p} onChange={(e) => setP(e.target.value)}>{options.map((o) => <option key={o}>{o}</option>)}</select>
-        <Button size="sm" onClick={add} disabled={!k.trim()}>Add</Button>
-      </div>
-    </div>);
 }

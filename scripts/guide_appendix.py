@@ -55,7 +55,6 @@ ROUTES = {  # "METHOD path": what it does
     "POST /api/settings/reindex": "Embed every file again with the current setup.",
     "POST /api/settings/reveal": "Show one of your own saved secrets.",
     "POST /api/settings/models": "List the models a key can use.",
-    "GET /api/stats": "Counts and usage (admins also get totals for everyone).",
     "GET /api/guide": "This guide, as text.",
     "GET /api/memory": "Your memory notes, and the limits (notes, characters). Only you can read them.",
     "POST /api/memory": "Save a note about you (typed, or from the assistant's suggestion). Refused when too long, "
@@ -67,7 +66,7 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/evals": "Every stored evaluation run with its accuracy, time, tokens, cost, tags and settings used "
                       "(archived ones only on request).",
     "GET /api/evals/options": "Everything the New run wizard offers: question sets with their files, presets, "
-                              "tunable options, saved setups, uploaded files, prices, limits and the judge choices.",
+                              "tunable options, uploaded files, prices, limits and the judge choices.",
     "POST /api/evals/estimate": "What a run would roughly use (tokens, minutes, dollars when prices are known) and "
                                 "whether it would break a limit or lacks files. Spends nothing.",
     "POST /api/evals/start": "Start a run in the background (one at a time). Needs the owner's permission, a ticked "
@@ -90,16 +89,7 @@ ROUTES = {  # "METHOD path": what it does
     "POST /api/evals/sets/{name}/draft": "Start drafting up to 50 questions from chosen files in the background "
                                          "(count, difficulty, kinds, double-check, own instructions); drafts stay "
                                          "pending until approved.",
-    "GET /api/evals/setups": "Saved setups (named sets of overrides) and the history of defaults.",
-    "POST /api/evals/setups": "Save a setup.",
-    "DELETE /api/evals/setups/{sid}": "Delete a setup (not the current default).",
-    "POST /api/evals/setups/{sid}/default": "Preview or apply a setup's workspace-level settings as the new default; "
-                                            "needs a winning comparison or a written reason; audited.",
-    "POST /api/evals/default/rollback": "Put back the settings that were in force before the last default change.",
     "GET /api/evals/audit": "Who started, stopped, changed or deleted what on the Evals page.",
-    "GET /api/evals/judges": "Every judge used, with its agreement with human grades and whether it is validated.",
-    "GET /api/evals/grading": "A blind batch of answers (no verdict shown) for a person to grade.",
-    "POST /api/evals/grading": "Save one pass / fail / unsure grade.",
     "GET /api/evals/compare": "Two runs side by side: accuracy with its likely range, time and token change, the "
                               "questions whose result changed, a keep / reject / inconclusive verdict and warnings.",
     "POST /api/evals/{run_id}/judge": "Judge (or re-judge) a stored run with the saved, answering or a named model.",

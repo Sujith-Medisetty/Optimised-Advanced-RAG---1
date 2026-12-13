@@ -1,7 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
-import { Card, fmtCost, usePoll } from "../../ui";
+import { fieldCls, Card, fmtCost, usePoll } from "../../ui";
 
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
 export type Judge = { id: string; model: string; effort?: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
@@ -40,7 +40,8 @@ export const usd = (v: number | null | undefined) => fmtCost(v) ?? "–";
 export const tone = (v: string) => (v === "pass" ? "ok" : v === "fail" || v === "error" ? "bad" : "neutral") as "ok" | "bad" | "neutral";
 export const mins = (m: number) => (m < 1 ? "under a minute" : m < 90 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
 export const hms = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min` : `${Math.max(0, Math.floor(s))} s`);
-export const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+/** Where a right passage ranked: "#3", or "not found". */
+export const rankText = (r: number | null | undefined) => (r == null ? "not found" : `#${r}`);
 
 export function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return <Card className="p-4"><div className="text-[13px] text-muted">{label}</div><div className="text-2xl font-semibold tabular mt-1.5">{value}</div>{note && <div className="text-xs text-muted mt-1">{note}</div>}</Card>;
@@ -52,12 +53,12 @@ export function JudgeNote({ j }: { j: Judge }) {
 }
 
 /** The job that is running (or the last one), refreshed every two seconds while it is active. */
-export function useJob(initial?: Job | null) {
-  const [job, setJob] = useState<Job | null>(initial ?? null);
+export function useJob() {
+  const [job, setJob] = useState<Job | null>(null);
   const refresh = useCallback(() => api<{ job: Job | null }>("/api/evals/job").then((r) => setJob(r.job)).catch(() => {}), []);
   useEffect(() => { refresh(); }, [refresh]);
   usePoll(refresh, 2000, !!job?.active);
-  return { job, refresh, setJob };
+  return { job, refresh };
 }
 
 /** A labelled field. `group` is for several controls (a list of checkboxes, a row of buttons): a <label> around
@@ -77,7 +78,7 @@ export function NumberBox({ value, onChange, min, max, className, label }: { val
     onChange={(e) => { setRaw(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n)); }}
     onBlur={() => { const n = Number(raw); const v = raw === "" || !Number.isFinite(n) ? value : clamp(n); setRaw(String(v)); onChange(v); }} />;
 }
-export const inputCls = "h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm focus:outline-none focus:border-linestrong";
+export const inputCls = `${fieldCls} h-9`;
 
 export function Progress({ done, total }: { done: number; total: number }) {
   const w = total ? Math.min(100, (done / total) * 100) : 0;

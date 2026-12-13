@@ -15,8 +15,8 @@ that extra correct detail never counts against an answer, and that naming a wron
 asserting it.
 
 What it does not do, and how that is handled:
-  * It is a model, so it can be wrong. Repeats (`repeats`, majority vote, a tie fails) steady it, RAGAS grades the same
-    answers as a second opinion, and a second judge from another model family is planned (to-do item 7).
+  * It is a model, so it can be wrong. Repeats (`repeats`, majority vote, a tie fails) steady it, and RAGAS grades the
+    same answers as a second opinion.
   * A model tends to favour its own style: where possible the judge should be a different model from the one answering.
   * An answer it could not grade stays "unscored" (never counted right or wrong) and is shown as such.
 """
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
@@ -35,6 +34,7 @@ from rag.eval import permission
 from rag.eval.failures import explain
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord
+from rag.thinking import strip_thinking
 
 # p1 = the first; p2 = a number rounded sensibly, or written in another unit or form, is the same value;
 # p3 = every kind of question (facts, abstain, judge), the expected answer as a reference, mentioning a wrong value to
@@ -43,8 +43,7 @@ from rag.eval.results import AnswerRecord
 PROMPT_VERSION = "p4"
 # A "fail" is judged this many more times and the majority of all decides (1 + 2 = 3: a fail needs 2 of 3). On
 # 2026-12-12 one verdict in 74 was a judge error (Golden-v1 gi-05: its own reason said the answer was right).
-# Passes are not re-checked: a wrong pass needs the judge to miss twice in the same direction, which the second judge
-# from another family (to-do item 7) is there to catch.
+# Passes are not re-checked: a wrong pass is what RAGAS, grading the same answers, is there to flag.
 CONFIRM_FAILS = 2
 # Share of answers expected to fail, for the cost estimate of the re-checks
 EXPECTED_FAIL_SHARE = 0.2
@@ -114,7 +113,6 @@ def criteria(q: EvalQuestion) -> Criteria:
         points_l = [f"Gives the expected answer: {q.expected}"]
     return Criteria(tuple(points_l), (*q.mistakes, *wrong), len(points_l))
 
-_THINK = re.compile(r"<think(ing)?>.*?</think(ing)?>", re.S | re.I)
 
 
 @dataclass
@@ -151,7 +149,7 @@ def decide(q: EvalQuestion, covered: Sequence[bool], mistakes: Sequence[bool]) -
 
 
 def parse_reply(q: EvalQuestion, raw: str) -> Judgment:
-    text = _THINK.sub(" ", raw)
+    text = strip_thinking(raw)
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         return Judgment(error="the judge did not return JSON")
@@ -276,15 +274,3 @@ def judgment_json(j: Judgment) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------------- does the judge agree with people
-def agreement(labels: dict[tuple[str, str, int], str], judged: dict[tuple[str, str, int], str]) -> dict[str, Any]:
-    """Judge verdicts against a person's pass/fail labels, over the answers both have. 'unsure' labels are skipped.
-
-    false_pass: the judge passed an answer a person failed (the dangerous direction: it hides a regression).
-    false_fail: the judge failed an answer a person passed (it makes a change look worse than it is)."""
-    both = [(k, labels[k], judged[k]) for k in labels if k in judged and labels[k] in ("pass", "fail")
-            and judged[k] in ("pass", "fail")]
-    agree = sum(1 for _, h, j in both if h == j)
-    return {"compared": len(both), "agree": agree, "rate": agree / len(both) if both else None,
-            "false_pass": sum(1 for _, h, j in both if h == "fail" and j == "pass"),
-            "false_fail": sum(1 for _, h, j in both if h == "pass" and j == "fail"),
-            "disagreements": [k for k, h, j in both if h != j]}

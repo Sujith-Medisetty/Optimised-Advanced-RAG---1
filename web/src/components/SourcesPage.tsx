@@ -223,7 +223,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
 
         <div className="relative">
           <Search className="size-4 absolute left-3.5 top-3 text-muted pointer-events-none" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search file names and what’s inside them…" aria-label="Search sources" className="field w-full h-10 rounded-xl border border-line bg-surface pl-10 pr-10 text-sm" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search file names and what’s inside them…" aria-label="Search sources" className="w-full h-10 rounded-xl border border-line bg-surface pl-10 pr-10 text-sm" />
           {searching ? <Spinner className="absolute right-3.5 top-3 text-muted" /> : q && <button onClick={() => setQ("")} className="absolute right-3 top-2.5 text-muted hover:text-fg cursor-pointer" aria-label="Clear search"><X className="size-4" /></button>}
         </div>
 

@@ -17,7 +17,7 @@ function pages(s: Source) {
 }
 
 /** One cited passage. The file it comes from is shown once, by the group around it. */
-function Passage({ s, active, group }: { s: Source; active: boolean; group: Source[] }) {
+function Passage({ s, active }: { s: Source; active: boolean }) {
   const [view, setView] = useState<View | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const canText = !!s.start_line && s.kind === "doc";  // older chats may hold code citations: shown, not loaded
@@ -33,7 +33,6 @@ function Passage({ s, active, group }: { s: Source; active: boolean; group: Sour
     } catch { setState("error"); }
   }
   const hit = view ? (view.passage ?? view.text.split("\n").slice(view.highlight[0] - view.start_line, view.highlight[1] - view.start_line + 1).join("\n")) : "";
-  void group;
 
   return (
     <motion.div layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={ease} id={`source-${s.n}`}
@@ -78,7 +77,7 @@ function Group({ name, space, kind, items, active }: { name: string; space: stri
       <AnimatePresence initial={false}>
         {open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={ease} className="overflow-hidden">
-            <div className="px-2.5 pb-2.5 space-y-2">{items.map((s) => <Passage key={s.n} s={s} active={s.n === active} group={items} />)}</div>
+            <div className="px-2.5 pb-2.5 space-y-2">{items.map((s) => <Passage key={s.n} s={s} active={s.n === active} />)}</div>
           </motion.div>
         )}
       </AnimatePresence>

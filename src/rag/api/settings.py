@@ -12,7 +12,6 @@ their owner clicks the eye icon (`reveal`).
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +36,7 @@ WORKSPACE = "workspace"
 class Spec:
     key: str
     scope: str  # "user" | "workspace"
-    kind: str  # text | secret | number | choice | bool | map
+    kind: str  # text | secret | number | choice | bool
     label: str
     help: str = ""
     group: str = ""
@@ -223,8 +222,9 @@ SPECS: list[Spec] = [
          lo=0, hi=1000000, integer=True, default=500),
 ]
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
-# workspace secrets that may still come from the server environment (older setups), and what they map to
 _URL_OK = {"http", "https"}
+
+
 class SettingsError(Exception):
     """The change was refused; the message is meant for the person who made it."""
 
@@ -264,14 +264,6 @@ class SettingsService:
             return None
         return self.box.open(row["value"]) if row["secret"] else str(row["value"])
 
-    def value(self, user: User, key: str, scope: str | None = None) -> Any:
-        """The effective value: what was saved, else the built-in default."""
-        spec = BY_KEY[(scope or ("workspace" if (WORKSPACE, key) in BY_KEY else "user"), key)]
-        raw = self._raw(self._scope(spec, user), key)
-        if raw is None:
-            return spec.default
-        return self._parse(spec, raw)
-
     def workspace_value(self, key: str) -> Any:
         spec = BY_KEY[(WORKSPACE, key)]
         raw = self._saved(WORKSPACE, key)
@@ -282,8 +274,6 @@ class SettingsService:
             return float(raw) if "." in raw and not spec.integer else int(float(raw))
         if spec.kind == "bool":
             return raw == "true"
-        if spec.kind == "map":
-            return dict(json.loads(raw))
         return raw
 
     def _env_default(self, key: str, spec: Spec | None = None) -> Any:
@@ -328,15 +318,13 @@ class SettingsService:
         return out
 
     def reveal(self, user: User, scope: str, key: str) -> str:
-        """The plaintext of ONE secret, for its owner (the eye icon). Workspace secrets: admins only."""
+        """The plaintext of ONE of the person's own secrets (the eye icon)."""
         spec = BY_KEY.get((scope, key))
         if spec is None or spec.kind != "secret":
             raise SettingsError("That is not a secret setting.")
-        if spec.scope == "workspace" and not user.is_admin:
-            raise SettingsError("Only admins can see workspace secrets.")
         raw = self._raw(self._scope(spec, user), key)
         if raw is None:
-            raise SettingsError("Nothing is saved here. Keys that come from the server environment are not shown.")
+            raise SettingsError("Nothing is saved here.")
         return raw
 
     # ----------------------------------------------------------------------------------- writing
@@ -362,17 +350,10 @@ class SettingsService:
             if spec.integer and num != int(num):
                 raise SettingsError(f"{label} must be a whole number.")
             return str(int(num)) if num == int(num) else str(num)
-        if spec.kind == "map":
-            if not isinstance(value, dict) or len(value) > 40:
-                raise SettingsError(f"{label} must be a list of pairs (at most 40).")
-            pairs = {str(k).strip(): str(v).strip() for k, v in value.items() if str(k).strip()}
-            if any(len(k) > 200 or re.search(r"[\r\n\0]", k) for k in pairs):
-                raise SettingsError(f"{label}: that pattern is not valid.")
-            return json.dumps(pairs)
         text = str(value).strip()
         if len(text) > 600 or re.search(r"[\r\n\0]", text):
             raise SettingsError(f"{label}: that value is not valid.")
-        if spec.key.endswith("base_url") or spec.key.endswith("endpoint"):
+        if spec.key.endswith("base_url"):
             parts = urlsplit(text)
             if text and (parts.scheme not in _URL_OK or not parts.hostname):
                 raise SettingsError(f"{label} must be a full http(s) address.")
@@ -397,9 +378,6 @@ class SettingsService:
                 stored = self.box.seal(text) if spec.kind == "secret" else text
                 self.db.put_setting(where, spec.key, stored, spec.kind == "secret", user.id)
         return [s.key for s, _ in staged]
-
-    def delete_person(self, user_id: str) -> None:
-        self.db.delete_user_settings(user_id)
 
     # -------------------------------------------------------------------------------- resolution
     def _saved(self, scope: str, key: str) -> str:

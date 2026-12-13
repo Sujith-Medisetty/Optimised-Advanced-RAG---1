@@ -31,6 +31,7 @@ from typing import Any
 from rag.eval.failures import Failure, explain
 from rag.eval.questions import parse_question, question_dict
 from rag.eval.textnorm import loose, unify, words
+from rag.thinking import strip_thinking
 
 Ask = Callable[[str, str], str]
 
@@ -732,7 +733,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
                 pause *= 2
         with lock:  # a rejected key, or a provider still failing after the retries: no further call is started
             fatal.append(why)
-        for _ in range(2 if opts.check else 1):
+        for _ in range(3 if opts.check else 1):  # the calls the estimate counted: write, answer back, compare
             locked_step()
         return Result(dropped=Counter({"the model call failed": job.k}),
                       notes=[f"A batch was skipped: {why.text}."])
@@ -872,7 +873,7 @@ def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tu
 
 def parse_object_reply(reply: str) -> dict[str, Any]:
     """The one JSON object of a reply (a list holding one object is accepted)."""
-    text = re.sub(r"<think>.*?</think>", "", reply, flags=re.S | re.I).strip()
+    text = strip_thinking(reply).strip()
     fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
     if fenced:
         text = fenced.group(1).strip()

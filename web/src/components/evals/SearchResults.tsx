@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Badge, Card, Segmented, cx } from "../../ui";
-import { pct } from "./shared";
+import { pct, rankText } from "./shared";
 
 /** Search-only runs (eval/retrieval.py): did the search find the passage holding the answer, and how high? */
 type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: number; "hit@10"?: number; "recall@5"?: number; "recall@10"?: number; mrr?: number; "ndcg@10"?: number; "precision@5"?: number; not_found?: number };
@@ -32,7 +32,6 @@ const COLS: [keyof ListMetrics, string, string][] = [
 const f2 = (v?: number | null) => (v == null ? "–" : v.toFixed(2));
 const cell = (k: keyof ListMetrics, v?: number) => (k === "mrr" || k === "ndcg@10" ? f2(v) : pct(v));
 const shade = (k: keyof ListMetrics, v?: number) => (v == null || k === "precision@5" ? "" : v >= 0.9 ? "text-ok" : v >= 0.7 ? "" : "text-bad");
-const rankText = (r: number | null | undefined) => (r == null ? "not found" : `#${r}`);
 
 export function SearchResults({ s, answers }: { s: SearchSummary; answers: SearchAns[] }) {
   const main = s.lists.returned ?? { n: 0 };

@@ -54,9 +54,7 @@ def test_every_evals_action_is_for_administrators_only(stack: Any) -> None:
     alice = as_user(stack, "alice")
     for method, url in (("get", "/api/evals/options"), ("post", "/api/evals/start"),
                         ("post", "/api/evals/estimate"), ("get", "/api/evals/sets"), ("post", "/api/evals/sets"),
-                        ("get", "/api/evals/setups"), ("put", "/api/evals/limits"),
-                        ("get", "/api/evals/grading"), ("get", "/api/evals/audit"), ("post", "/api/evals/job/stop"),
-                        ("get", "/api/evals/judges")):
+                        ("put", "/api/evals/limits"), ("get", "/api/evals/audit"), ("post", "/api/evals/job/stop")):
         assert getattr(alice, method)(url, headers=H).status_code == 403, url
 
 
@@ -274,7 +272,7 @@ def test_a_started_run_answers_every_question_and_is_recorded_with_its_settings(
     fake_live(monkeypatch)
     c = admin(stack)
     make_set(c)
-    r = start(c, label="first", repeats=2, overrides={"search_top_k": 5}, setup_name="tight")
+    r = start(c, label="first", repeats=2, overrides={"search_top_k": 5})
     assert r.status_code == 200, r.text
     job = wait_job(ctx)
     assert job["status"] == "done" and job["done"] == 4 and job["active"] is False and job["tokens"] == 4400
@@ -282,7 +280,7 @@ def test_a_started_run_answers_every_question_and_is_recorded_with_its_settings(
     # with no judge chosen, nothing is counted right or wrong: every answer waits for the judge
     assert run["summary"]["accuracy"] is None and run["summary"]["unscored"] == 4 and run["run"]["label"] == "first"
     params = run["run"]["params"]
-    assert params["overrides"] == {"search_top_k": 5} and params["setup"] == "tight" and params["repeats"] == 2
+    assert params["overrides"] == {"search_top_k": 5} and params["repeats"] == 2
     assert [a["action"] for a in c.get("/api/evals/audit").json()["audit"]][:2] == ["run done", "run started"]
 
 
@@ -385,7 +383,7 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     assert j1["verdict"] == "pass" and j1["judgment"]["reason"] == "covers both"
     q1 = next(a for a in run["answers"] if a["qid"] == "q1")
     assert q1["verdict"] == "pass" and q1["rubric"] == ["Gives 42"], "a short exact answer is judged too, by meaning"
-    assert run["judge"]["model"] == "judge-model" and run["judge"]["validated"] is False
+    assert run["judge"]["model"] == "judge-model" and run["judge"]["answers_judged"] == 2
     assert run["judge"]["id"].startswith("judge-model@medium|"), "the judge id names its own effort"
     again = c.post(f"/api/evals/{job['run_id']}/judge", json={"judge": {"mode": "model", "model": "other"}}, headers=H)
     assert again.status_code == 200
@@ -482,112 +480,6 @@ def test_a_run_exports_as_csv_and_json(stack: Any, monkeypatch: pytest.MonkeyPat
     js = c.get(f"/api/evals/{run_id}/export?format=json").json()
     assert len(js["answers"]) == 2 and js["run"]["id"] == run_id
     assert c.get("/api/evals/nope/export").status_code == 404
-
-
-def test_grading_shows_answers_blind_and_judges_are_compared_with_the_grades(
-        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from rag.eval import live_judge
-
-    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: FakeJudge())
-    _, ctx = stack
-    run_id = finished_run(stack, monkeypatch, [JUDGE_Q, {**JUDGE_Q, "id": "j2"}])
-    c = admin(stack)
-    c.post(f"/api/evals/{run_id}/judge", json={"judge": {"mode": "saved"}}, headers=H)
-    wait_job(ctx)
-    batch = c.get("/api/evals/grading?n=5").json()
-    assert batch["available"] == 2 and len(batch["items"]) == 2
-    assert all("verdict" not in i and "reason" not in i and "judgment" not in i for i in batch["items"]), "blind"
-    first = batch["items"][0]
-    assert c.post("/api/evals/grading", json={"run": first["run"], "qid": first["qid"], "repeat": first["repeat"],
-                                              "label": "fail"}, headers=H).json()["graded"] == 1
-    assert c.get("/api/evals/grading?n=5").json()["left"] == 1, "graded answers are not offered again"
-    bad = c.post("/api/evals/grading", json={"run": run_id, "qid": "j1", "repeat": 1, "label": "maybe"}, headers=H)
-    assert bad.status_code == 400
-    assert c.post("/api/evals/grading", json={"run": run_id, "qid": "zz", "repeat": 1, "label": "pass"},
-                  headers=H).status_code == 400
-    judge = c.get("/api/evals/judges").json()["judges"][0]
-    assert judge["compared"] == 1 and judge["false_pass"] == 1 and judge["validated"] is False
-
-
-# ------------------------------------------------------------------------------------------------ setups, default
-def test_a_setup_is_validated_saved_and_can_be_deleted(stack: Any) -> None:
-    c = admin(stack)
-    assert c.post("/api/evals/setups", json={"name": "bad", "overrides": {"nope": 1}}, headers=H).status_code == 400
-    assert c.post("/api/evals/setups", json={"name": "bad", "overrides": {"search_top_k": 999}},
-                  headers=H).status_code == 400
-    ok = c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 5, "answer_style": "concise"}},
-                headers=H)
-    assert ok.status_code == 200
-    listed = c.get("/api/evals/setups").json()["setups"]
-    assert listed[0]["name"] == "lean" and listed[0]["promotable"] == {"search_top_k": 5}
-    assert c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 6}},
-                  headers=H).status_code == 400
-    assert c.delete(f"/api/evals/setups/{ok.json()['id']}", headers=H).status_code == 200
-
-
-def test_making_a_setup_the_default_previews_then_needs_a_reason_without_a_winning_comparison(stack: Any) -> None:
-    _, ctx = stack
-    c = admin(stack)
-    sid = c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 5, "answer_style": "concise"}},
-                 headers=H).json()["id"]
-    before = ctx.settings.search_top_k
-    preview = c.post(f"/api/evals/setups/{sid}/default", json={"preview": True}, headers=H).json()
-    assert preview["applied"] is False and preview["needs_reason"] is True
-    assert preview["changes"] == [{"key": "search_top_k", "label": "Passages given to the assistant",
-                                   "from": before, "to": 5}]
-    assert preview["recommended_only"] == {"answer_style": "concise"}, "per-person options are not forced on others"
-    assert c.post(f"/api/evals/setups/{sid}/default", json={"reason": "short"}, headers=H).status_code == 400
-    assert ctx.settings.search_top_k == before
-
-
-def test_a_default_is_applied_audited_and_can_be_rolled_back(stack: Any) -> None:
-    _, ctx = stack
-    c = admin(stack)
-    sid = c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 5}}, headers=H).json()["id"]
-    before = ctx.settings.search_top_k  # what is in force now: rolling back returns to exactly this
-    done = c.post(f"/api/evals/setups/{sid}/default", json={"reason": "tested by hand on three files"}, headers=H)
-    assert done.status_code == 200 and done.json()["applied"] is True
-    assert ctx.prefs.workspace_value("search_top_k") == 5, "saved through the same path as the Settings page"
-    listed = c.get("/api/evals/setups").json()
-    assert listed["setups"][0]["default"] is True and listed["history"][0]["before"] == {"search_top_k": before}
-    assert c.delete(f"/api/evals/setups/{sid}", headers=H).status_code == 400, "the current default is kept"
-    back = c.post("/api/evals/default/rollback", headers=H)
-    assert back.json()["restored"] == {"search_top_k": before}
-    assert ctx.prefs.workspace_value("search_top_k") == before
-    assert c.get("/api/evals/setups").json()["setups"][0]["default"] is False
-    assert c.post("/api/evals/default/rollback", headers=H).status_code == 400
-    actions = [a["action"] for a in c.get("/api/evals/audit").json()["audit"]]
-    assert "default changed" in actions and "default rolled back" in actions
-
-
-def test_a_winning_comparison_is_accepted_as_the_reason(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, ctx = stack
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
-    from rag.eval.results import AnswerRecord
-
-    def mk(label: str, tokens: int, overrides: dict[str, Any], status: str = "done") -> str:
-        run = store.create_run(label, "mine", 1, {"scorer": 3, "run_params": {"overrides": overrides}})
-        for i in range(40):
-            store.add(run, AnswerRecord(qid=f"q{i}", group="g", kind="facts", split="dev", repeat=1, question="q",
-                                        answer="a", verdict="pass", seconds=10, input_tokens=tokens))
-        store.finish(run, status)
-        return run
-
-    a, b = mk("before", 1000, {}), mk("after", 500, {"search_top_k": 5})
-    other = mk("other setup", 500, {"search_top_k": 7})
-    stopped = mk("stopped", 500, {"search_top_k": 5}, status="stopped")
-    store.close()
-    c = admin(stack)
-    sid = c.post("/api/evals/setups", json={"name": "lean", "overrides": {"search_top_k": 5}}, headers=H).json()["id"]
-    p = c.post(f"/api/evals/setups/{sid}/default", json={"preview": True, "run_id": b, "against": a}, headers=H).json()
-    assert p["evidence"]["kind"] == "keep" and p["needs_reason"] is False
-    for run_id in (other, stopped):  # a keep for another setup, or an unfinished run, is no evidence for this one
-        q = c.post(f"/api/evals/setups/{sid}/default", json={"preview": True, "run_id": run_id, "against": a},
-                   headers=H).json()
-        assert q["evidence"]["kind"] != "keep" and q["needs_reason"] is True
-    assert c.post(f"/api/evals/setups/{sid}/default", json={"run_id": other, "against": a},
-                  headers=H).status_code == 400
-    assert c.post(f"/api/evals/setups/{sid}/default", json={"run_id": b, "against": a}, headers=H).status_code == 200
 
 
 def test_the_options_list_gives_the_wizard_everything_it_offers(stack: Any) -> None:

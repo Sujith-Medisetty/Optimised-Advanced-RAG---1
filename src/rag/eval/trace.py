@@ -63,13 +63,6 @@ LOSS_LABELS = {
 MIN_QUOTE = 12  # shorter quotes match too much to mean anything
 LAYOUT_MIN_WORDS = 4  # distinctive words (3+ letters, or a number) a quote needs before word order may be ignored
 LAYOUT_MAX_SITES = 3  # places its words may sit together; more, and they are too common to say which one is meant
-MATCH_LABELS = {
-    "exact": "word for word",
-    "formatting": "same words, different formatting (spacing, punctuation, symbols, table marks)",
-    "layout": "same words in a different order (a table, chart, diagram or flowchart read differently)",
-    "missing": "not in the indexed text",
-    "table": "a spreadsheet row (reached by a table query)",
-}
 _LOOSE_NOTE = {"formatting": "formatting", "layout": "word order"}
 
 

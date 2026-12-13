@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rag.thinking import strip_thinking
+
 METRICS = ("faithfulness", "answer_relevancy", "factual_correctness", "context_recall", "context_precision")
 DEFAULT_METRICS = METRICS[:3]
 LABELS = {
@@ -90,14 +92,13 @@ def contexts_of(retrieval: dict[str, Any] | None, text_of: dict[str, str]) -> li
 
 
 # ------------------------------------------------------------------------------------------------ the model
-_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
 
 
 def parse_object(reply: str) -> Any:
     """The JSON object (or list) in a model's reply: thinking and code fences are dropped, the first value that
     parses is taken."""
-    text = _THINK.sub("", reply).strip()
+    text = strip_thinking(reply).strip()
     fenced = _FENCE.search(text)
     if fenced:
         text = fenced.group(1).strip()

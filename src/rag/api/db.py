@@ -407,9 +407,6 @@ class AppDB:
     def delete_setting(self, scope: str, key: str) -> None:
         self._run("DELETE FROM app_settings WHERE scope = ? AND key = ?", (scope, key))
 
-    def delete_user_settings(self, scope: str) -> None:
-        self._run("DELETE FROM app_settings WHERE scope = ?", (scope,))
-
     def delete_all_conversations(self, user_id: str) -> int:
         """Remove every conversation (and its messages) of one user. Returns how many there were."""
         ids = [r["id"] for r in self._all("SELECT id FROM conversations WHERE user_id = ?", (user_id,))]
@@ -427,25 +424,3 @@ class AppDB:
     def messages(self, cid: str) -> list[dict[str, Any]]:
         return [{"id": r["id"], "role": r["role"], "created": r["created"], **json.loads(r["body"])}
                 for r in self._all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
-
-    def usage_summary(self, user_id: str | None = None) -> dict[str, Any]:
-        """Token totals over assistant messages (for the user, or for everyone when user_id is None)."""
-        sql = ("SELECT m.body FROM messages m JOIN conversations c ON c.id = m.conversation_id "
-               "WHERE m.role = 'assistant'" + (" AND c.user_id = ?" if user_id else ""))
-        total = {"answers": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "tool_calls": 0,
-                 "cost_usd": 0.0, "seconds": 0.0, "cache_write_tokens": 0,
-                 "voyage_cost_usd": 0.0, "rerank_tokens": 0}
-        for r in self._all(sql, (user_id,) if user_id else ()):
-            body = json.loads(r["body"])
-            u = body.get("usage") or {}
-            total["answers"] += 1
-            total["input_tokens"] += int(u.get("input_tokens", 0))
-            total["output_tokens"] += int(u.get("output_tokens", 0))
-            total["cache_read_tokens"] += int(u.get("cache_read_tokens", 0))
-            total["tool_calls"] += int(u.get("tool_calls", 0))
-            total["cost_usd"] += float(u.get("cost_usd") or 0.0)
-            total["voyage_cost_usd"] += float(u.get("voyage_cost_usd") or 0.0)
-            total["rerank_tokens"] += int(u.get("rerank_tokens", 0))
-            total["seconds"] += float(u.get("seconds") or 0.0)
-            total["cache_write_tokens"] += int(u.get("cache_write_tokens", 0))
-        return total

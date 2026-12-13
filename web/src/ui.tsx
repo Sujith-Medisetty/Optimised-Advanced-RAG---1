@@ -12,6 +12,8 @@ export function fmtBytes(n: number) {
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
+/** The one look of a text box or dropdown; focus is shown by the border colour (styles.css). Add size or margin. */
+export const fieldCls = "block w-full rounded-lg border border-line bg-surface px-3 text-sm";
 export const fmtNum = (n: number) => n.toLocaleString("en-US");
 /** Compact token count: 950, 1.2k, 31k, 2.4M. */
 export const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));

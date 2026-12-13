@@ -19,7 +19,6 @@ from typing import Any
 from rag.config import Settings
 
 PREFIX = "evalchunks_"
-LIVE_TARGET = 500
 
 
 def copy_dir(settings: Settings, size: int) -> Path:

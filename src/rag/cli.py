@@ -432,22 +432,8 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
 
 
 def judge_line(store: Any, judge_id: str | None) -> str:
-    """One line for reports: who judged and whether that judge has been checked against a person's grades."""
-    from rag.eval.judge import agreement
-
-    if not judge_id:
-        return ""
-    labels = store.labels()
-    verdicts = {}
-    for run in store.runs():
-        for (qid, repeat), j in store.judgments(run["id"], judge_id).items():
-            verdicts[(run["id"], qid, repeat)] = j.get("verdict", "error")
-    ag = agreement(labels, verdicts)
-    if not ag["compared"]:
-        return f"judge: {judge_id} (not validated: no answers graded by a person yet)"
-    state = "validated" if ag["compared"] >= 25 and ag["rate"] >= 0.9 and ag["false_pass"] <= 1 else "NOT validated"
-    return (f"judge: {judge_id} ({state}: agrees with a person on {ag['agree']} of {ag['compared']} answers, "
-            f"{ag['false_pass']} wrongly passed, {ag['false_fail']} wrongly failed)")
+    """One line for reports: who judged."""
+    return f"judge: {judge_id}" if judge_id else ""
 
 
 def cmd_eval_judge(args: argparse.Namespace) -> int:
@@ -518,55 +504,6 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
     finally:
         store.close()
 
-
-def cmd_eval_labels(args: argparse.Namespace) -> int:
-    """Grading by a person: export a page of answers to grade, import the grades, check the judge against them."""
-    from rag.eval import qsets
-    from rag.eval.judge import agreement
-    from rag.eval.labels import export_html, parse_labels, pick_for_labelling
-    from rag.eval.results import AdminStore
-
-    s = load_settings()
-    store = AdminStore(eval_store_path(s))
-    try:
-        if args.action == "export":
-            items, questions = [], {}
-            for rid in args.runs:
-                run = store.run(rid)
-                if run is None:
-                    print(f"unknown run id {rid}", file=sys.stderr)
-                    return 2
-                qs = qsets.questions_by_id(store, run["set"])
-                if not qs:
-                    print(f"no questions for set {run['set']!r}", file=sys.stderr)
-                    return 2
-                questions.update(qs)
-                items += [(rid, r) for r in store.answers(rid) if qs.get(r.qid) and qs[r.qid].kind == "judge"
-                          and r.answer.strip()]
-            chosen = pick_for_labelling(items, args.n)
-            Path(args.out).write_text(export_html(chosen, questions), encoding="utf-8")
-            print(f"wrote {args.out}: {len(chosen)} answers to grade")
-        elif args.action == "import":
-            rows = parse_labels(Path(args.file).read_text(encoding="utf-8"))
-            for r in rows:
-                store.set_label(r["run"], r["qid"], r["repeat"], r["label"], r["note"])
-            print(f"imported {len(rows)} grades")
-        else:
-            labels = store.labels()
-            jids = {j for run in store.runs() for j in store.judge_ids(run["id"])}
-            for jid in sorted(jids):
-                verdicts = {(run["id"], q, rep): j.get("verdict", "error") for run in store.runs()
-                            for (q, rep), j in store.judgments(run["id"], jid).items()}
-                ag = agreement(labels, verdicts)
-                rate = f"{ag['rate']:.0%}" if ag["rate"] is not None else "n/a"
-                print(f"{jid}: agrees on {ag['agree']} of {ag['compared']} ({rate}); wrongly passed "
-                      f"{ag['false_pass']}, wrongly failed {ag['false_fail']}")
-                for run_id, qid, repeat in ag["disagreements"][:10]:
-                    print(f"   differs: run {run_id} {qid} repeat {repeat}: person={labels[(run_id, qid, repeat)]} "
-                          f"judge={verdicts[(run_id, qid, repeat)]}")
-        return 0
-    finally:
-        store.close()
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -864,13 +801,6 @@ def main(argv: list[str] | None = None) -> int:
     ej.add_argument("--user")
     ej.add_argument("--yes", action="store_true")
     ej.set_defaults(func=cmd_eval_judge)
-    el = sub.add_parser("eval-labels", help="answers graded by a person, to check the judge against")
-    el.add_argument("action", choices=["export", "import", "check"])
-    el.add_argument("--runs", nargs="+", default=[], help="export: the runs to take answers from")
-    el.add_argument("--n", type=int, default=30, help="export: how many answers")
-    el.add_argument("--out", default="grade-these-answers.html")
-    el.add_argument("--file", help="import: the downloaded grades file")
-    el.set_defaults(func=cmd_eval_labels)
     ae.add_argument("--voyage-rerank-price", type=float, help="USD per million Voyage rerank tokens")
     ae.add_argument("--voyage-embed-price", type=float, help="USD per million Voyage embedding tokens")
     ae.add_argument("--price-in", type=float, help="USD per million INPUT tokens of the chat model (shows cost in $)")

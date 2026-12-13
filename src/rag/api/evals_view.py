@@ -17,8 +17,7 @@ from typing import Any
 
 from rag.eval import qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
-from rag.eval.judge import agreement, criteria
-from rag.eval.labels import pick_for_labelling
+from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, question_dict
 from rag.eval.results import (
     AdminStore,
@@ -39,9 +38,6 @@ from rag.eval.trace import (
     missing_quotes,
     scorecard,
 )
-
-VALIDATED_AFTER = 25  # graded answers needed before a judge can be called validated
-VALIDATED_RATE = 0.9
 
 
 def store_path(data_dir: Path) -> Path:
@@ -69,35 +65,19 @@ def ready_files(data_dir: Path) -> set[str]:
 
 # ------------------------------------------------------------------------------------------------ judges
 def judge_status(store: AdminStore, judge_id: str | None) -> dict[str, Any] | None:
-    """Who judged, and whether that judge has been checked against a person's grades (same rule as the report)."""
+    """Who judged, and whether it is the model that wrote the answers (it may favour its own)."""
     if not judge_id:
         return None
-    labels = store.labels()
-    verdicts: dict[tuple[str, str, int], str] = {}
     models: set[str] = set()
+    judged = 0
     for run in store.runs():
-        for (q, rep), j in store.judgments(run["id"], judge_id).items():
-            verdicts[(run["id"], q, rep)] = j.get("verdict", "error")
+        n = len(store.judgments(run["id"], judge_id))
+        if n:
+            judged += n
             models.add(str(run["fingerprint"].get("model", "")))
-    ag = agreement(labels, verdicts)
-    enough = ag["compared"] >= VALIDATED_AFTER and (ag["rate"] or 0) >= VALIDATED_RATE
-    validated = bool(enough and ag["false_pass"] <= 1)
-    name = judge_id.split("|")[0]
-    model, _, effort = name.partition("@")  # "model@effort" (ids made before the effort was recorded: just "model")
-    # effort is "" for judges recorded before the effort was: then none is shown
-    return {"id": judge_id, "model": model, "effort": effort, "compared": ag["compared"], "agree": ag["agree"],
-            "rate": ag["rate"], "false_pass": ag["false_pass"], "false_fail": ag["false_fail"],
-            "validated": validated, "same_as_answerer": model in models, "answers_judged": len(verdicts),
-            "disagreements": [{"run": r, "qid": q, "repeat": n} for r, q, n in ag["disagreements"][:20]]}
-
-
-def judges(store: AdminStore) -> list[dict[str, Any]]:
-    ids: dict[str, float] = {}
-    for run in store.runs():
-        for jid in store.judge_ids(run["id"]):
-            ids.setdefault(jid, run["created"])
-    out = [judge_status(store, jid) for jid in ids]
-    return [j for j in out if j is not None]
+    model, _, effort = judge_id.split("|")[0].partition("@")  # "model@effort" (older ids: just "model")
+    return {"id": judge_id, "model": model, "effort": effort, "same_as_answerer": model in models,
+            "answers_judged": judged}
 
 
 def judge_model_of(judge_id: str | None) -> str:
@@ -165,8 +145,7 @@ def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[st
     return out
 
 
-def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | None,
-                 label: str | None) -> dict[str, Any]:
+def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | None) -> dict[str, Any]:
     return {"qid": r.qid, "group": r.group, "kind": r.kind, "repeat": r.repeat, "split": r.split,
             "question": r.question, "answer": r.answer, "verdict": r.verdict, "judged_by": r.judged_by,
             "missing": r.missing, "forbidden": r.forbidden, "page_ok": r.page_ok, "seconds": round(r.seconds, 1),
@@ -199,8 +178,7 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
             "judgment": ({"verdict": j.get("verdict"), "covered": j.get("covered", []),
                           "mistakes": j.get("mistakes", []), "unsupported": j.get("unsupported", []),
                           "reason": j.get("reason", ""), "agreement": j.get("agreement"),
-                          "error": j.get("error", "")} if j else None),
-            "human": label}
+                          "error": j.get("error", "")} if j else None)}
 
 
 def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict[str, Any] | None:
@@ -209,17 +187,15 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
         return None
     records, jid = scored(store, run_id, judge)
     judged = store.judgments(run_id, jid) if jid else {}
-    labels = store.labels()
     qs = questions_of(store, run["set"])
     meta = store.meta(run_id)
     grader, rg = store.ragas(run_id)
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "ragas": ragas_view(grader, rg, store.ragas_graders(run_id)),
-            "judge": judge_status(store, jid), "judges": store.judge_ids(run_id), "summary": summarize(records),
+            "judge": judge_status(store, jid), "summary": summarize(records),
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
-            "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid),
-                                        labels.get((run_id, r.qid, r.repeat))),
+            "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid)),
                          "ragas": rg.get((r.qid, r.repeat))} for r in records]}
 
 
@@ -461,42 +437,6 @@ def approve_all(store: AdminStore, name: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------ grading
-def grading_batch(store: AdminStore, run_ids: list[str] | None, n: int) -> dict[str, Any]:
-    """A blind batch of answers for a person to grade: no verdict, no judge reason, only what a grader needs."""
-    labels = store.labels()
-    cands: list[tuple[str, AnswerRecord]] = []
-    total = 0
-    qcache: dict[str, dict[str, EvalQuestion]] = {}
-    for run in store.runs():
-        if run_ids and run["id"] not in run_ids:
-            continue
-        qs = qcache.setdefault(run["set"], questions_of(store, run["set"]))
-        for r in store.answers(run["id"]):
-            if qs.get(r.qid) is not None and qs[r.qid].kind == "judge" and r.answer.strip():
-                total += 1
-                if (run["id"], r.qid, r.repeat) not in labels:
-                    cands.append((run["id"], r))
-    picked = pick_for_labelling(cands, max(1, min(n, 100)))
-    items = []
-    for run_id, r in picked:
-        q = qcache[next(x["set"] for x in store.runs() if x["id"] == run_id)][r.qid]
-        items.append({"run": run_id, "qid": r.qid, "repeat": r.repeat, "question": q.question,
-                      "rubric": list(q.rubric), "mistakes": list(q.mistakes), "needed": q.needed or len(q.rubric),
-                      "answer": r.answer, "sources": [f"[{s.get('n', '?')}] {s.get('snippet', '')}"
-                                                      for s in r.sources[:8]]})
-    graded = sum(1 for k in labels if k[0] in {x["id"] for x in store.runs()})
-    return {"items": items, "graded": graded, "available": total, "left": len(cands)}
-
-
-def save_label(store: AdminStore, run_id: str, qid: str, repeat: int, label: str, note: str = "") -> None:
-    if label not in ("pass", "fail", "unsure"):
-        raise ValueError("a grade is pass, fail or unsure")
-    if not any(r.qid == qid and r.repeat == repeat for r in store.answers(run_id)):
-        raise ValueError("no such answer")
-    store.set_label(run_id, qid, repeat, label, note)
-
-
-# ------------------------------------------------------------------------------------------------ overview
 def limits_view(store: AdminStore) -> dict[str, Any]:
     cur = limits(store)
     return {"values": cur, "defaults": DEFAULT_LIMITS, "labels": LIMIT_LABELS}

@@ -11,7 +11,7 @@ import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, t
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; search_ms?: Record<string, number>; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null; human: string | null;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; search_ms?: Record<string, number>; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string; agreement?: number; rechecked?: number } | null;
   lost_at?: string | null;
   ragas?: RagasScores | null;
@@ -20,7 +20,7 @@ type Ans = {
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow & { note: string }; judge: Judge; judge_warning?: string | null; judges: string[]; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; answers: Ans[] };
+type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -126,15 +126,15 @@ type Compare = {
 
 function Answers({ answers }: { answers: Ans[] }) {
   const hasRagas = answers.some((a) => a.ragas);
-  const [show, setShow] = useState<"all" | "fail" | "unscored" | "differs" | "ragas">("fail");
+  const [show, setShow] = useState<"all" | "fail" | "unscored" | "ragas">("fail");
   const [open, setOpen] = useState<string | null>(null);
   const [group, setGroup] = useState("all");
   const groups = useMemo(() => ["all", ...Array.from(new Set(answers.map((a) => a.group))).sort()], [answers]);
-  const rows = answers.filter((a) => (group === "all" || a.group === group) && (show === "all" || (show === "fail" ? a.verdict === "fail" || a.verdict === "error" : show === "unscored" ? a.verdict === "unscored" : show === "ragas" ? ragasFlagged(a.ragas) : a.human != null && a.human !== a.verdict)));
+  const rows = answers.filter((a) => (group === "all" || a.group === group) && (show === "all" || (show === "fail" ? a.verdict === "fail" || a.verdict === "error" : show === "unscored" ? a.verdict === "unscored" : ragasFlagged(a.ragas))));
   return (
     <div className="mt-6">
       <div className="flex flex-wrap items-center gap-3 mb-3">
-        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Not graded", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, ...(hasRagas ? [{ id: "ragas" as const, label: "RAGAS below 70%", count: answers.filter((a) => ragasFlagged(a.ragas)).length }] : []), { id: "all", label: "All", count: answers.length }]} />
+        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Not graded", count: answers.filter((a) => a.verdict === "unscored").length }, ...(hasRagas ? [{ id: "ragas" as const, label: "RAGAS below 70%", count: answers.filter((a) => ragasFlagged(a.ragas)).length }] : []), { id: "all", label: "All", count: answers.length }]} />
         <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Question group" className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px]">{groups.map((g) => <option key={g} value={g}>{g === "all" ? "All groups" : g}</option>)}</select>
       </div>
       {rows.length === 0 ? <div className="text-sm text-muted py-6 text-center">Nothing to show here.</div> : (
@@ -147,7 +147,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                 <button className="w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-surface2/60" onClick={() => setOpen(isOpen ? null : key)}>
                   {isOpen ? <ChevronDown className="size-4 mt-1 shrink-0" /> : <ChevronRight className="size-4 mt-1 shrink-0" />}
                   <div className="min-w-0 flex-1"><div className="text-sm font-medium">{a.qid} <span className="text-muted font-normal">· {a.group} · repeat {a.repeat}</span>{a.lost_at && <span className="text-warn font-normal"> · {LOST[a.lost_at] ?? a.lost_at}</span>}{a.pieces && a.pieces.given < a.pieces.total && <span className="text-muted font-normal"> · evidence given {a.pieces.given}/{a.pieces.total}</span>}</div><div className="text-sm text-muted mt-0.5 line-clamp-2">{a.question}</div>{a.ragas && <div className="mt-1.5"><RagasChips r={a.ragas} /></div>}</div>
-                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span>{a.human && <Badge tone={tone(a.human)}>person: {a.human}</Badge>}<Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
+                  <div className="flex items-center gap-2 shrink-0"><span className="text-xs text-muted tabular">{a.seconds}s · {tokenLine({ input: a.input_tokens, cached: a.cache_read_tokens, output: a.output_tokens })}</span><Badge tone={tone(a.verdict)}>{a.verdict}{a.judged_by ? " (judge)" : ""}</Badge></div>
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
@@ -257,7 +257,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       <Refusals a={(s as unknown as { abstention?: Abstention | null }).abstention} />
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
-      <RagasPanel r={d.ragas} answers={d.answers as unknown as Parameters<typeof RagasPanel>[0]["answers"]} />
+      <RagasPanel r={d.ragas} answers={d.answers} />
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
       </>}
@@ -270,7 +270,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         </div>
       </Dialog>
       <Dialog open={del} onClose={() => setDel(false)} title="Delete this run?">
-        <p className="text-sm text-muted">The answers and judgments of “{d.run.label}” are removed for good. Your grades of its answers stay but no longer count.</p>
+        <p className="text-sm text-muted">The answers and judgments of “{d.run.label}” are removed for good.</p>
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setDel(false)}>Keep it</Button><Button variant="danger" onClick={remove}>Delete</Button></div>
       </Dialog>
       <Dialog open={grading} onClose={() => setGrading(false)} title="Score this run with RAGAS" wide>

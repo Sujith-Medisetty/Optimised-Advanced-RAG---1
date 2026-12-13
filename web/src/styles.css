@@ -85,10 +85,7 @@ button, a, [role="tab"] { -webkit-tap-highlight-color: transparent; }
 /* ONE focus style for the whole app: a ring on keyboard focus only, never a second ring on the same control. */
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
-.field { transition: border-color .15s, box-shadow .15s; }
-.field:focus, .field:focus-visible { outline: none; border-color: var(--accent); box-shadow: none; }
 .composer:focus-within { border-color: var(--accent); }
-.composer textarea:focus-visible { outline: none; }
 input:-webkit-autofill, input:-webkit-autofill:focus { -webkit-text-fill-color: var(--fg); -webkit-box-shadow: 0 0 0 1000px var(--surface) inset; transition: background-color 9999s; }
 
 /* Every dropdown: our own arrow, with room on the right (the browser's own sits flush against the border). */
@@ -119,7 +116,6 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 :is(input, select, textarea):focus, :is(input, select, textarea):focus-visible { outline: none; }
 :is(input, textarea)[class*="border"]:disabled { cursor: not-allowed; opacity: .6; background-color: var(--surface-2); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
-select:hover:not(:disabled) { background-position: right 0.8rem center; }
 
 /* Checkboxes and radios: drawn by us (the browser's own look jumps and is tiny), with a short pop when ticked. */
 input[type="checkbox"], input[type="radio"] {
@@ -171,7 +167,6 @@ input[type="checkbox"].switch:checked:active:not(:disabled)::before { transform:
   input[type="checkbox"], input[type="radio"], input[type="checkbox"].switch::before { transition: none; animation: none; }
 }
 
-.scroll-smooth { scroll-behavior: smooth; }
 .tabular { font-variant-numeric: tabular-nums; }
 
 /* rendered answers */
@@ -220,4 +215,4 @@ input[type="checkbox"].switch:checked:active:not(:disabled)::before { transform:
 .fade-in { animation: appear 0.16s ease-out both; }
 @keyframes flow { to { background-position: 24px 0; } }
 .flow-line { background-image: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 12px); background-size: 24px 2px; animation: flow 0.8s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .dot, .spin, .ring-pulse, .skeleton, .flow-line, .fade-in, .appear-late { animation: none; } .scroll-smooth { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .dot, .spin, .ring-pulse, .skeleton, .flow-line, .fade-in, .appear-late { animation: none; } }

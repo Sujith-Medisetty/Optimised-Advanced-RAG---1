@@ -162,7 +162,7 @@ def test_state_changing_requests_need_the_csrf_header(stack: Any) -> None:
 
 def test_everything_needs_a_session(stack: Any) -> None:
     anon = TestClient(stack[0].app, headers=H)
-    for path in ("/api/me", "/api/documents", "/api/search?q=x", "/api/conversations", "/api/stats", "/api/users"):
+    for path in ("/api/me", "/api/documents", "/api/search?q=x", "/api/conversations", "/api/users"):
         assert anon.get(path).status_code == 401, path
     assert anon.get("/api/health").status_code == 200
 
@@ -481,19 +481,6 @@ def test_citation_viewer_returns_the_exact_lines_as_the_user(stack: Any) -> None
     assert "45 days" in passage and not passage.lstrip().startswith("3 "), "readable, without the line number"
     assert alice.get("/api/source", params={"path": where(private)}).status_code == 404  # not hers
     assert bob.get("/api/source", params={"path": where(private)}).status_code == 200
-
-
-def test_usage_totals_are_tracked_per_user_and_for_admins(stack: Any) -> None:
-    _, ctx = stack
-    ctx.agent.llm = Scripted([says("a"), says("b")])
-    ctx.agent.cfg.price_in, ctx.agent.cfg.price_out = 3.0, 15.0
-    alice = as_user(stack, "alice")
-    alice.post("/api/chat", json={"message": "one"})
-    alice.post("/api/chat", json={"message": "two"})
-    mine = alice.get("/api/stats").json()
-    assert mine["mine"]["answers"] == 2 and mine["mine"]["input_tokens"] == 300 and "everyone" not in mine
-    assert mine["mine"]["cost_usd"] > 0
-    assert as_user(stack, "admin").get("/api/stats").json()["everyone"]["answers"] == 2
 
 
 # ----------------------------------------------------------------------------------- agent pieces

@@ -1,6 +1,6 @@
 import { BookOpen, ChevronRight } from "lucide-react";
 import { Children, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
 import { Card, PageHeader, Skeleton, cx, useToast } from "../ui";
@@ -33,6 +33,11 @@ function headingsOf(md: string): Heading[] {
   }
   return out.slice(1); // the first "# Guide" is the page title
 }
+
+// Built once, outside the page: new component types on every render would remount the whole guide while scrolling.
+const heading = (Tag: "h1" | "h2" | "h3" | "h4") => ({ children }: { children?: ReactNode }) => <Tag id={slug(textOf(children))} className="scroll-mt-4">{children}</Tag>;
+const MD_PARTS: Components = { h1: heading("h1"), h2: heading("h2"), h3: heading("h3"), h4: heading("h4"),
+  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> };
 
 export function GuidePage() {
   const toast = useToast();
@@ -67,6 +72,7 @@ export function GuidePage() {
     const h = toc.find((x) => x.id === active);
     return h ? (h.level === 3 ? h.parent : h.level === 2 ? h.id : "") : "";
   }, [toc, active]);
+  const body = useMemo(() => md ? <Markdown remarkPlugins={[remarkGfm]} components={MD_PARTS}>{md.replace(/^# Guide\n/, "")}</Markdown> : null, [md]);
   const hasSubs = useMemo(() => new Set(toc.filter((h) => h.level === 3).map((h) => h.parent)), [toc]);
   const isOpen = (id: string) => toggled[id] ?? id === openSection;
   // straight to the heading, no scrolling through the sections in between
@@ -76,7 +82,6 @@ export function GuidePage() {
     if (h.level === 2) setToggled((t) => { const n = { ...t }; delete n[h.id]; return n; }); // follow the reader again
     scroller.current?.querySelector<HTMLElement>(`[id="${h.id}"]`)?.scrollIntoView({ behavior: "auto", block: "start" });
   };
-  const heading = (Tag: "h1" | "h2" | "h3" | "h4") => ({ children }: { children?: ReactNode }) => <Tag id={slug(textOf(children))} className="scroll-mt-4">{children}</Tag>;
 
   return (
     <div ref={scroller} className="h-full overflow-y-auto">
@@ -111,7 +116,7 @@ export function GuidePage() {
           {md === null ? <div className="mt-6 space-y-3"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-24" /><Skeleton className="h-24" /></div>
             : md === "" ? null
             : <Card className="mt-6 p-5 sm:p-8"><article className="prose-answer guide">
-                <Markdown remarkPlugins={[remarkGfm]} components={{ h1: heading("h1"), h2: heading("h2"), h3: heading("h3"), h4: heading("h4"), a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> }}>{md.replace(/^# Guide\n/, "")}</Markdown>
+                {body}
               </article></Card>}
         </div>
       </div>
