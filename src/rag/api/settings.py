@@ -58,7 +58,8 @@ SPECS: list[Spec] = [
          tuple(PROVIDERS), "anthropic"),
     Spec("api_key", "user", "secret", "API key", "Your own key. Stored encrypted; only you can reveal it.",
          "Your model"),
-    Spec("model_name", "user", "text", "Model", "The exact model id. Use “Load models” to pick from your account.",
+    Spec("model_name", "user", "text", "Model",
+         "The exact model id. The list button next to it shows the models your key can use, to pick from.",
          "Your model"),
     Spec("base_url", "user", "text", "Server URL",
          "Required for these servers. Use the address from your provider's docs, for example "

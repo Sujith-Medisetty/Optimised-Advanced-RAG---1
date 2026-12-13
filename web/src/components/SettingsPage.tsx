@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, FolderPlus, KeyRound, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, FolderPlus, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "../api";
@@ -7,7 +7,6 @@ import { Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } fro
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
-const SERVERS: [string, string][] = [["MiniMax (global)", "https://api.minimax.io/v1"], ["MiniMax (China)", "https://api.minimaxi.com/v1"], ["OpenRouter", "https://openrouter.ai/api/v1"], ["DeepSeek", "https://api.deepseek.com"], ["Groq", "https://api.groq.com/openai/v1"], ["Together", "https://api.together.xyz/v1"]];
 const field = "field block w-full h-9 rounded-lg border border-line bg-surface px-3 text-sm";
 
 export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
@@ -131,23 +130,28 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
       const isModel = i.key === modelKey;
-      const list = "models-list";
       control = (
         <div className="flex items-center gap-2 w-full">
-          <input className={field} list={isModel ? list : undefined} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? (provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5") : i.key === "base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
-          {isModel && <><datalist id={list}>{(models.user ?? []).map((m) => <option key={m} value={m} />)}</datalist>
-            <Button size="sm" onClick={() => void loadModels()} disabled={loadingModels}>{loadingModels ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} Load models</Button></>}
+          <input className={field} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? (provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5") : i.key === "base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
+          {isModel && <Button size="icon" variant="ghost" title="List the models your key can use" aria-label="List the models your key can use" onClick={() => void loadModels()} disabled={loadingModels}>{loadingModels ? <Loader2 className="size-4 animate-spin" /> : <ListFilter className="size-4" />}</Button>}
         </div>);
+      if (isModel && (models.user ?? []).length > 0) {
+        const choices = models.user ?? [];
+        control = (
+          <div className="w-full space-y-2">
+            {control}
+            <select className={field} aria-label="Pick a model" value={choices.includes(String(v ?? "")) ? String(v) : ""} onChange={(e) => e.target.value && setDraft({ ...draft, [i.key]: e.target.value })}>
+              <option value="">Pick one of the {choices.length} models your key can use…</option>
+              {choices.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>);
+      }
     }
     if (i.key === "base_url") {
       const url = String(v ?? "").trim();
       control = (
         <div className="w-full space-y-2">
           {control}
-          <div className="flex flex-wrap gap-1.5 items-center">
-            <span className="text-[11px] text-muted">Fill in:</span>
-            {SERVERS.map(([name, address]) => <button key={name} type="button" onClick={() => setDraft({ ...draft, base_url: address })} className={`h-6 px-2 rounded-full border text-[11px] cursor-pointer transition-colors ${url === address ? "border-accent text-accent" : "border-line text-muted hover:text-fg hover:border-linestrong"}`}>{name}</button>)}
-          </div>
           {!url && <p className="text-xs text-warn flex items-center gap-1.5"><AlertTriangle className="size-3.5 shrink-0" /> Required: without it chat stays off (the key would otherwise go to OpenAI and be rejected).</p>}
         </div>);
     }

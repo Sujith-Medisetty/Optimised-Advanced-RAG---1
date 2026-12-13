@@ -1306,7 +1306,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Your model** (each person) | | | | |
 | Provider | `model_provider` | person | anthropic | Who runs the model. |
 | API key | `api_key` | person | none | Your own key. Stored encrypted; only you can reveal it. |
-| Model | `model_name` | person | none | The exact model id. Use “Load models” to pick from your account. |
+| Model | `model_name` | person | none | The exact model id. The list button next to it shows the models your key can use, to pick from. |
 | Server URL | `base_url` | admin | none | Required for these servers. Use the address from your provider's docs, for example https://api.minimax.io/v1 (keys only work in the region they were made in). |
 | Model for summaries | `compaction_model` | person | none | Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes each chat's name. Empty = the model above. |
 | **Preferences** (each person) | | | | |
