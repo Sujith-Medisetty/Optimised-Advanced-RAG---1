@@ -103,6 +103,74 @@ select {
 }
 select:disabled { cursor: not-allowed; opacity: .6; }
 
+/* ---- Form controls: one look for every box, dropdown, checkbox and radio in the app ---- */
+/* Text boxes and dropdowns (any with a border): a hover hint, a smooth focus ring, a clear disabled state. */
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)[class*="border"] {
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)[class*="border"]:hover:not(:disabled):not(:focus) {
+  border-color: var(--line-strong);
+}
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)[class*="border"]:focus,
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea)[class*="border"]:focus-visible {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+:is(input, textarea)[class*="border"]:disabled { cursor: not-allowed; opacity: .6; background-color: var(--surface-2); }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+select:hover:not(:disabled) { background-position: right 0.8rem center; }
+
+/* Checkboxes and radios: drawn by us (the browser's own look jumps and is tiny), with a short pop when ticked. */
+input[type="checkbox"], input[type="radio"] {
+  appearance: none; -webkit-appearance: none; flex-shrink: 0; margin: 0; cursor: pointer;
+  width: 1.05rem; height: 1.05rem; vertical-align: -0.2em;
+  border: 1.5px solid var(--line-strong); border-radius: 5px; background: var(--surface) no-repeat center / 0.75rem;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .1s ease;
+}
+input[type="radio"] { border-radius: 999px; }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) {
+  border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+input[type="checkbox"]:active:not(:disabled), input[type="radio"]:active:not(:disabled) { transform: scale(.88); }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+  outline: none; border-radius: 5px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+input[type="radio"]:focus-visible { border-radius: 999px; }
+input[type="checkbox"]:checked, input[type="checkbox"]:indeterminate { background-color: var(--accent); border-color: var(--accent); animation: tick .18s ease-out; }
+input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+}
+.dark input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0b0a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+.dark input[type="checkbox"]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0b0a' stroke-width='3.2' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+}
+input[type="radio"]:checked { border-color: var(--accent); border-width: 5px; background: var(--surface); animation: tick .18s ease-out; }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allowed; opacity: .45; }
+@keyframes tick { 0% { transform: scale(.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+
+/* An on/off setting as a sliding switch (a checkbox with class "switch"). */
+input[type="checkbox"].switch {
+  width: 2.25rem; height: 1.3rem; border-radius: 999px; border: 0; vertical-align: middle;
+  background: var(--line-strong); position: relative; animation: none;
+}
+input[type="checkbox"].switch::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.3rem - 4px); height: calc(1.3rem - 4px);
+  border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25); transition: transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+input[type="checkbox"].switch:checked { background: var(--accent); background-image: none; }
+input[type="checkbox"].switch:checked::before { transform: translateX(0.95rem); }
+input[type="checkbox"].switch:active:not(:disabled) { transform: none; }
+input[type="checkbox"].switch:active:not(:disabled)::before { width: calc(1.3rem + 2px); }
+input[type="checkbox"].switch:checked:active:not(:disabled)::before { transform: translateX(calc(0.95rem - 6px)); }
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"], input[type="radio"], input[type="checkbox"].switch::before { transition: none; animation: none; }
+}
+
 .scroll-smooth { scroll-behavior: smooth; }
 .tabular { font-variant-numeric: tabular-nums; }
 
