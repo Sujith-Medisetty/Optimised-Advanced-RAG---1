@@ -10,7 +10,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
 ## Status
 - [x] Phase 0: corpus discovery scanner (`rag scan`)
 - [x] Phase 1: skeleton, config, swappable interfaces, Postgres schema, local services
-- [x] Phase 2a: configurable parser router (Docling / Azure Document Intelligence / LlamaParse) + parse cache
+- [x] Phase 2a: configurable parser router (LlamaParse / Azure Document Intelligence / plain text; Docling removed 2026-12-12) + parse cache
 - [x] Phase 2b: normalizer, unit splitter, deterministic chunker, git-style diff, sync engine, exactness tests
 - [x] Phase 2c: embeddings (Voyage + offline), Qdrant hybrid index (+ in-memory reference), manifest (SQLite),
       crash-safe index writer, hybrid search with RRF fusion, reranking (Voyage/Cohere/offline), abstention
@@ -230,14 +230,14 @@ Changing a password or resetting it signs out every other device.
 ## Layout
 - `src/rag/interfaces.py`: Parser and Embedder contracts (VectorIndex in `index/base.py`, Reranker in `search/rerank.py`)
 - `src/rag/discovery/`: file classification, scanning, duplicate and scanned-PDF detection
-- `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Docling and Azure for command-line tools; plain text), router, cache
+- `src/rag/parsing/`: parser interface, adapters (LlamaParse for the web app; Azure for the command line only; plain text), router, cache
 - `src/rag/ingest/`: normalize -> units -> chunker -> hashing -> diff -> sync -> writer (see the Guide, section 4)
   - Tables from PDF parsers (HTML, often one long line) become pipe tables, one row per line (`htmltable.py`): spans are expanded, a table that continues on the next page keeps its column header, and a long table splits between rows with the header repeated, so a number is never separated from its columns.
-- `src/rag/index/`: code-aware, every-script tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
+- `src/rag/index/`: every-script tokenizer + BM25 sparse encoder, in-memory and Qdrant indexes (same contract tests)
 - `src/rag/embedding/`: Voyage and an offline hashing embedder; `src/rag/search/`: fusion, rerankers, searcher
 - `src/rag/store/`: manifest + embedding cache (SQLite or Postgres; in-memory for tests) and per-document locks
 - `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
-  `scoring.py`, `judge.py`, `live_judge.py`, `labels.py`, `results.py`, `report.py`, `permission.py`), runs from the
+  `scoring.py`, `judge.py`, `live_judge.py`, `results.py`, `report.py`, `permission.py`), RAGAS scoring and drafting (`ragas_eval.py`, `ragas_draft.py`), runs from the
   Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads

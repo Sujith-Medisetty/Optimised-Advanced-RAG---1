@@ -109,10 +109,11 @@ src/rag/
   tables.py         CSV/Excel → Parquet → DuckDB; tables_build.py converts, tables_worker.py runs one query
                     (each in its own process)
   credentials.py    whose key a call runs with (a per-request context)
+  thinking.py       removes a reasoning model's <think> text from a reply (every reader of model replies)
   usage.py          counts what one answer spends: Voyage tokens and search time per step
   progress.py       live progress from a long step to whoever is watching (Pipeline page, Sources row)
   mcp_server.py     the toolbox over MCP        cli.py  the `rag` command
-  discovery/        walk folders, classify by extension, fingerprint files
+  discovery/        walk folders, classify by extension (only documents and tables are indexed), fingerprint files
   parsing/          router + parsers (LlamaParse, Azure, plain text), parse cache
   ingest/           normalize → units → headings → chunker → hashing → diff → writer (sync)
   embedding/        Voyage, an offline "hashing" stand-in, a requests-per-minute limiter
