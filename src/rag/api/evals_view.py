@@ -172,6 +172,9 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                         "abstain": bool(r.search.get("abstain"))} if r.search else None),
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
+            # the free number check (api/evidence.py): sentences with a number found in none of their cited passages
+            "numbers_not_found": list({q["for"]: q["numbers_not_found"] for s in r.sources
+                                       for q in s.get("quotes", []) if q.get("numbers_not_found")}.items()),
             # what the judge checks, in the order of its `covered` and `mistakes` lists (eval/judge.py, `criteria`)
             "expected": q.expected if q else "", "rubric": list(criteria(q).points) if q else [],
             "mistake_list": list(criteria(q).mistakes) if q else [], "declined": r.declined,

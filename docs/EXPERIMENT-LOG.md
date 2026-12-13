@@ -315,6 +315,13 @@ from another passage); 1 is not backed. Of the claims that do cite, 83% (126 of 
 whether every factual sentence must carry its own citation (an instructions change, tested like any other) before
 reading recall as a quality problem.
 
+**Decided the same day: a citation covers its span** (the sentences since the previous citation on its line), so a
+paragraph from one source needs one `[n]`. Check version 2 on the same run (80,095 tokens): **recall 70%** (163 of
+234), **precision 96%** (255 of 265). Still not backed: 45 sentences after a line's last citation (mostly calculations
+such as "30,715 − 6,593 = 24,122" and closing remarks), 24 partly backed (a sentence mixing two sources that cites
+one), 2 "not backed" that were really one sentence cut at "U.S." (splitter fixed). Instructions v14 (v12 with the span
+rule, a new reference when the source changes, every source of a mixed sentence cited) is written and under test.
+
 ## 2026-12-13 · Parse quality, text (`rag parse-check`)
 
 The six Golden-v1 PDFs' LlamaParse output (cost-effective tier) against each PDF's own text layer, page by page, with

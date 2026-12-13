@@ -646,9 +646,10 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-`prompts.py` holds **one version, v12**, as one complete text. (A 26% shorter v13 was tested on 2026-12-13 and
-rejected: it searched more, so it cost more per answer, and failed two safety questions v12 passes.) Its sections,
-in order:
+`prompts.py` holds **v12, the live version**, as one complete text. (A 26% shorter v13 was tested on 2026-12-13 and
+rejected: it searched more, so it cost more per answer, and failed two safety questions v12 passes.) **v14** sits
+beside it **under test, not live**: v12 with only its citation rules changed (the span rule, section 13.10). Its
+sections, in order:
 
 1. **Whose files you can see:** only the person's own and the shared files; asked about anyone else's, it says so in
    one sentence. This is a statement, not the guard: the tools enforce it (section 12).
@@ -676,9 +677,18 @@ switch `CURRENT` and delete the old one (git keeps it). Every saved answer recor
                 (file, page, section, lines, snippet; for tables the SQL and sample rows)
  answer text ─► renumber: keep only refs the answer cites, number them 1, 2, 3 in reading order,
                 drop numbers that match no source, merge repeats, never touch [..] in code or links
-             ─► evidence.py: for each citation, the passage's sentences sharing the most content
-                words with the claim (word overlap, no model call)
+             ─► evidence.py: a citation covers its span (the text since the previous citation on its line);
+                for every sentence of the span and every source it cites, the place(s) in the passage
+                sharing the most content words (up to two places when the fact is spread out; none when
+                nothing clearly matches), and the sentence's numbers found in none of its cited passages
+                (word overlap, no model call)
 ```
+
+Each source card in the Sources panel lists, **for each sentence it backs**, that sentence ("For …") and where the
+passage says it. When less than a third of the sentence's content words appear anywhere in the passage, the card says
+"No matching text in this source" instead of showing a weak quote. A number written in none of the passages a sentence
+cites is flagged "Not found as written in the cited text" (it may be spelled out, as "thirty five", calculated, or not
+from the documents). Test answers keep the same quotes, and Results lists the flagged numbers per answer.
 
 The Sources panel groups cited passages per file. `passage.py` makes a cited passage readable (line numbers removed,
 tables rendered); inside code blocks the line numbers stay.
@@ -980,7 +990,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
-| Citation quality (12-13) | ALCE on Golden-v1: precision 96%, recall 56%; the gap is mostly sentences with no citation of their own (section 13.10) | Decide whether every factual sentence must cite |
+| Citation quality (12-13) | ALCE on Golden-v1: precision 96%; recall 56%, then 70% once a citation covers its span (section 13.10) | Span rule adopted; instructions v14 under test (target recall ≥ 90%) |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1564,8 +1574,11 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 
 #### How it works
 
-1. **Split the answer into statements** (sentences), each with the `[n]` it cites. A citation after the full stop or on
-   the next line belongs to the sentence before it; headings and code are skipped.
+1. **Split the answer into statements** (sentences), each with the citation that **covers** it. **A citation covers its
+   span:** the sentences since the previous citation on its line, so one `[n]` closing a paragraph from one source
+   covers the whole paragraph (answers stay readable, no `[1]` after every sentence). A citation after the full stop
+   or on the next line belongs to the sentence before it; a sentence after a line's last citation stays uncited;
+   headings and code are skipped. (Check version 2; version 1 counted only a sentence's own citation.)
 2. **One judge call per answer:** the judge model reads every statement with the full text of the passages it cites
    and says, for each statement:
    - **claim or not:** does it state something from the documents? Framing ("Here is what the documents say") and
@@ -1604,9 +1617,16 @@ LLM judge is used here, as later work does (NLI misses partly-supported claims).
 
 #### First results
 
-On Golden-v1 (50 answers, about 2,400 judge tokens each): **precision 96%**, **recall 56%**. Most of the gap is
-sentences with no citation of their own (the assistant cites once per paragraph, usually on its last sentence); of the
-claims that do cite, 83% are fully backed (`docs/EXPERIMENT-LOG.md`).
+On Golden-v1 (50 answers, about 1,600–2,400 judge tokens each):
+
+| Check version | Recall | Precision | Not backed |
+|---|---|---|---|
+| 1: only a sentence's own citation | 56% | 96% | mostly sentences before a paragraph's closing `[n]` |
+| 2: a citation covers its span | **70%** | **96%** | 45 sentences after the line's last citation (often calculations), 24 mixing two sources but citing one |
+
+**Instructions v14** (section 8.3) target the rest: a new reference when the source changes, and every source of a
+mixed sentence cited. It goes live only if Golden-v1 and the safety set hold and citation recall reaches 90% with
+precision at 95% or more (`docs/EXPERIMENT-LOG.md`).
 
 #### Code checks that need no model
 

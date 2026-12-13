@@ -31,11 +31,11 @@ from typing import Any
 
 from rag.thinking import strip_thinking
 
-VERSION = 1  # the grader id carries it: scores of another version are kept apart
+VERSION = 2  # the grader id carries it (scores of another version are kept apart); 2: a citation covers its span
 PASSAGE_CHARS = 6000  # a cited passage longer than this is cut for the judge (passages are ~500 tokens)
 TOKENS_PER_ANSWER = 9000  # estimate before any run has measured it
 _REF = re.compile(r"\[(\d{1,3})\]")
-_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'“(])")
+_SENT = re.compile(r"(?<![A-Z]\.[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+(?=[A-Z0-9\"'“(])")
 _FENCE = re.compile(r"```.*?```", re.S)
 _MARK = re.compile(r"[*_`#>]+")
 
@@ -44,8 +44,10 @@ SYSTEM = "You check whether an answer's citations support its statements. Reply 
 
 
 def statements(answer: str) -> list[tuple[str, list[int]]]:
-    """The answer's sentences with the reference numbers each cites. A citation at the start of the next line or after
-    the full stop ("... 2028. [3]") belongs to the sentence before it. Headings, code and empty lines are skipped."""
+    """The answer's sentences with the reference numbers that cover each. A citation covers its span: the sentences
+    since the previous citation on its line (one `[n]` closing a paragraph from one source covers the paragraph). A
+    citation at the start of the next line or after the full stop ("... 2028. [3]") belongs to the sentence before it.
+    Headings, code and empty lines are skipped; a sentence after the line's last citation stays uncited."""
     text = _FENCE.sub(" ", answer)
     out: list[tuple[str, list[int]]] = []
     for line in text.splitlines():
@@ -53,6 +55,7 @@ def statements(answer: str) -> list[tuple[str, list[int]]]:
         if not line or line.startswith("#") or set(line) <= set("-|: "):
             continue
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
+        start = len(out)
         for piece in _SENT.split(line):
             refs = [int(n) for n in _REF.findall(piece)]
             plain = " ".join(_MARK.sub(" ", _REF.sub(" ", piece)).split())
@@ -61,6 +64,12 @@ def statements(answer: str) -> list[tuple[str, list[int]]]:
                     out[-1][1].extend(n for n in refs if n not in out[-1][1])
                 continue
             out.append((plain, list(dict.fromkeys(refs))))
+        span: list[int] = []  # the span rule, read from the line's end: an uncited sentence takes the next citation
+        for i in range(len(out) - 1, start - 1, -1):
+            if out[i][1]:
+                span = out[i][1]
+            elif span:
+                out[i] = (out[i][0], list(span))
     return out
 
 

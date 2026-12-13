@@ -40,6 +40,9 @@ export type Source = {
   page_start?: number | null; page_end?: number | null; start_line?: number | null; end_line?: number | null; snippet: string;
   /** the sentence(s) of the passage that best match the claim citing it */
   evidence?: string;
+  /** one entry per sentence this source backs: the passage's matching places (none: no matching text), and the
+   * sentence's numbers found in none of the passages it cites */
+  quotes?: { for: string; places: string[]; numbers_not_found: string[] }[];
 };
 /** How one search found its passages: what each of the two searches returned, and where each passage ranked. */
 export type SearchTrace = {

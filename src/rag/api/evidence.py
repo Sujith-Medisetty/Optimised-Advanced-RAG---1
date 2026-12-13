@@ -1,9 +1,13 @@
-"""Which sentences of a cited passage support the claim that cites it.
+"""Which sentences of a cited passage support each sentence that cites it.
 
-A passage can be a page long; showing its first lines (as a snippet) does not show why it was cited. For each citation
-we look at the part of the answer it supports and pick the sentence (or two) of the passage that shares the most
-content words with it. Plain word overlap, no model call: cheap and deterministic. The reader judges the quote; we do
-not score how well a passage supports a claim."""
+A passage can be a page long; showing its first lines (as a snippet) does not show why it was cited. A citation covers
+the text written since the previous citation on its line (its span: one `[n]` at the end of a paragraph from one source
+covers the whole paragraph). For every sentence of that span and every source it cites, we pick the place(s) in the
+passage that share the most content words and numbers with it: a second place is added when the fact is spread over
+two parts of the passage. When nothing in the passage clearly matches, the sentence is shown with no quote ("no
+matching text") rather than a weak one. Numbers of the sentence found in none of its cited passages are listed (they
+may be calculated, or not from the documents). Plain word overlap, no model call: cheap and deterministic, in every
+chat."""
 
 from __future__ import annotations
 
@@ -11,6 +15,10 @@ import re
 from typing import Any
 
 MAX_QUOTE = 360
+MIN_SHARE = 0.34  # a quote holding less of the sentence's content words is not shown as its evidence
+MAX_PLACES = 2  # places quoted for one sentence from one passage
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+_SENTENCE = re.compile(r"(?<![A-Z]\.[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+(?=[A-Z0-9“\"(])")
 _GROUP = re.compile(r"((?:\[\d{1,3}\])+)")
 _REF = re.compile(r"\[(\d{1,3})\]")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -69,6 +77,32 @@ def claims(answer: str) -> list[tuple[str, list[int]]]:
     return found
 
 
+def numbers(text: str) -> set[str]:
+    """Plain numbers of a text, written without thousands separators ("1,859" and "1859" are one number)."""
+    out = set()
+    for n in _NUMBER.findall(text):
+        n = re.sub(r",(?=\d{3}\b)", "", n).rstrip(".,")
+        out.add(n[:-2] if n.endswith(".0") else n)
+    return out
+
+
+def _places(sentence: str, passage: str) -> list[str]:
+    """Up to MAX_PLACES quotes of the passage for one sentence: the best, then one more from elsewhere in the passage
+    when it holds at least two of the sentence's words (or numbers) the first does not. Empty when nothing matches."""
+    first = _best(sentence, passage)
+    nums = numbers(sentence)
+    if first is None or first[1] < MIN_SHARE:
+        return []
+    out = [first[0]]
+    missing = (_words(sentence) - _words(first[0])) | {f"#{n}" for n in nums - numbers(first[0])}
+    if len(missing) >= 2:
+        rest = " ".join(_plain(passage).replace(first[0].split("\n")[-1].rstrip("…"), " ").split())
+        second = _best(" ".join(w.lstrip("#") for w in missing), rest)
+        if second and second[2] >= 2 and second[0] not in first[0]:
+            out.append(second[0])
+    return out[:MAX_PLACES]
+
+
 def best_quote(claim: str, passage: str) -> tuple[str, float] | None:
     hit = _best(claim, passage)
     return (hit[0], hit[1]) if hit else None
@@ -101,15 +135,29 @@ def _best(claim: str, passage: str) -> tuple[str, float, int] | None:
 
 
 def attach(answer: str, sources: list[dict[str, Any]], passages: dict[int, str]) -> None:
-    """Add "evidence" (the sentence(s) of the passage that best match the claim citing it) to each cited source.
-    `passages` maps the reference number to the full text the model was shown. Mutates `sources`."""
-    best: dict[int, tuple[float, int, str]] = {}
-    for claim, numbers in claims(answer):
-        for n in numbers:
-            hit = _best(claim, passages.get(n, "")) if n in passages else None
-            if hit and (hit[1], hit[2]) > best.get(n, (-1.0, 0, ""))[:2]:
-                best[n] = (hit[1], hit[2], hit[0])
+    """Add to each cited source "quotes": one entry per sentence it backs, {"for": the sentence, "places": the
+    passage's matching text (0 to 2 quotes), "numbers_not_found": the sentence's numbers in none of the passages it
+    cites}; and "evidence", the best single quote (older pages show it). `passages` maps the reference number to the
+    full text the model was shown. Mutates `sources`."""
+    quotes: dict[int, list[dict[str, Any]]] = {}
+    best: dict[int, tuple[float, str]] = {}
+    for claim, refs in claims(answer):
+        for sentence in (x.strip() for x in _SENTENCE.split(claim)):
+            if not re.search(r"[A-Za-z0-9]{2}", sentence):
+                continue
+            cited = " ".join(passages.get(n, "") for n in refs)
+            lost = sorted(numbers(sentence) - numbers(cited)) if cited.strip() else []
+            for n in refs:
+                if n not in passages:
+                    continue
+                places = _places(sentence, passages[n])
+                quotes.setdefault(n, []).append({"for": sentence, "places": places, "numbers_not_found": lost})
+                if places:
+                    share = (_best(sentence, passages[n]) or ("", 0.0, 0))[1]
+                    if share > best.get(n, (-1.0, ""))[0]:
+                        best[n] = (share, places[0])
     for s in sources:
-        quote = best.get(s["n"], (0.0, 0, ""))[2]
-        if quote:
-            s["evidence"] = quote
+        if s["n"] in quotes:
+            s["quotes"] = quotes[s["n"]]
+        if s["n"] in best:
+            s["evidence"] = best[s["n"]][1]

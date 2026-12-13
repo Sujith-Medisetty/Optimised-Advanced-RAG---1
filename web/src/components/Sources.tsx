@@ -16,6 +16,23 @@ function pages(s: Source) {
   return s.page_end && s.page_end !== s.page_start ? `pages ${s.page_start}–${s.page_end}` : `page ${s.page_start}`;
 }
 
+/** For each sentence this source backs: where the passage says it (one or two places), or that nothing matches. */
+function Quotes({ q }: { q: NonNullable<Source["quotes"]> }) {
+  return (
+    <div className="mt-1.5 space-y-2.5">
+      {q.map((x, i) => (
+        <figure key={i}>
+          <figcaption className="text-[11px] text-muted mb-0.5 line-clamp-2" title={x.for}><span className="uppercase tracking-wide">For</span> “{tidy(x.for)}”</figcaption>
+          {x.places.length
+            ? x.places.map((p, j) => <blockquote key={j} className="text-[13px] leading-relaxed text-fg/90 border-l-2 border-accent/60 pl-2.5 mt-1">“{tidy(p)}”</blockquote>)
+            : <div className="text-[12px] text-muted border-l-2 border-line pl-2.5">No matching text in this source: check it in the full passage.</div>}
+          {x.numbers_not_found.length > 0 && <div className="text-[12px] text-warn mt-0.5" data-tip="A number of this sentence that is in none of the passages it cites, as written. It may be spelled out in the source, calculated from other figures, or not from the documents.">Not found as written in the cited text: {x.numbers_not_found.join(", ")}</div>}
+        </figure>
+      ))}
+    </div>
+  );
+}
+
 /** One cited passage. The file it comes from is shown once, by the group around it. */
 function Passage({ s, active }: { s: Source; active: boolean }) {
   const [view, setView] = useState<View | null>(null);
@@ -41,7 +58,7 @@ function Passage({ s, active }: { s: Source; active: boolean }) {
         <span className="grid place-items-center size-5 rounded bg-accentsoft text-accent text-[11px] font-semibold shrink-0 mt-0.5">{s.n}</span>
         <div className="min-w-0 flex-1">
           {where ? <div className="text-[13px] font-medium leading-snug">{where}</div> : <div className="text-[13px] font-medium">Passage</div>}
-          {!view && (s.evidence || s.snippet) && (
+          {!view && s.quotes?.length ? <Quotes q={s.quotes} /> : !view && (s.evidence || s.snippet) && (
             <figure className="mt-1.5">
               {s.evidence && <figcaption className="text-[11px] uppercase tracking-wide text-muted mb-0.5">Where it says this</figcaption>}
               <blockquote className="text-[13px] leading-relaxed text-fg/90 border-l-2 border-accent/60 pl-2.5">“{tidy(s.evidence || s.snippet)}”</blockquote>

@@ -17,6 +17,7 @@ type Ans = {
   lost_at?: string | null;
   ragas?: RagasScores | null;
   citations?: CiteCheck | null;
+  numbers_not_found?: [string, string[]][];
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
   path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[]; closest?: Closest[] } | null;
 };
@@ -171,6 +172,9 @@ function Answers({ answers }: { answers: Ans[] }) {
                     {!a.judgment && a.verdict === "unscored" && <div className="text-warn">Not graded yet: the judge has not read this answer.</div>}
                     <RagasDetail r={a.ragas} />
                     <CitationsDetail c={a.citations} />
+                    {(a.numbers_not_found?.length ?? 0) > 0 && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Numbers not in the cited text</div>
+                      {a.numbers_not_found!.map(([s, n], i) => <div key={i} className="text-warn">{n.join(", ")}: {s}</div>)}
+                      <div className="text-xs text-muted">As written; a number may be spelled out in the source or calculated.</div></div>}
                   </div>
                 )}
               </Card>

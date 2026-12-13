@@ -17,6 +17,12 @@ def test_statements_split_sentences_and_keep_their_citations() -> None:
                    ("Trailing fact.", [4])]
 
 
+def test_a_citation_covers_the_sentences_before_it_on_its_line() -> None:
+    got = citations.statements("It is raised. The amount is not given. Details come in 2027 [1]. Then this [2]. Last.")
+    assert [r for _, r in got] == [[1], [1], [1], [2], []]
+    assert len(citations.statements("None. The U.S. Constitution names no language, e.g. English [1].")) == 2
+
+
 def fake_judge(replies: dict[int, dict[str, Any]]) -> Any:
     def ask(prompt: str) -> str:
         assert "Passages the answer cites" in prompt
