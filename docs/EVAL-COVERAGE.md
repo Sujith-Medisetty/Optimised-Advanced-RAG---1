@@ -1,6 +1,6 @@
 # Evaluation coverage: every metric for the whole RAG pipeline
 
-Purpose: one place that answers "what do we measure, why, how, and how far along are we?" for every stage, from the file going in to the answer, the cost and the security. Written 2026-12-08, statuses updated 2026-12-10 (in step with `docs/TODO-FUTURE.md` section 1). Status words: **Built** (measured today), **Partial** (some of it), **To build**.
+Purpose: one place that answers "what do we measure, why, how, and how far along are we?" for every stage, from the file going in to the answer, the cost and the security. Written 2026-12-08, statuses updated 2026-12-13 (in step with `docs/TODO-FUTURE.md` section 1). Status words: **Built** (measured today), **Partial** (some of it), **To build**.
 
 How to read a row: *Metric* in plain words | *How it is computed* | *Standard behind it* | *Status*.
 
@@ -26,14 +26,14 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | P1 | Files that reached "ready" vs failed or skipped | Counted from the ingest log | Operational | Built |
-| P2 | Text fidelity | Normalised edit distance between parsed text and a reference | [OmniDocBench](https://openaccess.thecvf.com/content/CVPR2025/papers/Ouyang_OmniDocBench_Benchmarking_Diverse_PDF_Document_Parsing_with_Comprehensive_Annotations_CVPR_2025_paper.pdf) | To build |
+| P2 | Text fidelity | Normalised edit distance between parsed text and a reference | [OmniDocBench](https://openaccess.thecvf.com/content/CVPR2025/papers/Ouyang_OmniDocBench_Benchmarking_Diverse_PDF_Document_Parsing_with_Comprehensive_Annotations_CVPR_2025_paper.pdf) | Built (`rag parse-check`, 2026-12-13: words kept against the PDF's own text layer, page by page; 99.4-99.9% on the six Golden-v1 PDFs) |
 | P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | To build |
-| P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | To build |
+| P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | Built (`rag parse-check`: order of the shared words per page; 0.99-1.0 median on five PDFs, the sixth's text layer is itself out of order) |
 | P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | Built (evidence trace, "parsed"); only meaningful for quotes taken from the original file: drafted quotes come from our parse and always pass. Next: a second parser (PyMuPDF / pdfplumber) compared page by page, and drafting from the text only it has |
 | P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | To build |
-| P7 | Small or margin text lost (known bug: footers, 7 pt text) | Seeded test files | Ours | To build |
+| P7 | Small or margin text lost (known bug: footers, 7 pt text) | Seeded test files | Ours | Built (`rag parse-check`: numbers kept per page and possible misreads; found the two callouts of budget Chart 3.1 dropped) |
 | P8 | Parse time and cost per page, per parser | Timed and billed | Operational | Partial (pipeline page shows time) |
-| P9 | Scans and images (OCR quality) | Character error rate on scanned samples | OCR practice | To build |
+| P9 | Scans and images (OCR quality) | Character error rate on scanned samples | OCR practice | Partial (`rag parse-check` lists pages with no text layer; no OCR reference to score them against yet) |
 
 ## 3. Chunking
 | ID | Metric | How | Standard | Status |

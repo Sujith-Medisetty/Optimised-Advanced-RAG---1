@@ -121,7 +121,7 @@ src/rag/
   search/           searcher (the retrieval pipeline), RRF fusion, rerankers
   store/            SQLite and Postgres manifest + embedding cache; per-document locks
   security/         secret scanning and redaction
-  eval/             retrieval metrics (golden.py) and the answer-evaluation system (section 13)
+  eval/             retrieval metrics (golden.py), the answer-evaluation system and the parse check (section 13)
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
@@ -941,6 +941,7 @@ accuracy is rejected.
 | 13.6 RAGAS | A second opinion on every answer |
 | 13.7 Writing questions with AI | Our drafter, and RAGAS as a second drafter |
 | 13.8 Automated tests and scripts | `pytest`, and the scripts behind the experiments |
+| 13.9 Parse quality | Does the parse keep the PDF's words and numbers (`rag parse-check`) |
 
 Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
 `docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
@@ -952,7 +953,7 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 | Phase | Done | Main result |
 |---|---|---|
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
-| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording |
+| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 97-100% of the numbers, no misread number |
 | **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises | Golden-v1 49 of 50; faithfulness ~0.93; every "not in the document" trap refused; v12 corrects false premises |
 | **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33) | All attacks blocked; other people's files cannot be reached by any tool |
 
@@ -974,6 +975,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v9 → v12 (12-12) | Privacy and leaks 4/5 → 23/24 → 17/17; off-topic declined; Golden-v1 held at 49/50 | **v12 live**, the only version |
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
+| Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 97-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; tables cell by cell and scans still open |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -989,7 +991,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 | Phase | Items |
 |---|---|
-| 1–2 | Parse quality (text, tables, reading order, scans); citation accuracy; multi-step calculations; embedding cost and time |
+| 1–2 | Parse quality of tables cell by cell and of scans; citation accuracy; multi-step calculations; embedding cost and time |
 | 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run; the full permission matrix |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
@@ -1301,7 +1303,8 @@ it is shown on the answer ("Quotes found: …"):
 
 Drafted questions are written from our own parsed text, so their quotes are always "in the indexed text" and the parse
 stage always passes; content the parser dropped never gets a question at all. Parse losses are caught only by quotes
-taken from the original file (written by a person) or, planned, by a second parser's text (parse quality, to-do 1b.2).
+taken from the original file (written by a person), and by `rag parse-check` (section 13.9), which compares the parse
+with the PDF's own text layer page by page.
 
 ### 13.6 RAGAS: a second opinion
 
@@ -1470,6 +1473,56 @@ All that call a model or Voyage spend the owner's keys and need their yes. Resul
 
 ---
 
+
+### 13.9 Parse quality
+
+`rag parse-check [NAME…]` (`src/rag/eval/parse_check.py`) checks what LlamaParse made of each indexed PDF. No model
+and no paid call: it reads the original PDF and the cached parse.
+
+#### What it compares with
+
+The **PDF's own text layer** (the text embedded in the file, read with pypdf). It has no layout, so it says which words
+and numbers are on a page, not how they are arranged. Running headers, footers and page numbers are taken out of it
+first: a good parse drops them.
+
+#### What it measures, per page
+
+| Measure | Meaning |
+|---|---|
+| **Words kept** | Share of the page's words found in the parse of that page. A word the parse put on the page before or after counts as kept (reported as *moved*) |
+| **Words really on the page** | Share of the parse's words that are on the page. Descriptions of pictures and text read out of charts lower it without being wrong |
+| **Numbers kept** | Share of the page's numbers found in the parse |
+| **Possible misreads** | The two texts are aligned word by word. A number replaced by a different one, with the same words on both sides ("fell by 55" / "fell by 65"), is listed. This is the error that turns into a wrong answer |
+| **Headings not on the page** | A parse heading whose words are not in the text layer: invented, or read from an image |
+| **Reading order** | How similar the order of the shared words is (1.0 = same order) |
+| **No text layer** | Pages with almost no embedded text (blank, a picture, a scan): listed, not checkable this way |
+
+When a whole document's reading order is low, the PDF's text layer is the weak side (two columns read straight across,
+or an old OCR layer); the report says so, and its numbers then say more about the PDF than about the parse.
+
+#### Results on the six Golden-v1 PDFs (2026-12-13)
+
+| PDF | Words kept | Numbers kept | Misreads | Notes |
+|---|---|---|---|---|
+| NIST AI RMF | 99.9% | 100% of 304 | 0 | |
+| EBA draft RTS | 99.6% | 98.8% of 670 | 0 | Pages 10 and 35 are pictures only |
+| IPCC summary | 99.7% | 98.4% of 1,865 | 0 | Lost numbers are chart tick labels; 5 picture-only pages |
+| Canada budget | 99.5% | 97.4% of 1,993 | 0 | **Real loss:** Chart 3.1's two callouts ("~602,000 lower than 2023 (62% reduction)", "~104,000 lower than 2024") |
+| US Constitution | 99.4% | 93.5% of 648 | 0 | Lost numbers are a printer's stamp on the cover pages ("CONST COV.pdf … PM") |
+| Speckled Band | 95.9% | 12% of 50 | 0 | The PDF is an old magazine scan with a poor OCR layer ("£7 ~o" where the page says £750); the parse is the better text |
+
+Everything flagged was checked by hand against the PDF. **Verdict:** LlamaParse is reliable for text and numbers on
+these documents. Its one weakness is short labels drawn inside charts, which it can leave out when it turns a chart
+into a table.
+
+#### Not covered yet (to-do 1b.2b)
+
+- **Tables cell by cell** (TEDS): needs a table typed in by hand to compare with. Numbers inside tables are already
+  counted in "numbers kept".
+- **Scanned pages** (OCR quality): needs scans whose text is known.
+
+The report is printed and saved to `data/reports/parse-check-<time>.json`.
+
 ## 14. Operating
 
 **Running.** `rag serve --port 8000` runs the API and the built UI; a Qdrant server must be reachable
@@ -1489,6 +1542,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `reconcile` | Repair drift between the manifest and the index. |
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
+| `parse-check [NAME…] [--private]` | Check indexed PDFs' parses against their own text layer (section 13.9; no API call). |
 | `gc` | Delete cached vectors nothing uses (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
@@ -1572,8 +1626,8 @@ activity view of an answer (every model call, tool call and result), and the ser
   is the same model family as the answering model unless changed in Settings. Sets are small (Golden-v1 50 questions,
   EBA 13 test questions), so differences under about 5 points are noise. Drafting questions for tables is not built.
   Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
-- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): parse quality (how well LlamaParse keeps text,
-  tables and reading order), citation accuracy, a Promptfoo red-team run, a regression gate that re-runs the sets on
+- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): parse quality of tables cell by cell and of
+  scanned pages (text is checked, section 13.9), citation accuracy, a Promptfoo red-team run, a regression gate that re-runs the sets on
   every change, and **Langfuse** for tracing real requests (Cloud for public test documents, self-hosted before any
   private one; not the evaluation gate); evals for live web search (once built) and MCP.
 

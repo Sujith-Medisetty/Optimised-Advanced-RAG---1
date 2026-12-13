@@ -65,6 +65,55 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_parse_check(args: argparse.Namespace) -> int:
+    """Check each indexed PDF's parse against the PDF's own text layer, page by page. No model, no paid call."""
+    from rag.eval.parse_check import as_dict, check_document
+    from rag.parsing.cache import ParseCache
+    from rag.store.manifest import SqliteStore
+
+    s = load_settings()
+    manifest = SqliteStore(s.store_path or s.data_dir / "store.sqlite").manifest
+    cache = ParseCache(s.data_dir / "parse_cache")
+    want = [w.lower() for w in args.names]
+    results = []
+    for doc_id in manifest.doc_ids():
+        found = manifest.get_doc(doc_id)
+        if not found:
+            continue
+        meta = found[0]
+        name = Path(meta.source_path).name
+        if meta.doc_type != "pdf" or (want and not any(w in name.lower() for w in want)):
+            continue
+        if meta.owner_id and not args.private:
+            continue
+        parsed = cache.get(meta.file_hash, meta.parser, meta.parser_version)
+        if parsed is None or not Path(meta.source_path).is_file():
+            print(f"{name}: skipped (no cached parse or no original file)")
+            continue
+        doc = check_document(name, Path(meta.source_path), parsed.markdown)
+        results.append(as_dict(doc))
+        sm = doc.summary()
+        weak = "  (text layer out of order or OCR: the numbers below say more about the PDF)"
+        weak = weak if sm["reference_weak"] else ""
+        print(f"\n{name}: {sm['pages_checked']} of {sm['pages_in_pdf']} pages checked{weak}")
+        print(f"  words kept {sm['word_recall']:.1%} · words really on the page {sm['word_precision']:.1%}"
+              f" · numbers kept {sm['number_recall']:.1%} of {sm['numbers']} · reading order {sm['order_median']}")
+        if sm["no_text_layer"]:
+            print(f"  no text layer (not checkable): pages {sm['no_text_layer']}")
+        for m in sm["possible_misreads"]:
+            print(f"  possible misread, page {m['page']}: PDF {m['pdf']} -> parse {m['parse']}")
+        for h in sm["headings_not_on_page"]:
+            print(f"  heading not in the PDF's text, page {h['page']}: {h['headings'][:3]}")
+        for low in sm["low_recall_pages"]:
+            print(f"  page {low['page']} kept {low['recall']:.0%}; lost {low['lost'][:8]} {low['lost_numbers'][:8]}")
+    out_dir = s.data_dir / "reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"parse-check-{datetime.now():%Y%m%d-%H%M%S}.json"
+    out.write_text(json.dumps(results, indent=1, default=str))
+    print(f"\nSaved: {out}")
+    return 0
+
+
 def cmd_route(args: argparse.Namespace) -> int:
     """Dry run: show which parser each file would use. No parsing, no API calls, no cost."""
     from collections import Counter
@@ -741,6 +790,10 @@ def main(argv: list[str] | None = None) -> int:
     parse = sub.add_parser("parse", help="convert one file to Markdown with the configured router")
     parse.add_argument("file")
     parse.set_defaults(func=cmd_parse)
+    pc = sub.add_parser("parse-check", help="check indexed PDFs' parses against their own text layer (no API calls)")
+    pc.add_argument("names", nargs="*", help="only files whose name contains one of these")
+    pc.add_argument("--private", action="store_true", help="also personal files (shared files only by default)")
+    pc.set_defaults(func=cmd_parse_check)
     chunks = sub.add_parser("chunks", help="show how a file is normalized and chunked")
     chunks.add_argument("file")
     chunks.add_argument("--limit", type=int, default=30)

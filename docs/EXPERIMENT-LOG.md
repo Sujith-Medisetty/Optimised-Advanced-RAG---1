@@ -303,3 +303,15 @@ lookups. The three messages with "not in the document" parts each used all 12 lo
 16-60k for the rest); in mq-10 the limit ran out and Part 1 left out the Article 2(2) conditions. Verdict: one agent is
 enough, no sub-agents; the fix is to stop re-searching a part that brings nothing new (to-do 4c). A relevance-score
 cut-off was rejected: answerable everyday-wording questions score as low as 0.44, not-in-document ones up to 0.78.
+
+## 2026-12-13 · Parse quality, text (`rag parse-check`)
+
+The six Golden-v1 PDFs' LlamaParse output (cost-effective tier) against each PDF's own text layer, page by page, with
+running headers and page numbers removed from the reference. Words kept: NIST 99.9%, IPCC 99.7%, EBA 99.6%, budget
+99.5%, Constitution 99.4%, Speckled Band 95.9%. Numbers kept: 100%, 98.4%, 98.8%, 97.4%, 93.5%, 12%. **No misread
+number** after aligning the texts. Every flag checked by hand: the lost numbers are chart tick labels (IPCC), a
+printer's stamp on the Constitution's cover pages, and the Speckled Band's poor OCR layer (the PDF says "£7 ~o" where
+the page and the parse say £750: the parse is better than the PDF's own text). **One real loss:** the two callouts of
+budget Chart 3.1 ("~602,000 lower than 2023 (62% reduction)", "~104,000 lower than 2024 (21% reduction)") are missing;
+the chart's data became a correct table. Headings not in the text layer were read from images (budget page 6, the map
+labels on page 76). Verdict: LlamaParse kept; tables cell by cell and scans remain (to-do 1b.2b).
