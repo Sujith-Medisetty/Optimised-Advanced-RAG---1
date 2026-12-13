@@ -6,6 +6,7 @@ import math
 import httpx
 import pytest
 
+from rag import usage
 from rag.embedding.hashing import HashingEmbedder
 from rag.embedding.voyage import VoyageEmbedder
 from rag.interfaces import EmbeddingError
@@ -83,10 +84,11 @@ def test_voyage_request_shape_and_document_vs_query_input_type() -> None:
 def test_voyage_batches_large_inputs_and_keeps_order() -> None:
     log: list[httpx.Request] = []
     e = VoyageEmbedder("k", "m", dimension=4, batch_size=64, client=voyage_client(log=log), sleep=lambda _: None)
-    out = e.embed_documents([f"t{i}" for i in range(130)])
+    with usage.collecting() as used:
+        out = e.embed_documents([f"t{i}" for i in range(130)])
     assert len(out) == 130 and len(log) == 3  # 64 + 64 + 2
     assert [len(json.loads(r.content)["input"]) for r in log] == [64, 64, 2]
-    assert e.tokens_used == 7 * 130
+    assert used["embed_tokens"] == 7 * 130
 
 
 def test_voyage_reorders_responses_by_index() -> None:

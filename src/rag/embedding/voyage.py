@@ -1,9 +1,7 @@
 """Voyage AI embeddings (managed). REST via httpx.
 
-NOTE: written from the documented shape of POST {base}/embeddings (input, model, input_type, truncation,
-output_dimension -> data[].embedding) but NOT yet exercised against the live service; tested here with a
-mocked transport. Model name, base URL, dimension and batch size are all configuration. Verify against the
-current Voyage docs (model names, dimensions, batch/token limits) before relying on it.
+POST {base}/embeddings (input, model, input_type, truncation, output_dimension -> data[].embedding). Used live by
+the web app; the tests use a mocked transport. Model name, base URL, dimension and batch size are configuration.
 """
 
 from __future__ import annotations
@@ -78,7 +76,6 @@ class VoyageEmbedder:
         self._client = client or httpx.Client(timeout=timeout_seconds)
         self._dimension = dimension or output_dimension
         self.version = f"outdim={output_dimension or 'default'}"
-        self.tokens_used = 0
         self._max_batch_tokens: int | None = None  # learned from the account's own limits when Voyage pushes back
         self._min_interval = 0.0
         self._learned_at = 0.0
@@ -127,7 +124,6 @@ class VoyageEmbedder:
             raise EmbeddingError(
                 f"voyage returned {len(vectors[0])}-dim vectors but {self._dimension} was configured"
             )
-        self.tokens_used += int(payload.get("usage", {}).get("total_tokens", 0))
         usage.add("embed_tokens", int(payload.get("usage", {}).get("total_tokens", 0)))
         return vectors
 
@@ -140,9 +136,9 @@ class VoyageEmbedder:
 
     @property
     def preferred_batch(self) -> int:
-        self._forget_stale_limits()
         """How many passages one round should hold: small once the account's limits are known, so a failure only
         costs a little (the caller stores vectors after every round)."""
+        self._forget_stale_limits()
         if self._max_batch_tokens is None:
             return min(self._batch, ROUND_SIZE)
         return max(1, min(self._batch, ROUND_SIZE, self._max_batch_tokens // max(1, self._avg_tokens)))

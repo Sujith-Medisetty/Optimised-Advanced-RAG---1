@@ -223,7 +223,8 @@ not registered and shows up as a warning. In the web app the router is overridde
 its **mode** (Fast, Cost effective, Agentic, Agentic Plus) and a **page limit** in Settings.
 
 **Cost guard.** `PARSER_MANAGED_MAX_PAGES` (0 = off) keeps PDFs with more pages than the limit off paid parsers.
-`parser_price_per_page` (Settings, Prices) only shows cost; a parse-cache hit costs nothing.
+`parser_price_per_page` (Settings, Prices) only shows cost: LlamaParse reports how many pages it read, and the
+read step shows pages × price. A parse-cache hit costs nothing.
 
 **Parse cache.**
 

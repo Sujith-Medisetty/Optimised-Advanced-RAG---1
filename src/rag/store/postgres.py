@@ -2,8 +2,7 @@
 
 NOTE: written against psycopg 3 and the same Manifest protocol as SqliteManifest, and covered by the shared
 manifest contract tests, but NOT run against a live server in this repo's CI environment (none was available).
-Set TEST_DATABASE_URL to a throwaway database to run those tests. The symbol index (code track) still lives in
-the local SQLite file; a Postgres symbol index is future work.
+Set TEST_DATABASE_URL to a throwaway database to run those tests.
 """
 
 from __future__ import annotations

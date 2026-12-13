@@ -43,7 +43,6 @@ def test_scan_counts_and_ignores(tmp_path: Path) -> None:
     assert "x.py" not in paths and "y.js" not in paths and "HEAD" not in paths
     assert report.by_kind["code_python"]["files"] == 1
     assert report.by_kind["excluded"]["files"] == 1
-    assert len(report.repos) == 1
 
 
 def test_duplicates_detected_but_all_records_kept(tmp_path: Path) -> None:

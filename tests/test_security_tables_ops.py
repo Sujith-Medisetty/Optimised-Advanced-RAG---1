@@ -293,3 +293,12 @@ def test_a_query_cannot_read_any_file_but_the_one_the_tool_opened(csv_file: Path
     other.write_text("secret\nTOPSECRET\n")
     with pytest.raises(tables.QueryError, match="Permission"):
         tables.query(csv_file, "SELECT * FROM " + form.format(p=other, d=tmp_path))
+
+
+def test_a_csv_of_only_blank_lines_and_separators_is_empty_and_text_after_them_is_not(tmp_path: Path) -> None:
+    blank = tmp_path / "b.csv"
+    blank.write_text("\n , ,\n;;\n\"\",\"\"\n")
+    assert tables.query(blank, "SELECT 1")["rows"] == []
+    late = tmp_path / "l.csv"
+    late.write_bytes(b"\n\n,,\nname,city\nZo\xe9,Paris\n")  # cp1252 text after blank lines
+    assert tables.query(late, "SELECT name FROM t")["rows"] == [["Zoé"]]

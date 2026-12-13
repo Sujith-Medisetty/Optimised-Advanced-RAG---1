@@ -1,4 +1,4 @@
-"""File classification by extension. Excluded media/binaries still get a metadata-only record."""
+"""File classification by extension. Only doc and data kinds are indexed; the rest get a metadata-only record."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ CODE_PYTHON = {".py", ".pyi"}
 DOC = {".pdf", ".docx", ".pptx", ".html", ".htm", ".md", ".markdown", ".rst", ".txt", ".eml"}
 DATA = {".csv", ".tsv", ".xlsx", ".xls"}
 CONFIG = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
-# Other source code: searchable, split by lines (no symbol index; only Python has one).
+# Other source code: recognised so it can be left out (code files are never indexed).
 CODE_OTHER = {
     ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".kt", ".scala", ".go", ".rs", ".c", ".h", ".cc",
     ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".sql", ".sh", ".bash", ".zsh", ".tf", ".proto", ".vue",

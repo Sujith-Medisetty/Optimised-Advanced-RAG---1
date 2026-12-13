@@ -8,10 +8,10 @@ import pytest
 from rag.config import Settings
 from rag.discovery.scanner import PdfProbe
 from rag.interfaces import ParsedDocument, ParserError
+from rag.net import request_with_retries
 from rag.parsing.azure_di import AzureDocIntelParser
 from rag.parsing.cache import ParseCache, parse_with_cache
 from rag.parsing.factory import build_router
-from rag.parsing.http import request_with_retries
 from rag.parsing.llamaparse import LlamaParseParser
 from rag.parsing.plain import PlainTextParser
 from rag.parsing.router import ParserRouter, RouterConfig
@@ -270,6 +270,25 @@ def test_llamaparse_v2_upload_poll_and_result(tmp_path: Path) -> None:
     assert doc.markdown == "# Parsed" and doc.parser == "llamaparse" and "agentic_plus" in doc.parser_version
     assert b'"tier": "agentic_plus"' in seen[0].content and b'"version": "latest"' in seen[0].content
     assert seen[0].headers["Authorization"] == "Bearer key" and state["polls"] == 2
+    assert doc.pages is None  # no per-page text: the page count is unknown
+
+
+def test_llamaparse_reports_its_page_count_so_the_read_step_can_be_priced(tmp_path: Path) -> None:
+    from rag.app import read_cost
+
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"%PDF")
+    pages = [{"page_number": n, "markdown": f"page {n}"} for n in (1, 2, 3)]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            return httpx.Response(200, json={"id": "job-1"})
+        return httpx.Response(200, json={"job": {"status": "COMPLETED"}, "markdown": {"pages": pages}})
+
+    p = LlamaParseParser("key", client=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None)
+    doc = p.parse(f)
+    assert doc.pages == 3
+    assert read_cost(doc, False, 0.003) == {"from_cache": False, "pages": 3, "paid_pages": 3, "cost_usd": 0.009}
 
 
 def test_each_llamaparse_mode_is_a_separate_parse_and_unknown_modes_are_refused() -> None:

@@ -225,9 +225,9 @@ def test_index_one_handles_a_single_changed_file(tmp_path: Path) -> None:
     index_paths(app, [root])
     f = root / "doc0.md"
     f.write_text(f.read_text() + "\n\nSingle file update about warehouses.\n")
-    run = index_one(app, f, [root])
+    run = index_one(app, f)
     assert run.indexed == 1 and run.embedded >= 1
-    assert index_one(app, f, [root]).unchanged == 1
+    assert index_one(app, f).unchanged == 1
     assert index_one(app, root / "pic.png" if (root / "pic.png").write_bytes(b"x") else f).skipped == {"excluded": 1}
     app.close()
 

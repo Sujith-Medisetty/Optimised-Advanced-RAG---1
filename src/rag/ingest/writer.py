@@ -55,7 +55,7 @@ def chunk_payload(meta: DocMeta, c: StoredChunk) -> dict[str, Any]:
         "page_start": c.page_start, "page_end": c.page_end,
         "start_line": c.start_line, "end_line": c.end_line,
         "content_hash": c.content_hash, "overlap_before": c.overlap_before, "ordinal": c.ordinal,
-        "source_kind": meta.source_kind, "symbol": c.symbol, "symbol_kind": c.symbol_kind,
+        "source_kind": meta.source_kind,
     }
 
 
@@ -175,7 +175,7 @@ class IndexWriter:
                    else uuid.uuid5(_NAMESPACE, f"{meta.doc_id}|{new_version}|{j}|{c.content_hash}").hex)
             stored.append(StoredChunk(cid, c.content_hash, keys[j], c.text, c.section_path, c.kinds, c.ordinal,
                                       c.page_start, c.page_end, c.start_line, c.end_line, c.overlap_before,
-                                      c.language, c.symbol, c.symbol_kind))
+                                      c.language))
 
         # a changed pipeline (cleanup, chunking, keyword settings) rewrites the stored vectors of kept chunks too;
         # a kept passage with new formatting is rewritten with its text refreshed but its vector reused (no model call)

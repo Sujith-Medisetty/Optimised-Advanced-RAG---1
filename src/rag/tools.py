@@ -96,7 +96,7 @@ class Tools:
 
         return SearchFilter(
             products=tup(kw.get("product")), doc_versions=tup(kw.get("doc_version")),
-            source_kinds=tup(kw.get("source_kinds")), languages=tup(kw.get("language")),
+            source_kinds=tup(kw.get("source_kinds")),
             path_prefix=kw.get("path_prefix"), acl_groups=self.groups, viewer=self.viewer,
             doc_ids=None if self.only_docs is None else tuple(sorted(self.only_docs)),
         )
@@ -162,7 +162,7 @@ class Tools:
 
     def list_documents(self, path_prefix: str | None = None, source_kind: str | None = None,
                        limit: int = 50) -> dict[str, Any]:
-        """List indexed documents (optionally under a folder or of one kind: doc, code, data)."""
+        """List indexed documents (optionally under a folder, or of one kind: doc or data)."""
         out = []
         for doc_id in self.app.manifest.doc_ids():
             state = self.app.manifest.get_doc(doc_id)

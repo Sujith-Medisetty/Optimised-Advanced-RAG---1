@@ -29,7 +29,6 @@ class Unit:
     end_line: int  # exclusive
     language: str | None = None
     overlap_before: str = ""  # only set on fragments of an oversized unit (never hashed)
-    meta: dict[str, object] = field(default_factory=dict, compare=False, hash=False)
     page_end: int | None = None  # last page the unit reaches (None: same as `page`)
     # Per line of `text`: (first page, last page, first original line, end original line exclusive). Lets a piece
     # of a split unit report its own pages and lines. Empty when unknown.

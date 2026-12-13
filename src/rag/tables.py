@@ -120,13 +120,14 @@ def _encoding(path: Path) -> str:
     return "utf-8-sig"
 
 
-def _delimiter(path: Path) -> str:
+def _delimiter(path: Path, encoding: str | None = None) -> str:
     """Tab for .tsv. For .csv, the separator that splits the first rows into the same number (2 or more) of cells:
     a comma, or a semicolon (the usual in much of Europe), a tab or a bar."""
     if path.suffix.lower() == ".tsv":
         return "\t"
     with path.open("rb") as f:
-        encoding = _encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1"
+        if encoding is None:
+            encoding = _encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1"
         head = f.read(65_536).decode(encoding, errors="replace")
     best, width = ",", 1
     for d in _DELIMITERS:
@@ -146,8 +147,9 @@ def _rows(path: Path, sheet: str | None = None) -> Iterator[list[str]]:
     """The rows of the file as text. A row with nothing in it is skipped (blank lines, empty spreadsheet rows)."""
     ext = path.suffix.lower()
     if ext in (".csv", ".tsv"):
-        with path.open(newline="", encoding=_encoding(path), errors="replace") as f:
-            for row in csv.reader(f, delimiter=_delimiter(path)):
+        encoding = _encoding(path)  # read once: telling the encoding can mean decoding the whole file
+        with path.open(newline="", encoding=encoding, errors="replace") as f:
+            for row in csv.reader(f, delimiter=_delimiter(path, encoding)):
                 if any(c.strip() for c in row):
                     yield row
     else:
@@ -680,12 +682,24 @@ def query_many(refs: Sequence[TableRef], sql: str, limit: int = MAX_QUERY_ROWS, 
     return result
 
 
+_SEPARATORS = frozenset(" \t\r\n,;|\"'")
+
+
+def _has_rows(path: Path, sheet: str | None) -> bool:
+    """Whether the file (or sheet) holds any cell with text. For a CSV this stops at the first such line, without
+    telling the encoding first (which can mean reading the whole file)."""
+    if path.suffix.lower() in (".csv", ".tsv"):
+        with path.open(encoding="latin-1") as f:  # latin-1 decodes any byte: only "is anything there" matters
+            return any(not _SEPARATORS.issuperset(line) for line in f)
+    return next(_rows(path, sheet), None) is not None
+
+
 def query(
     path: Path, sql: str, limit: int = MAX_QUERY_ROWS, scrub: bool = True, sheet: str | None = None,
     cache_dir: Path | None = None,
 ) -> dict[str, object]:
     """Run ONE read-only SELECT over a whole file or worksheet (default: the first), exposed as a table `t`."""
-    if next(_rows(path, sheet), None) is None:
+    if not _has_rows(path, sheet):
         return {"columns": [], "rows": [], "truncated": False}
     result = query_many([TableRef(path, sheet, "t")], sql, limit, scrub, cache_dir)
     result.pop("tables", None)
@@ -697,7 +711,7 @@ def describe(
 ) -> dict[str, object]:
     """Column names and types, row count and the first rows: what an agent needs to write a correct query."""
     sheets = sheet_names(path)
-    if next(_rows(path, sheet), None) is None:
+    if not _has_rows(path, sheet):
         return {"sheets": sheets, "columns": [], "rows": 0, "sample": [],
                 "note": "The file (or this sheet) has no header and no rows, so there is nothing to query."}
     with contextlib.ExitStack() as stack:

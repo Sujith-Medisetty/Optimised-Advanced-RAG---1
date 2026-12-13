@@ -175,7 +175,6 @@ def test_filters_on_each_field(make_index: Factory) -> None:
     assert keys(idx, SearchFilter(doc_types=("pdf",))) == {"a2"}
     assert keys(idx, SearchFilter(doc_ids=("docs/a", "docs/c"))) == {"a1", "a3"}
     assert keys(idx, SearchFilter(kinds=("code",))) == {"a3"}
-    assert keys(idx, SearchFilter(languages=("python",))) == {"a3"}
     assert keys(idx, SearchFilter(path_prefix="/data/old")) == {"a2"}
     assert keys(idx, SearchFilter(path_prefix="/data/old/")) == {"a2"}
     assert keys(idx, SearchFilter(path_prefix="/data/old/b.pdf")) == {"a2"}

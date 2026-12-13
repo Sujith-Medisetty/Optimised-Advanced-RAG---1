@@ -40,8 +40,6 @@ class StoredChunk:
     end_line: int
     overlap_before: str
     language: str | None = None
-    symbol: str | None = None
-    symbol_kind: str | None = None
 
 
 class EmbeddingCache:

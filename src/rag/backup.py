@@ -1,4 +1,4 @@
-"""Backup and restore of the LOCAL state: the SQLite store (manifest, embedding cache, symbol index). The embedding
+"""Backup and restore of the LOCAL state: the SQLite store (manifest and embedding cache). The embedding
 cache is the expensive part to lose (it holds every paid vector). The search index lives on the Qdrant SERVER and
 is rebuilt from the manifest and the cache by `rag reconcile`, without paying for embeddings again, so it needs no
 copy here (use Qdrant snapshots if you want a faster restore). A Postgres database is backed up with pg_dump.

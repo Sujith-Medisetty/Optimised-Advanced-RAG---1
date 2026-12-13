@@ -126,7 +126,7 @@ def tokenize(text: str, cfg: AnalyzerConfig | None = None) -> list[str]:
             if k % 2:
                 out.extend(_cjk_tokens(piece))
             elif piece.strip("_-."):
-                out.extend(t for p in re.findall(rf"{_W}+(?:[-.]{_W}+)*", piece) for t in _word_tokens(p, cfg))
+                out.extend(t for p in _WORD.findall(piece) for t in _word_tokens(p, cfg))
     return out
 
 

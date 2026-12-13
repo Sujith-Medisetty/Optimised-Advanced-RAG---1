@@ -18,8 +18,8 @@ from rag.index.base import PUBLIC, SHARED, ChunkRecord, Hit, SearchFilter
 from rag.index.text import SparseVector
 
 DENSE, SPARSE = "dense", "sparse"
-KEYWORD_FIELDS = ("doc_id", "product", "doc_version", "doc_type", "kinds", "language", "path_prefixes",
-                  "acl_groups", "owner_id", "content_hash", "source_kind", "symbol")
+KEYWORD_FIELDS = ("doc_id", "product", "doc_version", "doc_type", "kinds", "path_prefixes",
+                  "acl_groups", "owner_id", "content_hash", "source_kind")
 
 
 def _pid(chunk_id: str) -> str:
@@ -45,7 +45,6 @@ def _flt(f: SearchFilter | None) -> m.Filter | None:
     any_of("doc_type", f.doc_types)
     any_of("kinds", f.kinds)
     any_of("source_kind", f.source_kinds)
-    any_of("language", f.languages)
     if f.path_prefix is not None:
         must.append(m.FieldCondition(key="path_prefixes", match=m.MatchValue(value=f.path_prefix.rstrip("/"))))
     if f.acl_groups is not None:  # mirrors rag.index.base.visible

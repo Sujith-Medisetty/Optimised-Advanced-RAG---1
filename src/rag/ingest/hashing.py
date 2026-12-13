@@ -1,6 +1,7 @@
 """Step 4a: the two fingerprints.
 
-  content hash   fingerprint of the chunk's OWN text only. Used by the diff ("is this chunk unchanged?").
+  content hash   fingerprint of the chunk's OWN text only. Used for point ids and duplicate grouping (the diff
+                 compares identity_hash below, which ignores formatting).
                  Computed in chunker.content_hash.
   embedding key  fingerprint of the exact string sent to the embedding model + model name + version.
                  Used by the embedding cache ("have we already paid for this vector?").

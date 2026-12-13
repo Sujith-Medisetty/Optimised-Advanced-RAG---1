@@ -4,8 +4,8 @@ A reranker reads query and candidate TOGETHER (unlike the embedding comparison, 
 precomputed vectors), so it is slower but much more precise. Implementations:
   * LexicalReranker  offline, deterministic (term coverage + phrase matches). A stand-in for tests and for
                      running with no API; NOT a neural model.
-  * VoyageReranker / CohereReranker  managed cross-encoders (REST via httpx). Written from the documented
-                     request shapes and tested with mocked transports; verify against current docs.
+  * VoyageReranker   managed cross-encoder (REST via httpx), used live by the web app.
+  * CohereReranker   the same for Cohere, command line only; tested with a mocked transport.
 All return (index_into_candidates, score) sorted best-first, scores higher = better.
 """
 
@@ -119,9 +119,8 @@ class VoyageReranker(_RestReranker):
 class CohereReranker(_RestReranker):
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.cohere.com/v2",
                  max_retries: int = 4, timeout_seconds: float = 60.0, client: httpx.Client | None = None,
-                 sleep: Callable[[float], None] = time.sleep, defer_key: bool = False) -> None:
-        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep, "cohere_api_key",
-                         defer_key)
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        super().__init__(api_key, model, base_url, max_retries, timeout_seconds, client, sleep)  # command line only
 
     def rerank(self, query: str, candidates: Sequence[str], top_n: int) -> list[tuple[int, float]]:
         if not candidates:

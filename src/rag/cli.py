@@ -1,4 +1,4 @@
-"""Command line entry point: `rag scan` (Phase 0 discovery)."""
+"""Command line entry point: `rag <command>` (scan, index, search, serve, evaluations and maintenance)."""
 
 from __future__ import annotations
 
@@ -31,12 +31,9 @@ def print_report(r: Report) -> None:
     for k, v in sorted(r.by_kind.items(), key=lambda kv: -kv[1]["bytes"]):
         print(f"  {k:<14}{v['files']:>9,} files {_gb(v['bytes']):>14}")
     print("\nTop extensions:", ", ".join(f"{e}:{n}" for e, n in list(r.by_ext.items())[:12]))
-    print(f"\nGit repos detected: {len(r.repos)}")
-    for repo in r.repos[:10]:
-        print("  ", repo)
     print(f"\nExact duplicates: {r.duplicate_files:,} files in {r.duplicate_groups:,} groups "
           f"({_gb(r.duplicate_bytes)} reclaimable compute; every copy keeps its own citation)")
-    print(f"PDFs needing OCR (no text layer, skipped for now): {len(r.needs_ocr)}")
+    print(f"PDFs with no text layer (need LlamaParse): {len(r.needs_ocr)}")
     for p in r.needs_ocr[:5]:
         print("  ", p)
     print(f"Unreadable: {len(r.unreadable)}")
@@ -88,7 +85,7 @@ def cmd_route(args: argparse.Namespace) -> int:
     shown = 0
     for rec in walk(roots, s.ragignore_path):
         if rec.kind not in ("doc", "data"):
-            continue  # code goes to the code track; excluded files are metadata-only
+            continue  # code, config and excluded files are never indexed
         decision = router.decide(Path(rec.path))
         counts[decision.parser if decision.chain else "(none)"] += 1
         if decision.parser in ("azure", "llamaparse"):
@@ -175,7 +172,9 @@ def cmd_diff(args: argparse.Namespace) -> int:
     new_md, new_parser = _markdown_for(Path(args.new).expanduser())
     old = chunk_markdown(old_md, for_parser(cfg, old_parser))
     new = chunk_markdown(new_md, for_parser(cfg, new_parser))
-    plan = plan_update([c.content_hash for c in old], [c.content_hash for c in new], diff_policy(s))
+    from rag.ingest.hashing import identity_hash  # the writer's diff: formatting-only changes keep their chunks
+
+    plan = plan_update([identity_hash(c.text) for c in old], [identity_hash(c.text) for c in new], diff_policy(s))
     old_keys = {embedding_key(c, args.title, "m") for c in old}
     to_embed = {embedding_key(new[j], args.title, "m") for j in plan.add} - old_keys
     print(f"old: {len(old)} chunks | new: {len(new)} chunks | {plan.reason}")

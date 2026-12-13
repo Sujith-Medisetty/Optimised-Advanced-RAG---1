@@ -396,7 +396,7 @@ class UploadManager:
         old_keys = self.app.writer.chunk_keys(doc_id) if before else set()
         try:
             with credentials.using(self._creds(row.get("user_id", ""))), progress.using(self._watch(trace, upload_id)):
-                irun = index_one(self.app, path, [self.root], owner_id=rec["owner_id"], trace=trace,
+                irun = index_one(self.app, path, owner_id=rec["owner_id"], trace=trace,
                                  force=force)
         except Exception as exc:
             trace.finish("an earlier step failed")

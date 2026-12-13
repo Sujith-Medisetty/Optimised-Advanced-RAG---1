@@ -26,7 +26,6 @@ class RateLimitedEmbedder:
         self._next_at = 0.0
         self._lock = threading.Lock()
         self.model, self.version = inner.model, inner.version
-        self.waited_seconds = 0.0
 
     @property
     def dimension(self) -> int:
@@ -42,7 +41,6 @@ class RateLimitedEmbedder:
             wait = max(0.0, self._next_at - now)
             self._next_at = max(now, self._next_at) + self._interval
         if wait:
-            self.waited_seconds += wait
             self._sleep(wait)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:

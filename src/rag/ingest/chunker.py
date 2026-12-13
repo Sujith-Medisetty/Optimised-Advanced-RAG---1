@@ -76,8 +76,6 @@ class Chunk:
     end_line: int
     language: str | None = None
     overlap_before: str = ""  # context from the previous fragment; NOT hashed, NOT embedded
-    symbol: str | None = None  # code track: qualified name, e.g. "PaymentService.refund"
-    symbol_kind: str | None = None  # function | method | class | module
 
 
 def content_hash(text: str) -> str:

@@ -78,6 +78,11 @@ def _record_file(s: Settings) -> Path:
     return s.data_dir / ".embedding.json"
 
 
+def collection_for(s: Settings, identity: str) -> str:
+    """The collection that holds the vectors of one embedding identity (model, dimension, input format)."""
+    return f"{s.qdrant_collection}_{hashlib.sha1(identity.encode()).hexdigest()[:8]}"
+
+
 def resolve_collection(s: Settings, identity: str) -> tuple[str, bool]:
     """(collection to use, pending). Vectors from different models cannot share a collection, so each embedding setup
     gets its own. `pending` = the setup changed since the data was indexed, so everything must be re-embedded."""
@@ -87,7 +92,7 @@ def resolve_collection(s: Settings, identity: str) -> tuple[str, bool]:
         return s.qdrant_collection, False  # first start (or an older install): keep the collection that is there
     if saved.get("identity") == identity:
         return str(saved.get("collection") or s.qdrant_collection), False
-    return f"{s.qdrant_collection}_{hashlib.sha1(identity.encode()).hexdigest()[:8]}", True
+    return collection_for(s, identity), True
 
 
 def drop_old_collection(s: Settings, old: str, current: str) -> None:
@@ -160,10 +165,8 @@ def build_reranker(s: Settings, deferred: bool = False) -> Reranker | None:
         if not s.voyage_api_key and not deferred:
             return LexicalReranker()
         return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model, defer_key=deferred)
-    if s.reranker == "cohere":
-        if not s.cohere_api_key and not deferred:
-            return LexicalReranker()
-        return CohereReranker(s.cohere_api_key, s.cohere_rerank_model, defer_key=deferred)
+    if s.reranker == "cohere":  # command line only: the web app offers Voyage
+        return CohereReranker(s.cohere_api_key, s.cohere_rerank_model) if s.cohere_api_key else LexicalReranker()
     raise ValueError(f"unknown RERANKER {s.reranker!r} (use lexical, voyage, cohere or none)")
 
 
@@ -215,8 +218,7 @@ class App:
         index = None
         collection = self.collection
         if switched:
-            collection = (f"{s.qdrant_collection}_{hashlib.sha1(ident.encode()).hexdigest()[:8]}"
-                          if s.index_backend == "qdrant" else s.qdrant_collection)
+            collection = collection_for(s, ident) if s.index_backend == "qdrant" else s.qdrant_collection
             index = build_index(s.model_copy(update={"qdrant_collection": collection}), embedder.dimension)
         reranker = build_reranker(s, self.deferred)
         router = build_router(s, self.deferred)
@@ -403,7 +405,7 @@ class IndexRun:
 class Prepared:
     path: Path
     doc_id: str
-    outcome: str  # index | unchanged | touch | remove | skip
+    outcome: str  # index | unchanged | touch | meta | remove | skip
     meta: DocMeta | None = None
     chunks: list[Chunk] = field(default_factory=list)
     note: str = ""
@@ -434,7 +436,7 @@ def read_cost(doc: ParsedDocument, from_cache: bool, price_per_page: float | Non
     return out
 
 
-def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "",
+def prepare(app: App, rec: FileRecord, versions: dict[str, str], owner_id: str = "",
             trace: StageTrace | None = None, force: bool = False) -> Prepared:
     s = app.settings
     path = Path(rec.path)
@@ -505,15 +507,13 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     redacted = 0
     with span(trace, "redact") as step:
         if s.secrets_action != "off":
-            findings = secrets.scan(text)
+            cleaned, findings = secrets.redact(text)  # one pass finds and masks every secret
             kinds = {f.kind for f in findings} | set(table_secrets)
             if kinds and s.secrets_action == "skip":
                 step.update(found=len(findings) + len(table_secrets), action="skipped the file")
                 return drop(f"secrets ({','.join(sorted(kinds))})", redacted=len(findings) + len(table_secrets))
-            if findings:
-                text, found = secrets.redact(text)
-                redacted = len(found)
-            redacted += len(table_secrets)
+            text = cleaned
+            redacted = len(findings) + len(table_secrets)
         step.update(found=redacted, action=s.secrets_action)
 
     with span(trace, "chunk") as step:
@@ -532,10 +532,10 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     return Prepared(path, doc_id, "index", meta, chunks, redacted=redacted)
 
 
-def _safe_prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str],
+def _safe_prepare(app: App, rec: FileRecord, versions: dict[str, str],
                   owner_id: str = "", trace: StageTrace | None = None, force: bool = False) -> Prepared | Failed:
     try:
-        return prepare(app, rec, roots, versions, owner_id, trace, force)
+        return prepare(app, rec, versions, owner_id, trace, force)
     except (ParserError, OSError) as exc:
         return Failed(Path(rec.path), str(exc))
     except Exception as exc:  # a malformed file must never abort a whole run
@@ -580,7 +580,7 @@ def index_paths(
     workers: int | None = None,
     owner_id: str = "",
 ) -> IndexRun:
-    """Index every supported file under `roots`: docs, Python code, config, and tables. `owner_id` makes the
+    """Index every supported file under `roots`: documents and tables. `owner_id` makes the
     documents private to that user ("" = shared company documents)."""
     started = time.perf_counter()
     root_list = [Path(r).expanduser() for r in roots]
@@ -629,14 +629,14 @@ def index_paths(
     if n_workers == 1:
         for rec in records:
             if eligible(rec):
-                handle(_safe_prepare(app, rec, root_list, versions, owner_id))
+                handle(_safe_prepare(app, rec, versions, owner_id))
     else:
         window: deque[Future[Prepared | Failed]] = deque()
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
             for rec in records:
                 if not eligible(rec):
                     continue
-                window.append(pool.submit(_safe_prepare, app, rec, root_list, versions, owner_id))
+                window.append(pool.submit(_safe_prepare, app, rec, versions, owner_id))
                 while len(window) >= n_workers * 4:  # bounded memory; results are applied in order
                     handle(window.popleft().result())
             while window:
@@ -681,7 +681,7 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
         run.pruned += 1
 
 
-def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_id: str = "",
+def index_one(app: App, path: Path, owner_id: str = "",
               trace: StageTrace | None = None, force: bool = False) -> IndexRun:
     """Index (or refresh) a single file. Used by workers and watchers that react to one change event."""
     path = Path(path).expanduser()
@@ -694,10 +694,9 @@ def index_one(app: App, path: Path, roots: Iterable[Path] | None = None, owner_i
     if kind == "excluded":
         run.skip("excluded")
         return run
-    repo = next((str(p) for p in [path.parent, *path.parents] if (p / ".git").exists()), None)
-    rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns, repo_root=repo)
+    rec = FileRecord(str(path), kind, path.suffix.lower(), st.st_size, st.st_mtime_ns)
     run.seen = 1
-    prepared = _safe_prepare(app, rec, list(roots or [path.parent]), pipeline_versions(app), owner_id, trace, force)
+    prepared = _safe_prepare(app, rec, pipeline_versions(app), owner_id, trace, force)
     apply(app, prepared, run, None, trace)
     if trace is not None:
         outcome = "failed" if isinstance(prepared, Failed) else prepared.outcome

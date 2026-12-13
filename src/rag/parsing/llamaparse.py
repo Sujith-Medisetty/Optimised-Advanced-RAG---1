@@ -1,10 +1,9 @@
 """LlamaParse adapter (managed). REST via httpx, so the llama-cloud SDK is not required.
 
 Uses the current (v2) API: POST /api/v2/parse/upload with the file and a `configuration` JSON ({"tier", "version"}),
-then GET /api/v2/parse/{id} until the job completes, then the same URL with expand=markdown_full. Tiers: fast,
-cost_effective, agentic, agentic_plus. Written from LlamaIndex's published API reference and tested here with a mocked
-transport only: it has NOT been exercised against the live service. Base URL, tier, version and any extra
-configuration are settings, because they change.
+then GET /api/v2/parse/{id} until the job completes, then the same URL with expand=markdown,markdown_full. Tiers:
+fast, cost_effective, agentic, agentic_plus. The web app's only reader; the tests use a mocked transport. Base URL,
+tier, version and any extra configuration are settings, because they change.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import httpx
 
 from rag import credentials, progress
 from rag.interfaces import ParsedDocument, ParserError
-from rag.parsing.http import request_with_retries
+from rag.net import request_with_retries
 
 TIERS = ("fast", "cost_effective", "agentic", "agentic_plus")
 SUPPORTED = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"}
@@ -139,8 +138,10 @@ class LlamaParseParser:
         if result.status_code != 200:
             raise ParserError(f"llamaparse result error: HTTP {result.status_code}")
         body: dict[str, Any] = result.json()
-        markdown = paged_markdown((body.get("markdown") or {}).get("pages"))  # keeps page numbers for citations
+        pages = (body.get("markdown") or {}).get("pages")
+        markdown = paged_markdown(pages)  # keeps page numbers for citations
         if not markdown.strip():
             full = body.get("markdown_full")
             markdown = full if isinstance(full, str) else ""
-        return ParsedDocument(markdown, self.name, self.version)
+        # the page count is what LlamaParse charges for: it feeds the read step's cost on the Pipeline page
+        return ParsedDocument(markdown, self.name, self.version, pages=len(pages) if isinstance(pages, list) else None)

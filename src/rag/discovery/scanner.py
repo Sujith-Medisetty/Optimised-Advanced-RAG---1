@@ -1,4 +1,4 @@
-"""Phase 0 discovery: walk SOURCE_PATHS, classify, hash, detect duplicates and scanned PDFs,
+"""Discovery (`rag scan`): walk SOURCE_PATHS, classify, hash, detect duplicates and scanned PDFs,
 estimate tokens and embedding cost. Streaming and memory-bounded (works for 1 TB trees)."""
 
 from __future__ import annotations
@@ -34,9 +34,7 @@ class FileRecord:
     size: int
     mtime_ns: int
     content_hash: str | None = None
-    repo_root: str | None = None
     status: str = "discovered"  # discovered | metadata_only | needs_ocr
-    status_detail: str | None = None
     est_tokens: int = 0
 
 
@@ -47,7 +45,6 @@ class Report:
     total_bytes: int = 0
     by_kind: dict[str, dict[str, int]] = field(default_factory=dict)
     by_ext: dict[str, int] = field(default_factory=dict)
-    repos: list[str] = field(default_factory=list)
     duplicate_groups: int = 0
     duplicate_files: int = 0
     duplicate_bytes: int = 0
@@ -116,26 +113,22 @@ def walk(
     for root in roots:
         root = root.expanduser().resolve()
         if root.is_file():
-            repo = next((str(p) for p in root.parents if (p / ".git").exists()), None)
-            yield _record(root, root.stat(), repo)
+            yield _record(root, root.stat())
         elif root.is_dir():
-            yield from _walk_dir(root, root, spec, None, errors)
+            yield from _walk_dir(root, root, spec, errors)
 
 
-def _record(path: Path, st: os.stat_result, repo_root: str | None) -> FileRecord:
+def _record(path: Path, st: os.stat_result) -> FileRecord:
     kind, _ = classify(path)
     return FileRecord(
         path=str(path), kind=kind, ext=path.suffix.lower(), size=st.st_size, mtime_ns=st.st_mtime_ns,
-        repo_root=repo_root, status="metadata_only" if kind == "excluded" else "discovered",
+        status="metadata_only" if kind == "excluded" else "discovered",
     )
 
 
 def _walk_dir(
-    root: Path, current: Path, spec: pathspec.GitIgnoreSpec | None, repo_root: str | None,
-    errors: list[Path] | None,
+    root: Path, current: Path, spec: pathspec.GitIgnoreSpec | None, errors: list[Path] | None,
 ) -> Iterator[FileRecord]:
-    if repo_root is None and (current / ".git").exists():
-        repo_root = str(current)
     try:
         entries = sorted(os.scandir(current), key=lambda e: e.name)
     except OSError:
@@ -151,11 +144,11 @@ def _walk_dir(
             if e.is_dir(follow_symlinks=False):
                 if e.name in DEFAULT_IGNORE_DIRS or (spec and spec.match_file(rel + "/")):
                     continue
-                yield from _walk_dir(root, p, spec, repo_root, errors)
+                yield from _walk_dir(root, p, spec, errors)
             elif e.is_file(follow_symlinks=False):
                 if e.name in DEFAULT_IGNORE_FILES or (spec and spec.match_file(rel)):
                     continue
-                yield _record(p, e.stat(follow_symlinks=False), repo_root)
+                yield _record(p, e.stat(follow_symlinks=False))
         except OSError:
             if errors is not None:
                 errors.append(p)
@@ -174,12 +167,11 @@ def build_report(
     kind_files: Counter[str] = Counter()
     kind_bytes: Counter[str] = Counter()
     ext_count: Counter[str] = Counter()
-    repos: set[str] = set()
     by_size: dict[int, list[FileRecord]] = defaultdict(list)
 
     for rec in walk(roots, ragignore):
         _, est_class = classify(Path(rec.path))
-        if rec.kind != "excluded":
+        if rec.kind in ("doc", "data"):  # code and config files are never indexed, so they cost nothing
             rec.est_tokens = int(rec.size * TOKENS_PER_BYTE.get(est_class, 0.1))
             if rec.ext == ".pdf" and probe_pdfs:
                 probe = probe_pdf(Path(rec.path))
@@ -187,9 +179,6 @@ def build_report(
                     report.unreadable.append(rec.path)
                 elif not probe.has_text_layer:
                     rec.status, rec.est_tokens = "needs_ocr", 0
-                    rec.status_detail = (
-                        f"{probe.pages_with_text}/{probe.sampled} sampled pages have text"
-                    )
                     report.needs_ocr.append(rec.path)
                 else:
                     # Page-count based estimate beats a bytes heuristic (scans are mostly images).
@@ -198,8 +187,6 @@ def build_report(
         kind_files[rec.kind] += 1
         kind_bytes[rec.kind] += rec.size
         ext_count[rec.ext or "(none)"] += 1
-        if rec.repo_root:
-            repos.add(rec.repo_root)
         by_size[rec.size].append(rec)
         report.total_files += 1
         report.total_bytes += rec.size
@@ -226,7 +213,6 @@ def build_report(
 
     report.by_kind = {k: {"files": kind_files[k], "bytes": kind_bytes[k]} for k in kind_files}
     report.by_ext = dict(ext_count.most_common(25))
-    report.repos = sorted(repos)
     report.largest = sorted(((r.path, r.size) for r in records), key=lambda t: -t[1])[:10]
     report.est_tokens = sum(r.est_tokens for r in records)
     report.est_tokens_deduped = report.est_tokens - dup_tokens

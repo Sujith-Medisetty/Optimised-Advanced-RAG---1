@@ -71,8 +71,7 @@ class SearchFilter:
     doc_versions: tuple[str, ...] | None = None
     doc_types: tuple[str, ...] | None = None
     kinds: tuple[str, ...] | None = None
-    source_kinds: tuple[str, ...] | None = None  # doc | code | data
-    languages: tuple[str, ...] | None = None
+    source_kinds: tuple[str, ...] | None = None  # doc | data
     path_prefix: str | None = None
     acl_groups: tuple[str, ...] | None = None
     viewer: str | None = None
@@ -111,7 +110,6 @@ def matches(payload: Mapping[str, Any], doc_id: str, f: SearchFilter | None) -> 
         and one_of(f.doc_types, payload.get("doc_type"))
         and any_of(f.kinds, payload.get("kinds"))
         and one_of(f.source_kinds, payload.get("source_kind"))
-        and one_of(f.languages, payload.get("language"))
         and (f.path_prefix is None or f.path_prefix.rstrip("/") in (payload.get("path_prefixes") or ()))
         and visible(payload.get("owner_id"), payload.get("acl_groups"), f.acl_groups, f.viewer)
     )
