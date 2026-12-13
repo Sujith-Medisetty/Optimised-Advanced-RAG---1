@@ -2,7 +2,7 @@
 
 The reference is the text embedded in the PDF (read with pypdf). It has no layout, so it says which words and numbers
 are on a page, not how they are arranged. Running headers, footers and page numbers are taken out of it first (a
-line found on a third of the pages or more, or a line that is only a number): a good parse drops them. Each page of
+line found on a tenth of the pages and on three or more, or a line that is only a number): a good parse drops them. Each page of
 the parse (LlamaParse marks pages with form feeds) is then compared with the same page of the PDF:
 
 - **words:** the share of the page's words the parse kept (recall; a word the parse put on the page before or after
@@ -22,14 +22,20 @@ Nothing here calls a model or a paid service; it reads the PDF and the cached pa
 from __future__ import annotations
 
 import html
+import json
 import re
+import time
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rapidfuzz.distance import Indel, Levenshtein
+
+if TYPE_CHECKING:
+    from rag.parsing.cache import ParseCache
+    from rag.store.manifest import DocMeta
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.,][0-9]+)*")
 _TAG = re.compile(r"<[^>]{0,200}>")
@@ -40,7 +46,7 @@ _HEADING = re.compile(r"^#{1,6}\s+(.*)$", re.M)
 MIN_LAYER_WORDS = 15  # fewer embedded words than this: the page is a scan or a figure, not checkable here
 LOW_RECALL = 0.9  # a page that keeps less than this share of its words is listed
 WEAK_ORDER = 0.8  # median order below this: the text layer itself is out of order (columns, OCR)
-REPEATED_SHARE = 1 / 3  # a line on this share of the pages or more is a running header or footer
+REPEATED_SHARE = 0.1  # a line on this share of the pages or more (and on 3 or more) is a running header or footer
 
 
 def clean_markdown(md: str) -> str:
@@ -71,7 +77,8 @@ def tokens(text: str) -> list[str]:
 
 
 def is_number(t: str) -> bool:
-    return any(c.isdigit() for c in t)
+    """A plain number ("42", "0.63", "13,23"); not a word with digits in it ("CO2", "AR6", a footnote mark glued on)."""
+    return _PLAIN_NUMBER.fullmatch(t) is not None
 
 
 def _shape(line: str) -> str:
@@ -79,8 +86,8 @@ def _shape(line: str) -> str:
 
 
 def strip_running_lines(pages: list[str]) -> list[str]:
-    """Each page's text without its running headers and footers (a line, digits ignored, that is on a third of the
-    pages or more) and without lines that are only a number (page numbers)."""
+    """Each page's text without its running headers and footers (a line, digits ignored, that is on a tenth of the
+    pages and on three or more) and without lines that are only a number (page numbers)."""
     seen = Counter(s for p in pages for s in {_shape(line) for line in p.splitlines() if line.strip()})
     limit = max(3, int(len(pages) * REPEATED_SHARE))
     out = []
@@ -101,8 +108,7 @@ def misreads(ref: list[str], got: list[str]) -> list[tuple[str, str]]:
         if op.tag != "replace" or op.src_end - op.src_start != 1 or op.dest_end - op.dest_start != 1:
             continue
         a, b = ref[op.src_start], got[op.dest_start]
-        plain = _PLAIN_NUMBER.fullmatch(a) and _PLAIN_NUMBER.fullmatch(b)  # not a word with a footnote mark glued on
-        if plain and a != b and op.src_start > 0 and op.src_end < len(ref) and a not in in_got and b not in in_ref:
+        if is_number(a) and is_number(b) and a != b and op.src_start > 0 and op.src_end < len(ref) and a not in in_got and b not in in_ref:
             out.append((a, b))
     return out
 
@@ -188,6 +194,8 @@ class DocCheck:
             "low_recall_pages": [{"page": p.page, "recall": round(p.recall, 3), "lost": p.lost_words[:12],
                                   "lost_numbers": p.lost_numbers[:12]}
                                  for p in checked if p.recall < LOW_RECALL],
+            "pages_losing_numbers": sorted(({"page": p.page, "numbers": p.lost_numbers[:12]}
+                                            for p in checked if p.lost_numbers), key=lambda x: -len(x["numbers"])),
             "order_median": order_median,
             "order_low_pages": [p.page for p in checked if p.order is not None and p.order < WEAK_ORDER],
             # the text layer itself is out of order (two columns read across, or an OCR layer): the comparison
@@ -212,3 +220,51 @@ def check_document(name: str, pdf: Path, parsed_markdown: str) -> DocCheck:
 
 def as_dict(doc: DocCheck) -> dict[str, Any]:
     return {"summary": doc.summary(), "pages": [asdict(p) for p in doc.pages]}
+
+
+# ------------------------------------------------------------------------------- stored checks (the Pipeline page)
+def checkable(meta: DocMeta) -> bool:
+    return meta.doc_type == "pdf" and Path(meta.source_path).suffix.lower() == ".pdf"
+
+
+def stored(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
+    """The saved check of this file's current reading, or None."""
+    path = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)
+    try:
+        return json.loads(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+def run_and_store(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
+    """Check this PDF's current reading and save the result beside the reading. None: not a PDF, or no reading."""
+    parsed = cache.get(meta.file_hash, meta.parser, meta.parser_version)
+    pdf = Path(meta.source_path)
+    if not checkable(meta) or parsed is None or not pdf.is_file():
+        return None
+    began = time.perf_counter()
+    doc = check_document(pdf.name, pdf, parsed.markdown)
+    result = {**as_dict(doc), "checked": time.time(), "seconds": round(time.perf_counter() - began, 2),
+              "parser": meta.parser}
+    target = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)
+    cache.write(target, json.dumps(result, default=str))
+    if cache.get(meta.file_hash, meta.parser, meta.parser_version) is None:  # deleted meanwhile: keep no copy
+        target.unlink(missing_ok=True)
+        return None
+    return result
+
+
+def page_texts(cache: ParseCache, meta: DocMeta, page: int) -> dict[str, Any] | None:
+    """One page as the PDF's text layer has it and as the parse has it, for a side-by-side view."""
+    from pypdf import PdfReader
+
+    parsed = cache.get(meta.file_hash, meta.parser, meta.parser_version)
+    pdf = Path(meta.source_path)
+    if not checkable(meta) or parsed is None or not pdf.is_file():
+        return None
+    pages = PdfReader(str(pdf)).pages
+    if not 1 <= page <= len(pages):
+        return None
+    parts = parsed.markdown.split("\f")
+    return {"page": page, "pages": len(pages), "pdf": pages[page - 1].extract_text() or "",
+            "parse": parts[page - 1] if page <= len(parts) else ""}

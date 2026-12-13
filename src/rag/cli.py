@@ -104,6 +104,8 @@ def cmd_parse_check(args: argparse.Namespace) -> int:
             print(f"  possible misread, page {m['page']}: PDF {m['pdf']} -> parse {m['parse']}")
         for h in sm["headings_not_on_page"]:
             print(f"  heading not in the PDF's text, page {h['page']}: {h['headings'][:3]}")
+        for lost in sm["pages_losing_numbers"][:5]:
+            print(f"  page {lost['page']}: numbers not in the parse {lost['numbers'][:8]}")
         for low in sm["low_recall_pages"]:
             print(f"  page {low['page']} kept {low['recall']:.0%}; lost {low['lost'][:8]} {low['lost_numbers'][:8]}")
     out_dir = s.data_dir / "reports"

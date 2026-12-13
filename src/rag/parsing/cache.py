@@ -47,6 +47,15 @@ class ParseCache:
             meta=meta.get("meta", {}),
         )
 
+    def check_path(self, file_hash: str, parser: str, version: str) -> Path:
+        """Where the parse-quality check of this reading is kept (rag.eval.parse_check): beside the reading, so it is
+        deleted with it."""
+        return self._paths(self.key(file_hash, parser, version))[0].with_suffix(".check")
+
+    def write(self, target: Path, text: str) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self._atomic_write(target, text)
+
     def put(self, file_hash: str, doc: ParsedDocument) -> None:
         md_path, meta_path = self._paths(self.key(file_hash, doc.parser, doc.parser_version))
         md_path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +77,7 @@ class ParseCache:
                 continue
         gone = 0
         for md_path, meta_path in paths:
-            for p in (md_path, meta_path):
+            for p in (md_path, meta_path, md_path.with_suffix(".check")):
                 if p.exists():
                     p.unlink(missing_ok=True)
                     gone += p is md_path

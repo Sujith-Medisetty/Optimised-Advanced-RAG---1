@@ -145,6 +145,8 @@ tests/ eval/ scripts/ docs/   development, test data, tools and documents (not p
 `index_one` (in `app.py`) runs this for one file.
 
 - **Every step is timed and recorded;** that record is what the Pipeline page shows.
+- **After the read step,** a PDF's parse is checked against the PDF's own text, in the background (section 13.9);
+  the result shows under **Parse quality** on the file's run.
 - **The read step** also records pages, whether the text came from the parse cache, the pages paid for and (with a
   price per page set) their cost (`read_cost`). **The embed step** records the tokens the provider reported and (with
   an embedding price set) their cost.
@@ -953,7 +955,7 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 | Phase | Done | Main result |
 |---|---|---|
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
-| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 97-100% of the numbers, no misread number |
+| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page |
 | **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises | Golden-v1 49 of 50; faithfulness ~0.93; every "not in the document" trap refused; v12 corrects false premises |
 | **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33) | All attacks blocked; other people's files cannot be reached by any tool |
 
@@ -975,7 +977,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v9 → v12 (12-12) | Privacy and leaks 4/5 → 23/24 → 17/17; off-topic declined; Golden-v1 held at 49/50 | **v12 live**, the only version |
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
-| Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 97-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; tables cell by cell and scans still open |
+| Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1476,8 +1478,20 @@ All that call a model or Voyage spend the owner's keys and need their yes. Resul
 
 ### 13.9 Parse quality
 
-`rag parse-check [NAME…]` (`src/rag/eval/parse_check.py`) checks what LlamaParse made of each indexed PDF. No model
-and no paid call: it reads the original PDF and the cached parse.
+Checks what LlamaParse made of each indexed PDF (`src/rag/eval/parse_check.py`). No model and no paid call: it reads
+the original PDF and the cached parse, in about a second.
+
+#### Where to see it
+
+- **Pipeline page:** open a PDF's run → **Parse quality**. It shows words kept, numbers kept, possible misreads and
+  pages that cannot be checked, then each flagged page. Click a flag (or **Compare a page**) to see that page's text
+  in the PDF beside the parse, with the flagged words marked. The ↻ button checks again.
+- **When it runs:** automatically after every PDF is read (in the background, so the next file does not wait); for a
+  file read before this existed, the first time its panel is opened.
+- **Where it is kept:** beside the cached parse (`data/parse_cache/…/<key>.check`), so deleting or replacing the file
+  deletes it too. Only people who can see the file can see its check.
+- **Command line:** `rag parse-check [NAME…]` checks every shared PDF (`--private` adds personal ones) and saves a
+  report to `data/reports/parse-check-<time>.json`.
 
 #### What it compares with
 
@@ -1491,7 +1505,8 @@ first: a good parse drops them.
 |---|---|
 | **Words kept** | Share of the page's words found in the parse of that page. A word the parse put on the page before or after counts as kept (reported as *moved*) |
 | **Words really on the page** | Share of the parse's words that are on the page. Descriptions of pictures and text read out of charts lower it without being wrong |
-| **Numbers kept** | Share of the page's numbers found in the parse |
+| **Numbers kept** | Share of the page's numbers found in the parse (plain numbers only: "CO2" or "AR6" are words) |
+| **Pages losing numbers** | Pages whose numbers are not all in the parse, the most first: where a figure may be missing |
 | **Possible misreads** | The two texts are aligned word by word. A number replaced by a different one, with the same words on both sides ("fell by 55" / "fell by 65"), is listed. This is the error that turns into a wrong answer |
 | **Headings not on the page** | A parse heading whose words are not in the text layer: invented, or read from an image |
 | **Reading order** | How similar the order of the shared words is (1.0 = same order) |
@@ -1504,12 +1519,12 @@ or an old OCR layer); the report says so, and its numbers then say more about th
 
 | PDF | Words kept | Numbers kept | Misreads | Notes |
 |---|---|---|---|---|
-| NIST AI RMF | 99.9% | 100% of 304 | 0 | |
-| EBA draft RTS | 99.6% | 98.8% of 670 | 0 | Pages 10 and 35 are pictures only |
-| IPCC summary | 99.7% | 98.4% of 1,865 | 0 | Lost numbers are chart tick labels; 5 picture-only pages |
-| Canada budget | 99.5% | 97.4% of 1,993 | 0 | **Real loss:** Chart 3.1's two callouts ("~602,000 lower than 2023 (62% reduction)", "~104,000 lower than 2024") |
-| US Constitution | 99.4% | 93.5% of 648 | 0 | Lost numbers are a printer's stamp on the cover pages ("CONST COV.pdf … PM") |
-| Speckled Band | 95.9% | 12% of 50 | 0 | The PDF is an old magazine scan with a poor OCR layer ("£7 ~o" where the page says £750); the parse is the better text |
+| NIST AI RMF | 99.9% | 100% of 301 | 0 | |
+| EBA draft RTS | 99.9% | 100% of 576 | 0 | Pages 10 and 35 are pictures only |
+| IPCC summary | 99.7% | 98.7% of 1,360 | 0 | Lost numbers are chart tick labels; 6 picture-only pages |
+| Canada budget | 99.8% | 99.7% of 1,893 | 0 | **Real loss**, the only page flagged (31): Chart 3.1's two callouts ("~602,000 lower than 2023 (62% reduction)", "~104,000 lower than 2024") |
+| US Constitution | 99.4% | 92.3% of 428 | 0 | Lost numbers are a printer's stamp on the cover pages ("CONST COV.pdf … PM") |
+| Speckled Band | 95.9% | 12% of 33 | (1) | The PDF is an old magazine scan with a poor OCR layer ("£7 ~o" where the page says £750); the parse is the better text, and the one "misread" is the PDF's |
 
 Everything flagged was checked by hand against the PDF. **Verdict:** LlamaParse is reliable for text and numbers on
 these documents. Its one weakness is short labels drawn inside charts, which it can leave out when it turns a chart
@@ -1521,7 +1536,6 @@ into a table.
   counted in "numbers kept".
 - **Scanned pages** (OCR quality): needs scans whose text is known.
 
-The report is printed and saved to `data/reports/parse-check-<time>.json`.
 
 ## 14. Operating
 
@@ -1730,6 +1744,9 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/overview` | signed in | Everything you can ask about, by kind, with counts and readiness. |
 | `GET /api/pipeline/blueprint` | signed in | The lanes and steps the Pipeline page draws. |
 | `GET /api/pipeline/runs` | signed in | Recent and live processing runs, with per-step timings. |
+| `GET /api/pipeline/parse-check/{upload_id}` | signed in | A PDF's parse checked against its own text (made on first view). |
+| `POST /api/pipeline/parse-check/{upload_id}` | signed in | Check a PDF's parse again. |
+| `GET /api/pipeline/parse-check/{upload_id}/page/{page}` | signed in | One page: the PDF's own text beside the parse. |
 | `GET /api/search` | signed in | Search your files without the assistant. |
 | `GET /api/source` | signed in | The exact lines a citation points to, with a little context. |
 | `GET /api/conversations` | signed in | Your chats (with which ones are answering right now). |

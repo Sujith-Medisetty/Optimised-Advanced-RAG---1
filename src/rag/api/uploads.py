@@ -25,6 +25,7 @@ from rag import credentials, progress, tables
 from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
+from rag.eval import parse_check
 from rag.ingest.trace import Plan, StageTrace
 from rag.store.manifest import DocMeta
 
@@ -347,6 +348,22 @@ class UploadManager:
         if gone:
             self.app.writer.forget_vectors(gone)
 
+    def _check_parse(self, doc_id: str) -> None:
+        """Check a PDF's new reading against the PDF's own text (shown on the Pipeline page). In the background, so the
+        next file does not wait, and never able to fail the file."""
+        state = self.app.manifest.get_doc(doc_id)
+        if state is None or not parse_check.checkable(state[0]) or parse_check.stored(self.app.parse_cache, state[0]):
+            return
+        meta = state[0]
+
+        def run() -> None:
+            try:
+                parse_check.run_and_store(self.app.parse_cache, meta)
+            except Exception:
+                log.exception("parse check of %s failed", meta.source_path)
+
+        threading.Thread(target=run, name="parse-check", daemon=True).start()
+
     # ----------------------------------------------------------------------------------- worker
     def _work(self) -> None:
         while True:
@@ -432,3 +449,4 @@ class UploadManager:
             outcome = "unchanged" if irun.unchanged else "indexed"
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),
                                summary={**summary, "outcome": outcome, "chunks": chunks})
+            self._check_parse(doc_id)

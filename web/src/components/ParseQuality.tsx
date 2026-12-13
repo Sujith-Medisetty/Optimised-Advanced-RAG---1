@@ -1,0 +1,141 @@
+import { AlertTriangle, Columns2, RefreshCw, ScanText } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import type { ParseCheck, ParsePage } from "../types";
+import { Badge, Button, Skeleton, cx, ease, fmtAgo, fmtNum } from "../ui";
+
+type Finding = { page: number; tone: "bad" | "warn" | "neutral"; text: string; marks: string[] };
+
+const pct = (v: number | null) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+
+function findings(s: ParseCheck["summary"]): Finding[] {
+  const out: Finding[] = [];
+  for (const m of s.possible_misreads) out.push({ page: m.page, tone: s.reference_weak ? "neutral" : "bad", text: `Possible misread: the PDF says ${m.pdf}, the parse says ${m.parse}`, marks: [m.pdf, m.parse] });
+  for (const p of s.pages_losing_numbers) out.push({ page: p.page, tone: "warn", text: `${p.numbers.length === 12 ? "12+" : p.numbers.length} number${p.numbers.length === 1 ? "" : "s"} not in the parse: ${p.numbers.slice(0, 6).join(", ")}`, marks: p.numbers });
+  for (const p of s.low_recall_pages) out.push({ page: p.page, tone: "warn", text: `Only ${Math.round(p.recall * 100)}% of the page's words kept`, marks: p.lost });
+  for (const h of s.headings_not_on_page) out.push({ page: h.page, tone: "neutral", text: `Heading not in the PDF's own text (often read from a picture): ${h.headings.slice(0, 2).join(" · ")}`, marks: [] });
+  const seen = new Set<string>();
+  return out.filter((f) => { const k = `${f.page}|${f.text}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => ({ bad: 0, warn: 1, neutral: 2 }[a.tone] - { bad: 0, warn: 1, neutral: 2 }[b.tone]) || a.page - b.page);
+}
+
+function verdict(s: ParseCheck["summary"]): { tone: "ok" | "warn" | "bad" | "neutral"; label: string } {
+  if (s.reference_weak) return { tone: "neutral", label: "PDF's own text is unreliable" };
+  if (s.possible_misreads.length) return { tone: "bad", label: "Possible misread" };
+  if (s.pages_losing_numbers.length || s.low_recall_pages.length || (s.word_recall ?? 1) < 0.97) return { tone: "warn", label: "Check flagged pages" };
+  return { tone: "ok", label: "Faithful" };
+}
+
+function Highlight({ text, marks }: { text: string; marks: string[] }) {
+  const words = marks.filter((m) => m.length > 0);
+  if (!words.length) return <>{text}</>;
+  const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/(\d)(?=(\d{3})+$)/g, "$1,?"));
+  const re = new RegExp(`(?<![\\w.])(${esc.join("|")})(?![\\w])`, "gi");
+  const parts = text.split(re);
+  return <>{parts.map((p, i) => (i % 2 === 1 ? <mark key={i} className="bg-warnsoft text-fg rounded px-0.5">{p}</mark> : p))}</>;
+}
+
+function SideBySide({ uploadId, page, marks, pages, onPage }: { uploadId: string; page: number; marks: string[]; pages: number; onPage: (n: number) => void }) {
+  const [data, setData] = useState<ParsePage | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setData(null); setError("");
+    api<ParsePage>(`/api/pipeline/parse-check/${uploadId}/page/${page}`).then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load the page"));
+  }, [uploadId, page]);
+  return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease} className="mt-3">
+      <div className="flex items-center gap-2 text-xs text-muted">
+        <Columns2 className="size-3.5" />Page
+        <select aria-label="Page to compare" value={page} onChange={(e) => onPage(Number(e.target.value))} className="h-7 rounded-md text-xs px-1.5">
+          {Array.from({ length: pages }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        of {pages}: the PDF's own text beside what the parser made of it
+      </div>
+      {error ? <p className="mt-2 text-xs text-bad">{error}</p> : !data ? <Skeleton className="mt-2 h-40" /> : (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {([["PDF's own text", data.pdf], ["Parse (what search and answers use)", data.parse]] as const).map(([label, text]) => (
+            <div key={label} className="rounded-lg border border-line bg-surface min-w-0">
+              <div className="px-2.5 py-1.5 border-b border-line text-[11px] uppercase tracking-wide text-muted font-medium">{label}</div>
+              <pre className="px-2.5 py-2 text-[12px] leading-relaxed whitespace-pre-wrap break-words max-h-80 overflow-auto font-mono">{text.trim() ? <Highlight text={text} marks={marks} /> : <span className="text-muted">(empty)</span>}</pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+export function ParseQuality({ uploadId }: { uploadId: string }) {
+  const [check, setCheck] = useState<ParseCheck | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "none" | "error">("loading");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<{ page: number; marks: string[] } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setState("loading");
+    api<{ check: ParseCheck | null }>(`/api/pipeline/parse-check/${uploadId}`)
+      .then((r) => { if (live) { setCheck(r.check); setState(r.check ? "ready" : "none"); } })
+      .catch(() => { if (live) setState("error"); });
+    return () => { live = false; };
+  }, [uploadId]);
+
+  async function recheck() {
+    setBusy(true);
+    try { const r = await api<{ check: ParseCheck | null }>(`/api/pipeline/parse-check/${uploadId}`, { method: "POST" }); setCheck(r.check); setState(r.check ? "ready" : "none"); }
+    catch { setState("error"); }
+    finally { setBusy(false); }
+  }
+
+  if (state === "none") return null;
+  const s = check?.summary;
+  const v = s ? verdict(s) : null;
+  const list = s ? findings(s) : [];
+  const stats = s ? [
+    { label: "Words kept", value: pct(s.word_recall), tip: "Share of the page words, in the PDF's own text, that the parse kept" },
+    { label: "Numbers kept", value: pct(s.number_recall), sub: `of ${fmtNum(s.numbers)}`, tip: "Share of the PDF's numbers that the parse kept" },
+    { label: "Possible misreads", value: String(s.possible_misreads.length), tip: "A number replaced by a different one with the same words around it" },
+    { label: "Pages not checkable", value: String(s.no_text_layer.length), tip: "Blank pages, pictures and scans: the PDF has no text to compare with" },
+  ] : [];
+
+  return (
+    <div className="mt-4 rounded-xl border border-line px-4 py-3">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <ScanText className="size-4 text-muted" />Parse quality
+        {v && <Badge tone={v.tone}>{v.label}</Badge>}
+        <span className="flex-1" />
+        {check && <span className="text-xs text-muted font-normal">checked {fmtAgo(check.checked)}</span>}
+        <Button size="icon" variant="ghost" aria-label="Check the parse again" data-tip="Check again" disabled={busy || state === "loading"} onClick={() => void recheck()}><RefreshCw className={cx("size-4", busy && "spin")} /></Button>
+      </div>
+      {state === "loading" ? <Skeleton className="mt-3 h-16" /> : state === "error" ? <p className="mt-2 text-xs text-bad">Could not check this file.</p> : s && (
+        <>
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {stats.map((x) => (
+              <div key={x.label} tabIndex={0} data-tip={x.tip} className="rounded-lg bg-surface2/60 px-3 py-2 cursor-help outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+                <div className="text-[11px] text-muted">{x.label}</div>
+                <div className="text-lg font-semibold tabular">{x.value}{x.sub && <span className="text-xs text-muted font-normal ml-1">{x.sub}</span>}</div>
+              </div>
+            ))}
+          </div>
+          {s.reference_weak && <p className="mt-2.5 text-xs text-muted flex gap-1.5"><AlertTriangle className="size-3.5 shrink-0 mt-px" />The PDF's own text is out of order or a poor scan reading, so these numbers say more about the PDF than about the parse. Compare a page to see.</p>}
+          {s.no_text_layer.length > 0 && <p className="mt-2 text-xs text-muted">Not checkable (no text in the PDF): page{s.no_text_layer.length > 1 ? "s" : ""} {s.no_text_layer.join(", ")}.</p>}
+          {list.length === 0 ? <p className="mt-2.5 text-xs text-muted">Nothing flagged: every checked page kept its words and numbers.</p> : (
+            <ul className="mt-2.5 space-y-1">
+              {list.slice(0, 12).map((f, i) => (
+                <li key={i}>
+                  <button onClick={() => setOpen(open?.page === f.page && open.marks === f.marks ? null : { page: f.page, marks: f.marks })} className={cx("w-full text-left flex items-start gap-2 text-[13px] rounded-md px-2 py-1 cursor-pointer hover:bg-surface2", open?.page === f.page && open.marks === f.marks && "bg-surface2")}>
+                    <Badge tone={f.tone} className="mt-px">Page {f.page}</Badge><span className="min-w-0 break-words">{f.text}</span>
+                  </button>
+                </li>
+              ))}
+              {list.length > 12 && <li className="text-xs text-muted px-2">and {list.length - 12} more</li>}
+            </ul>
+          )}
+          {!open && <button onClick={() => setOpen({ page: list[0]?.page ?? 1, marks: list[0]?.marks ?? [] })} className="mt-2 text-xs text-accent inline-flex items-center gap-1 cursor-pointer hover:underline"><Columns2 className="size-3.5" />Compare a page</button>}
+          <AnimatePresence>{open && <SideBySide uploadId={uploadId} page={open.page} marks={open.marks} pages={s.pages_in_pdf} onPage={(n) => setOpen({ page: n, marks: [] })} />}</AnimatePresence>
+        </>
+      )}
+    </div>
+  );
+}
