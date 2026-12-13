@@ -10,12 +10,14 @@ returned.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from rag import usage
 from rag.index.base import Hit, SearchFilter, VectorIndex
 from rag.index.text import SparseEncoder
 from rag.interfaces import Embedder
@@ -86,6 +88,24 @@ class SearchResponse:
     debug: dict[str, Any] = field(default_factory=dict)
 
 
+class _Clock:
+    """Times the steps of one search into `ms`, and adds each to the open usage collector (search_<step>_ms), so an
+    answer knows how long its searches spent embedding the question, on meaning and keyword search, and reranking."""
+
+    def __init__(self, ms: dict[str, float]) -> None:
+        self.ms = ms
+
+    @contextlib.contextmanager
+    def __call__(self, step: str) -> Iterator[None]:
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            took = (time.perf_counter() - started) * 1000
+            self.ms[step] = round(self.ms.get(step, 0.0) + took, 2)
+            usage.add(f"search_{step}_ms", max(1, round(took)))
+
+
 class Searcher:
     def __init__(
         self,
@@ -125,15 +145,23 @@ class Searcher:
             return SearchResponse(query, (), True, "empty query")
 
         debug: dict[str, Any] = {}
+        ms: dict[str, float] = {}
+        debug["ms"] = ms  # how long each step took, also added to the answer's usage (search_<step>_ms)
+        clock = _Clock(ms)
         try:
-            dense = self._index.search_dense(self._embedder.embed_query(query), flt, cfg.candidates)
+            with clock("embed"):
+                vector = self._embedder.embed_query(query)
+            with clock("meaning"):
+                dense = self._index.search_dense(vector, flt, cfg.candidates)
         except Exception as exc:  # embedding provider down: keyword search still works
             log.warning("query embedding failed, falling back to keyword search only: %s", exc)
             debug["embed_error"] = f"{type(exc).__name__}: {exc}"
             dense = []
-        sparse = self._index.search_sparse(self._encoder.encode_query(query), flt, cfg.candidates)
-        fused = rrf({"dense": dense, "sparse": sparse}, cfg.fuse_k,
-                    {"dense": cfg.dense_weight, "sparse": cfg.sparse_weight})
+        with clock("keyword"):
+            sparse = self._index.search_sparse(self._encoder.encode_query(query), flt, cfg.candidates)
+        with clock("combine"):
+            fused = rrf({"dense": dense, "sparse": sparse}, cfg.fuse_k,
+                        {"dense": cfg.dense_weight, "sparse": cfg.sparse_weight})
         debug.update({
             "dense": [h.chunk_id for h in dense], "sparse": [h.chunk_id for h in sparse],
             "fused": [f.hit.chunk_id for f in fused],
@@ -145,7 +173,8 @@ class Searcher:
         if rerank and self._reranker is not None:
             pool = fused[: cfg.rerank_candidates]
             try:
-                scored = self._reranker.rerank(query, [self._rerank_text(f.hit) for f in pool], len(pool))
+                with clock("rerank"):
+                    scored = self._reranker.rerank(query, [self._rerank_text(f.hit) for f in pool], len(pool))
             except Exception as exc:  # reranker down: keep the fused order rather than failing the search
                 log.warning("reranking failed, using the fused order: %s", exc)
                 debug["rerank_error"] = f"{type(exc).__name__}: {exc}"
@@ -168,7 +197,8 @@ class Searcher:
         if ordered is None:
             ordered = [(f, f.score, {}) for f in fused]
 
-        results = self._assemble(ordered, top_k)
+        with clock("assemble"):
+            results = self._assemble(ordered, top_k)
         debug["returned"] = [r.chunk_id for r in results]
         return SearchResponse(query, tuple(results), False, "", debug)
 

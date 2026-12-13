@@ -154,6 +154,10 @@ SPECS: list[Spec] = [
     Spec("parser_managed_max_pages", "workspace", "number", "Largest PDF sent to LlamaParse (pages)",
          "A cost guard: a PDF with more pages is refused with a clear message instead of being sent. 0 = no limit.",
          "Parsing", lo=0, hi=100000, integer=True, config=True),
+    Spec("parser_price_per_page", "workspace", "number", "Paid reader price per page (USD)",
+         "Optional. What one page costs with LlamaParse (at the mode above) or Azure. Each upload's read step then "
+         "shows its cost; local readers and re-reads from the cache cost nothing.", "Parsing", lo=0, hi=100,
+         config=True),
     # ---- workspace: search tuning
     Spec("search_top_k", "workspace", "number", "Passages given to the assistant", "", "Search tuning", lo=1, hi=50,
          integer=True, config=True),

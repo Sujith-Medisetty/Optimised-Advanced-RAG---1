@@ -140,6 +140,8 @@ class Settings(BaseSettings):
     parser_hard_if_scanned: bool = True
     # Cost guard: documents with more pages than this are NOT sent to a managed parser. 0 = no limit.
     parser_managed_max_pages: int = 0
+    # USD per page charged by the paid parser (LlamaParse at its mode, or Azure). Only used to show each upload's cost.
+    parser_price_per_page: float | None = None
 
     # --- parsing: shared behaviour -----------------------------------------------------------
     parser_timeout_seconds: float = 900.0

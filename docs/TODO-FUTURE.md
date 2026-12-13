@@ -25,7 +25,7 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
 
 ### Phase 1: Retrieval (the foundation)
 - [x] 1. (done 2026-12-12 at 50 by the owner's decision: Golden-v1's 50 hard questions over six documents, plus NIST-AI-RMF-Hard, NIST-Plain-Words and the safety set, are enough for now; grow it only if a new document type needs it) Golden set of ~100 questions over the real documents: factual, numeric, exact-ID, paraphrase, multi-passage, plus ~15 unanswerable. Right passage(s) marked. Drafted with RAGAS test-set generation, **reviewed by the owner**. Existing starting points: `eval/unseen/budget_golden.json`, `eval/orderflow_golden.json`.
-- [ ] 1a. (noted 2026-12-08) **Drafting: our drafter vs RAGAS test-set generation, done with item 1.** Our drafter
+- [x] 1a. (done 2026-12-12: compared on NIST, 20 questions each; both drafters stay in the app; the golden set stops at 50) (noted 2026-12-08) **Drafting: our drafter vs RAGAS test-set generation, done with item 1.** Our drafter
   (Question sets, "Draft with AI") works and stays as it is until then. Its known gap, seen when the hand-written
   `NIST-AI-RMF-Hard` set scored 100% while drafted sets missed these kinds: it writes mostly one-passage questions and
   rarely the hard kinds: joining two distant sections (two definitions of "residual risk"), look-alike ids (MEASURE
@@ -72,7 +72,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 1b.3 (2026-12-12: real distribution measured, median 245 tokens; size ablation run, 500 kept, see EXPERIMENT-LOG) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison (E1, item 4: dropped 2026-12-12), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
 - [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
-- [ ] 1b.6 (partly there: each answer already records model vs tool time, tokens, rerank and embedding tokens and cost; missing: time per indexing stage, parse, chunk, embed, and per search step) Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
+- [x] 1b.6 (done 2026-12-12: every upload's steps were already timed on the Pipeline page, and the embed step now shows the tokens the provider reported and their cost; every search times its steps, embed the question, meaning search, keyword search, combine, rerank, assemble, shown per answer and as a per-run average in Results. Only embedding, reranking, the chat model and an optional paid parser cost money; the other steps cost time only) Per-stage time, tokens and cost (S2, S9).
 
 ### Phase 2: Answers
 - [x] 5. (done 2026-12-12: RAGAS faithfulness, relevancy, correctness and context scores on every answer, next to our judge; DeepEval dropped by the owner as a second copy of the same scores) (RAGAS built and run 2026-12-09; DeepEval left for item 22, where it is the gate) Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.

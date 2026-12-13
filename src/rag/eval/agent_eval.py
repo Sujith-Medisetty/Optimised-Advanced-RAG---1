@@ -47,6 +47,12 @@ LocateFn = Callable[[EvalQuestion], Evidence]  # where a question's evidence is 
 RecordFn = Callable[[EvalQuestion, int, Answer, float], AnswerRecord]
 
 
+
+def search_ms(spent: dict[str, int]) -> dict[str, int]:
+    """The time per search step from an answer's usage counts (search_<step>_ms), e.g. {"rerank": 420}."""
+    return {k[len("search_"):-len("_ms")]: int(v) for k, v in spent.items()
+            if k.startswith("search_") and k.endswith("_ms")}
+
 def count_searches(usage: dict[str, Any]) -> int:
     return sum(1 for e in usage.get("timeline", []) if e.get("kind") == "tool" and e.get("name") == "search_docs")
 
@@ -87,6 +93,7 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         output_tokens=int(u.get("output_tokens", 0)), cache_read_tokens=int(u.get("cache_read_tokens", 0)),
         cost_usd=u.get("cost_usd"), error=ans.error[:300], model_seconds=model_s, tool_seconds=tool_s,
         rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
+        search_ms=search_ms(u),
         voyage_cost_usd=u.get("voyage_cost_usd"), trace=traced,
         retrieval=ans.retrieval.to_json() if ans.retrieval is not None else None)
 
@@ -445,6 +452,7 @@ def search_record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, 
         qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question, answer="",
         seconds=round(seconds, 2), tool_seconds=round(seconds, 2), searches=1, rerank_passages=rerank_candidates,
         rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
+        search_ms=search_ms(u),
         voyage_cost_usd=u.get("voyage_cost_usd"), cost_usd=0.0)
     got = u.get("search")
     if ans.error or not got:

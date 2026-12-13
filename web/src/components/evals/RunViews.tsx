@@ -11,7 +11,7 @@ import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, t
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null; human: string | null;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; search_ms?: Record<string, number>; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string; agreement?: number; rechecked?: number } | null;
   lost_at?: string | null;
   ragas?: RagasScores | null;
@@ -153,6 +153,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                   <div className="border-t border-line p-4 text-sm space-y-3">
                     <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
                     <EvidencePath a={a} />
+                    <SearchSteps ms={a.search_ms} label="Search time by step (all its searches)" />
                     {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
                     {a.missing.length > 0 && <div className="text-bad">Missing (old word rules): {a.missing.join(", ")}</div>}
@@ -242,7 +243,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       <div className="mb-1"><ParamLine p={d.run.params} /></div>
       {d.run.note && <div className="text-sm mt-1">{d.run.note}</div>}
       {d.run.tags.length > 0 && <div className="flex gap-1.5 mt-2">{d.run.tags.map((t) => <Badge key={t} tone="accent">{t}</Badge>)}</div>}
-      {search ? <div className="mt-4"><SearchResults s={search} answers={d.answers as unknown as SearchAns[]} /><div className="text-[13px] text-muted mt-4">Cost of this run: {d.spend.usd == null ? "set the Voyage prices to see dollars" : usd(d.spend.usd)} · {fmtTok(d.spend.rerank_tokens)} rerank tokens · no model tokens</div></div> : <>
+      {search ? <div className="mt-4"><SearchResults s={search} answers={d.answers as unknown as SearchAns[]} /><SearchSteps ms={(s as unknown as { search_ms_mean?: Record<string, number> }).search_ms_mean} label="Search time by step, average per question" /><div className="text-[13px] text-muted mt-4">Cost of this run: {d.spend.usd == null ? "set the Voyage prices to see dollars" : usd(d.spend.usd)} · {fmtTok(d.spend.rerank_tokens)} rerank tokens · no model tokens</div></div> : <>
       <div className="text-[13px] my-4"><JudgeNote j={d.judge} />{d.judge_warning && <div className="text-warn mt-1">⚠ {d.judge_warning}</div>}</div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions graded, ${s.unscored} not graded yet, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not grade (left out until judged again)` : ""}${splitNote(s.by_split as SplitRow | undefined)}`} />
@@ -252,6 +253,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
       <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
+      <SearchSteps ms={(s as unknown as { search_ms_mean?: Record<string, number> }).search_ms_mean} label="Search time by step, average per answer" />
       <Refusals a={(s as unknown as { abstention?: Abstention | null }).abstention} />
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
@@ -357,4 +359,34 @@ function Refusals({ a }: { a?: Abstention | null }) {
     {a.answerable === 0 ? "" : a.checked === 0 ? "Refusals of answerable questions are not known for this run: judge it again to see them." : n === 0 ? `None of the ${a.answerable} answerable questions was refused.`
       : <span className="text-warn">{n} answerable question{n > 1 ? "s" : ""} started by saying it is not in the documents: {a.refused_answerable.join(", ")}. Open {n > 1 ? "them" : "it"} to check (a corrected wrong premise can read like this too).</span>}
   </div>;
+}
+
+// How long each step of searching took (milliseconds). Only embedding the question and reranking call a paid service;
+// the other steps run on this server and cost time only.
+const STEP_LABELS: [string, string, string][] = [
+  ["embed", "Embed the question", "Voyage: turns the question into a vector (paid, tiny)"],
+  ["meaning", "Meaning search", "Qdrant: nearest passages by meaning (this server, time only)"],
+  ["keyword", "Keyword search", "Qdrant: passages sharing the question's words (this server, time only)"],
+  ["combine", "Combine", "Merging the two lists (this server, time only)"],
+  ["rerank", "Rerank", "Voyage: re-orders the best candidates (paid)"],
+  ["assemble", "Assemble", "Grouping duplicates and adding the passages around each result (this server, time only)"],
+];
+
+function SearchSteps({ ms, label }: { ms?: Record<string, number> | null; label: string }) {
+  if (!ms || Object.keys(ms).length === 0) return null;
+  const total = STEP_LABELS.reduce((t, [k]) => t + (ms[k] ?? 0), 0);
+  const fmt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`);
+  return (
+    <div className="text-[13px] mt-3">
+      <div className="text-xs uppercase tracking-wide text-muted mb-1">{label}</div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {STEP_LABELS.filter(([k]) => ms[k] != null).map(([k, name, tip]) => (
+          <span key={k} tabIndex={0} data-tip={tip} className="cursor-help tabular rounded outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+            <span className="text-muted">{name}</span> {fmt(ms[k])}{total > 0 && <span className="text-muted"> ({Math.round((ms[k] / total) * 100)}%)</span>}
+          </span>
+        ))}
+        <span className="tabular"><span className="text-muted">Total</span> {fmt(total)}</span>
+      </div>
+    </div>
+  );
 }

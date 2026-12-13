@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
-from rag import progress
+from rag import progress, usage
 from rag.index.base import PUBLIC, ChunkRecord, VectorIndex, path_prefixes
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import Chunk
@@ -89,6 +89,7 @@ class IndexWriter:
         self.policy = policy or DiffPolicy()
         self.locks: DocLocks = locks or NoLocks()
         self.embed_batch = 128  # vectors are cached after every batch, so a failure keeps what was already paid for
+        self.embed_price_per_mtok: float | None = None  # set from the workspace settings: shows each upload's cost
 
     # ---------------------------------------------------------------------------------- helpers
     def _key(self, c: Any, title: str) -> str:
@@ -182,10 +183,17 @@ class IndexWriter:
                     if refresh or old[i].embed_key != keys[j] or old[i].text != chunks[j].text]
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
         with span(trace, "embed") as step:
-            embedded, hits = self._embed_missing(need)
+            with usage.collecting() as spent:  # this upload's own embedding tokens, as the provider reported them
+                embedded, hits = self._embed_missing(need)
+            tokens = spent.get("embed_tokens", 0)
+            usage.add("embed_tokens", tokens)  # still counted for an answer that uploaded a file while answering
             for transient in ("done", "total", "waiting"):
                 step.pop(transient, None)
             step.update(embedded=embedded, cache_hits=hits, model=type(self.embedder).__name__)
+            if tokens:
+                step["tokens"] = tokens
+                if self.embed_price_per_mtok is not None:
+                    step["cost_usd"] = round(tokens * self.embed_price_per_mtok / 1_000_000, 6)
 
         records = [self._record(meta, stored[j]) for j in [*added, *in_place]]
         updates: dict[str, dict[str, Any]] = {}

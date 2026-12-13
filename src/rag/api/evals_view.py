@@ -181,7 +181,7 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                       "matches": r.trace.get("matches", []), "closest": r.trace.get("closest", []),
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
-            "rerank_tokens": r.rerank_tokens, "error": r.error,
+            "rerank_tokens": r.rerank_tokens, "error": r.error, "search_ms": r.search_ms,
             # search-only runs: the first right rank in each list, and how the right passages were placed
             "search": ({"ranks": {k: v["first"] for k, v in r.search["ranks"].items()},
                         "pieces": {k: v["pieces"] for k, v in r.search["ranks"].items()},

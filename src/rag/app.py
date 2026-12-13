@@ -45,7 +45,7 @@ from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_p
 from rag.ingest.sync import UpdateReport
 from rag.ingest.trace import StageTrace, span
 from rag.ingest.writer import IndexWriter
-from rag.interfaces import Embedder, EmbeddingError, ParserError
+from rag.interfaces import Embedder, EmbeddingError, ParsedDocument, ParserError
 from rag.parsing.cache import ParseCache, parse_with_cache
 from rag.parsing.factory import build_router
 from rag.parsing.router import ParserRouter
@@ -238,6 +238,7 @@ class App:
             if callable(close):
                 close()
         self.embedder = self.writer.embedder = self.searcher._embedder = embedder  # noqa: SLF001
+        self.writer.embed_price_per_mtok = s.voyage_embed_price_per_mtok
         self.searcher._reranker = reranker  # noqa: SLF001
         self.searcher.config = search_config(s)
         self.writer.policy = diff_policy(s)
@@ -291,6 +292,7 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     encoder = SparseEncoder(avg_len=s.sparse_avg_len)
     locks = None if ephemeral else FileDocLocks(s.data_dir / "locks")
     writer = IndexWriter(index, manifest, cache, embedder, encoder, diff_policy(s), locks)  # type: ignore[arg-type]
+    writer.embed_price_per_mtok = s.voyage_embed_price_per_mtok
     if pending:  # the data was indexed with a different embedding setup: start clean, files need re-embedding
         writer.forget_all()  # also the old model's cached vectors, which nothing can use any more
         if not ephemeral:
@@ -415,6 +417,23 @@ class Failed:
 
 
 # ----------------------------------------------------------------------------------- prepare
+PAID_PARSERS = frozenset({"llamaparse", "azure"})
+
+
+def read_cost(doc: ParsedDocument, from_cache: bool, price_per_page: float | None) -> dict[str, Any]:
+    """What reading a file cost, for its parse step: pages, whether it came from the cache, and (for a paid reader
+    with a price set) the dollars. A local reader and a re-read from the cache cost nothing."""
+    out: dict[str, Any] = {"from_cache": from_cache}
+    if doc.pages:
+        out["pages"] = doc.pages
+    if doc.parser in PAID_PARSERS:
+        paid = 0 if from_cache else (doc.pages or 0)
+        out["paid_pages"] = paid
+        if price_per_page is not None and (paid or from_cache):
+            out["cost_usd"] = round(paid * price_per_page, 6)
+    return out
+
+
 def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, str], owner_id: str = "",
             trace: StageTrace | None = None, force: bool = False) -> Prepared:
     s = app.settings
@@ -458,9 +477,10 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     table_secrets: list[str] = []
     if source_kind == "doc":
         with span(trace, "parse") as step:
-            doc, _ = parse_with_cache(app.router, app.parse_cache, path, file_hash)
+            doc, from_cache = parse_with_cache(app.router, app.parse_cache, path, file_hash)
             step.pop("now", None)
             step.update(parser=doc.parser, characters=len(doc.markdown))
+            step.update(read_cost(doc, from_cache, s.parser_price_per_page))
         text, parser, parser_version = doc.markdown, doc.parser, doc.parser_version
         if parser != "plain" and rec.size and not text.strip():
             raise ParserError(f"{parser} returned no text for {path.name}; keeping what was indexed before")

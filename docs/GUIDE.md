@@ -138,7 +138,8 @@ tests/ eval/ scripts/ docs/   development, test data, tools and documents (not p
 ### 4.1 The whole flow
 
 `index_one` (in `app.py`) runs this for one file. Every step is timed and recorded; that record is what the
-Pipeline page shows. The design rule behind it: **the final set of chunks is always exactly what the chunker
+Pipeline page shows; the embed step also records the tokens the provider reported and, when an embedding price is
+set in Settings, their cost (`IndexWriter.embed_price_per_mtok`). The design rule behind it: **the final set of chunks is always exactly what the chunker
 produces from the new text.** The diff and the caches only decide which *work* can be skipped; they never change the
 *result*. Tests compare the incremental path with a from-scratch rebuild and require them to be identical.
 
@@ -835,6 +836,12 @@ new version.
 
 Accuracy is the gate; speed, tokens and cost are optimised inside it. Two layers:
 
+
+**Time per search step.** Every search times its steps (`Searcher`, `debug["ms"]`): embed the question (Voyage, paid),
+meaning search and keyword search (Qdrant, time only), combine, rerank (Voyage, paid) and assemble. Each step is also
+added to the answer's usage as `search_<step>_ms`, so an answer knows how long all its searches spent per step. In
+Results each answer shows its steps, and a run shows the average per answer (`search_ms_mean`). Only embedding,
+reranking, the chat model and an optional paid parser cost money; every other step costs time only.
 ### 13.1 Retrieval
 
 `rag eval GOLDEN`: golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
@@ -1323,6 +1330,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Parsing** (admins) | | | | |
 | LlamaParse mode | `llamaparse_tier` | admin | cost_effective | How hard LlamaParse works on each page. More capable modes cost more credits per page, charged to whoever adds the file, on their own LlamaParse key (check LlamaIndex's pricing page). Applies to files added from now on. |
 | Largest PDF sent to LlamaParse (pages) | `parser_managed_max_pages` | admin | 0 | A cost guard: a PDF with more pages is refused with a clear message instead of being sent. 0 = no limit. |
+| Paid reader price per page (USD) | `parser_price_per_page` | admin | none | Optional. What one page costs with LlamaParse (at the mode above) or Azure. Each upload's read step then shows its cost; local readers and re-reads from the cache cost nothing. |
 | **Search tuning** (admins) | | | | |
 | Passages given to the assistant | `search_top_k` | admin | 8 |  |
 | Candidates fetched per question | `search_candidates` | admin | 60 |  |

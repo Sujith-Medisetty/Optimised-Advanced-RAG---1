@@ -37,4 +37,5 @@ def voyage_fields(spent: dict[str, int], rerank_price: float | None,
     rr, em = int(spent.get("rerank_tokens", 0)), int(spent.get("embed_tokens", 0))
     cost = round((rr * rerank_price + em * embed_price) / 1_000_000, 6) if rerank_price is not None \
         and embed_price is not None else None
-    return {"rerank_tokens": rr, "embed_tokens": em, "voyage_cost_usd": cost}
+    steps = {k: int(v) for k, v in spent.items() if k.startswith("search_") and k.endswith("_ms")}
+    return {"rerank_tokens": rr, "embed_tokens": em, "voyage_cost_usd": cost, **steps}  # + time per search step

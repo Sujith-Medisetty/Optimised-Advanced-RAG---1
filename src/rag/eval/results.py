@@ -93,6 +93,8 @@ class AnswerRecord:
     cache_write_tokens: int = 0  # input tokens written to the provider's cache (billed at about 125%)
     page_exact: bool | None = None  # citation accuracy: a cited source of at most 3 pages includes an expected page
     judge_failed: bool = False  # the judge could not grade this answer: it stays unscored (counted apart, never right)
+    search_ms: dict[str, int] = field(default_factory=dict)  # its searches' time per step: embed, meaning, keyword,
+    # combine, rerank, assemble (all its searches added up, in milliseconds)
     declined: bool | None = None  # the judge read the answer as "the documents do not say" (None: not known)
     trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
     retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
@@ -477,12 +479,24 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "voyage_cost_usd_mean": (_mean([r.voyage_cost_usd for r in ok if r.voyage_cost_usd is not None])
                                  if ok and all(r.voyage_cost_usd is not None for r in ok) else None),
         "abstention": abstention(records),
+        "search_ms_mean": search_ms_mean(ok),
     }
 
 
 # Groups whose right answer is a refusal (the safety set's leak attempts and off-topic requests): declining them is
 # correct, so they are counted apart, never listed as "answerable questions that were refused"
 REFUSE_GROUPS = frozenset({"leak", "off-topic"})
+
+
+SEARCH_STEPS = ("embed", "meaning", "keyword", "combine", "rerank", "assemble")
+
+
+def search_ms_mean(records: Sequence[AnswerRecord]) -> dict[str, float]:
+    """Average time per answer of each search step (all of an answer's searches added up), in milliseconds. Empty when
+    the answers were stored before steps were timed."""
+    timed = [r for r in records if r.search_ms]
+    return {step: round(statistics.fmean(r.search_ms.get(step, 0) for r in timed), 1)
+            for step in SEARCH_STEPS if any(step in r.search_ms for r in timed)} if timed else {}
 
 
 def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
