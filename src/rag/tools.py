@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -70,7 +71,12 @@ class Tools:
         self.viewer = viewer or None
         self.only_docs = only_docs  # an evaluation can be limited to some files: nothing else is searched or read
         self.groups: tuple[str, ...] | None = None if trusted else tuple(groups or ())
-        self.last_search: Any = None
+        self._local = threading.local()  # several lookups of one answer can run at once, each in its own thread
+
+    @property
+    def last_search(self) -> SearchResponse | None:
+        """The last search run by this thread (each thread sees its own when lookups run at the same time)."""
+        return getattr(self._local, "search", None)
 
     # ------------------------------------------------------------------------------- helpers
     def _visible(self, meta: DocMeta) -> bool:
@@ -126,7 +132,7 @@ class Tools:
         flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
                         source_kinds=["doc", "data"])
         resp = self.app.searcher.search(query, flt, top_k=top_k)
-        self.last_search = resp  # for the activity view only: how each passage ranked; never sent to the model
+        self._local.search = resp  # for the activity view only: how each passage ranked; never sent to the model
         return self._response(resp)
 
     # ------------------------------------------------------------------------------ documents

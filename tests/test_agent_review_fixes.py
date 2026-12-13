@@ -122,10 +122,44 @@ def test_tool_output_in_one_answer_has_a_size_budget(stack: Any, monkeypatch: py
     batch = calls(*(ToolCall(f"t{i}", "list_documents", {}) for i in range(3)))
     ctx.agent.llm = fake = Scripted([batch, says("Done.")])
     evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "list my files please now"}))
-    assert sum(1 for e in evs if e["type"] == "tool") == 1
+    # the three run together; the first fills the space, so the other two are not given to the model
+    results = [e for e in evs if e["type"] == "tool_result"]
+    assert [r["ok"] for r in results] == [True, False, False] and "space allowed" in results[1]["summary"]
+    assert next(e for e in evs if e["type"] == "final")["usage"]["tool_calls"] == 1
     sent = json.dumps(fake.seen[-1])
     assert "filled the space allowed" in sent or "fill the space allowed" in sent
     assert sent.count("already fill the space allowed") == 2
+
+
+def test_lookups_asked_in_one_step_run_at_the_same_time_and_come_back_in_order(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time as _time
+
+    from rag.tools import Tools
+    _, ctx = stack
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def slow_outline(self, path: str):  # type: ignore[no-untyped-def]  # (the tool's schema reads these hints)
+        """The headings of a document (slowly)."""
+        _time.sleep(0.4)
+        with lock:
+            seen.append(threading.current_thread().name)
+        return {"path": path, "headings": []}
+    monkeypatch.setattr(Tools, "get_document_outline", slow_outline)
+    batch = calls(*(ToolCall(f"t{i}", "get_document_outline", {"path": f"doc{i}.md"}) for i in range(3)))
+    ctx.agent.llm = fake = Scripted([batch, says("Done.")])
+    t0 = _time.monotonic()
+    evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "outline three documents please"}))
+    took = _time.monotonic() - t0
+    assert [e["ok"] for e in evs if e["type"] == "tool_result"] == [True, True, True]
+    assert took < 1.0, f"three 0.4 s lookups took {took:.2f} s: they ran one after another"
+    assert len(set(seen)) == 3, "each lookup ran in its own thread"
+    replies = [c for m in fake.seen[-1] if isinstance(m["content"], list) for c in m["content"]
+               if c.get("type") == "tool_result"]
+    assert [c["tool_use_id"] for c in replies] == ["t0", "t1", "t2"], "results go back in the order asked"
+    assert [json.loads(c["content"])["path"] for c in replies] == ["doc0.md", "doc1.md", "doc2.md"]
 
 
 # ------------------------------------------------------------------------------------------------ A6

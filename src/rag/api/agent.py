@@ -16,6 +16,7 @@ key, model id) is each person's own choice; without any model chat says so plain
 
 from __future__ import annotations
 
+import contextvars
 import inspect
 import json
 import logging
@@ -24,6 +25,7 @@ import time
 import types
 import typing
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Annotated, Any, TypedDict
 
@@ -47,6 +49,7 @@ log = logging.getLogger(__name__)
 TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
               "list_documents", "describe_table", "query_table", "query_tables"]
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
+MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (provider rate limits)
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
 SNIPPET_CHARS = 320
@@ -422,16 +425,26 @@ class Agent:
                   room: int = MAX_TOOL_RESULT_CHARS) -> tuple[dict[str, Any], str]:
         """Run one call and return (result, the text the model is sent). `room`: how much tool output this answer
         may still add; a result longer than that (or than MAX_TOOL_RESULT_CHARS) is cut, and says so."""
+        result, failed = self._fetch(tools, call, files)
+        return (result, "") if failed else self._finish(call, result, refs, room)
+
+    def _fetch(self, tools: Tools, call: ToolCall, files: FileTools | None = None) -> tuple[dict[str, Any], bool]:
+        """Do the lookup itself (search, read, query): (result, whether it failed before producing anything). Safe to
+        run for several calls of one answer at once: it touches nothing the answer shares."""
         if call.name not in self._names(files):
-            return {"error": f"unknown tool {call.name!r}"}, ""
+            return {"error": f"unknown tool {call.name!r}"}, True
         fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
         try:
-            result = fn(**call.input)
+            return fn(**call.input), False
         except TypeError as exc:  # the model sent wrong arguments
-            return {"error": f"bad arguments: {exc}"}, ""
+            return {"error": f"bad arguments: {exc}"}, True
         except Exception as exc:  # a disk or database failure in a file tool: the answer goes on and says so
             log.exception("tool %s failed", call.name)
-            return {"error": f"{call.name} failed ({type(exc).__name__}). Nothing more was changed."}, ""
+            return {"error": f"{call.name} failed ({type(exc).__name__}). Nothing more was changed."}, True
+
+    def _finish(self, call: ToolCall, result: dict[str, Any], refs: Refs, room: int) -> tuple[dict[str, Any], str]:
+        """Number the passages, mark what was shown and cut the text to `room`. Runs one call at a time, in the order
+        the model asked, so citation numbers and the size limit come out the same however the lookups ran."""
         result = relativize(result, self.cfg.uploads_root) if self.cfg.uploads_root else result
         annotate(call.name, result, refs, self.cfg.skip_seen_passages, call.input)
         text = json.dumps(result, default=str, ensure_ascii=False)
@@ -693,34 +706,65 @@ class Turn:
         return "seed" if ok and ask else "model"
 
     def run_tools(self, state: GraphState) -> dict[str, Any]:
-        """Run the calls the model asked for, in order, within the turn's two limits: the number of lookups and the
-        total size of what they return. A call past either limit is not run; the model is told so."""
+        """Run the calls the model asked for within the turn's two limits: the number of lookups and the total size of
+        what they return. A call past either limit is not run; the model is told so. Several read-only lookups asked
+        in one step run at the same time (a question about several documents waits for the slowest lookup, not for
+        all of them in turn); their results are then taken in the model's order, so the answer is the same."""
         write = get_stream_writer()
         made, used = state["calls_made"], state["tool_chars"]
-        out: list[BaseMessage] = []
-        for i, tc in enumerate(getattr(state["messages"][-1], "tool_calls", [])):
-            refused = (LIMIT_REACHED if made >= self.opts.max_tool_calls
-                       else BUDGET_SPENT if used >= MAX_TURN_TOOL_CHARS else "")
-            if refused:  # every call still needs a reply, or the provider refuses the next request
-                out.append(ToolMessage(json.dumps({"error": refused}), tool_call_id=tc["id"] or f"call_skip_{i}",
-                                       status="error"))
+        asked = list(getattr(state["messages"][-1], "tool_calls", []))
+        full = used >= MAX_TURN_TOOL_CHARS  # the space for lookups is already spent: nothing in this step runs
+        calls: list[ToolCall | None] = []  # None: over a limit, not run
+        for tc in asked:
+            if full or made + sum(c is not None for c in calls) >= self.opts.max_tool_calls:
+                calls.append(None)
                 continue
-            made += 1
-            call = ToolCall(tc["id"] or f"call_{made}", tc["name"], dict(tc["args"]))
+            calls.append(ToolCall(tc["id"] or f"call_{made + len(calls) + 1}", tc["name"], dict(tc["args"])))
+        run = [c for c in calls if c is not None]
+        for call in run:
             write({"type": "tool", "id": call.id, "name": call.name, "input": call.input})
+
+        def fetch(call: ToolCall) -> tuple[dict[str, Any], bool, int, Any]:
             t0 = time.monotonic()
             with credentials.using(self.creds):
-                result, payload = self.agent._run_tool(self.tools, call, self.refs, self.files,
-                                                       room=MAX_TURN_TOOL_CHARS - used)
-            ms = int((time.monotonic() - t0) * 1000)
+                result, failed = self.agent._fetch(self.tools, call, self.files)
+            trace = getattr(self.tools, "last_search", None) if call.name == "search_docs" else None
+            return result, failed, int((time.monotonic() - t0) * 1000), trace
+
+        together = len(run) > 1 and not any(c.name in FILE_TOOLS for c in run)  # never two file changes at once
+        if together:
+            with ThreadPoolExecutor(max_workers=min(len(run), MAX_PARALLEL_LOOKUPS)) as pool:
+                fetched = list(pool.map(lambda c: contextvars.copy_context().run(fetch, c), run))
+        else:
+            fetched = []
+            for call in run:  # in turn: a later call sees what an earlier one changed
+                fetched.append(fetch(call))
+
+        out: list[BaseMessage] = []
+        got = iter(fetched)
+        for i, planned in enumerate(calls):
+            if planned is not None:
+                result, failed, ms, trace = next(got)
+            if planned is None or used >= MAX_TURN_TOOL_CHARS:
+                # every call still needs a reply, or the provider refuses the next request
+                refused = BUDGET_SPENT if full or planned is not None else LIMIT_REACHED
+                out.append(ToolMessage(json.dumps({"error": refused}),
+                                       tool_call_id=(planned.id if planned else asked[i]["id"]) or f"call_skip_{i}",
+                                       status="error"))
+                if planned is not None:  # it was shown as started: close it in the activity view
+                    write({"type": "tool_result", "id": planned.id, "name": planned.name, "ok": False, "ms": ms,
+                           "summary": "not used: earlier lookups filled the space allowed"})
+                continue
+            call = planned
+            made += 1
+            result, payload = (result, "") if failed else self.agent._finish(call, result, self.refs,
+                                                                               MAX_TURN_TOOL_CHARS - used)
             ok = "error" not in result
             self.timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
             event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
                      "summary": summarize_result(call.name, result)}
-            if call.name == "search_docs" and ok:
-                trace = search_trace(getattr(self.tools, "last_search", None))
-                if trace:
-                    event["trace"] = trace
+            if call.name == "search_docs" and ok and (shown := search_trace(trace)):
+                event["trace"] = shown
             write(event)
             content = payload or json.dumps(result)
             used += len(content)

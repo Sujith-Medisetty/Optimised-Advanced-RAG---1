@@ -601,7 +601,11 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
   the tokens used so far (in, re-read from cache, out) and how full the conversation is against this budget.
 - **model:** one call with the tools bound and the system prompt (the prompt version, plus the person's memory block,
   identical on every call of a turn so the provider can cache it).
-- **tools:** run every call the model asked for, as the asking person (section 8.2).
+- **tools:** run every call the model asked for, as the asking person (section 8.2). Several lookups asked in one step
+  (say a search in each of three documents) run **at the same time**, up to 4, so the step takes as long as the
+  slowest lookup; their results are then taken in the order asked, so passage numbers, the size limit and the answer
+  are the same as one after another. A step that changes a file runs its calls in turn. One agent answers; there are
+  no sub-agents (a question with several parts is answered by the same loop, within the lookup limit).
 - **Lookup limit.** After the allowed number of lookups (12 by default, per person) a nudge forces an answer with what
   it has, and the last call forbids tool calls where the provider allows it.
 - **Blank answers.** If the model returns no words, it is asked once more with no tools; still blank → an error, and
@@ -1117,8 +1121,9 @@ instructions) and stores every answer in `data/eval/results.sqlite`.
 
 - **Built in** (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, and `safety` 33 (16 planted
   attacks in the `eval/safety/` documents, 8 leak requests, 6 off-topic requests, 3 questions it must still answer).
-- **Made on the Evals page** (for example Golden-v1, 50 hard questions over six documents): stored in
-  `data/eval/results.sqlite`.
+- **Made on the Evals page** (for example Golden-v1, 50 hard questions over six documents; Multi-Questions, 10
+  messages that each ask 3 to 6 Golden-v1 questions at once, about one document or several, to show whether one
+  agent handles many parts within its lookup limit): stored in `data/eval/results.sqlite`.
 - A set lists the files it needs, and the runner refuses to start without them.
 - **Dev and test split:** questions are split dev (about 70%, used while tuning) and test (about 30%, held back) by a
   hash of the question id, so the split never changes; results show both separately.

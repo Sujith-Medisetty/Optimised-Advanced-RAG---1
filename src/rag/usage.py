@@ -8,10 +8,12 @@ made with no collector open costs nothing and changes nothing."""
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Iterator
 from contextvars import ContextVar
 
 _current: ContextVar[dict[str, int] | None] = ContextVar("usage_collector", default=None)
+_LOCK = threading.Lock()  # lookups of one answer may run at once and add to the same counts
 
 
 @contextlib.contextmanager
@@ -27,7 +29,8 @@ def collecting() -> Iterator[dict[str, int]]:
 def add(kind: str, n: int) -> None:
     counts = _current.get()
     if counts is not None and n:
-        counts[kind] = counts.get(kind, 0) + int(n)
+        with _LOCK:
+            counts[kind] = counts.get(kind, 0) + int(n)
 
 
 def voyage_fields(spent: dict[str, int], rerank_price: float | None,

@@ -192,6 +192,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | To build |
 | B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
 | B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | To build |
+| B9 | Several questions in one message: every part answered, within the lookup limit (one document or several, with "not in the document" parts mixed in) | Multi-Questions set: 10 messages of 3-6 verified Golden-v1 parts, judged per part | Ours (decides whether sub-agents are needed) | Partial (built 2026-12-13, waiting for approval and a run) |
 
 ## 14b. Other capabilities (outside the document pipeline; not yet in the matrix)
 These are separate doors into the system. Each needs its own checks before it is called production-ready. Master plan: Phase 9 (items 41-43).

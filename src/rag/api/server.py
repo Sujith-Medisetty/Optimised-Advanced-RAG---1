@@ -1017,6 +1017,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                                          "tools": list(got.trace.values())})
                 yield sse({"type": "done"})
             except Exception as exc:  # never leave the browser hanging on a broken stream
+                log.exception("chat answer failed")
                 yield sse({"type": "error", "message": f"Something went wrong ({type(exc).__name__})."})
             finally:
                 c.chat_slots.release()
