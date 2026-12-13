@@ -9,6 +9,12 @@ type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
 const field = "field block w-full h-9 rounded-lg border border-line bg-surface px-3 text-sm";
 
+type Conn = "answer" | "judge";
+type ModelList = { list: string[]; loading: boolean; error: string };
+const EMPTY_LIST: ModelList = { list: [], loading: false, error: "" };
+const MODEL_KEYS = new Set(["model_name", "compaction_model", "judge_model_name"]);
+const OTHER = "__other__";
+
 export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const toast = useToast();
   const isAdmin = me.user.role === "admin";
@@ -16,8 +22,9 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [shown, setShown] = useState<Record<string, string>>({}); // secrets the person chose to reveal (plaintext, only in memory)
   const [saving, setSaving] = useState(false);
-  const [models, setModels] = useState<Record<string, string[]>>({});
-  const [loadingModels, setLoadingModels] = useState(false);
+  // the models each connection's key can use, loaded by themselves: one box per model, a list when it can be loaded
+  const [models, setModels] = useState<Record<Conn, ModelList>>({ answer: EMPTY_LIST, judge: EMPTY_LIST });
+  const [typing, setTyping] = useState<Record<string, boolean>>({}); // model fields switched to "type another id"
   const [confirm, setConfirm] = useState<string | null>(null); // the server asked before re-embedding every file
 
   const load = useCallback(() => api<SettingsView>("/api/settings").then(setView).catch((e) => toast("bad", e.message)), [toast]);
@@ -84,15 +91,73 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     try { const r = await api<{ value: string }>("/api/settings/reveal", { method: "POST", json: { scope: scopeOf[i.key], key: i.key } }); setShown((s) => ({ ...s, [i.key]: r.value })); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not show it"); }
   }
-  async function loadModels() {
-    setLoadingModels(true);
+  const typedKey = (k: string) => (typeof draft[k] === "string" && draft[k] !== "" ? (draft[k] as string) : undefined);
+  const itemOf = (k: string) => view?.user.find((x) => x.key === k);
+  const judgeOwnKey = Boolean(typedKey("judge_api_key") || itemOf("judge_api_key")?.set);
+  const conn: Record<Conn, { ready: boolean; body: Record<string, unknown>; sig: string }> = {
+    answer: {
+      ready: Boolean(typedKey("api_key") || itemOf("api_key")?.set) && (provider !== "openai_compatible" || Boolean(String(get(itemOf("base_url") ?? ({} as SettingItem)) ?? ""))),
+      body: { provider, api_key: typedKey("api_key"), base_url: draft.base_url as string | undefined },
+      sig: [provider, typedKey("api_key") ?? "", String(draft.base_url ?? "")].join("|"),
+    },
+    judge: {
+      ready: isAdmin && (judgeOwnKey || Boolean(typedKey("api_key") || itemOf("api_key")?.set)),
+      body: judgeOwnKey ? { judge: true, provider: get(itemOf("judge_provider") ?? ({} as SettingItem)), api_key: typedKey("judge_api_key"), base_url: draft.judge_base_url as string | undefined } : { judge: true },
+      sig: [judgeOwnKey, String(get(itemOf("judge_provider") ?? ({} as SettingItem)) ?? ""), typedKey("judge_api_key") ?? "", String(draft.judge_base_url ?? "")].join("|"),
+    },
+  };
+  const fetchModels = useCallback(async (which: Conn, body: Record<string, unknown>) => {
+    setModels((m) => ({ ...m, [which]: { ...m[which], loading: true, error: "" } }));
     try {
-      const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: { provider, api_key: typeof draft.api_key === "string" ? draft.api_key : undefined, base_url: draft.base_url as string | undefined } });
-      setModels((m) => ({ ...m, user: r.models })); toast("ok", `${r.models.length} models available`);
-    } catch (e) { toast("bad", e instanceof Error ? e.message : "Could not load models"); }
-    finally { setLoadingModels(false); }
+      const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: body });
+      setModels((m) => ({ ...m, [which]: { list: r.models, loading: false, error: r.models.length ? "" : "the provider listed no models" } }));
+    } catch (e) {
+      setModels((m) => ({ ...m, [which]: { list: [], loading: false, error: e instanceof Error ? e.message : "could not list them" } }));
+    }
+  }, []);
+  // load each list when the page opens and again shortly after the provider, key or server address changes
+  const answerSig = conn.answer.ready ? conn.answer.sig : "";
+  const judgeSig = conn.judge.ready ? conn.judge.sig : "";
+  useEffect(() => {
+    if (!view || !answerSig) return;
+    const t = setTimeout(() => void fetchModels("answer", conn.answer.body), 600);
+    return () => clearTimeout(t);
+  }, [view, answerSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!view || !judgeSig) return;
+    const t = setTimeout(() => void fetchModels("judge", conn.judge.body), 600);
+    return () => clearTimeout(t);
+  }, [view, judgeSig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // one box per model: a list of what the key can use, or a text box (no list yet, or "type another id")
+  function modelControl(i: SettingItem, v: unknown) {
+    const which: Conn = i.key === "judge_model_name" ? "judge" : "answer";
+    const m = models[which];
+    const value = String(v ?? "");
+    const set = (x: string) => setDraft({ ...draft, [i.key]: x });
+    const optional = i.key !== "model_name";
+    if (m.list.length > 0 && !typing[i.key]) {
+      const known = value === "" || m.list.includes(value);
+      return (
+        <select className={field} disabled={!i.editable} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping({ ...typing, [i.key]: true }) : set(e.target.value))}>
+          <option value="">{optional ? "Not set" : "Pick a model…"}</option>
+          {!known && <option value={value}>{value} (not listed for this key)</option>}
+          {m.list.map((x) => <option key={x} value={x}>{x}</option>)}
+          <option value={OTHER}>Type another model id…</option>
+        </select>);
+    }
+    const ready = conn[which].ready;
+    return (
+      <div className="w-full space-y-1.5">
+        <div className="flex items-center gap-2">
+          <input className={field} value={value} disabled={!i.editable} spellCheck={false} placeholder={provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5"} onChange={(e) => set(e.target.value)} />
+          {m.list.length > 0 && <Button size="icon" variant="ghost" title="Pick from the list instead" aria-label="Pick from the list instead" onClick={() => setTyping({ ...typing, [i.key]: false })}><ListFilter className="size-4" /></Button>}
+        </div>
+        {m.list.length === 0 && (m.loading ? <p className="text-xs text-muted flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" /> Loading the models your key can use…</p>
+          : m.error ? <p className="text-xs text-muted flex items-center gap-1.5">Could not list models ({m.error}); type the id.<button type="button" className="underline cursor-pointer" onClick={() => void fetchModels(which, conn[which].body)}>Try again</button></p>
+          : !ready && <p className="text-xs text-muted">Save an API key above and the models it can use appear here to pick from.</p>)}
+      </div>);
   }
-  const modelKey = "model_name";
 
   // a plain function, not a component: a component defined here would be rebuilt on every keystroke and lose focus
   function renderRow(i: SettingItem) {
@@ -129,23 +194,8 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     } else if (i.kind === "map") {
       control = <PairList value={(v as Record<string, string>) ?? {}} keyHint={i.key === "parser_by_ext" ? ".docx" : "*/finance/*"} options={["llamaparse", "plain"]} onChange={(m) => setDraft({ ...draft, [i.key]: m })} />;
     } else {
-      const isModel = i.key === modelKey;
-      control = (
-        <div className="flex items-center gap-2 w-full">
-          <input className={field} value={String(v ?? "")} disabled={!i.editable} placeholder={isModel ? (provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5") : i.key === "base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
-          {isModel && <Button size="icon" variant="ghost" title="List the models your key can use" aria-label="List the models your key can use" onClick={() => void loadModels()} disabled={loadingModels}>{loadingModels ? <Loader2 className="size-4 animate-spin" /> : <ListFilter className="size-4" />}</Button>}
-        </div>);
-      if (isModel && (models.user ?? []).length > 0) {
-        const choices = models.user ?? [];
-        control = (
-          <div className="w-full space-y-2">
-            {control}
-            <select className={field} aria-label="Pick a model" value={choices.includes(String(v ?? "")) ? String(v) : ""} onChange={(e) => e.target.value && setDraft({ ...draft, [i.key]: e.target.value })}>
-              <option value="">Pick one of the {choices.length} models your key can use…</option>
-              {choices.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </div>);
-      }
+      control = MODEL_KEYS.has(i.key) ? modelControl(i, v) : (
+        <input className={field} value={String(v ?? "")} disabled={!i.editable} placeholder={i.key === "base_url" || i.key === "judge_base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />);
     }
     if (i.key === "base_url") {
       const url = String(v ?? "").trim();

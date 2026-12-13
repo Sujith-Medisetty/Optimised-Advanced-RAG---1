@@ -59,7 +59,7 @@ SPECS: list[Spec] = [
     Spec("api_key", "user", "secret", "API key", "Your own key. Stored encrypted; only you can reveal it.",
          "Your model"),
     Spec("model_name", "user", "text", "Model",
-         "The exact model id. The list button next to it shows the models your key can use, to pick from.",
+         "Pick from the models your key can use (listed once the key is saved), or type an id that is not listed.",
          "Your model"),
     Spec("base_url", "user", "text", "Server URL",
          "Required for these servers. Use the address from your provider's docs, for example "
@@ -440,6 +440,14 @@ class SettingsService:
         if not model or (provider == "openai_compatible" and not base):
             return None
         return ModelSetup(provider, model, key, base, "judge")
+
+    def judge_connection(self, user: User) -> tuple[str, str, str]:
+        """(provider, key, server url) the judge uses, for listing its models: its own when an admin saved a judge
+        key, otherwise the answering model's (the judge then runs on it)."""
+        key = self._saved(user.id, "judge_api_key")
+        if not key:
+            return self.connection(user)
+        return (self._saved(user.id, "judge_provider") or "anthropic", key, self._saved(user.id, "judge_base_url"))
 
     def judge_effort(self, user: User) -> str:
         """The judge's own thinking effort (medium unless an admin changed it), never the run's own effort."""

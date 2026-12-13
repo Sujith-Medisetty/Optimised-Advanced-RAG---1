@@ -222,6 +222,7 @@ class ModelsBody(BaseModel):
     provider: str | None = None
     api_key: str | None = Field(default=None, max_length=600)
     base_url: str | None = Field(default=None, max_length=300)
+    judge: bool = False  # list for the judge's saved connection (its own key, or the answering one when it has none)
 
 
 class RenameBody(BaseModel):
@@ -1169,7 +1170,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                _: None = Depends(csrf)) -> dict[str, Any]:
         """List the models the key can use. Uses the saved key unless one is typed in (so it can be tested first)."""
         c = ctx_of(request)
-        saved_provider, saved_key, saved_url = c.prefs.connection(user)
+        saved_provider, saved_key, saved_url = (c.prefs.judge_connection(user) if body.judge
+                                                else c.prefs.connection(user))
         provider, key = body.provider or saved_provider, body.api_key or saved_key
         url = body.base_url if body.base_url is not None else saved_url
         if provider == "openai_compatible" and not user.is_admin:

@@ -403,3 +403,18 @@ def test_thinking_effort_is_sent_only_to_minimax_and_only_when_chosen() -> None:
     chat = build_chat_model(low)
     assert chat.extra_body == {"reasoning_effort": "low"}  # type: ignore[attr-defined]
     assert build_chat_model(ModelSetup("openai_compatible", "m", "k", mm)).extra_body is None  # type: ignore[attr-defined]
+
+
+def test_the_judge_lists_models_with_its_own_key_or_else_the_answering_ones(stack: Any,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    import rag.api.server as server
+
+    seen: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(server, "list_models", lambda p, k, u: seen.append((p, k, u)) or [f"{p}-model"])
+    admin = as_user(stack, "admin")
+    put(admin, "user", model_provider="anthropic", api_key="answer-key-123456")
+    assert admin.post("/api/settings/models", json={"judge": True}).json()["models"] == ["anthropic-model"]
+    put(admin, "user", judge_provider="openai", judge_api_key="judge-key-123456")
+    assert admin.post("/api/settings/models", json={"judge": True}).json()["models"] == ["openai-model"]
+    assert admin.post("/api/settings/models", json={}).json()["models"] == ["anthropic-model"]
+    assert [k for _, k, _ in seen] == ["answer-key-123456", "judge-key-123456", "answer-key-123456"]
