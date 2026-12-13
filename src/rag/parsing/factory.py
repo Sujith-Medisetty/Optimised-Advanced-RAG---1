@@ -1,13 +1,12 @@
-"""Build the configured parsers and router from Settings. A parser is only registered if it is usable:
-Docling always (it errors clearly at use time if not installed), Azure/LlamaParse only when their
-credentials are set. This is how a missing key is surfaced as a config warning, not a crash."""
+"""Build the configured parsers and router from Settings. A parser is only registered if it is usable: plain text
+always, Azure/LlamaParse only when their credentials are set. This is how a missing key is surfaced as a config
+warning, not a crash."""
 
 from __future__ import annotations
 
 from rag.config import Settings
 from rag.interfaces import Parser
 from rag.parsing.azure_di import AzureDocIntelParser
-from rag.parsing.docling_parser import DoclingParser
 from rag.parsing.llamaparse import LlamaParseParser
 from rag.parsing.plain import PlainTextParser
 from rag.parsing.router import ParserRouter, RouterConfig
@@ -16,19 +15,10 @@ from rag.security.secrets import upload_blocker
 
 def build_parsers(s: Settings, deferred: bool = False) -> dict[str, Parser]:
     """`deferred` (the web app): only LlamaParse (plus plain text, which is read directly) is offered, and it uses the
-    key of the person each file belongs to. The command line also has Docling (local) and Azure."""
+    key of the person each file belongs to. The command line also has Azure."""
     if deferred:
         return {"plain": PlainTextParser(), "llamaparse": _llamaparse(s, True)}
-    parsers: dict[str, Parser] = {
-        "plain": PlainTextParser(),
-        "docling": DoclingParser(
-            do_ocr=s.docling_do_ocr,
-            force_full_ocr=s.docling_force_full_ocr,
-            do_table_structure=s.docling_do_table_structure,
-            device=s.docling_device,
-            num_threads=s.docling_num_threads,
-        ),
-    }
+    parsers: dict[str, Parser] = {"plain": PlainTextParser()}
     if s.azure_docintel_endpoint and s.azure_docintel_key:
         parsers["azure"] = AzureDocIntelParser(
             endpoint=s.azure_docintel_endpoint,

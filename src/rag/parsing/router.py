@@ -24,7 +24,7 @@ MANAGED = {"azure", "llamaparse"}
 
 @dataclass(frozen=True)
 class RouterConfig:
-    default: str = "docling"
+    default: str = "llamaparse"
     hard: str = ""
     fallback: tuple[str, ...] = ()
     by_ext: dict[str, str] = field(default_factory=dict)

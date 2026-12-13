@@ -39,11 +39,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     const defs: { id: string; title: string; hint: string; scope: Scope; open: boolean; has: (i: SettingItem) => boolean }[] = [
       { id: "model", title: "Your model", hint: "The model that answers your questions, and what it costs per million tokens.", scope: "user", open: true, has: (i) => ["Your model", "Cost display"].includes(i.group) && i.key !== "compaction_model" },
       { id: "answers", title: "Answers", hint: "How the assistant answers.", scope: "user", open: true, has: (i) => i.group === "Preferences" },
-      { id: "keys", title: "Service keys", hint: "Used only for your own files and questions.", scope: "user", open: true, has: (i) => i.group === "Your service keys" },
-      { id: "more", title: "More for me", hint: "A cheaper model for summarising long chats, and the judge model for tests.", scope: "user", open: false, has: () => true },
-      { id: "search", title: "Search and reranking", hint: "How the workspace finds and orders passages.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
-      { id: "files", title: "Files and indexing", hint: "Embeddings, parsing and how files are split.", scope: "workspace", open: false, has: (i) => ["Embeddings", "Parsing", "Indexing and safety"].includes(i.group) },
-      { id: "people", title: "People and code", hint: "Sign-ups, storage and code folders.", scope: "workspace", open: false, has: () => true },
+      { id: "keys", title: "Your service keys", hint: "Voyage and LlamaParse keys, used only for your own files and questions.", scope: "user", open: true, has: (i) => i.group === "Your service keys" },
+      { id: "more", title: "Summaries and tests", hint: "A cheaper model for summarising long chats, and the judge model that grades evaluations.", scope: "user", open: false, has: () => true },
+      { id: "reading", title: "Reading files (LlamaParse)", hint: "How PDF, Word, PowerPoint and HTML files are read, and the largest PDF allowed.", scope: "workspace", open: false, has: (i) => i.group === "Reading files" },
+      { id: "embed", title: "Embeddings", hint: "The model that turns passages and questions into vectors for meaning search.", scope: "workspace", open: false, has: (i) => i.group === "Embeddings" },
+      { id: "search", title: "Search", hint: "The reranker, and how passages are found, combined and handed to the assistant.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
+      { id: "passages", title: "Passages and safety", hint: "How files are cut into passages, and what happens to passwords found in them.", scope: "workspace", open: false, has: (i) => ["Passages", "Safety"].includes(i.group) },
+      { id: "prices", title: "Prices (for cost display)", hint: "Voyage and LlamaParse prices, so answers and file uploads show what they cost. Empty = tokens only, never a guessed price.", scope: "workspace", open: false, has: (i) => i.group === "Prices" },
+      { id: "people", title: "People and storage", hint: "Who can sign up, and how much each member may store.", scope: "workspace", open: false, has: () => true },
     ];
     const secs: Sec[] = defs.map((d) => ({ id: d.id, title: d.title, hint: d.hint, scope: d.scope, open: d.open, rows: [] }));
     for (const i of [...(view?.user ?? []), ...(view?.workspace ?? [])]) {

@@ -258,16 +258,3 @@ def test_every_worksheet_is_searchable_and_queryable(tmp_path: Path) -> None:
     assert "sheets are" in tools.query_table("book.xlsx", "select 1", sheet="Nope")["error"]
 
 
-def test_page_numbers_survive_text_merged_across_pages() -> None:
-    from types import SimpleNamespace as NS
-
-    from rag.parsing.docling_parser import _mark_pages, _page_comments
-
-    text = "First page sentence. This one runs over the page end. Second page text. Fourth page text."
-    item = NS(text=text, prov=[NS(page_no=1, charspan=(0, 35)), NS(page_no=2, charspan=(35, 70)),
-                               NS(page_no=4, charspan=(text.index("Fourth"), len(text)))])
-    _mark_pages(NS(iterate_items=lambda: [(item, 0)]))
-    chunks = chunk_markdown(_page_comments(item.text), SMALL)
-    assert (chunks[0].page_start, chunks[-1].page_end) == (1, 4)
-    joined = " ".join(c.text for c in chunks)
-    assert "runs over the page end." in joined  # the sentence is not cut

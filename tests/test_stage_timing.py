@@ -98,5 +98,5 @@ def test_reading_with_a_paid_parser_costs_its_pages_and_a_saved_copy_or_a_local_
     assert read_cost(paid, False, 0.003) == {"from_cache": False, "pages": 64, "paid_pages": 64, "cost_usd": 0.192}
     assert read_cost(paid, True, 0.003)["cost_usd"] == 0.0 and read_cost(paid, True, 0.003)["paid_pages"] == 0
     assert "cost_usd" not in read_cost(paid, False, None), "no price set: pages, never a made-up cost"
-    local = ParsedDocument(markdown="# x", parser="docling", parser_version="1", pages=64)
+    local = ParsedDocument(markdown="# x", parser="plain", parser_version="1", pages=64)
     assert read_cost(local, False, 0.003) == {"from_cache": False, "pages": 64}

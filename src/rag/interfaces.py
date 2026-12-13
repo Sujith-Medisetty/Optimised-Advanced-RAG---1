@@ -1,4 +1,4 @@
-"""Shared contracts. Every vendor choice sits behind one of these, so swapping Voyage, Docling, Qdrant etc.
+"""Shared contracts. Every vendor choice sits behind one of these, so swapping Voyage, LlamaParse, Qdrant etc.
 is a configuration change, not a rewrite. (Index and reranker contracts live next to their implementations in
 rag.index and rag.search.)"""
 
@@ -26,7 +26,7 @@ class ParserError(Exception):
 
 
 class Parser(Protocol):
-    """Turns a file into Markdown. Local (Docling) and managed (Azure, LlamaParse) parsers all
+    """Turns a file into Markdown. Plain text and managed (Azure, LlamaParse) parsers all
     implement this, so they are interchangeable and selectable from configuration."""
 
     name: str

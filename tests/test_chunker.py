@@ -231,20 +231,3 @@ def test_page_breaks_inside_a_closed_fence_are_dropped_and_counted() -> None:
     assert doc.line_pages[2] == 2 and doc.line_pages[-1] == 2
 
 
-def test_a_docling_table_over_pages_is_cited_from_its_first_page() -> None:
-    from types import SimpleNamespace as NS
-
-    from rag.parsing.docling_parser import _mark_pages, _page_comments
-
-    cells = [NS(text=t, start_row_offset_idx=r, start_col_offset_idx=c)
-             for r in range(3) for c, t in enumerate((f"r{r}a", f"r{r}b"))]
-    intro = NS(text="Intro.", prov=[NS(page_no=1, charspan=(0, 6))])
-    table = NS(data=NS(table_cells=cells), prov=[NS(page_no=3), NS(page_no=4), NS(page_no=5)])
-    _mark_pages(NS(iterate_items=lambda: [(intro, 0), (table, 0)]))
-    rows = [f"| {cells[r * 2].text} | {cells[r * 2 + 1].text} |" for r in range(3)]
-    doc = normalize_markdown(_page_comments("\n".join(["Intro.", "", rows[0], "| --- | --- |", *rows[1:]])))
-    lines = doc.text.split("\n")
-    assert doc.line_pages[lines.index("| r0a | r0b |")] == 3  # not the last page
-    assert doc.line_pages[lines.index("| r2a | r2b |")] == 5
-    (chunk,) = chunks(_page_comments("\n".join(["# T", "", rows[0], "| --- | --- |", *rows[1:]])))
-    assert chunk.page_end == 5

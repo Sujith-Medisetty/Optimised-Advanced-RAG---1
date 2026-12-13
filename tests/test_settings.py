@@ -289,7 +289,7 @@ def test_workspace_config_settings_apply_live_and_are_admin_only(stack: Any) -> 
     assert view["search_top_k"]["value"] == 3 and view["llamaparse_tier"]["value"] == "agentic"
     assert set(view["llamaparse_tier"]["choices"]) == {"fast", "cost_effective", "agentic", "agentic_plus"}
     assert view["llamaparse_tier"]["labels"]["agentic_plus"] and view["embedder"]["reindex"] is True
-    assert not any(k.startswith(("docling_", "azure_")) or k in ("parser_default", "parser_hard") for k in view)
+    assert not any(k.startswith("azure_") or k in ("parser_default", "parser_hard") for k in view)
     assert s.parser_default == "llamaparse"  # the web app reads documents with LlamaParse only
     put(admin, "workspace", llamaparse_tier="", search_top_k="")  # clearing returns to the built-in defaults
     assert ctx.rag.settings.llamaparse_tier == "cost_effective" and ctx.rag.settings.search_top_k == 8
@@ -298,8 +298,8 @@ def test_workspace_config_settings_apply_live_and_are_admin_only(stack: Any) -> 
 def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: Any) -> None:
     _, ctx = stack
     admin = as_user(stack, "admin")
-    for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"llamaparse_tier": "turbo"}, {"docling_device": "cpu"},
-                {"azure_docintel_endpoint": "ftp://x"}, {"parser_default": "docling"}):
+    for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"llamaparse_tier": "turbo"},
+                {"azure_docintel_endpoint": "ftp://x"}, {"parser_default": "azure"}):
         assert put(admin, "workspace", **bad).status_code == 400, bad
     before = items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"]
     r = admin.put("/api/settings/workspace", json={"values": {"embedder": "voyage"}, "confirm_reindex": True})

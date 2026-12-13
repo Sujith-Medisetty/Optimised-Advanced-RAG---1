@@ -35,6 +35,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "chunk_min_tokens": (50, lambda c: c.rag.ingest.chunker.min_tokens == 50),
     "secrets_action": ("skip", lambda c: c.rag.settings.secrets_action == "skip" and c.rag.router._upload_blocker is not None),
     "parser_managed_max_pages": (25, lambda c: c.rag.router._cfg.managed_max_pages == 25),
+    "parser_price_per_page": (0.003, lambda c: c.rag.settings.parser_price_per_page == 0.003),
     "llamaparse_tier": ("agentic", lambda c: c.rag.settings.llamaparse_tier == "agentic"
                         and getattr(c.rag.router._parsers.get("llamaparse"), "_tier", "agentic") == "agentic"),
     "reranker": ("none", lambda c: c.rag.searcher._reranker is None),
@@ -43,7 +44,8 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "agent_skip_seen_passages": (True, lambda c: c.agent.cfg.skip_seen_passages is True),
     "agent_first_search": (True, lambda c: c.agent.cfg.first_search is True),
     "voyage_rerank_price_per_mtok": (0.05, lambda c: c.rag.settings.voyage_rerank_price_per_mtok == 0.05),
-    "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06),
+    "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06
+                                    and c.rag.writer.embed_price_per_mtok == 0.06),  # uploads show their cost too
     "voyage_batch_size": (32, lambda c: c.rag.settings.voyage_batch_size == 32),  # used when the embedder is Voyage
     "member_storage_mb": (7, lambda c: c.uploads.quota_mb == 7),
     "signup_mode": ("open", lambda c: c.prefs.workspace_value("signup_mode") == "open"),

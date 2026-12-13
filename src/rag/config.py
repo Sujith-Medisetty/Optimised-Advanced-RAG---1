@@ -126,13 +126,13 @@ class Settings(BaseSettings):
     doc_meta_rules: dict[str, dict[str, str]] = {}
 
     # --- parsing: routing --------------------------------------------------------------------
-    # Which parser handles a file by default. "docling" is local and free.
-    parser_default: str = "docling"
+    # Which parser handles a file by default: "llamaparse" (paid per page) or "azure". Text files are read directly.
+    parser_default: str = "llamaparse"
     # Parser used for "hard" documents (e.g. scanned PDFs). Empty = none; "azure" or "llamaparse".
     parser_hard: str = ""
-    # Tried in order if the chosen parser fails. e.g. PARSER_FALLBACK=docling
+    # Tried in order if the chosen parser fails. e.g. PARSER_FALLBACK=azure
     parser_fallback: Annotated[list[str], NoDecode] = []
-    # Force a parser by file extension. JSON, e.g. {".docx": "azure", ".html": "docling"}
+    # Force a parser by file extension. JSON, e.g. {".docx": "azure", ".html": "llamaparse"}
     parser_by_ext: dict[str, str] = {}
     # Force a parser by path glob. JSON, e.g. {"*/finance/*": "azure"}
     parser_force: dict[str, str] = {}
@@ -147,13 +147,6 @@ class Settings(BaseSettings):
     parser_timeout_seconds: float = 900.0
     parser_poll_interval_seconds: float = 3.0
     parser_max_retries: int = 3
-
-    # --- parsing: Docling (local) ------------------------------------------------------------
-    docling_do_ocr: bool = False
-    docling_force_full_ocr: bool = False  # OCR every page: for damaged text layers; much slower
-    docling_do_table_structure: bool = True
-    docling_device: str = "auto"  # auto | cpu | mps | cuda
-    docling_num_threads: int = 4
 
     # --- parsing: Azure Document Intelligence (managed) --------------------------------------
     azure_docintel_endpoint: str = ""

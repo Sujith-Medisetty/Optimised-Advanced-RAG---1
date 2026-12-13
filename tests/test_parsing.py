@@ -46,9 +46,9 @@ PDF = Path("/data/report.pdf")
 
 # --------------------------------------------------------------------------------------- routing
 def test_default_parser_is_used_for_normal_pdf() -> None:
-    r = _router(RouterConfig(default="docling"), docling=FakeParser("docling", {".pdf"}))
+    r = _router(RouterConfig(default="local"), local=FakeParser("local", {".pdf"}))
     d = r.decide(PDF)
-    assert d.parser == "docling" and d.chain == ("docling",)
+    assert d.parser == "local" and d.chain == ("local",)
 
 
 def test_text_formats_never_leave_the_machine() -> None:
@@ -61,8 +61,8 @@ def test_text_formats_never_leave_the_machine() -> None:
 
 def test_scanned_pdf_goes_to_hard_parser() -> None:
     r = _router(
-        RouterConfig(default="docling", hard="azure"), probe=_probe(False),
-        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+        RouterConfig(default="local", hard="azure"), probe=_probe(False),
+        local=FakeParser("local", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
     )
     d = r.decide(PDF)
     assert d.parser == "azure" and "no text layer" in d.reason
@@ -70,34 +70,34 @@ def test_scanned_pdf_goes_to_hard_parser() -> None:
 
 def test_scanned_pdf_stays_local_when_hard_routing_is_off() -> None:
     r = _router(
-        RouterConfig(default="docling", hard="azure", hard_if_scanned=False), probe=_probe(False),
-        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+        RouterConfig(default="local", hard="azure", hard_if_scanned=False), probe=_probe(False),
+        local=FakeParser("local", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
     )
-    assert r.decide(PDF).parser == "docling"
+    assert r.decide(PDF).parser == "local"
 
 
 def test_cost_guard_keeps_huge_scans_off_the_paid_parser() -> None:
     r = _router(
-        RouterConfig(default="docling", hard="azure", managed_max_pages=500),
+        RouterConfig(default="local", hard="azure", managed_max_pages=500),
         probe=_probe(False, pages=1300),
-        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+        local=FakeParser("local", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
     )
     d = r.decide(PDF)
-    assert d.parser == "docling" and "exceeds managed limit" in d.reason
+    assert d.parser == "local" and "exceeds managed limit" in d.reason
 
 
 def test_extension_rule_overrides_default() -> None:
     r = _router(
-        RouterConfig(default="docling", by_ext={".docx": "azure"}),
-        docling=FakeParser("docling", {".docx"}), azure=FakeParser("azure", {".docx"}),
+        RouterConfig(default="local", by_ext={".docx": "azure"}),
+        local=FakeParser("local", {".docx"}), azure=FakeParser("azure", {".docx"}),
     )
     assert r.decide(Path("/x/a.docx")).parser == "azure"
 
 
 def test_path_rule_beats_extension_rule() -> None:
     r = _router(
-        RouterConfig(default="docling", by_ext={".pdf": "llamaparse"}, force={"*/finance/*": "azure"}),
-        docling=FakeParser("docling", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
+        RouterConfig(default="local", by_ext={".pdf": "llamaparse"}, force={"*/finance/*": "azure"}),
+        local=FakeParser("local", {".pdf"}), azure=FakeParser("azure", {".pdf"}),
         llamaparse=FakeParser("llamaparse", {".pdf"}),
     )
     assert r.decide(Path("/data/finance/q3.pdf")).parser == "azure"
@@ -106,15 +106,15 @@ def test_path_rule_beats_extension_rule() -> None:
 
 def test_unavailable_parser_in_config_is_skipped_and_warned() -> None:
     r = _router(
-        RouterConfig(default="docling", hard="azure"), probe=_probe(False),
-        docling=FakeParser("docling", {".pdf"}),  # azure not registered (no credentials)
+        RouterConfig(default="local", hard="azure"), probe=_probe(False),
+        local=FakeParser("local", {".pdf"}),  # azure not registered (no credentials)
     )
-    assert r.decide(PDF).parser == "docling"
+    assert r.decide(PDF).parser == "local"
     assert any("azure" in w for w in r.config_warnings())
 
 
 def test_unsupported_file_type_reports_no_parser() -> None:
-    r = _router(RouterConfig(default="docling"), docling=FakeParser("docling", {".pdf"}))
+    r = _router(RouterConfig(default="local"), local=FakeParser("local", {".pdf"}))
     d = r.decide(Path("/x/archive.zip"))
     assert d.chain == () and "NO parser" in d.reason
     with pytest.raises(ParserError):
@@ -123,31 +123,31 @@ def test_unsupported_file_type_reports_no_parser() -> None:
 
 # -------------------------------------------------------------------------------------- fallback
 def test_falls_back_when_chosen_parser_fails() -> None:
-    bad, good = FakeParser("azure", {".pdf"}, fail=True), FakeParser("docling", {".pdf"})
+    bad, good = FakeParser("azure", {".pdf"}, fail=True), FakeParser("local", {".pdf"})
     r = _router(
-        RouterConfig(default="azure", fallback=("docling",)), azure=bad, docling=good
+        RouterConfig(default="azure", fallback=("local",)), azure=bad, local=good
     )
     doc = r.parse(PDF)
-    assert doc.parser == "docling" and bad.calls == 1 and good.calls == 1
+    assert doc.parser == "local" and bad.calls == 1 and good.calls == 1
 
 
 def test_all_parsers_failing_raises_with_every_reason() -> None:
     r = _router(
-        RouterConfig(default="azure", fallback=("docling",)),
+        RouterConfig(default="azure", fallback=("local",)),
         azure=FakeParser("azure", {".pdf"}, fail=True),
-        docling=FakeParser("docling", {".pdf"}, fail=True),
+        local=FakeParser("local", {".pdf"}, fail=True),
     )
     with pytest.raises(ParserError) as exc:
         r.parse(PDF)
-    assert "azure" in str(exc.value) and "docling" in str(exc.value)
+    assert "azure" in str(exc.value) and "local" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------------------- cache
 def test_cache_hit_skips_the_parser(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
     f.write_bytes(b"%PDF fake")
-    p = FakeParser("docling", {".pdf"})
-    r = _router(RouterConfig(default="docling"), docling=p)
+    p = FakeParser("local", {".pdf"})
+    r = _router(RouterConfig(default="local"), local=p)
     cache = ParseCache(tmp_path / "cache")
     doc1, hit1 = parse_with_cache(r, cache, f)
     doc2, hit2 = parse_with_cache(r, cache, f)
@@ -157,8 +157,8 @@ def test_cache_hit_skips_the_parser(tmp_path: Path) -> None:
 
 def test_changed_file_bytes_miss_the_cache(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
-    p = FakeParser("docling", {".pdf"})
-    r = _router(RouterConfig(default="docling"), docling=p)
+    p = FakeParser("local", {".pdf"})
+    r = _router(RouterConfig(default="local"), local=p)
     cache = ParseCache(tmp_path / "cache")
     f.write_bytes(b"one")
     parse_with_cache(r, cache, f)
@@ -171,10 +171,10 @@ def test_parser_version_change_busts_the_cache(tmp_path: Path) -> None:
     f = tmp_path / "a.pdf"
     f.write_bytes(b"same bytes")
     cache = ParseCache(tmp_path / "cache")
-    v1 = FakeParser("docling", {".pdf"}, version="ocr=0")
-    parse_with_cache(_router(RouterConfig(default="docling"), docling=v1), cache, f)
-    v2 = FakeParser("docling", {".pdf"}, version="ocr=1")
-    _, hit = parse_with_cache(_router(RouterConfig(default="docling"), docling=v2), cache, f)
+    v1 = FakeParser("local", {".pdf"}, version="ocr=0")
+    parse_with_cache(_router(RouterConfig(default="local"), local=v1), cache, f)
+    v2 = FakeParser("local", {".pdf"}, version="ocr=1")
+    _, hit = parse_with_cache(_router(RouterConfig(default="local"), local=v2), cache, f)
     assert not hit and v2.calls == 1
 
 
@@ -329,9 +329,9 @@ def test_env_configures_router_and_registers_only_usable_parsers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for k, v in {
-        "PARSER_DEFAULT": "docling",
+        "PARSER_DEFAULT": "llamaparse",
         "PARSER_HARD": "azure",
-        "PARSER_FALLBACK": "docling, llamaparse",
+        "PARSER_FALLBACK": "azure, llamaparse",
         "PARSER_BY_EXT": '{".docx": "azure"}',
         "PARSER_FORCE": '{"*/finance/*": "azure"}',
         "PARSER_MANAGED_MAX_PAGES": "500",
@@ -342,9 +342,9 @@ def test_env_configures_router_and_registers_only_usable_parsers(
     }.items():
         monkeypatch.setenv(k, v)
     s = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert s.parser_fallback == ["docling", "llamaparse"]
+    assert s.parser_fallback == ["azure", "llamaparse"]
     assert [str(p) for p in s.source_paths] == ["/a/b", "/c/d"]
     router = build_router(s)
-    assert set(router._parsers) == {"plain", "docling", "azure"}  # no llamaparse key set
+    assert set(router._parsers) == {"plain", "azure"}  # no llamaparse key set
     assert router.decide(Path("/x/finance/a.pdf")).parser == "azure"
     assert any("llamaparse" in w for w in router.config_warnings())

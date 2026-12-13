@@ -7,7 +7,7 @@ sees no change. Everything is deterministic and idempotent: normalize(normalize(
 What it does (each step can be switched off in NormalizeConfig):
   * unify line endings, unicode (NFC), invisible characters, tabs, and runs of spaces
   * drop page-break markers (Azure `<!-- PageBreak -->`, form feeds) but remember which page each line is on
-  * drop HTML comments (parser noise such as Docling's `<!-- image -->`, Azure's page header/footer notes)
+  * drop HTML comments (parser noise such as `<!-- image -->` markers, Azure's page header/footer notes)
   * drop thematic breaks (`---`)
   * join hard-wrapped lines into paragraphs and repair words hyphenated across a line break
   * remove running headers/footers and bare page numbers (lines repeating many times)

@@ -163,7 +163,7 @@ def test_metadata_rules_drive_filters(tmp_path: Path, corpus: Path) -> None:
 
 def test_an_unreadable_file_is_reported_not_fatal(tmp_path: Path, corpus: Path) -> None:
     bad = write(corpus, "broken.pdf", "this is not a pdf")
-    app = build_app(settings(tmp_path, parser_default="docling"))
+    app = build_app(settings(tmp_path, parser_default="llamaparse"))
     try:
         run = index_paths(app, [corpus])
         assert run.indexed == 2 and len(run.failed) == 1 and run.failed[0][0] == str(bad)
