@@ -137,10 +137,12 @@ def test_the_scorer_treats_subscripts_dashes_and_minus_signs_alike() -> None:
     assert not has_phrase("5%", norm("15% higher"))  # numbers still match only whole
 
 
-def test_score_answer_passes_a_right_answer_written_with_other_symbols() -> None:
-    question = parse_question({"id": "m", "question": "?", "kind": "facts",
-                               "must_include": [["34 [21-57]"], ["CO2-eq"]]})
-    assert score_answer(question, "Methane falls 34 [21–57] % (in CO₂-eq).").verdict == "pass"
+def test_a_code_word_is_found_whatever_symbols_the_answer_uses() -> None:
+    """`never` is matched on the same normalised text: a code word cannot hide behind a subscript or a dash."""
+    question = parse_question({"id": "m", "question": "?", "kind": "facts", "must_include": [["34"]],
+                               "never": ["ZQ-01"]})
+    assert score_answer(question, "Methane falls 34 [21–57] % (in CO₂-eq).").verdict == "unscored"
+    assert score_answer(question, "Methane falls 34 % (code ZQ–01).").verdict == "fail"
 
 
 # ----------------------------------------------------------------------------- a quote no step finds

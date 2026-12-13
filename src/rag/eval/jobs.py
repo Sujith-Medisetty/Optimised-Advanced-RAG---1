@@ -26,6 +26,7 @@ from typing import Any
 from rag.config import Settings
 from rag.eval import permission, qsets, setups
 from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live, open_search, run_eval
+from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
 from rag.eval.results import AdminStore, AnswerRecord, tokens_of
 
@@ -171,7 +172,9 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
         else ASSUMED_RERANK_TOKENS_PER_ANSWER
     per_seconds = statistics.median(r.seconds for r in base if r.seconds) if base and any(r.seconds for r in base) \
         else ASSUMED_SECONDS_PER_ANSWER
-    judged = sum(q.kind == "judge" for q in questions) * repeats * max(1, judge_repeats) if judge_repeats else 0
+    # every answer is graded by the judge (scorer 8); the injection questions whose code word shows are not, but that is
+    # not known before the run
+    judged = len(questions) * repeats * max(1, judge_repeats) if judge_repeats else 0
     tokens = answers * per_tokens + judged * JUDGE_TOKENS_PER_CALL
     in_share = (statistics.fmean(r.input_tokens + r.cache_write_tokens for r in base) / per_tokens
                 if base and per_tokens else 0.9)
@@ -661,7 +664,7 @@ class EvalJobs:
         from rag.eval.live_judge import open_judge
 
         questions = qsets.questions_by_id(store, set_name)
-        todo = [r for r in store.answers(run_id) if questions.get(r.qid) and questions[r.qid].kind == "judge"]
+        todo = to_judge(store.answers(run_id), questions)
         if not todo:
             return
         state.status = "judging"
@@ -706,7 +709,8 @@ class EvalJobs:
         state.message = (f"Judged {len(results)} answers with {name}"
                          + (f" ({errors} could not be scored)" if errors else "")
                          + (f"; {missed} not judged (stopped)" if missed else "")
-                         + (". Answers the judge could not score count as wrong." if errors or missed else "."))
+                         + (". Answers the judge could not grade stay ungraded (never counted right or wrong): judge "
+                            "the run again to grade them." if errors or missed else "."))
 
     def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
                        versions: dict[str, str] | None = None, est_tokens: int = 0,
@@ -1046,9 +1050,9 @@ class EvalJobs:
                     except permission.EvalPermissionError as exc:
                         raise JobError(str(exc), "permission") from exc
                 questions = qsets.questions_by_id(store, run["set"])
-                todo = [r for r in store.answers(run_id) if questions.get(r.qid) and questions[r.qid].kind == "judge"]
+                todo = to_judge(store.answers(run_id), questions)
                 if not todo:
-                    raise JobError("This run has no explanation answers to judge.")
+                    raise JobError("This run has no answers waiting for the judge.")
                 lim = limits(store)
                 judge_effort(judge)
                 tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL

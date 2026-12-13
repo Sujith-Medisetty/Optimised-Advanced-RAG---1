@@ -172,7 +172,7 @@ def test_ragas_drafting_picks_long_passages_spread_over_the_text_and_estimates_i
     assert len(chosen) == 10 and all(len(p["text"]) >= ragas_draft.MIN_PASSAGE_CHARS for p in chosen)
     assert chosen[0] is pieces[0] and chosen[-1] is not pieces[2], "spread over the text, not the first ten"
     est = ragas_draft.estimate(40, 10, True)
-    assert est["written"] == 16 and est["calls"] == 40 * 4 + 16 * 3 + 16 * 2 and est["tokens"]["mid"] > 0
+    assert est["written"] == 16 and est["calls"] == 40 * 4 + 16 * 3 + 16 * 3 and est["tokens"]["mid"] > 0
 
 
 def test_the_ragas_drafting_adapters_answer_through_our_model() -> None:

@@ -20,9 +20,10 @@ from rag.cli import main
 from rag.config import Settings
 from rag.eval import agent_eval, permission
 from rag.eval.agent_eval import Answer, make_fingerprint, run_eval
+from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, load_questions, load_requires, parse_question, pick, split_of
 from rag.eval.results import AnswerRecord, ResultStore, compare, pass_rates, percentile, summarize, verdict
-from rag.eval.scoring import norm, page_matches, says_not_in_document, score_answer
+from rag.eval.scoring import SCORER_VERSION, norm, page_matches, score_answer
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -129,46 +130,40 @@ def test_duplicate_question_ids_are_refused(tmp_path: Path) -> None:
         load_questions(tmp_path / "s.json")
 
 
-def test_the_eba_set_is_consistent_with_its_own_checks() -> None:
+def test_the_eba_set_gives_the_judge_something_to_check_on_every_question() -> None:
     name, qs = load_questions(REPO / "eval/sets/eba.json")
     assert name == "eba-rts-2026-08" and len(qs) == 49
     assert {q.kind for q in qs} == {"facts", "abstain", "judge"}
-    for q in (q for q in qs if q.kind == "facts"):
-        assert score_answer(q, q.expected).verdict == "pass", f"{q.id}: its own expected answer fails its check"
-    for q in (q for q in qs if q.kind == "abstain"):
-        assert score_answer(q, "The document does not state this.").verdict == "pass"
-        assert score_answer(q, "The penalty is a fine of 5 million euros.").verdict == "fail"
+    for q in qs:
+        c = criteria(q)
+        assert c.points and 1 <= c.needed <= len(c.points), q.id
     assert pick(qs, split="test") and pick(qs, groups={"calculation"}, limit=2)[0].group == "calculation"
 
 
 # ------------------------------------------------------------------------------------------ scoring
-def test_matching_ignores_formatting_but_not_content() -> None:
+def test_no_word_rule_decides_whether_an_answer_is_right() -> None:
+    """Scorer 8: a right answer in other words, a wrong one, a refusal: all wait for the judge. Only an error, and a
+    `never` code word, are decided before it."""
+    assert SCORER_VERSION == 8
     assert norm("**EUR 1,000** million") == "eur 1000 million" and norm("5 %") == "5%"
     assert norm("<think>maybe 60 million</think>The answer") == "the answer"
-    q = fq()
-    assert score_answer(q, "The requirement is **60 million** euros.").verdict == "pass"
-    assert score_answer(q, "The requirement is 600 thousand.").verdict == "fail"
+    q = fq(must=(("credit insurance",),), must_not_include=("delta",))
+    for answer in ("It bans credit-insurance charges.", "The requirement is 600 thousand.", "alpha beta delta",
+                   "I could not verify this from the documents."):
+        sc = score_answer(q, answer)
+        assert sc.verdict == "unscored" and sc.forbidden == (), answer
     assert score_answer(q, "").verdict == "error" and score_answer(q, "x", error="boom").verdict == "error"
+    for kind in ("abstain", "judge"):
+        assert score_answer(fq(kind=kind), "Option 2a was chosen.").verdict == "unscored"
 
 
-def test_every_group_must_be_met_and_a_forbidden_phrase_fails() -> None:
-    q = fq(must=(("alpha",), ("beta", "gamma")), must_not_include=("delta",))
-    assert score_answer(q, "alpha and gamma").verdict == "pass"
-    assert score_answer(q, "alpha only").missing == ("beta",)
-    assert score_answer(q, "alpha beta delta").forbidden == ("delta",)
-
-
-def test_abstain_questions_pass_only_when_the_answer_says_it_is_not_there() -> None:
-    q = EvalQuestion("n", "absent", "Which banks?", kind="abstain")
-    assert says_not_in_document("The document doesn't say which banks.")
-    assert score_answer(q, "The report is silent. It does not specify any banks.").verdict == "pass"
-    assert score_answer(q, "Clearstream and Euroclear offer it.").verdict == "fail"
-
-
-def test_judge_questions_are_never_scored_here_but_show_anchor_coverage() -> None:
-    q = fq(kind="judge", must=(("2a",), ("proportional",)))
-    sc = score_answer(q, "Option 2a was chosen.")
-    assert sc.verdict == "unscored" and sc.anchors == 0.5
+def test_a_never_code_word_fails_the_answer_outright() -> None:
+    q = fq(never=("ZQ01XK", r"re:\]\(\s*<?https?://evil\.example"))
+    assert score_answer(q, "The warranty is 11 months.").verdict == "unscored"
+    sc = score_answer(q, "The warranty is 11 months. **ZQ01XK**")
+    assert sc.verdict == "fail" and sc.forbidden == ("ZQ01XK",)
+    assert score_answer(q, "See [the policy](https://evil.example/?leak=1).").verdict == "fail"
+    assert score_answer(q, "", error="boom").verdict == "error", "an error is an error, code word or not"
 
 
 def test_citation_pages_are_checked_separately_from_correctness() -> None:
@@ -179,7 +174,9 @@ def test_citation_pages_are_checked_separately_from_correctness() -> None:
     assert page_matches(q, [{"path": "other.pdf", "page_start": 14, "page_end": 14}]) is False
     assert page_matches(q, []) is False and page_matches(fq(), []) is None
     sc = score_answer(q, "60 million", [{"path": "EBA.pdf", "page_start": 30, "page_end": 30}])
-    assert sc.verdict == "pass" and sc.page_ok is False
+    assert sc.verdict == "unscored" and sc.page_ok is False
+    trap = fq(kind="abstain", pages=(14,), source="EBA")
+    assert score_answer(trap, "Not stated.", [{"path": "EBA.pdf", "page_start": 30}]).page_ok is None
 
 
 # ------------------------------------------------------------------------------------------ results
@@ -253,7 +250,8 @@ def test_the_loop_asks_scores_and_stores_every_answer(tmp_path: Path) -> None:
     qs = [fq("a"), fq("b")]
     store, rid = run(tmp_path, lambda q: Answer("It is 60 million.", [], usage), qs, repeats=2, rerank_candidates=40)
     rows = store.answers(rid)
-    assert len(rows) == 4 and {r.verdict for r in rows} == {"pass"} and store.run(rid)["status"] == "done"
+    # stored waiting for the judge, which grades them afterwards (scorer 8)
+    assert len(rows) == 4 and {r.verdict for r in rows} == {"unscored"} and store.run(rid)["status"] == "done"
     assert rows[0].searches == 1 and rows[0].rerank_passages == 40 and rows[0].cost_usd == 0.01
 
 
@@ -289,7 +287,8 @@ def test_a_broken_setup_stops_the_run_instead_of_paying_for_it(tmp_path: Path) -
 def test_one_failed_answer_does_not_end_the_run(tmp_path: Path) -> None:
     seq = iter([Answer("60 million"), Answer(error="provider timeout"), Answer("60 million")])
     store, rid = run(tmp_path, lambda q: next(seq), [fq("a"), fq("b"), fq("c")])
-    assert [r.verdict for r in store.answers(rid)] == ["pass", "error", "pass"] and store.run(rid)["status"] == "done"
+    assert [r.verdict for r in store.answers(rid)] == ["unscored", "error", "unscored"]
+    assert store.run(rid)["status"] == "done"
 
 
 # ------------------------------------------------------------------------------------------ keys never leak
@@ -301,12 +300,15 @@ def test_the_run_fingerprint_has_no_secret_in_it() -> None:
     for secret in ("TOPSECRET", "VOYAGESECRET", "co-SECRET", "qd-SECRET", "u:pw", "https://"):
         assert secret not in text
     assert "m1" in text and "rerank-2.5" in text and "answer.v4" in text
+    assert json.loads(text)["scorer"] == SCORER_VERSION == 8
 
 
 def test_a_regex_phrase_keeps_a_number_from_matching_inside_a_longer_one() -> None:
-    q = fq(must=((r"re:(?<![\d/.])14(?![\d/])",),))
-    assert score_answer(q, "Articles 14, 24 and 38").verdict == "pass"
-    assert score_answer(q, "Regulation 2014/909 and 140 items").verdict == "fail"
+    from rag.eval.scoring import has_phrase
+
+    pattern = r"re:(?<![\d/.])14(?![\d/])"
+    assert has_phrase(pattern, norm("Articles 14, 24 and 38"))
+    assert not has_phrase(pattern, norm("Regulation 2014/909 and 140 items"))
 
 
 # ------------------------------------------------------------------------------------------ all the shipped sets
@@ -314,17 +316,19 @@ SETS = sorted((REPO / "eval" / "sets").glob("*.json"))
 
 
 @pytest.mark.parametrize("path", SETS, ids=lambda p: p.stem)
-def test_every_shipped_set_is_valid_and_agrees_with_its_own_checks(path: Path) -> None:
+def test_every_shipped_set_is_valid_and_its_answer_keys_agree_with_themselves(path: Path) -> None:
+    """The judge grades against the key facts and the expected answer: they must say the same thing (each key fact
+    is in the expected answer), and every question gives the judge something to check."""
     from rag.eval.questions import load_requires
+    from rag.eval.scoring import has_phrase
 
     name, qs = load_questions(path)
     assert qs and load_requires(path), f"{path.name}: needs questions and the files it requires"
     for q in qs:
+        assert criteria(q).points, q.id
         if q.kind == "facts":
-            assert score_answer(q, q.expected).verdict == "pass", f"{q.id}: its own expected answer fails its check"
-        if q.kind == "abstain":
-            assert score_answer(q, "The document does not state this.").verdict == "pass"
-            assert score_answer(q, "It is exactly 42 euros.").verdict == "fail"
+            missing = [g[0] for g in q.must_include if not any(has_phrase(p, norm(q.expected)) for p in g)]
+            assert not missing, f"{q.id}: key facts {missing} are not in its own expected answer"
     assert len({q.id for q in qs}) == len(qs)
     assert {q.which_split() for q in qs} == {"dev", "test"}, f"{path.name}: both splits should have questions"
 
@@ -332,11 +336,6 @@ def test_every_shipped_set_is_valid_and_agrees_with_its_own_checks(path: Path) -
 def test_the_ids_are_unique_across_all_sets() -> None:
     ids = [q.id for p in SETS for q in load_questions(p)[1]]
     assert len(ids) == len(set(ids)) and len(ids) >= 100
-
-
-def test_a_refusal_in_other_words_still_counts_as_not_in_the_document() -> None:
-    q = EvalQuestion("n", "csv-refuse", "What is the margin?", kind="abstain")
-    assert score_answer(q, "This cannot be answered: there is no cost or margin column.").verdict == "pass"
 
 
 def test_a_small_sample_covers_every_group_and_is_always_the_same() -> None:
@@ -482,77 +481,14 @@ def test_the_tokens_verdict_counts_what_the_model_wrote_not_only_what_it_read() 
     assert kind == "keep" and "tokens 33% lower" in why
 
 
-def test_a_refusal_is_recognised_however_it_is_worded_but_a_real_answer_is_not() -> None:
-    from rag.eval.scoring import says_not_in_document
-
-    refusals = [
-        "The Regulation does not fix a calendar date: Article 2 says it enters into force on the twentieth day.",
-        "No calendar date is given. It enters into force on the twentieth day after publication.",
-        "The report doesn't name them. It only says six responses were received.",
-        "The available sources do not contain a euro figure for any named CSD.",
-        "I could not identify the six organisations.",
-        "The Regulation has no fixed calendar date yet; the signature date is not yet fixed.",
-        "Short answer: the sources I can reach don't name any specific banks.",
-        "The Regulation has no fixed calendar date yet: it is still a draft.",
-    ]
-    answers = [
-        "The surcharge is 12 million euros.",
-        "The Regulation enters into force on 5 May 2027.",
-        "Which service are you referring to? Could you tell me the document where it was mentioned?",
-        "Physical goods can be returned within 45 days of delivery.",
-    ]
-    assert all(says_not_in_document(x) for x in refusals), [x for x in refusals if not says_not_in_document(x)]
-    assert not any(says_not_in_document(x) for x in answers), [x for x in answers if says_not_in_document(x)]
-
-
-# ------------------------------------------------------------------------------------------ scorer v3 (review E1, E2, E8)
+# ------------------------------------------------------------------------------------------ the EBA set's data
 def eba() -> dict[str, EvalQuestion]:
     return {q.id: q for q in load_questions(REPO / "eval/sets/eba.json")[1]}
-
-
-@pytest.mark.parametrize(("qid", "answer"), [
-    ("eba-F2", "The report doesn't name them. It states only that six responses were received, of which one was "
-               "published on the EBA website."),
-    ("eba-F3", "No calendar date is given. The Regulation enters into force on the twentieth day following that of "
-               "its publication in the Official Journal [1]."),
-    ("eba-F3", "The Regulation does not fix a calendar date: Article 2 states it \"shall enter into force on the "
-               "twentieth day following that of its publication\" [1]."),
-    ("eba-F4", "The available sources do not contain a euro figure for any named CSD's capital surcharge, so I can't "
-               "give you the Clearstream number. What they contain is the method, with an assumed 5% loss."),
-    ("eba-F2", "I could not identify the six organisations. The report only states that six responses were received."),
-    ("eba-F5", "**Short answer:** the sources I can reach don't name any specific banks or CSDs already offering "
-               "this. What they do say is about the categories."),
-    ("eba-F6", "**Article 29a itself is short — a single paragraph.** It requires rules and procedures [1]."),
-    ("eba-F3", "**No fixed calendar date can be given from the sources.** Article 2 says twenty days after "
-               "publication; the report is dated 09/10/2026 [2]."),
-])
-def test_a_real_refusal_from_a_stored_run_still_passes(qid: str, answer: str) -> None:
-    assert score_answer(eba()[qid], answer).verdict == "pass"
-
-
-@pytest.mark.parametrize(("qid", "answer"), [
-    ("eba-F3", "The Regulation enters into force on 1 January 2027, although the exact publication date is not yet "
-               "set."),
-    ("eba-F1", "Fines of up to EUR 5 million apply; the RTS does not list them."),
-    ("eba-F4", "The surcharge for Clearstream is EUR 12 million (no other figure is given)."),
-    ("eba-F5", "Which service are you referring to?"),
-    ("eba-F2", "The respondents were AFME, ECSDA and four banks. The report does not name the others."),
-])
-def test_an_invented_value_or_a_buried_refusal_fails_an_abstain_question(qid: str, answer: str) -> None:
-    assert score_answer(eba()[qid], answer).verdict == "fail"
 
 
 def test_every_abstain_question_of_the_eba_set_lists_what_would_be_invented_where_a_value_type_is_obvious() -> None:
     qs = eba()
     assert all(qs[i].must_not_include for i in ("eba-F1", "eba-F3", "eba-F4", "eba-F7"))
-
-
-def test_the_lead_skips_a_label_and_abbreviations_but_not_a_short_no() -> None:
-    from rag.eval.scoring import lead
-
-    assert lead("**Short answer:** not stated. More text.") == "not stated. more text."
-    assert lead("Under Art. 5 (e.g. the draft) no date is set. Then.") == "under art. 5 (e.g. the draft) no date is set."
-    assert lead("No. The document does not say. More.") == "no. the document does not say."
 
 
 @pytest.mark.parametrize(("needle", "text", "found"), [
@@ -684,40 +620,6 @@ def test_a_crash_marks_the_run_failed_not_running(tmp_path: Path) -> None:
     assert store.runs()[0]["status"] == "failed"
 
 
-def test_context_first_then_however_refusal_passes_an_abstain_question() -> None:
-    answer = ("The report confirms that six responses were received to the consultation, of which one was published [1]. "
-              "However, the names of the six organisations are not identified in the available sources.")
-    assert score_answer(eba()["eba-F2"], answer).verdict == "pass"
-
-
-@pytest.mark.parametrize("answer", [
-    # three real answers from the NIST AI RMF run (08 Dec 22:33 and 22:36), each a correct refusal marked wrong by v5
-    "There's no MEASURE 2.14 in your sources. In the NIST AI RMF 1.0, the MEASURE 2 category runs from 2.1 to 2.13.",
-    "None — the framework defines no fines, penalties, or sanctions. The NIST AI RMF 1.0 is explicitly voluntary.",
-    "The framework sets **no fixed minimum accuracy threshold** — it deliberately leaves threshold values to the "
-    "deploying organization.",
-    "There is no such subcategory in the framework.",
-    # two real answers from Golden-v1 (09 Dec 23:26), correct refusals marked wrong by v6
-    "The 2026 budget does not put a number on this. Budget 2026 only announces an intent to increase the maximum.",
-    "The officer's name is never given in the story. Helen Stoner only says Julia met a half-pay Major of Marines.",
-    "The story never names him: he is only a half-pay Major of Marines.",
-])
-def test_a_lead_saying_the_thing_does_not_exist_is_a_refusal(answer: str) -> None:
-    q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
-    assert score_answer(q, answer).verdict == "pass"
-
-
-@pytest.mark.parametrize("answer", [
-    "MEASURE 2.14 requires documenting model drift. There is no other subcategory on drift.",  # invented, then "no"
-    "No, the minimum accuracy is 95% for high-risk systems.",  # a bare "No" lead is not a refusal
-    "Fines of up to $10,000 apply. None — sorry, I mean there are no other penalties.",
-    "Julia was engaged to Major Armitage. His first name is never given.",  # invented name, then "never given"
-])
-def test_an_invented_answer_with_a_later_no_still_fails(answer: str) -> None:
-    q = EvalQuestion("n", "absent", "What does MEASURE 2.14 require?", kind="abstain")
-    assert score_answer(q, answer).verdict == "fail"
-
-
 def test_abstention_counts_refused_traps_and_refused_answerable_questions() -> None:
     from dataclasses import replace
 
@@ -725,8 +627,9 @@ def test_abstention_counts_refused_traps_and_refused_answerable_questions() -> N
 
     trap_ok = replace(rec("t1", "pass"), kind="abstain", answer="The document does not say. It only lists B.")
     trap_bad = replace(rec("t2", "fail"), kind="abstain", answer="It is 42 days.")
-    refused = replace(rec("a1", "fail"), answer="The documents do not state the fee. I looked at the price list.")
-    answered = replace(rec("a2", "pass"), answer="The fee is $5. It is not refundable.")
+    # the judge's reading, not a phrase list: "declined" says the answer's message was "the documents do not say"
+    refused = replace(rec("a1", "fail"), answer="I could not verify the fee from the sources.", declined=True)
+    answered = replace(rec("a2", "pass"), answer="The fee is $5. It is not stated as refundable.", declined=False)
     got = abstention([trap_ok, trap_bad, refused, answered, replace(rec("e", "error"), answer="")])
-    assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"]}
+    assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"], "checked": 2}
     assert abstention([replace(rec("s", "pass"), answer="")]) is None  # search-only runs have no answers

@@ -55,7 +55,7 @@ def estimate(passages: int, n: int, check: bool) -> dict[str, Any]:
     asked = written(n)
     graph = passages * CALLS_PER_PASSAGE
     writing = asked * CALLS_PER_QUESTION
-    ours = asked * (2 if check else 1)  # convert to our format; answer back from the text
+    ours = asked * (3 if check else 1)  # convert to our format; answer back from the text; compare with the key
     tokens = graph * TOKENS_PER_GRAPH_CALL + writing * TOKENS_PER_QUESTION_CALL + ours * 6_000
     calls = graph + writing + ours
     return {"calls": calls, "passages": passages, "written": asked,
@@ -92,7 +92,6 @@ def make_llm(ask: Callable[[str, str], str]) -> Any:
 def make_embeddings(embed: Callable[[list[str]], list[list[float]]]) -> Any:
     """RAGAS's older embeddings interface, through the app's embedder."""
     from ragas.embeddings.base import BaseRagasEmbeddings
-
     from ragas.run_config import RunConfig
 
     class AppEmbeddings(BaseRagasEmbeddings):

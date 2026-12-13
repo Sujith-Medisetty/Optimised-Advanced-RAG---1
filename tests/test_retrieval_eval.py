@@ -268,3 +268,33 @@ def test_ndcg_never_passes_one_when_a_passage_holds_two_pieces() -> None:
     assert _ndcg({"pieces": [1, 2]}) == 1.0
     assert 0 < _ndcg({"pieces": [2, 2]}) < 1
     assert 0 < _ndcg({"pieces": [1, None]}) < 1
+
+
+def test_two_search_runs_are_compared_by_rank_not_by_time_or_answers() -> None:
+    from types import SimpleNamespace
+
+    from rag.eval.retrieval import compare_search, rank_one
+
+    def run(firsts: dict[str, int | None], tokens: int) -> list[Any]:
+        out = []
+        for q, f in firsts.items():
+            rank = rank_one([frozenset({"right"})], [] if f is None else ["x"] * (f - 1) + ["right"])
+            out.append(SimpleNamespace(qid=q, repeat=1, question=f"question {q}", group="g", rerank_tokens=tokens,
+                                       search={"ranks": {name: rank for name in
+                                                         ("returned", "reranked", "fused", "dense", "sparse")}}))
+        return out
+
+    same = compare_search(run({"a": 1, "b": 2}, 10), run({"a": 1, "b": 2}, 8))
+    assert same is not None and same["verdict"]["kind"] == "inconclusive" and "No question moved" in same["verdict"]["why"]
+    assert same["rerank_tokens"] == [20, 16]
+    one = compare_search(run({"a": 1, "b": 3, "c": 1}, 1), run({"a": 1, "b": 1, "c": 1}, 1))
+    assert one is not None and one["better"] == 1 and one["worse"] == 0 and one["verdict"]["kind"] == "inconclusive"
+    assert one["moved"] == [{"qid": "b", "question": "question b", "group": "g", "before": 3, "after": 1,
+                             "better": True}]
+    assert one["lists"]["returned"]["hit@1"] == [2 / 3, 1.0]
+    qs = {f"q{i}": 4 for i in range(8)}
+    up = compare_search(run(qs, 1), run({q: 1 for q in qs}, 1))
+    assert up is not None and up["verdict"]["kind"] == "keep" and up["p"] < 0.05
+    down = compare_search(run({q: 1 for q in qs}, 1), run({q: None for q in qs}, 1))
+    assert down is not None and down["verdict"]["kind"] == "reject" and down["lists"]["returned"]["not_found"] == [0, 8]
+    assert compare_search([], run(qs, 1)) is None, "not two search-only runs"

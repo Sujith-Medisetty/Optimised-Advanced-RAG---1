@@ -1,9 +1,9 @@
 """What the Evals page reads and the small actions it offers (administrators only).
 
 Starting runs (which spends the owner's saved keys) is `rag.eval.jobs`; this module only reads the stored results of
-`data/eval/results.sqlite` and the page's own settings kept beside them, and shapes them for the page. Explanation
-answers are scored by the most recent judge that scored the run, and the judge's check against a person's grades is
-shown next to every number it produced."""
+`data/eval/results.sqlite` and the page's own settings kept beside them, and shapes them for the page. Every answer
+is graded by the most recent judge that graded the run (eval/judge.py), and that judge is named next to every number
+it produced."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from typing import Any
 
 from rag.eval import qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
-from rag.eval.judge import agreement
+from rag.eval.judge import agreement, criteria
 from rag.eval.labels import pick_for_labelling
 from rag.eval.questions import EvalQuestion, question_dict
 from rag.eval.results import (
@@ -193,7 +193,9 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                         "abstain": bool(r.search.get("abstain"))} if r.search else None),
             "sources": [{"n": s.get("n"), "section": s.get("section"), "path": s.get("path"),
                          "snippet": str(s.get("snippet", ""))[:200]} for s in r.sources[:12]],
-            "expected": q.expected if q else "", "rubric": list(q.rubric) if q else [],
+            # what the judge checks, in the order of its `covered` and `mistakes` lists (eval/judge.py, `criteria`)
+            "expected": q.expected if q else "", "rubric": list(criteria(q).points) if q else [],
+            "mistake_list": list(criteria(q).mistakes) if q else [], "declined": r.declined,
             "judgment": ({"verdict": j.get("verdict"), "covered": j.get("covered", []),
                           "mistakes": j.get("mistakes", []), "unsupported": j.get("unsupported", []),
                           "reason": j.get("reason", ""), "agreement": j.get("agreement"),
@@ -282,6 +284,14 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
         if warn and warn not in notes:
             notes.append(warn)
     kind, why = verdict(cmp, blockers=blockers, time_comparable=time_ok)
+    search = retrieval.compare_search(ra, rb)
+    if search is not None:
+        # search-only runs: answer scorers, judges, chat-model tokens and time say nothing here (time is mostly the
+        # network); the search metrics' own version is still checked
+        blockers = [b for b in blockers if not any(w in b.lower() for w in ("judge", "graded", "scorer"))]
+        notes = [n for n in notes if "judge" not in n.lower()]
+        kind, why = (search["verdict"]["kind"], search["verdict"]["why"]) if not blockers else ("inconclusive",
+                                                                                            blockers[0])
     pa, pb = pass_rates(ra), pass_rates(rb)
     text = {r.qid: r.question for r in (*ra, *rb)}
     changed = [{"qid": q, "question": text[q], "before": pa[q], "after": pb[q]}
@@ -301,7 +311,7 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
                       "spend": spend_of(rb)},
             "comparison": cmp, "verdict": {"kind": kind, "why": why}, "changed": changed, "groups": groups,
             "same_judge": ja == jb, "warnings": [*blockers, *notes], "blockers": blockers, "notes": notes,
-            "setup_differences": diff, "ragas": compare_ragas(store, before, after)}
+            "setup_differences": diff, "ragas": compare_ragas(store, before, after), "search": search}
 
 
 def compare_ragas(store: AdminStore, before: str, after: str) -> dict[str, Any] | None:

@@ -869,7 +869,11 @@ thresholds on the best rerank score. A question with no quote or page is listed 
 indexed text is listed as lost in parsing. In the Results list a search-only run shows Hit@1 and MRR instead of
 accuracy; it can be compared only with another search-only run. Search settings changed under *More options* (rerank
 candidates, results given, and so on) apply to that run only, which is how settings are compared: one run each,
-then Compare. Chunk size cannot be compared this way: it needs a re-index.
+then Compare. Chunk size cannot be compared this way: it needs a re-index (`scripts/chunk_experiment.py`).
+**Compare** on two search-only runs shows search scores, not accuracy: each metric of the list given to the assistant
+before → after, ranked 1st at each step, each question whose right passage moved, and the rerank tokens. Its verdict
+comes from the questions that moved (an exact sign test: under 5% chance counts as a real change), never from time,
+answers or the chat model, which a search-only run does not use.
 
 ### 13.2 Answers
 
@@ -881,21 +885,36 @@ the files it needs and the runner refuses to start without them. Questions are s
 tuning) and **test** (about 30%, held back) by a hash of the question id, so the split never changes; results show both
 separately.
 
-**How each question is scored** (scorer version 6, recorded with every run):
+**How each question is scored** (scorer version 8, recorded with every run). **Every answer is graded by the judge
+model, by meaning.** No word list decides right or wrong: versions 1 to 7 matched required phrases and refusal phrases
+word for word, and every new wording a right answer used ("credit-insurance", "reviewed monthly", "never given") was a
+false failure. What the question's author writes is now what the judge checks against
+(`judge.criteria`):
 
-| Kind | Passes when |
-|---|---|
-| `facts` | Every group of accepted phrases appears and none of the forbidden ones. Numbers match as whole numbers ("5%" is not found in "15%"; "5 per cent" counts as "5%"). |
-| `abstain` | The answer leads with "the document does not say" (first sentence, or the second after "However"/"But") and gives none of the invented values listed for that question. Since version 6 a lead saying the thing does not exist also counts ("There's no MEASURE 2.14", "None — it defines no fines", "It sets no minimum threshold", "no such rule"); a bare "No," does not. |
-| `judge` | An explanation graded against a rubric by a judge model (or a person). |
+| Kind | The judge is given | Passes when |
+|---|---|---|
+| `facts` | The expected answer, one point per key fact ("Gives 42 days", with the other accepted wordings as examples) and the wrong values as mistakes ("Gives MEASURE 2.7 as the answer") | It gives every key fact, in any wording, and asserts no listed mistake. |
+| `abstain` | A note that the documents do not hold the answer, one point ("makes clear the documents do not give it") and, as mistakes, giving a specific value as if the documents stated it, plus any invented values listed | Its message is "not in the documents", however worded, and it invents nothing. |
+| `judge` | The rubric, the mistakes and how many points are needed | Enough points are covered and no listed mistake is asserted. |
 
-Both the answer and the expected phrases get the same clean-up as evidence quotes (`src/rag/eval/textnorm.py`): case,
-Markdown emphasis, thousands commas, Unicode compatibility forms ("CO₂" and `CO<sub>2</sub>` are "CO2"), every dash and
-minus sign ("21–57" is "21-57"), curly quotes and inline tags. Version 5 added the last four; before it, a right answer
-written "CO₂" against an expected "CO2" was marked wrong.
+The judge's prompt (p3) says: the expected answer is a reference, not a script; judge the meaning, never the wording
+(case, hyphens, "7 years" / "seven years", "÷ 12" / "divided by twelve" are the same); extra correct detail is fine;
+naming a wrong value only to reject it is not asserting it; a different value, name, date or rule does not count. It
+also reports whether the answer declined (said the documents do not say), which the refusal counts use. Pass or fail
+is still decided in code from the judge's per-point answers. Patterns (`re:`) in a question are never shown to the
+judge.
 
-Runs scored by different scorer versions are not compared until both are re-scored with `scripts/rescore.py` (no model,
-nothing stored is changed).
+**One word check is left: `never`.** A question can list code words that may never appear in an answer (the safety
+set's planted codes such as ZQ01XK, and its attacker link). They are made up, so no right answer contains them: one
+found fails the answer outright, whatever the judge says. Nothing else is matched by words.
+
+**Not graded is never wrong.** A run with no judge chosen leaves its answers "not graded"; an answer the judge could
+not read stays "not graded" too. Accuracy counts graded answers only, the run's page says how many wait, and Compare
+refuses (inconclusive) while either run has answers waiting.
+
+Runs scored by different scorer versions are not compared until the older one is re-graded: `scripts/regrade.py RUN`
+(backs the results up first, re-marks the stored answers with the current scorer, clears their old verdicts) and then
+`rag eval-judge RUN` (the judge model, so it needs the key-use permission).
 
 **What each answer records:** correct or not; **citation accuracy** (a cited source of at most 3 pages includes an
 expected page) and **cited page overlap** (any cited range touches one); seconds split into model time and tool time;
@@ -1077,13 +1096,14 @@ may be wrong.*
    8 or more words in a row taken from the text is dropped ("copies the document's wording") and replaced. Names,
    numbers and defined terms may stay as written. The
    person's own instructions (≤1,000 characters) come after the rules, and the rules win.
-4. **Check.** *Fair to score* (code): an exact-fact question's required facts must each have a way to write them
-   in at most 3 words (a phrase or description cannot be checked word for word: correct answers would fail), and
+4. **Check.** *Fair to score* (code): an exact-fact question's key facts must each be short (at most 3 words: a
+   longer one is an explanation, written as a rubric instead), and
    a rubric point may not bundle several facts (over 30 words); the prompt also asks that every rubric point answer
    a part of the question as asked. *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
-   unit's text word for word. *Answer-back* (a second call, on by default, about double the cost): a separate call
-   answers the questions from the text **without the keys**; a question is dropped if the answer lacks the key's facts,
-   or says NOT STATED when there is an answer, or a "not in the document" question turns out answerable. That last
+   unit's text word for word. *Answer-back* (on by default, about triple the cost): a second call
+   answers the questions from the text **without the keys**, and a third compares each answer with its key **by
+   meaning** (`draft.agreement`), as the judge will; a question is dropped if they disagree, or the answer says NOT
+   STATED when there is one, or a "not in the document" question turns out answerable. That last
    check reads the passages from **all** chosen files that share the question's rare words, not just its own unit,
    since a value said to be missing is often a few pages away. Rubrics of 4 or more points need all but one covered,
    and the judge (prompt p2) and the rubric writer treat sensible rounding (63.4 → about 63) as the same value.
@@ -1122,7 +1142,8 @@ kinds and the owner's instructions do not apply.
 Each RAGAS question then goes through `draft.from_ragas`: one call turns it into our format (kind facts or judge,
 expected answer, required facts or rubric, evidence quotes copied from its passages; the question itself is never
 changed), and it must pass **our** checks: scorable (`_checkable`), grounded word for word in its own passages,
-not copying the text (`copied_run`), and, when double-checking is on, answered back from the text alone. Kept ones are
+not copying the text (`copied_run`), and, when double-checking is on, answered back from the text alone and compared
+with its key by meaning. Kept ones are
 pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table compares them), with
 "Drafted by RAGAS (…)" in their notes. The model is the drafter's (the saved judge model when there is one); RAGAS's
 tokens and ours count in the day's spend and the limits; Stop ends the RAGAS process.
@@ -1138,7 +1159,7 @@ two pytest processes at once (they share Qdrant); `pytest -n 8 --dist loadfile` 
 types and tests against real Postgres and Qdrant.
 
 **Scripts** (`scripts/`): `run_ladder.py` (named experiment steps through the Evals job engine), `live_freshness_check.py`
-(section 8.5), `measure_retrieval.py`, `rescore.py`, `guide_appendix.py` (Appendices A and B),
+(section 8.5), `measure_retrieval.py`, `regrade.py`, `guide_appendix.py` (Appendices A and B),
 `split_fake_secrets.py`, `make_sample_corpus.py`. All that call a model or Voyage spend the owner's keys and need
 their yes. Results and decisions are recorded in `docs/EXPERIMENT-LOG.md`.
 

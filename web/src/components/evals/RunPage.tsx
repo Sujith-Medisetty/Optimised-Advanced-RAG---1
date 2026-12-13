@@ -223,11 +223,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {[["default", "Same as my Settings"], ...EFFORTS].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
-          <Field2 label="Judge" hint="Short factual answers are checked by exact rules; explanations are graded by a judge model.">
+          <Field2 label="Judge" hint="The judge model grades every answer by meaning: facts, explanations and “not in the document” answers alike.">
             <select className={inputCls} aria-label="Judge" value={judge.mode} onChange={(e) => setJudge({ ...judge, mode: e.target.value as JudgeChoice["mode"] })}>
               {o.judge.saved_model && <option value="saved">Judge model: {o.judge.saved_model}</option>}
               <option value="answering">Chat model: {o.judge.answering_model || "not set"}</option>
-              <option value="none">Nothing (explanations stay unscored)</option>
+              <option value="none">Nothing for now (answers stay ungraded until you judge the run)</option>
             </select>
             {judge.mode !== "none" && ((judge.mode === "saved" && answerWith === "judge") || (judge.mode === "answering" && answerWith === "chat")) && <span className="block text-xs text-warn mt-1">The judge is the model being tested: it tends to favour its own answers.</span>}
           </Field2>

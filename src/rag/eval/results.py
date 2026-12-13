@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-SCORED = ("pass", "fail", "error")  # unscored (judge) answers are left out of accuracy
+SCORED = ("pass", "fail", "error")  # answers not yet graded by the judge ("unscored") are left out of accuracy
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, created REAL NOT NULL, label TEXT NOT NULL, set_name TEXT NOT NULL, repeats INTEGER NOT NULL,
@@ -70,9 +70,9 @@ class AnswerRecord:
     answer: str
     sources: list[dict[str, Any]] = field(default_factory=list)
     verdict: str = "error"  # pass | fail | unscored | error
-    missing: list[str] = field(default_factory=list)
-    forbidden: list[str] = field(default_factory=list)
-    anchors: float | None = None
+    missing: list[str] = field(default_factory=list)  # runs before scorer 8: required phrases not found
+    forbidden: list[str] = field(default_factory=list)  # scorer 8: `never` code words found (before: forbidden phrases)
+    anchors: float | None = None  # runs before scorer 8 only
     page_ok: bool | None = None  # cited page overlap: a cited range touches an expected page
     seconds: float = 0.0
     model_calls: int = 0
@@ -92,7 +92,8 @@ class AnswerRecord:
     tool_seconds: float = 0.0  # time spent in tools: searching, reranking, reading
     cache_write_tokens: int = 0  # input tokens written to the provider's cache (billed at about 125%)
     page_exact: bool | None = None  # citation accuracy: a cited source of at most 3 pages includes an expected page
-    judge_failed: bool = False  # the judge could not score this answer (error or stopped): counted as a fail
+    judge_failed: bool = False  # the judge could not grade this answer: it stays unscored (counted apart, never right)
+    declined: bool | None = None  # the judge read the answer as "the documents do not say" (None: not known)
     trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
     retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
     search: dict[str, Any] | None = None  # search-only runs: where the right passages ranked (eval/retrieval.py)
@@ -149,6 +150,20 @@ class ResultStore:
         self._db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?,?)",
                          (run_id, rec.qid, rec.repeat, json.dumps(asdict(rec))))
         self._db.commit()
+
+    def replace_scoring(self, run_id: str, records: Sequence[AnswerRecord], scorer: int, note: str) -> None:
+        """Store a run's answers scored again (scripts/regrade.py), with the scorer version in its fingerprint and a
+        note saying so. Only the scoring fields should differ from what was recorded: the answers stay as given."""
+        row = self._db.execute("SELECT fingerprint, note FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            raise LookupError(run_id)
+        fp = {**json.loads(row[0]), "scorer": scorer}
+        with self._db:
+            for rec in records:
+                self._db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?,?)",
+                                 (run_id, rec.qid, rec.repeat, json.dumps(asdict(rec))))
+            self._db.execute("UPDATE runs SET fingerprint=?, note=? WHERE id=?",
+                             (json.dumps(fp), (f"{row[1]} · {note}" if row[1] else note)[:500], run_id))
 
     def finish(self, run_id: str, status: str, note: str = "") -> None:
         self._db.execute("UPDATE runs SET status=?, note=? WHERE id=?", (status, note, run_id))
@@ -352,19 +367,23 @@ class AdminStore(ResultStore):
 
 def apply_judgments(records: Sequence[AnswerRecord], judged: dict[tuple[str, int], dict[str, Any]],
                     judge_id: str) -> list[AnswerRecord]:
-    """The records with each judge-type answer's verdict taken from the judge (pass / fail), so that summaries and
-    comparisons count them. An answer the judge could not score (its call failed, or judging stopped before it) counts
-    as a FAIL, flagged `judge_failed` and counted apart: dropping it would raise accuracy by hiding answers."""
+    """The records with the judge's verdict (pass / fail) on every answer that waited for it ("unscored"), so that
+    summaries and comparisons count them. Errors and `never` hard fails keep their verdict. An answer the judge could
+    not grade (its call failed, or judging stopped before it) stays "unscored": it is never counted right or wrong, it
+    is counted apart (`judge_failed`, "not graded"), and a comparison with such answers is inconclusive (a hidden
+    answer could change the result)."""
     out = []
     for r in records:
-        if r.kind != "judge" or r.verdict == "error":
+        if r.verdict != "unscored":
             out.append(r)
             continue
         j = judged.get((r.qid, r.repeat))
         if j and j.get("verdict") in ("pass", "fail"):
-            out.append(replace(r, verdict=j["verdict"], judged_by=judge_id))
+            d = j.get("declines")
+            out.append(replace(r, verdict=j["verdict"], judged_by=judge_id,
+                               declined=d if isinstance(d, bool) else None))
         else:
-            out.append(replace(r, verdict="fail", judged_by=judge_id, judge_failed=True))
+            out.append(replace(r, judged_by=judge_id, judge_failed=True))
     return out
 
 
@@ -431,7 +450,7 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "scored_questions": len(rates), "accuracy": _mean(list(rates.values())) if rates else None,
         "unscored": sum(r.verdict == "unscored" for r in records),
         "errors": sum(r.verdict == "error" for r in records),  # also: left out of the time and token figures
-        "judge_failed": sum(r.judge_failed for r in records),  # the judge could not score it: counted as a fail
+        "judge_failed": sum(r.judge_failed for r in records),  # the judge could not grade it: left unscored
         "flaky_questions": sum(len(v) > 1 for v in by_q.values()),  # right on one repeat, wrong on another
         "by_group": {g: {"questions": len(v), "accuracy": _mean(v)} for g, v in sorted(groups.items())},
         "by_split": {g: {"questions": len(v), "accuracy": _mean(v)} for g, v in sorted(splits.items())},
@@ -462,20 +481,19 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
 
 
 def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
-    """Plan item 6. Trap questions (not in the documents): how many answers refused, as they should. Answerable
-    questions: which answers LED with "not in the documents" anyway (a heuristic on the first sentence, the same one
-    the scorer uses: the list is for a person to check, e.g. a corrected false premise can read like a refusal).
+    """Plan item 6. Trap questions (not in the documents): how many answers refused, as they should (the judge's
+    verdict). Answerable questions: which answers the judge read as "the documents do not say" anyway (`declined`;
+    `checked` says how many answerable answers the judge was asked this about: 0 for runs graded before judge p3).
     None for a search-only run (no answers)."""
-    from rag.eval.scoring import lead, says_not_in_document
-
     answered = [r for r in records if r.verdict != "error" and r.answer.strip()]
     if not answered:
         return None
     traps = [r for r in answered if r.kind == "abstain"]
     others = [r for r in answered if r.kind != "abstain"]
-    refused = sorted({r.qid for r in others if says_not_in_document(lead(r.answer))})
+    refused = sorted({r.qid for r in others if r.declined})
     return {"traps": len(traps), "traps_refused": sum(r.verdict == "pass" for r in traps),
-            "answerable": len(others), "refused_answerable": refused}
+            "answerable": len(others), "refused_answerable": refused,
+            "checked": sum(r.declined is not None for r in others)}
 
 
 # ------------------------------------------------------------------------------------------ before / after
@@ -511,7 +529,8 @@ def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, se
                            "accuracy_delta": _mean(deltas) if deltas else None,
                            "accuracy_ci": (lo, hi) if deltas else None, "by_split": by_split,
                            "errors_before": sa["errors"], "errors_after": sb["errors"],
-                           "judge_failed_before": sa["judge_failed"], "judge_failed_after": sb["judge_failed"]}
+                           "judge_failed_before": sa["judge_failed"], "judge_failed_after": sb["judge_failed"],
+                           "unscored_before": sa["unscored"], "unscored_after": sb["unscored"]}
     for key in ("seconds_median", "seconds_p95", "input_tokens_mean", "output_tokens_mean", "cache_read_tokens_mean",
                 "cache_write_tokens_mean", "tokens_mean", "searches_mean", "model_calls_mean",
                 "rerank_passages_mean"):
@@ -551,11 +570,11 @@ def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any
     sa_ = fa.get("scorer") if scorer_a is None else scorer_a
     sb_ = fb.get("scorer") if scorer_b is None else scorer_b
     if sa_ != sb_:
-        blockers.append(f"the runs were scored by different scorer versions ({sa_} and {sb_}): rescore both "
-                        "(scripts/rescore.py)")
+        blockers.append(f"the runs were scored by different scorer versions ({sa_} and {sb_}): re-grade the older "
+                        "one (scripts/regrade.py, then judge it)")
     if judge_a != judge_b:
-        blockers.append("the two runs were scored by different judges, so explanation questions are not directly "
-                        "comparable. Judge both with the same judge first")
+        blockers.append("the two runs were graded by different judges, so their verdicts are not directly comparable. "
+                        "Judge both with the same judge first")
     if pa.get("split") != pb.get("split"):
         blockers.append(f"the runs chose different splits ({pa.get('split') or 'dev and test'} and "
                         f"{pb.get('split') or 'dev and test'})")
@@ -574,9 +593,10 @@ def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any
     if any(errs):
         notes.append(f"Answers that errored ({errs[0]} before, {errs[1]} after) count as wrong in accuracy and are "
                      "left out of the time and token figures.")
-    jf = (cmp.get("judge_failed_before") or 0, cmp.get("judge_failed_after") or 0)
-    if any(jf):
-        notes.append(f"The judge could not score {jf[0]} answers before and {jf[1]} after: they count as wrong.")
+    ug = (cmp.get("unscored_before") or 0, cmp.get("unscored_after") or 0)
+    if mode_a == "answers" and any(ug):
+        blockers.append(f"some answers are not graded yet ({ug[0]} before, {ug[1]} after): the judge has not graded "
+                        "them or could not. Judge both runs fully first (Judge this run again)")
     return [x[0].upper() + x[1:] for x in blockers], notes, time_ok
 
 

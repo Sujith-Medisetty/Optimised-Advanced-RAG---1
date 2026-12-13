@@ -291,13 +291,14 @@ def _partners(units: Sequence[Unit]) -> list[int]:
 
 def estimate(jobs: Sequence[Job], check: bool) -> dict[str, Any]:
     """A rough size before anything is spent: calls, tokens and minutes (a model that thinks first writes more)."""
-    calls = len(jobs) * (2 if check else 1)
+    calls = len(jobs) * (3 if check else 1)  # write; answer back; compare the answers with the keys
     tokens = 0.0
     for j in jobs:
         text = len(j.text) / 4
         tokens += text + 1100 + j.k * 700  # write: the text, the instructions, the questions and some thinking
         if check:
             tokens += text + 300 + j.k * 350  # answer back
+            tokens += 500 + j.k * 400  # compare with the keys, by meaning
     mid = int(tokens)
     return {"calls": calls, "tokens": {"low": int(mid * 0.7), "mid": mid, "high": int(mid * 1.6)},
             "minutes": {"low": round(calls * 12 / 3 / 60, 1), "high": round(calls * 40 / 3 / 60, 1)}}
@@ -320,12 +321,13 @@ Every item has "question" and "expected" (the right answer in one or two sentenc
 copied EXACTLY, from the text that supports the answer (a list of quotes when the answer needs more than one place)."""
 
 _KIND = {
-    "facts": """Write EXACT-FACT questions: one right answer made of facts that can be checked by rules.
-Add "must_include": a list of groups, one group per required fact; a group is a list of ways that fact may be written
-(numbers, names and terms copied exactly as in the text; add a common alternative spelling when there is one).
-Each required fact is SHORT: a number, date, amount, name or term of at most 3 words that any correct answer must
-contain word for word. Never a phrase or a description ("opening into another room"): a question whose answer is a
-reason, a description or a sequence of events is not an exact-fact question; do not write it here.
+    "facts": """Write EXACT-FACT questions: one right answer made of a few short facts.
+Add "must_include": the key facts any correct answer gives, one group per fact; a group lists ways that fact may be
+written, the first copied exactly from the text (add a common alternative when there is one). A judge checks answers
+against these facts by meaning, so list only what the question asks for, never a side detail.
+Each key fact is SHORT: a number, date, amount, name or term of at most 3 words. Never a phrase or a description
+("opening into another room"): a question whose answer is a reason, a description or a sequence of events is not an
+exact-fact question; do not write it here.
 Example item: {"question": "...", "expected": "...", "must_include": [["45 days", "forty-five days"]],
 "evidence": "..."}""",
     "judge": """Write EXPLANATION questions: "why", "how", "what is the effect", "compare", "what conditions apply".
@@ -382,6 +384,47 @@ _CHECK = """Answer each question using ONLY the text. If the text does not conta
 NOT STATED.
 Return a JSON array and nothing else: [{"n": 1, "answer": "..."}, ...]"""
 
+# The answer-back: an independent answer (written from the text without the key) must agree with the key. Compared
+# by meaning, like the judge grades a run: until 2026-12-12 the key's facts had to appear in it word for word, which
+# dropped good questions answered in other words.
+_AGREE = """You check test questions before they are used. Each item has a QUESTION, the answer KEY written by the
+test's author, and an INDEPENDENT answer written from the same text by someone who did not see the key.
+Say whether the INDEPENDENT answer agrees with the KEY, by meaning, never by wording: other words, word order,
+hyphens, spelling, digits or words, units or sensible rounding all count as the same; a different value, name, date,
+rule or meaning does not. Extra detail on either side does not matter.
+- When the item lists KEY FACTS, it agrees only if it gives every one of them.
+- When the item lists POINTS (an explanation), it agrees if it does not contradict the key and answers the same thing;
+  it may leave a point out.
+- An answer saying the text does not state it never agrees.
+Return a JSON array and nothing else: [{"n": 1, "agrees": true or false}, ...]"""
+
+
+def _not_stated(answer: str) -> bool:
+    """The answer-back's fixed reply for "the text does not say" (its prompt asks for exactly this)."""
+    return norm(answer).startswith("not stated")
+
+
+def agreement(ask: Ask, kind: str, items: Sequence[tuple[int, dict[str, Any], str]]) -> dict[int, bool] | None:
+    """{item number: the independent answer agrees with the key}, judged by meaning in one call. None when the reply
+    could not be read (the caller keeps the items, unchecked, and says so)."""
+    if not items:
+        return {}
+    blocks = []
+    for n, it, answer in items:
+        lines = [f"{n}. QUESTION: {str(it.get('question', '')).strip()}", f"KEY: {str(it.get('expected', '')).strip()}"]
+        if kind == "facts":
+            lines.append("KEY FACTS: " + "; ".join(g[0] for g in _groups(it)))
+        elif it.get("rubric"):
+            lines.append("POINTS: " + "; ".join(str(p) for p in it.get("rubric", [])))
+        lines.append(f"INDEPENDENT: {answer.strip()[:1500]}")
+        blocks.append("\n".join(lines))
+    try:
+        got = {int(a["n"]): a.get("agrees") is True for a in parse_json_list(ask(_AGREE, "\n\n".join(blocks)))
+               if isinstance(a, dict) and "n" in a}
+    except (ValueError, TypeError):
+        return None
+    return got if got else None
+
 
 # ------------------------------------------------------------------------------------------------ model replies
 def parse_json_list(reply: str) -> list[Any]:
@@ -437,7 +480,7 @@ def _quotes(item: dict[str, Any]) -> list[str]:
     return [str(x) for x in (ev if isinstance(ev, list) else [ev]) if str(x).strip()]
 
 
-FACT_MAX_WORDS = 3  # a required fact longer than this is a description: rules cannot check it fairly
+FACT_MAX_WORDS = 3  # a key fact longer than this is a description: an explanation question, not an exact fact
 RUBRIC_MAX_WORDS = 30  # a longer rubric point bundles several facts
 
 
@@ -449,7 +492,7 @@ def _checkable(item: dict[str, Any], kind: str) -> str:
         if not groups:
             return "no short fact to check"
         if any(min(len(words(a)) for a in g) > FACT_MAX_WORDS for g in groups):
-            return "a required fact too long to check word for word"
+            return "a key fact longer than a short fact (an explanation, not an exact fact)"
     elif kind == "judge":
         points = [str(p) for p in item.get("rubric", []) or []]
         if any(len(words(p)) > RUBRIC_MAX_WORDS for p in points):
@@ -522,15 +565,19 @@ def _refs(item: dict[str, Any], job: Job) -> list[tuple[str, list[int]]]:
     return [(f, sorted(p)) for f, p in refs.items()]
 
 
-def _matches(item: dict[str, Any], kind: str, answer: str) -> bool:
-    a = norm(answer)
+def survives(kind: str, n: int, answers: dict[int, str], agrees: dict[int, bool] | None) -> str:
+    """"" when an item survives the answer-back, else why not. A "not in the document" item survives when the
+    independent answer is NOT STATED; any other when the independent answer agrees with its key (`agreement`). When
+    the agreement could not be read (`agrees` None) an answered item is kept, unchecked."""
+    if n not in answers:
+        return "answer key did not survive the answer-back check"
     if kind == "abstain":
-        return a.startswith("not stated")
-    if a.startswith("not stated"):
-        return False
-    if kind == "facts":
-        return all(any(norm(x) in a for x in g) for g in _groups(item))
-    return True  # an explanation cannot be compared by rules: it only has to be answerable
+        return "" if _not_stated(answers[n]) else "a 'not in the document' question the files do answer"
+    if _not_stated(answers[n]):
+        return "answer key did not survive the answer-back check"
+    if agrees is None or agrees.get(n):
+        return ""
+    return "answer key did not survive the answer-back check"
 
 
 def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Callable[[], None],
@@ -549,6 +596,7 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
         out.dropped["the model's reply could not be read"] += job.k
         step()
         if opts.check:
+            step()
             step()
         return out
     step()
@@ -578,19 +626,28 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
         except (ValueError, TypeError):
             answers = {}
         step()
+        agrees: dict[int, bool] | None = {}
+        if answers and job.kind != "abstain":
+            to_compare = [(n, it, answers[n]) for n, it in enumerate(kept, 1)
+                          if n in answers and not _not_stated(answers[n])]
+            agrees = agreement(ask, job.kind, to_compare)
+            if agrees is None and to_compare:
+                out.notes.append("The answer-back comparison could not be read for one batch: those questions are "
+                                 "kept unchecked.")
+        step()
         if answers:
             good = []
             for n, it in enumerate(kept, 1):
-                if n in answers and _matches(it, job.kind, answers[n]):
-                    good.append(it)
-                elif job.kind == "abstain" and n in answers:
-                    out.dropped["a 'not in the document' question the files do answer"] += 1
+                why = survives(job.kind, n, answers, agrees)
+                if why:
+                    out.dropped[why] += 1
                 else:
-                    out.dropped["answer key did not survive the answer-back check"] += 1
+                    good.append(it)
             kept = good
         else:
             out.notes.append("The answer-back check could not be read for one batch: those questions are unchecked.")
     elif opts.check:
+        step()
         step()
     for it in kept:
         out.drafted.append({"raw": it, "kind": job.kind, "job": job})
@@ -726,7 +783,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         if not extra:
             break
         if more_calls:
-            more_calls(len(extra) * (2 if opts.check else 1))
+            more_calls(len(extra) * (3 if opts.check else 1))
         before = len(total.drafted)
         run_all(extra)
         replaced += len(total.drafted) - before
@@ -806,8 +863,10 @@ def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tu
                 ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n1. {question}")) if isinstance(a, dict) and "n" in a}
         except (ValueError, TypeError):
             answers = {}
-        if not answers.get(1) or not _matches(item, kind, answers[1]):
-            return None, "answer key did not survive the answer-back check"
+        agrees = agreement(ask, kind, [(1, item, answers[1])]) if answers.get(1) and not _not_stated(answers[1]) \
+            else {}
+        if why := survives(kind, 1, answers, agrees):
+            return None, why
     return {"raw": item, "kind": kind}, ""
 
 

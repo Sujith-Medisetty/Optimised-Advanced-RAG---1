@@ -5,12 +5,13 @@ import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
 import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
+import { SearchCompare, type SearchCompareData } from "./SearchCompare";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
 import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; human: string | null;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null; human: string | null;
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
   lost_at?: string | null;
   ragas?: RagasScores | null;
@@ -120,6 +121,7 @@ type Compare = {
   comparison: Record<string, number | [number, number] | null | SplitRow>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
   changed: { qid: string; question: string; before: number; after: number }[]; groups: { group: string; questions: number; before: number; after: number }[];
   ragas?: { before_grader: string; after_grader: string; same_grader: boolean; metrics: { metric: string; label: string; questions: number; before: number; after: number }[] } | null;
+  search?: SearchCompareData | null;
 };
 
 function Answers({ answers }: { answers: Ans[] }) {
@@ -132,7 +134,7 @@ function Answers({ answers }: { answers: Ans[] }) {
   return (
     <div className="mt-6">
       <div className="flex flex-wrap items-center gap-3 mb-3">
-        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Unscored", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, ...(hasRagas ? [{ id: "ragas" as const, label: "RAGAS below 70%", count: answers.filter((a) => ragasFlagged(a.ragas)).length }] : []), { id: "all", label: "All", count: answers.length }]} />
+        <Segmented label="Show" value={show} onChange={setShow} items={[{ id: "fail", label: "Wrong", count: answers.filter((a) => a.verdict === "fail" || a.verdict === "error").length }, { id: "unscored", label: "Not graded", count: answers.filter((a) => a.verdict === "unscored").length }, { id: "differs", label: "Judge differs from a person" }, ...(hasRagas ? [{ id: "ragas" as const, label: "RAGAS below 70%", count: answers.filter((a) => ragasFlagged(a.ragas)).length }] : []), { id: "all", label: "All", count: answers.length }]} />
         <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Question group" className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px]">{groups.map((g) => <option key={g} value={g}>{g === "all" ? "All groups" : g}</option>)}</select>
       </div>
       {rows.length === 0 ? <div className="text-sm text-muted py-6 text-center">Nothing to show here.</div> : (
@@ -153,14 +155,16 @@ function Answers({ answers }: { answers: Ans[] }) {
                     <EvidencePath a={a} />
                     {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
-                    {a.missing.length > 0 && <div className="text-bad">Missing: {a.missing.join(", ")}</div>}
-                    {a.forbidden.length > 0 && <div className="text-bad">Must not say, but did: {a.forbidden.join(", ")}</div>}
+                    {a.missing.length > 0 && <div className="text-bad">Missing (old word rules): {a.missing.join(", ")}</div>}
+                    {a.forbidden.length > 0 && <div className="text-bad">Contains text it must never contain: {a.forbidden.join(", ")}</div>}
                     {a.judgment && (
-                      <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Judge{a.judgment.error ? " (could not score)" : ""}</div>
+                      <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Judge{a.judgment.error ? " (could not grade)" : ""}</div>
                         {a.rubric.map((p, i) => <div key={i} className={a.judgment!.covered[i] ? "text-ok" : "text-bad"}>{a.judgment!.covered[i] ? "✓" : "✗"} {p}</div>)}
+                        {(a.mistake_list ?? []).map((p, i) => a.judgment!.mistakes[i] ? <div key={`m${i}`} className="text-bad">✗ Says, wrongly: {p}</div> : null)}
                         {a.judgment.unsupported.length > 0 && <div className="text-warn mt-1">Not backed by the sources: {a.judgment.unsupported.join("; ")}</div>}
                         <div className="text-muted mt-1">{a.judgment.reason || a.judgment.error}</div></div>
                     )}
+                    {!a.judgment && a.verdict === "unscored" && <div className="text-warn">Not graded yet: the judge has not read this answer.</div>}
                     <RagasDetail r={a.ragas} />
                   </div>
                 )}
@@ -240,7 +244,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       {search ? <div className="mt-4"><SearchResults s={search} answers={d.answers as unknown as SearchAns[]} /><div className="text-[13px] text-muted mt-4">Cost of this run: {d.spend.usd == null ? "set the Voyage prices to see dollars" : usd(d.spend.usd)} · {fmtTok(d.spend.rerank_tokens)} rerank tokens · no model tokens</div></div> : <>
       <div className="text-[13px] my-4"><JudgeNote j={d.judge} />{d.judge_warning && <div className="text-warn mt-1">⚠ {d.judge_warning}</div>}</div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions scored, ${s.unscored} unscored, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not score (counted wrong)` : ""}${splitNote(s.by_split as SplitRow | undefined)}`} />
+        <Stat label="Accuracy" value={pct(s.accuracy)} note={`${s.scored_questions} questions graded, ${s.unscored} not graded yet, ${s.errors} errors${num(s.judge_failed) ? `, ${s.judge_failed} the judge could not grade (left out until judged again)` : ""}${splitNote(s.by_split as SplitRow | undefined)}`} />
         <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
         <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_write_tokens_mean) ?? 0)} written to cache, ${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} re-read from cache`} />
         <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
@@ -273,7 +277,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setGrading(false)}>Cancel</Button><Button variant="primary" disabled={!rMetrics.length} onClick={startRagas}>Start scoring</Button></div>
       </Dialog>
       <Dialog open={judging} onClose={() => setJudging(false)} title="Judge this run" wide>
-        <p className="text-sm text-muted mb-3">Only explanation answers are judged. This uses your saved key and costs a little: about 2,500 tokens per answer per repeat.</p>
+        <p className="text-sm text-muted mb-3">The judge grades every answer still waiting for it (an answer it already graded keeps its grade if a new try fails). This uses your saved key and costs a little: about 2,500 tokens per answer per repeat.</p>
         <JudgePicker value={choice} onChange={setChoice} info={info} allowNone={false} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setJudging(false)}>Cancel</Button><Button variant="primary" onClick={rejudge}>Start judging</Button></div>
       </Dialog>
@@ -304,12 +308,13 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
   return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
-      <PageHeader title={`${d.before.run.label} → ${d.after.run.label}`} subtitle="What changed in accuracy, time, tokens and cost, and whether the change is worth keeping." />
+      <PageHeader title={`${d.before.run.label} → ${d.after.run.label}`} subtitle={d.search ? "Search only: where the right passage ranked in each run, and whether the change is worth keeping." : "What changed in accuracy, time, tokens and cost, and whether the change is worth keeping."} />
       <Card className={cx("p-4 mb-3 border-l-4", d.verdict.kind === "keep" ? "border-l-ok" : d.verdict.kind === "reject" ? "border-l-bad" : "border-l-warn")}>
         <div className="font-medium capitalize">{d.verdict.kind}</div><div className="text-sm text-muted mt-0.5">{d.verdict.why}</div>
       </Card>
       {d.warnings.map((w) => <div key={w} className="text-[13px] text-warn mb-2">⚠ {w}</div>)}
       {diffs.length > 0 && <Card className="p-3 mb-3 text-sm"><div className="text-[13px] text-muted mb-1">What differed between the runs</div>{diffs.map(([k, [x, y]]) => <div key={k}><span className="font-medium">{k}</span>: {String(x ?? "–")} → {String(y ?? "–")}</div>)}</Card>}
+      {d.search ? <SearchCompare s={d.search} /> : <>
       <div className="text-[13px] mb-3 space-y-0.5"><div><JudgeNote j={d.before.judge} /></div><div><JudgeNote j={d.after.judge} /></div></div>
       <div className="grid md:grid-cols-2 gap-3">
         <Card className="p-4"><div className="text-[13px] text-muted mb-2">Accuracy</div>
@@ -335,6 +340,7 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
       {d.changed.length === 0 ? <div className="text-sm text-muted">None: every question scored the same in both runs.</div> : (
         <div className="space-y-1.5">{d.changed.map((q) => <Card key={q.qid} className="p-3 flex items-center gap-3 text-sm"><div className="min-w-0 flex-1"><span className="font-medium">{q.qid}</span> <span className="text-muted">{q.question}</span></div><span className={cx("tabular shrink-0", q.after < q.before ? "text-bad" : "text-ok")}>{pct(q.before)} → {pct(q.after)}</span></Card>)}</div>
       )}
+      </>}
     </div>
   );
 }

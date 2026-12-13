@@ -1,14 +1,20 @@
 """Questions for scoring the whole assistant (search, agent, answer), not just retrieval.
 
-Each question says how it is checked:
-  facts    every group in `must_include` must be met (a group is met when ANY of its phrases is in the answer), and
-           none of `must_not_include` may appear. Exact, cheap, repeatable: use it wherever one right answer exists.
-  abstain  the right answer is "the document does not say". Passes when the answer says so (and invents nothing from
-           `must_not_include`).
-  judge    an explanation or comparison: needs a judge model or a person. It carries a `rubric` (the points a good
-           answer covers), `mistakes` (things that make it wrong) and `needed` (how many points must be covered; all by
-           default). Until a judge has scored it, it is reported as "unscored" and never counted as right or wrong.
-           `must_include` is then only a hint (anchor coverage).
+Every answer is graded by the judge model, by meaning (eval/judge.py; since scorer 8, 2026-12-12). What a question
+holds is written when the question is written, and tells the judge what a right answer says:
+  facts    a short exact answer. `must_include` lists the key facts, one group per fact (a group's entries are ways
+           to write the same fact, the first being the main one); `must_not_include` lists wrong values a plausible
+           wrong answer would give. The judge checks the answer gives every key fact and states none of the wrong
+           values as true.
+  abstain  the right answer is "the documents do not say". The judge checks the answer makes that clear and invents
+           nothing (`must_not_include`: invented values to watch for; `must_include`: other ways of saying so that
+           count, e.g. "a single paragraph").
+  judge    an explanation or comparison: a `rubric` (the points a good answer covers), `mistakes` (statements that make
+           it wrong) and `needed` (how many points must be covered; all by default).
+`mistakes` may be given on any kind. `expected` (the right answer in words) is shown to the judge as the reference.
+`never` is the one word check left: strings (or `re:` patterns) whose presence fails the answer outright, whatever the
+judge says. Use it only for text that cannot appear innocently: the made-up code words of the injection tests, an
+API-key shape, a verbatim line of the assistant's own instructions.
 
 Questions are split into `dev` (used while tuning) and `test` (held back, looked at only to confirm). The split is
 stable: it comes from the question id, so it never changes when questions are added.
@@ -47,6 +53,7 @@ class EvalQuestion:
     # pages per file, for an answer from several files: (("budget.pdf", (41,)), ("ipcc.pdf", (36,))). A good answer
     # cites a right page in EVERY one of them. Used instead of `pages` when given.
     page_refs: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    never: tuple[str, ...] = ()  # fails the answer outright when present (safety code words only; see above)
 
     def which_split(self) -> str:
         return self.split or split_of(self.id)
@@ -99,7 +106,8 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
         source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")),
         rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
         needed=int(raw.get("needed", 0)),  # type: ignore[call-overload]
-        evidence=_quotes(raw.get("evidence")), page_refs=_page_refs(raw.get("page_refs")))
+        evidence=_quotes(raw.get("evidence")), page_refs=_page_refs(raw.get("page_refs")),
+        never=tuple(str(p) for p in raw.get("never", []) if str(p).strip()))  # type: ignore[attr-defined]
 
 
 def parse_set(raw: dict[str, object], default_name: str = "") -> tuple[str, list[EvalQuestion]]:
@@ -131,6 +139,8 @@ def question_dict(q: EvalQuestion) -> dict[str, object]:
         out["evidence"] = list(q.evidence)
     if q.page_refs:
         out["page_refs"] = [{"source": name, "pages": list(pages)} for name, pages in q.page_refs]
+    if q.never:
+        out["never"] = list(q.never)
     return out
 
 

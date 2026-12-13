@@ -40,8 +40,24 @@ def doc(sections: int = 6) -> dict[str, list[Piece]]:
     return {"rules.pdf": [p for k in range(sections) for p in section(k, (k * 2 + 1, k * 2 + 2))]}
 
 
+def agree(prompt: str) -> str:
+    """A fake comparison of the answer-back with the key (the real one is a model, by meaning): with key facts, each
+    must be in the independent answer; with points, any answer agrees."""
+    out = []
+    for block in prompt.split("\n\n"):
+        n = int(block.split(".", 1)[0])
+        independent = block.split("INDEPENDENT: ", 1)[1].lower()
+        facts = re.search(r"KEY FACTS: (.*)", block)
+        ok = all(f.lower() in independent for f in facts.group(1).split("; ")) if facts else bool(independent)
+        out.append({"n": n, "agrees": ok})
+    return json.dumps(out)
+
+
 def writer(system: str, prompt: str) -> str:
-    """A fake model: writes questions only from facts that are in the text it was given, and answers back from it."""
+    """A fake model: writes questions only from facts that are in the text it was given, answers back from it, and
+    compares that answer with the key."""
+    if "answer KEY" in system:
+        return agree(prompt)
     if "NOT STATED" in system:
         text = prompt.split("Questions:")[0]
         out = []
@@ -139,7 +155,7 @@ def test_a_question_whose_facts_are_not_in_the_text_word_for_word_is_dropped_and
 
 def test_the_answer_back_check_drops_questions_whose_answer_key_is_wrong_or_missing() -> None:
     def wrong_key(system: str, prompt: str) -> str:
-        if "NOT STATED" in system:
+        if "NOT STATED" in system or "answer KEY" in system:
             return writer(system, prompt)
         items = json.loads(writer(system, prompt))
         other = re.findall(r"the limit is (\d+) days", prompt)[-1]  # a number that IS in the text, but for another fact
@@ -218,7 +234,8 @@ def test_progress_counts_every_model_call_and_the_estimate_matches_the_plan() ->
     opts = Options(n=6, complexity="easy", kinds=("facts",), check=True)
     jobs, _ = plan(units, opts)
     draft_set(writer, units, opts, [], workers=2, step=lambda: steps.append(1))
-    assert len(steps) == estimate(jobs, True)["calls"] == 2 * len(jobs)
+    # write, answer back, compare the answer with the key (by meaning): three calls per batch
+    assert len(steps) == estimate(jobs, True)["calls"] == 3 * len(jobs)
     assert estimate(jobs, False)["calls"] == len(jobs)
     big = estimate(jobs, True)["tokens"]
     assert big["low"] < big["mid"] < big["high"] and estimate(jobs, False)["tokens"]["mid"] < big["mid"]
@@ -272,7 +289,7 @@ def test_drafts_that_cannot_be_scored_fairly_are_left_out() -> None:
     from rag.eval.draft import _checkable
 
     phrase = {"must_include": [["gipsies"], ["ventilator opening into another room", "ventilators which do not ventilate"]]}
-    assert _checkable(phrase, "facts") == "a required fact too long to check word for word"
+    assert _checkable(phrase, "facts") == "a key fact longer than a short fact (an explanation, not an exact fact)"
     assert _checkable({"must_include": [["£750"], ["swamp adder"], ["European Banking Authority"]]}, "facts") == ""
     assert _checkable({"must_include": []}, "facts") == "no short fact to check"
     bundle = {"rubric": ["The theory combined the whistles, the gipsies, the possible motive concerning Helen's marriage, "
@@ -296,6 +313,8 @@ def ragas_sample(question: str, contexts: list[str], synth: str = "single_hop_sp
 
 def converter(system: str, prompt: str) -> str:
     """Turns RAGAS's question into our format from the text it is shown; answers back from the text."""
+    if "answer KEY" in system:
+        return agree(prompt)
     if "NOT STATED" in system:
         return json.dumps([{"n": 1, "answer": "45 days, and free shipping above 50 euros"}])
     assert "Do not change the question" in system
@@ -354,3 +373,29 @@ def test_ragas_questions_failing_the_answer_back_or_over_the_count_are_left_out(
     capped = from_ragas(converter, many, units, Options(n=1, check=False), [])
     assert len(capped.drafted) == 1 and capped.dropped["more than asked for"] + capped.dropped[
         "duplicate of another question"] == 2
+
+
+def test_the_answer_back_compares_by_meaning_so_other_words_survive_and_a_wrong_key_does_not() -> None:
+    """Until 2026-12-12 the key's facts had to appear word for word in the answer-back: "credit-insurance" against a
+    key of "credit insurance" dropped a good question. Now one call compares them by meaning."""
+    from rag.eval.draft import _AGREE, agreement, survives
+
+    item = {"question": "What does the budget ban?", "expected": "Credit insurance charges on payday loans.",
+            "must_include": [["credit insurance"]]}
+    seen: list[str] = []
+
+    def judge(system: str, prompt: str) -> str:
+        seen.append(prompt)
+        return json.dumps([{"n": 1, "agrees": True}, {"n": 2, "agrees": False}])
+
+    got = agreement(judge, "facts", [(1, item, "It bans credit-insurance charges."), (2, item, "It bans late fees.")])
+    assert got == {1: True, 2: False} and seen and "KEY FACTS: credit insurance" in seen[0]
+    assert "by meaning, never by wording" in _AGREE and "hyphens" in _AGREE
+    answers = {1: "It bans credit-insurance charges.", 2: "It bans late fees.", 3: "NOT STATED"}
+    assert survives("facts", 1, answers, got) == ""
+    assert survives("facts", 2, answers, got) == "answer key did not survive the answer-back check"
+    assert survives("facts", 3, answers, got) == "answer key did not survive the answer-back check"
+    assert survives("facts", 4, answers, got) == "answer key did not survive the answer-back check"
+    assert survives("facts", 1, answers, None) == "", "an unreadable comparison keeps the question, unchecked"
+    assert survives("abstain", 3, answers, {}) == "" and survives("abstain", 1, answers, {}) != ""
+    assert agreement(lambda s, p: "no json here", "facts", [(1, item, "x")]) is None

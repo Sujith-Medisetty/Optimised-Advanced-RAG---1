@@ -80,7 +80,7 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
     return AnswerRecord(
         qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question,
         answer=ans.text, sources=[keep_source(s) for s in ans.sources], verdict=score.verdict,
-        missing=list(score.missing), forbidden=list(score.forbidden), anchors=score.anchors, page_ok=score.page_ok,
+        forbidden=list(score.forbidden), page_ok=score.page_ok,
         page_exact=score.page_exact, cache_write_tokens=int(u.get("cache_write_tokens", 0)),
         seconds=round(seconds, 2), model_calls=int(u.get("model_calls", 0)), tool_calls=int(u.get("tool_calls", 0)),
         searches=searches, rerank_passages=searches * rerank_candidates, input_tokens=int(u.get("input_tokens", 0)),

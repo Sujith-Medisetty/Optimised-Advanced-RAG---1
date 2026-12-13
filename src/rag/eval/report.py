@@ -67,8 +67,8 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"  set: {run['set']}  repeats: {run['repeats']}  model: {fp.get('model')}  prompt: {fp.get('prompt')}  "
              f"reranker: {fp.get('reranker')} x{fp.get('rerank_candidates')}  commit: {fp.get('commit')}",
              f"  accuracy: {pct(s['accuracy'])} on {s['scored_questions']} scored questions "
-             f"({s['unscored']} unscored need a judge, {s['errors']} errors, {s['judge_failed']} the judge could not "
-             f"score (counted wrong), {s['flaky_questions']} flaky)",
+             f"({s['unscored']} not graded yet: `rag eval-judge RUN`, {s['errors']} errors, {s['judge_failed']} the "
+             f"judge could not grade, {s['flaky_questions']} flaky)",
              "  by split: " + ", ".join(f"{k} {pct(v['accuracy'])} ({v['questions']} questions)"
                                         for k, v in s["by_split"].items()),
              f"  citation accuracy: {pct(s['citation_accuracy'])} of {s['citation_questions']} questions with expected "

@@ -176,3 +176,67 @@ def summarize(records: Iterable[Any]) -> dict[str, Any] | None:
             "sweep": threshold_sweep(found, absent) if absent and found else None,
             "best_score": {"answerable_median": statistics.median(found) if found else None,
                            "absent_median": statistics.median(absent) if absent else None}}
+
+
+# ------------------------------------------------------------------------------------------------ two search runs
+COMPARE_METRICS = ("hit@1", "hit@3", "hit@5", "hit@10", "mrr", f"ndcg@{NDCG_K}", "recall@5", "not_found")
+
+
+def _sign_p(better: int, worse: int) -> float:
+    """Two-sided exact sign test: how likely a split at least this lopsided is when nothing really changed."""
+    n = better + worse
+    if n == 0:
+        return 1.0
+    k = min(better, worse)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def compare_search(before: Iterable[Any], after: Iterable[Any]) -> dict[str, Any] | None:
+    """Two search-only runs over the questions both placed (first repeat of each): every metric of the list given to
+    the assistant before -> after, each question whose rank of the first right passage moved, the rerank tokens,
+    and a verdict from the questions that moved (a sign test), never from time or chat-model tokens, which a
+    search-only run does not use. None unless both runs are search-only."""
+    ra = {r.qid: r for r in before if getattr(r, "search", None) and r.repeat == 1}
+    rb = {r.qid: r for r in after if getattr(r, "search", None) and r.repeat == 1}
+    if not ra or not rb:
+        return None
+    both = sorted(q for q in set(ra) & set(rb) if ra[q].search.get("ranks") and rb[q].search.get("ranks"))
+    lists: dict[str, dict[str, Any]] = {}
+    for name in LISTS:
+        ma = metrics(ra[q].search["ranks"][name] for q in both)
+        mb = metrics(rb[q].search["ranks"][name] for q in both)
+        lists[name] = {m: [ma.get(m), mb.get(m)] for m in COMPARE_METRICS}
+
+    def first(r: Any) -> int | None:
+        f = r.search["ranks"]["returned"]["first"]
+        return None if f is None else int(f)
+
+    moved, better, worse = [], 0, 0
+    for q in both:
+        fa, fb = first(ra[q]), first(rb[q])
+        if fa == fb:
+            continue
+        up = fb is not None and (fa is None or fb < fa)
+        better, worse = better + up, worse + (not up)
+        moved.append({"qid": q, "question": rb[q].question, "group": rb[q].group, "before": fa, "after": fb,
+                      "better": up})
+    p = _sign_p(better, worse)
+    h1, mrr = lists["returned"]["hit@1"], lists["returned"]["mrr"]
+    if not both:
+        kind, why = "inconclusive", "The two runs have no placed questions in common."
+    elif better == worse == 0:
+        kind, why = "inconclusive", f"No question moved: the right passage ranked the same in all {len(both)}."
+    elif p >= 0.05:
+        kind = "inconclusive"
+        why = (f"{better} question(s) ranked higher and {worse} lower out of {len(both)}: too few to tell a real "
+               f"change from chance (sign test p = {p:.2f}).")
+    else:
+        kind = "keep" if better > worse else "reject"
+        why = (f"{better} question(s) ranked higher and {worse} lower out of {len(both)} (sign test p = {p:.3f}); "
+               f"ranked first {h1[0]:.0%} -> {h1[1]:.0%}, MRR {mrr[0]:.2f} -> {mrr[1]:.2f}.")
+    tokens = [sum(r.rerank_tokens for r in rs.values()) for rs in (ra, rb)]
+    return {"questions": len(both), "only_before": sorted(set(ra) - set(rb)), "only_after": sorted(set(rb) - set(ra)),
+            "lists": lists, "order": list(LISTS), "labels": LIST_LABELS, "metrics": list(COMPARE_METRICS),
+            "moved": moved, "better": better, "worse": worse, "p": p, "verdict": {"kind": kind, "why": why},
+            "rerank_tokens": tokens}

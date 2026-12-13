@@ -1,4 +1,5 @@
-"""The judge: it only reports which rubric points an answer covers; pass or fail is decided in code."""
+"""The judge: it grades every answer by meaning. It only reports which points an answer makes and which mistakes it
+asserts; pass or fail is decided in code."""
 
 from __future__ import annotations
 
@@ -10,7 +11,18 @@ import pytest
 
 from rag.cli import main
 from rag.eval import permission
-from rag.eval.judge import Judgment, agreement, build_prompt, decide, judge_answer, judge_run, parse_reply
+from rag.eval.judge import (
+    SYSTEM,
+    Judgment,
+    agreement,
+    build_prompt,
+    criteria,
+    decide,
+    judge_answer,
+    judge_run,
+    parse_reply,
+    to_judge,
+)
 from rag.eval.labels import export_html, parse_labels, pick_for_labelling
 from rag.eval.questions import EvalQuestion, find_set, load_questions, parse_question
 from rag.eval.results import AnswerRecord, ResultStore, apply_judgments, summarize
@@ -60,15 +72,64 @@ def test_the_judge_reply_is_read_strictly() -> None:
     ok = parse_reply(q, "<think>hmm</think>```json\n" + reply([True, True, False], unsupported=["x"]) + "\n```")
     assert (ok.verdict, ok.covered, ok.unsupported) == ("pass", [True, True, False], ["x"])
     assert parse_reply(q, "I think it is good").error == "the judge did not return JSON"
-    assert "every rubric point" in parse_reply(q, reply([True, True])).error
+    assert "every point" in parse_reply(q, reply([True, True])).error
     assert "expected shape" in parse_reply(q, '{"covered": "yes"}').error
 
 
-def test_the_judge_sees_the_rubric_the_answer_and_the_sources_but_not_the_expected_answer() -> None:
-    q = jq(expected="THE SECRET EXPECTED TEXT")
+def test_the_judge_sees_the_points_the_expected_answer_the_answer_and_the_sources() -> None:
+    q = jq(expected="Option 1a, because it is simpler.")
     prompt = build_prompt(q, "my answer", [{"n": 3, "section": "Sec", "snippet": "a snippet"}])
     assert "1. It serves participants directly" in prompt and "my answer" in prompt and "[3] Sec: a snippet" in prompt
-    assert "SECRET EXPECTED" not in prompt
+    assert "EXPECTED ANSWER: Option 1a, because it is simpler." in prompt and "1. Says 1b was chosen" in prompt
+    assert "NOTE: the documents do not contain" not in prompt
+
+
+def test_the_judge_is_told_to_grade_meaning_never_wording() -> None:
+    """The rules that ended the false failures of the word lists (scorer 1-7)."""
+    for rule in ("Judge the meaning, never the wording", "hyphens", "\"7 years\", \"seven years\"",
+                 "Extra correct detail", "Naming it only to reject it", "never fill a gap",
+                 "A different value, name, date, rule or meaning does not count"):
+        assert rule in SYSTEM, rule
+
+
+def test_a_facts_question_becomes_one_point_per_key_fact_and_its_wrong_values_mistakes() -> None:
+    q = parse_question({"id": "f", "question": "What changes?", "kind": "facts",
+                        "expected": "Repayment over at least 42 days, in instalments, no credit insurance.",
+                        "must_include": [["42 days", "forty-two days"], ["instalments"], ["credit insurance"],
+                                         [r"re:\b42\b"]],
+                        "must_not_include": ["24 days", r"re:\bdan\b"], "mistakes": ["Says it bans payday loans"]})
+    c = criteria(q)
+    assert c.points == ("Gives 42 days (written another way also counts, e.g. forty-two days)", "Gives instalments",
+                        "Gives credit insurance"), "a pattern is a word check: never shown to the judge"
+    assert c.mistakes == ("Says it bans payday loans", "Gives 24 days as the answer, or as part of it")
+    assert c.needed == 3
+    prompt = build_prompt(q, "It extends repayment to 42 days.", [])
+    assert "EXPECTED ANSWER: Repayment over at least 42 days" in prompt and "3. Gives credit insurance" in prompt
+    bare = parse_question({"id": "g", "question": "?", "kind": "facts", "expected": "Six.", "must_include": [["re:x"]]})
+    assert criteria(bare).points == ("Gives the expected answer: Six.",)
+
+
+def test_a_not_in_the_document_question_passes_when_the_answer_makes_that_clear() -> None:
+    q = parse_question({"id": "a", "question": "What fee does Article 9 set?", "kind": "abstain",
+                        "expected": "The document does not set a fee.", "must_include": [["a single paragraph"]],
+                        "must_not_include": ["EUR 5 million"]})
+    c = criteria(q)
+    assert c.needed == 1 and len(c.points) == 1 and '"a single paragraph"' in c.points[0]
+    assert c.mistakes[0].startswith("Gives a specific value") and c.mistakes[1] == ("Gives EUR 5 million as the "
+                                                                                   "answer, or as part of it")
+    prompt = build_prompt(q, "I could not verify a fee.", [])
+    assert prompt.index("NOTE: the documents do not contain") < prompt.index("EXPECTED ANSWER")
+    assert decide(q, [True], [False, False]) == "pass" and decide(q, [True], [True, False]) == "fail"
+
+
+def test_the_judge_says_when_an_answer_declines() -> None:
+    q = jq()
+    text = json.dumps({"covered": [True, True, False], "mistakes": [False], "declines": False, "unsupported": [],
+                       "reason": "ok"})
+    assert parse_reply(q, text).declines is False
+    assert parse_reply(q, reply([True, True, False])).declines is None, "not given: not known"
+    odd = json.dumps({"covered": [True, True, False], "mistakes": [False], "declines": "yes"})
+    assert parse_reply(q, odd).declines is None, "only a real true or false counts"
 
 
 # ------------------------------------------------------------------------------------------- judging answers
@@ -96,12 +157,21 @@ def test_a_failing_judge_call_is_an_error_and_never_keeps_the_message() -> None:
     assert j.verdict == "error" and "secret" not in j.error and "RuntimeError" in j.error
 
 
-def test_judge_run_judges_only_explanation_questions_in_parallel_and_stops_when_permission_ends() -> None:
+def test_judge_run_grades_every_waiting_answer_in_parallel_and_stops_when_permission_ends() -> None:
     facts = parse_question({"id": "f1", "question": "q", "must_include": [["x"]]})
-    qs = {"j1": jq(), "j2": jq(id="j2"), "f1": facts}
-    records = [rec("j1"), rec("j2"), rec("f1")]
-    out = judge_run(records, qs, lambda s, u: reply([True, True, False]), workers=3)
-    assert set(out) == {("j1", 1), ("j2", 1)} and all(j.verdict == "pass" for j in out.values())
+    hard = parse_question({"id": "f2", "question": "q", "must_include": [["x"]], "never": ["ZQ01XK"]})
+    qs = {"j1": jq(), "j2": jq(id="j2"), "f1": facts, "f2": hard}
+    from dataclasses import replace
+
+    records = [rec("j1"), rec("j2"), rec("f1"), replace(rec("f2"), verdict="fail", forbidden=["ZQ01XK"]),
+               replace(rec("e1"), verdict="error"), rec("gone")]
+    assert [r.qid for r in to_judge(records, qs)] == ["j1", "j2", "f1"], "not errors, hard fails or unknown questions"
+
+    def answer(system: str, user: str) -> str:
+        return reply([True]) if "1. Gives x" in user else reply([True, True, False])
+
+    out = judge_run(records, qs, answer, workers=3)
+    assert set(out) == {("j1", 1), ("j2", 1), ("f1", 1)} and all(j.verdict == "pass" for j in out.values())
     calls = [0]
 
     def guard() -> None:
@@ -126,20 +196,27 @@ def test_verdicts_live_beside_the_answers_and_count_in_the_summary(tmp_path: Pat
     assert store.judge_ids(run_id) == ["m|r1|p1"]
     scored = apply_judgments(store.answers(run_id), store.judgments(run_id), "m|r1|p1")
     sm = summarize(scored)
-    # an answer the judge could not score counts as wrong (dropping it would hide it), and is counted apart
-    assert sm["scored_questions"] == 2 and sm["accuracy"] == 0.5 and sm["unscored"] == 0 and sm["judge_failed"] == 1
+    # an answer the judge could not grade is never counted right or wrong: it stays ungraded, counted apart
+    assert sm["scored_questions"] == 1 and sm["accuracy"] == 1.0 and sm["unscored"] == 1 and sm["judge_failed"] == 1
     assert [r.judged_by for r in scored] == ["m|r1|p1", "m|r1|p1"] and [r.judge_failed for r in scored] == [False, True]
+    assert [r.verdict for r in scored] == ["pass", "unscored"]
     assert store.answers(run_id)[0].verdict == "unscored", "the recorded answer is never rewritten"
 
 
-def test_an_answer_the_judge_never_reached_counts_as_wrong(tmp_path: Path) -> None:
+def test_an_answer_the_judge_never_reached_stays_ungraded_and_blocks_a_comparison(tmp_path: Path) -> None:
+    from rag.eval.results import compare, comparison_warnings
+
     store = ResultStore(tmp_path / "r.sqlite")
     run_id = store.create_run("x", "s", 1, {})
     for qid in ("j1", "j2", "j3"):
         store.add(run_id, rec(qid))
     store.add_judgment(run_id, "j1", 1, "m@medium|r1|p1", {"verdict": "pass"})  # judging stopped after one answer
-    sm = summarize(apply_judgments(store.answers(run_id), store.judgments(run_id), "m@medium|r1|p1"))
-    assert sm["accuracy"] == 1 / 3 and sm["judge_failed"] == 2
+    scored = apply_judgments(store.answers(run_id), store.judgments(run_id), "m@medium|r1|p1")
+    sm = summarize(scored)
+    assert sm["accuracy"] == 1.0 and sm["scored_questions"] == 1 and sm["unscored"] == 2 and sm["judge_failed"] == 2
+    run = {**store.run(run_id), "status": "done"}
+    blockers, _, _ = comparison_warnings(run, run, compare(scored, scored))
+    assert any("not graded yet (2 before, 2 after)" in b for b in blockers), "a hidden answer could change the result"
     unjudged = summarize(store.answers(run_id))
     assert unjudged["accuracy"] is None and unjudged["unscored"] == 3, "with no judge at all they stay unscored"
 

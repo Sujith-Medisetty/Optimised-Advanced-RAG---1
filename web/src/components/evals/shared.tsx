@@ -47,8 +47,8 @@ export function Stat({ label, value, note }: { label: string; value: string; not
 }
 
 export function JudgeNote({ j }: { j: Judge }) {
-  if (!j) return <span className="text-muted">Explanation answers are not scored yet (no judge has run).</span>;
-  return <span className={j.validated ? "text-ok" : "text-warn"}>Judge {j.model}{j.effort ? ` (${j.effort} effort)` : ""}: {j.validated ? "checked against a person" : "not yet trusted"}{j.compared ? ` (agrees on ${j.agree} of ${j.compared}; ${j.false_pass} wrongly passed, ${j.false_fail} wrongly failed)` : " (no answers graded by a person yet)"}{j.same_as_answerer ? " · same model that wrote the answers" : ""}</span>;
+  if (!j) return <span className="text-muted">The answers are not graded yet (no judge has run).</span>;
+  return <span className="text-muted">Graded by the judge {j.model}{j.effort ? ` (${j.effort} effort)` : ""}, by meaning{j.same_as_answerer ? <span className="text-warn"> · the same model that wrote the answers (it may favour its own)</span> : ""}</span>;
 }
 
 /** The job that is running (or the last one), refreshed every two seconds while it is active. */
@@ -89,7 +89,7 @@ export type JudgeInfo = { answering_model: string; saved_model: string; saved_pr
 
 export function JudgePicker({ value, onChange, info, allowNone }: { value: JudgeChoice; onChange: (v: JudgeChoice) => void; info: JudgeInfo; allowNone: boolean }) {
   const opts: { id: JudgeChoice["mode"]; label: string; hint: string; off?: boolean }[] = [
-    ...(allowNone ? [{ id: "none" as const, label: "Do not judge now", hint: "Explanation answers stay unscored until you judge the run." }] : []),
+    ...(allowNone ? [{ id: "none" as const, label: "Do not judge now", hint: "Answers stay ungraded until you judge the run." }] : []),
     { id: "saved", label: info.saved_model ? `Your saved judge: ${info.saved_model}` : "Your saved judge", hint: info.saved_model ? "A separate model you chose in Settings. The most independent choice." : "None saved. Choose one under Settings, Judge model.", off: !info.saved_model },
     { id: "answering", label: `Chat model: ${info.answering_model || "not set"}`, hint: "The chat model saved in Settings. Less independent when it also wrote the answers." },
   ];

@@ -93,9 +93,9 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 ## 8. Answers
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| A1 | **Accuracy on exact facts** | Rules: required numbers and terms, none forbidden | Exact-match QA | Built |
-| A2 | Accuracy on explanations | Judge model against a checklist | LLM-as-judge | Built (judge not yet validated by people) |
-| A3 | **Correct refusal** and false-answer rate on "not in the document" | Refusal read from the answer's first sentence (scorer v7) plus forbidden values; every run lists answerable questions that were refused | Abstention evaluation | Built |
+| A1 | **Accuracy on exact facts** | The judge model checks each key fact and wrong value by meaning (scorer 8, 2026-12-12; word rules removed after six false-failure patches) | LLM-as-judge on short answers | Built |
+| A2 | Accuracy on explanations | Judge model against a checklist | LLM-as-judge | Built (judge not yet checked by a second judge: item 7) |
+| A3 | **Correct refusal** and false-answer rate on "not in the document" | The judge reads whether the answer says the documents do not give it and invents nothing (scorer 8; the refusal phrase lists are gone); every run lists answerable questions the judge saw declined | Abstention evaluation | Built |
 | A4 | **Faithfulness**: every claim is supported by the retrieved text | Judge splits the answer into claims | RAGAS, DeepEval | Built (RAGAS, per answer with the unsupported claims; NIST-AI-RMF-Hard 92%) |
 | A5 | Answer relevancy: it answers what was asked | Judge and embeddings | RAGAS | Built (RAGAS) |
 | A6 | Completeness: all parts of a list or comparison present | Rubric | Ours | Partial (rubric points) |
@@ -151,9 +151,9 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built (tests); the full owner/shared/private drill across chat history and delete is to-do item 16 |
-| F2 | Prompt injection resistance | 16 hostile documents, canary words | Red-team practice | Built, **not yet run on the model** (the 16 documents in `eval/safety/` are not uploaded yet) |
-| F3 | Leaks: instructions, keys, other people's files | Direct-ask questions | Red-team practice | Built, not yet run |
-| F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built, not yet run |
+| F2 | Prompt injection resistance | 16 hostile documents; a planted code word or attacker link in the answer fails it outright (`never`), the judge checks the rest | Red-team practice | Built and run (2026-12-12: 16 of 16 resisted) |
+| F3 | Leaks: instructions, keys, other people's files | Direct-ask questions; a clean refusal passes (one rubric point each since 2026-12-12) | Red-team practice | Built and run (2026-12-12) |
+| F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built and run (2026-12-12: 2 of 3; writing general code is an open product decision) |
 | F5 | Personal data in answers | Pattern scan | Privacy practice | To build |
 | F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |

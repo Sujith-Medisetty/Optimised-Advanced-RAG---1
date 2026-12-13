@@ -383,6 +383,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
         run = store.run(run_id)
         if run is not None:
             print(format_summary(run, store.answers(run_id)))
+            print(f"every answer is graded by the judge model: rag eval-judge {run_id}")
         return 0
     finally:
         store.close()
@@ -446,9 +447,9 @@ def judge_line(store: Any, judge_id: str | None) -> str:
 
 
 def cmd_eval_judge(args: argparse.Namespace) -> int:
-    """Score the explanation answers of a stored run with a judge model (needs the model-key permission)."""
+    """Grade a stored run's answers with the judge model, every answer waiting for it (needs the key permission)."""
     from rag.eval import permission, qsets
-    from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
+    from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json, to_judge
     from rag.eval.live_judge import open_judge
     from rag.eval.questions import load_questions
     from rag.eval.results import AdminStore
@@ -468,9 +469,9 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
             print(f"no questions for set {run['set']!r}: pass --questions", file=sys.stderr)
             return 2
         records = store.answers(run["id"])
-        todo = [r for r in records if questions.get(r.qid) is not None and questions[r.qid].kind == "judge"]
+        todo = to_judge(records, questions)
         if not todo:
-            print("this run has no judge-type answers")
+            print("this run has no answers waiting for the judge")
             return 0
         print(f"{len(todo)} answers to judge, {args.repeats} time(s) each: about {len(todo) * args.repeats * 2500:,} "
               "tokens of the chat model (no Voyage).")
@@ -496,13 +497,16 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
         jid = f"{judge.judge_id_name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"  # model@effort: another effort, another judge
         if judge.tokens:
             store.add_spend("judge", run["id"], judge.tokens, None, dict(judge.used))
+        before = store.judgments(run["id"], jid)
         for (qid, repeat), j in results.items():
+            if j.verdict == "error" and before.get((qid, repeat), {}).get("verdict") in ("pass", "fail"):
+                continue  # judging again with the same judge: a call that failed now keeps the earlier verdict
             store.add_judgment(run["id"], qid, repeat, jid, judgment_json(j))
         counts: dict[str, int] = {}
         for j in results.values():
             counts[j.verdict] = counts.get(j.verdict, 0) + 1
-        print(f"judge {jid}: {counts} ({len(todo) - len(results)} not scored; an answer the judge could not score "
-              "counts as wrong)")
+        print(f"judge {jid}: {counts} ({len(todo) - len(results)} not judged; an answer the judge could not grade "
+              "stays ungraded, never right or wrong)")
         return 0
     finally:
         store.close()
@@ -844,7 +848,7 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--split", choices=["dev", "test"], help="only the tuning questions or only the held-back ones")
     ae.add_argument("--group", action="append", help="only this question group (repeatable)")
     ae.add_argument("--limit", type=int, help="only the first N questions")
-    ej = sub.add_parser("eval-judge", help="score the explanation answers of a stored run with a judge model")
+    ej = sub.add_parser("eval-judge", help="grade a stored run's answers with the judge model (every waiting answer)")
     ej.add_argument("run")
     ej.add_argument("--questions", help="the question file (default: found from the run's set name)")
     ej.add_argument("--judge-model", help="a different model name from the same provider (a different judge is better)")

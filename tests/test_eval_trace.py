@@ -180,7 +180,7 @@ def test_a_real_search_is_recorded_and_the_trace_follows_the_quote_to_the_answer
     docs = docs_from_manifest(ctx.rag.manifest)
     question = q(evidence="returned within 45 days of delivery", pages=[])
     rec = record_of(question, 1, ans, 1.0, 40, lambda x: locate(x, docs))
-    assert rec.verdict == "pass" and rec.retrieval == ans.retrieval.to_json()
+    assert rec.verdict == "unscored" and rec.retrieval == ans.retrieval.to_json()  # the judge grades it afterwards
     assert rec.trace is not None and rec.trace["method"] == "quote" and rec.trace["lost_at"] == ""
     assert rec.trace["stages"]["found"] and rec.trace["stages"]["given"]
 
@@ -189,14 +189,18 @@ def test_an_answer_made_without_searching_is_lost_at_no_search(stack: Any) -> No
     ans, ctx = answer_with(stack, [says("About 30 days, I think.")])
     docs = docs_from_manifest(ctx.rag.manifest)
     rec = record_of(q(evidence="returned within 45 days of delivery"), 1, ans, 1.0, 40, lambda x: locate(x, docs))
-    assert rec.verdict == "fail" and rec.trace is not None and rec.trace["lost_at"] == "no_search"
+    assert rec.verdict == "unscored" and rec.trace is not None
+    # once the judge fails it, the run's page works out where it was lost from the stored stages
+    from rag.eval.trace import lost_at
+
+    assert lost_at(rec.trace["stages"], "fail", rec.page_ok) == "no_search"
 
 
 def test_a_failing_trace_never_costs_the_answer() -> None:
     def broken(_: Any) -> Evidence:
         raise RuntimeError("index unavailable")
     rec = record_of(q(), 1, Answer("45 days", [], {}, "", Retrieval()), 1.0, 40, broken)
-    assert rec.verdict == "pass" and rec.trace == {"method": "none", "note": "the trace failed (RuntimeError)"}
+    assert rec.verdict == "unscored" and rec.trace == {"method": "none", "note": "the trace failed (RuntimeError)"}
 
 
 def test_a_judges_later_verdict_decides_where_an_explanation_was_lost() -> None:
@@ -442,8 +446,9 @@ def test_a_results_store_made_before_file_versions_gets_the_new_column(tmp_path:
     con.commit()
     con.close()
     store = AdminStore(path)
+    # `created` too (stores made before sets recorded it): the last change, with no audit entry to go by
     assert store.qset("old") == {"name": "old", "version": 3, "requires": [], "questions": [], "updated": 0,
-                                 "checked": {}}
+                                 "checked": {}, "created": 0.0}
 
 
 # ------------------------------------------------------------------------------ per question on the run page

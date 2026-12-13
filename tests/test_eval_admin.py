@@ -134,6 +134,8 @@ def test_drafting_runs_in_the_background_stores_pending_questions_and_needs_the_
     class Writer(FakeJudge):
         def ask(self, system: str, prompt: str) -> str:
             seen.append(system)
+            if "answer KEY" in system:  # the comparison of the answer-back with the key, by meaning
+                return json.dumps([{"n": 1, "agrees": True}])
             if "NOT STATED" in system:  # the answer-back call
                 return json.dumps([{"n": 1, "answer": "45 days"}])
             assert "45 days" in prompt, "the model was shown the real text of the chosen file"
@@ -148,11 +150,11 @@ def test_drafting_runs_in_the_background_stores_pending_questions_and_needs_the_
             "instructions": "Ask like a customer would."}
     assert c.post("/api/evals/sets/mine/draft", json=body, headers=H).status_code == 400, "no tick, nothing spent"
     est = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H).json()
-    assert est["calls"] == 2 and est["questions"] == 1 and est["tokens"]["mid"] > 0
+    assert est["calls"] == 3 and est["questions"] == 1 and est["tokens"]["mid"] > 0
     r = c.post("/api/evals/sets/mine/draft", json={**body, "acknowledged": True}, headers=H)
     assert r.status_code == 200 and r.json()["kind"] == "draft", r.text
     job = wait_job(ctx)
-    assert job["status"] == "done" and job["done"] == 2 and "Drafted 1 of 1" in job["message"]
+    assert job["status"] == "done" and job["done"] == 3 and "Drafted 1 of 1" in job["message"]
     d = c.get("/api/evals/sets/mine").json()
     assert d["pending"] == 1 and d["questions"] == 0, "drafts count for nothing until approved"
     assert any("Ask like a customer would." in x for x in seen), "the owner's own instructions reach the writer"
@@ -277,7 +279,8 @@ def test_a_started_run_answers_every_question_and_is_recorded_with_its_settings(
     job = wait_job(ctx)
     assert job["status"] == "done" and job["done"] == 4 and job["active"] is False and job["tokens"] == 4400
     run = c.get(f"/api/evals/{job['run_id']}").json()
-    assert run["summary"]["accuracy"] == 1.0 and run["run"]["label"] == "first"
+    # with no judge chosen, nothing is counted right or wrong: every answer waits for the judge
+    assert run["summary"]["accuracy"] is None and run["summary"]["unscored"] == 4 and run["run"]["label"] == "first"
     params = run["run"]["params"]
     assert params["overrides"] == {"search_top_k": 5} and params["setup"] == "tight" and params["repeats"] == 2
     assert [a["action"] for a in c.get("/api/evals/audit").json()["audit"]][:2] == ["run done", "run started"]
@@ -350,7 +353,8 @@ class FakeJudge:
 
     def ask(self, system: str, prompt: str) -> str:
         self.calls += 1
-        return json.dumps({"covered": [True, True], "mistakes": [], "unsupported": [], "reason": "covers both"})
+        points = prompt.split("POINTS:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        return json.dumps({"covered": [True] * len(points), "mistakes": [], "unsupported": [], "reason": "covers both"})
 
     def close(self) -> None:
         pass
@@ -374,17 +378,19 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     make_set(c, questions=[FACT, JUDGE_Q])
     assert start(c, judge={"mode": "answering", "repeats": 1}).status_code == 200
     job = wait_job(ctx)
-    assert job["status"] == "done" and judge.calls == 1 and seen["use_separate"] is False
+    assert job["status"] == "done" and judge.calls == 2 and seen["use_separate"] is False, "every answer is judged"
     assert seen["check_permission"] is False, "the page is the owner: no time-limited permission is asked for"
     run = c.get(f"/api/evals/{job['run_id']}").json()
     j1 = next(a for a in run["answers"] if a["qid"] == "j1")
     assert j1["verdict"] == "pass" and j1["judgment"]["reason"] == "covers both"
+    q1 = next(a for a in run["answers"] if a["qid"] == "q1")
+    assert q1["verdict"] == "pass" and q1["rubric"] == ["Gives 42"], "a short exact answer is judged too, by meaning"
     assert run["judge"]["model"] == "judge-model" and run["judge"]["validated"] is False
     assert run["judge"]["id"].startswith("judge-model@medium|"), "the judge id names its own effort"
     again = c.post(f"/api/evals/{job['run_id']}/judge", json={"judge": {"mode": "model", "model": "other"}}, headers=H)
     assert again.status_code == 200
     wait_job(ctx)
-    assert seen["model"] == "other" and judge.calls == 2
+    assert seen["model"] == "other" and judge.calls == 4
     assert c.post("/api/evals/nope/judge", json={"judge": {"mode": "saved"}}, headers=H).status_code == 400
 
 
@@ -433,15 +439,15 @@ def test_todays_limit_is_checked_before_every_answer_not_only_at_the_start(
     assert job["status"] == "stopped" and job["done"] == 3 and "today" in job["message"].lower()
 
 
-def test_judging_needs_a_run_with_explanation_questions(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_judging_needs_a_run_with_answers_waiting_for_the_judge(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _, ctx = stack
     fake_live(monkeypatch)
     c = admin(stack)
-    make_set(c)
+    make_set(c, questions=[{**FACT, "never": ["42"]}])  # the answer holds the code word: failed outright, no judge
     start(c)
     run_id = wait_job(ctx)["run_id"]
     r = c.post(f"/api/evals/{run_id}/judge", json={"judge": {"mode": "saved"}}, headers=H)
-    assert r.status_code == 400 and "no explanation answers" in r.json()["detail"]["message"]
+    assert r.status_code == 400 and "no answers waiting for the judge" in r.json()["detail"]["message"]
 
 
 # ------------------------------------------------------------------------------------------------ runs, export, grading
@@ -838,6 +844,8 @@ def test_drafting_with_ragas_runs_our_checks_on_its_questions_and_counts_its_tok
 
     class Converter(FakeJudge):
         def ask(self, system: str, prompt: str) -> str:
+            if "answer KEY" in system:
+                return json.dumps([{"n": 1, "agrees": True}])
             if "NOT STATED" in system:
                 return json.dumps([{"n": 1, "answer": "45 days"}])
             assert "Do not change the question" in system and "45 days" in prompt
