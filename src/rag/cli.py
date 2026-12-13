@@ -369,7 +369,12 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
         if not args.yes and input("Start? [y/N] ").strip().lower() != "y":
             print("not started")
             return 0
-        live = open_live(s, args.user, args.price_in, args.price_out)
+        overrides = None
+        if args.prompt:
+            from rag.eval import setups
+
+            overrides = setups.validate({"prompt_version": args.prompt})
+        live = open_live(s, args.user, args.price_in, args.price_out, overrides=overrides)
         try:
             def progress(done: int, total: int, rec: Any) -> None:
                 print(f"  {done}/{total} {rec.qid}: {rec.verdict}  {rec.seconds:.1f}s", flush=True)
@@ -877,6 +882,7 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--spread", type=int, help="N questions taken in turn from every group (a small, even sample)")
     ae.add_argument("--max-tokens", type=int, help="stop when this many model tokens were used")
     ae.add_argument("--user", help="run as this account (default: the first admin)")
+    ae.add_argument("--prompt", help="the assistant's instructions version for this run only, for example v9")
     ae.add_argument("--yes", action="store_true", help="do not ask before starting")
     ae.set_defaults(func=cmd_agent_eval)
     er = sub.add_parser("eval-report", help="list, show or compare stored evaluation runs")
