@@ -1329,7 +1329,9 @@ replaces them.
 - **Where:** Run a test → "Also score with RAGAS" (ticks for the scores; the first three by default), or on a stored
   run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
 - **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each
-  answer's searches and reads returned (at most 30; context precision uses the first 10, one model call each).
+  answer's searches and reads returned: **all of them** (up to 80; version 4: a cap of 30 cut off the last parts of
+  a many-part message, so true claims about them looked unsupported). Context precision uses the first 10, one model
+  call each.
 - **Cleaning (version 3):** citation markers (`[1]`, `[2, 3]`) are taken out of the answer (RAGAS read them as claims
   about a source it cannot see), and bracketed asides out of the expected answer (`MEASURE 2.8 (not MEASURE 2.7, …)`:
   a good answer need not repeat a side note). Our own grading and the judge still see both whole.
@@ -1338,12 +1340,16 @@ replaces them.
   columns in the CSV.
 - **In Compare:** each RAGAS average before → after over the questions both runs have, with a warning when the two
   were graded differently.
+- **Reading the scores on many-part messages** (Multi-Questions): *answer relevancy* turns the answer back into a
+  question and compares it with the asked one, so an answer covering five topics, or saying "not stated" for some,
+  scores low however good it is; *context precision* looks only at the first 10 passages, which belong to the first
+  parts. Both are low by construction there; judge such runs by our points, faithfulness and factual correctness.
 - **Not scored:** not-in-the-document questions (a refusal has no claims) and answers with errors. A score that cannot
   apply is left out with the reason (no passages, no expected answer).
 - **Cost:** about 25,000 tokens per answer for the default three (an assumption until scored runs give a real average
   from the spend ledger); added to the run's estimate, counted in the day's spend, stopped by Stop and the limits. A
   key or credit failure stops the scoring at once.
-- **Storage:** the `ragas` table beside the judge's verdicts (`grader` = model@effort|ragas1), deleted with the run.
+- **Storage:** the `ragas` table beside the judge's verdicts (`grader` = model@effort|ragas4; scores of an older version are kept apart), deleted with the run.
 - **Model calls** go through the app's own provider code (`open_judge`): RAGAS's prompts, our model. Its structured
   replies are read as JSON (a bad reply is asked once more).
 

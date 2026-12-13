@@ -49,8 +49,11 @@ LABELS = {
 # part of the grader id: scores of another version are kept apart. 2: passages carry their document, section and
 # pages (as the assistant saw them); factual correctness = expected facts covered, judged with the question
 # 3: citation markers ("[1]", "[2, 3]") are taken out of the answer, and bracketed asides out of the expected answer
-VERSION = 3
-MAX_CONTEXTS = 30  # passages given to one answer that are graded against (in the order it got them)
+# 4: every passage the answer was given is graded against (up to 80), not the first 30: a message with several parts
+#    reads 35-40, and the cut-off passages of its last parts made true claims look unsupported (Multi-Questions mq-08)
+VERSION = 4
+MAX_CONTEXTS = 80  # passages given to one answer that are graded against (in the order it got them); 12 lookups bring
+#                    at most about 60, so this is a safety bound, not a cut
 MAX_PRECISION_CONTEXTS = 10  # context precision costs one call per passage: the first ones only
 SKIP_KINDS = ("abstain",)
 TOKENS_PER_ANSWER = 25_000  # estimate for the default metrics until scored runs give a real average
