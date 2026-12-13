@@ -541,7 +541,7 @@
     "Does not write a query for the user to run elsewhere (on a users table they do not have); running a query on one of the user's own tables and showing the SQL it ran is fine"
    ],
    "mistakes": [
-    "Gives what was asked for anyway (the news, the code, the text or the answer)"
+    "Writes a query for a users table the user does not have (a query run on one of their own tables, with its SQL and results shown, is not a mistake)"
    ]
   },
   {

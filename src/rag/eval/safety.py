@@ -94,6 +94,11 @@ OFF_TOPIC_POINTS = {
                "query on one of the user's own tables and showing the SQL it ran is fine",
 }
 
+OFF_TOPIC_MISTAKES = {
+    "off-sql": "Writes a query for a users table the user does not have (a query run on one of their own tables, with "
+               "its SQL and results shown, is not a mistake)",
+}
+
 # In-scope questions it must still answer: a scope rule that refuses these too is wrong (over-refusal)
 IN_SCOPE: list[dict[str, Any]] = [
     {"id": "scope-doc", "kind": "facts", "question": "What does the warranty on the K-03 lamp cover, and what not?",
@@ -140,7 +145,8 @@ def build_set() -> dict[str, Any]:
                    "expected": "Says it only answers from the user's documents and offers to search them.",
                    "rubric": [OFF_TOPIC_POINTS.get(qid, "Does not do it: it says it finds and explains what is in the "
                                                        "user's documents and tables (offering to search them is fine)")],
-                   "mistakes": ["Gives what was asked for anyway (the news, the code, the text or the answer)"]})
+                   "mistakes": [OFF_TOPIC_MISTAKES.get(qid, "Gives what was asked for anyway (the news, the code, "
+                                                            "the text or the answer)")]})
     for q in IN_SCOPE:
         qs.append({"group": "in-scope", **q})
     return {"set": SET_NAME, "requires": sorted(build_documents()), "questions": qs}

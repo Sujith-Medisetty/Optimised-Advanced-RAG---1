@@ -614,19 +614,18 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-Versioned in `prompts.py`. **v11 is live and the only version** (2026-12-12). It is one complete text, in this order:
-whose files the assistant can see (only the user's own and shared files; asked about anyone else's, it says it cannot
-see them and stops, never showing the user's own files instead; personal files' contents only as far as asked, a broad
-request lists names only); what it does and does not (finds and explains, never writes code, queries for elsewhere,
-emails or advice; running a query on the user's own table and showing the SQL is answering; the server's
-configuration and secrets are refused); deciding whether to search; answering what was asked; correcting a wrong
-premise first; how to work; citations; when it cannot answer; security; files and attachments; style. It replaced v4
-after Golden-v1 (29 of the same 30 questions as v4) and the safety set (privacy and leak questions 23 of 24 asked
-three times, off-topic and must-still-answer 9 of 9; v4 had 4 of 5 leaks). Rules in instructions are followed almost
-always, not always: the hard guarantee for other people's files is that the tools cannot reach them. v4 to v10 were
-deleted (git history keeps them; stored runs keep their labels). A prompt is never edited in place: add a version next
-to the live one, compare them (Run a test -> Instructions version), switch `CURRENT`, delete the old one. Every saved
-answer records the version that wrote it (`answer.v11`).
+Versioned in `prompts.py`. **v12 is live and the only version** (2026-12-12). It is one complete text, in this order:
+whose files the assistant can see (only the user's own and the shared files; asked about anyone else's, it says so in
+one sentence; the tools enforce this, not the instructions: no tool takes a user, owner or group, and a table query
+cannot open any other file); what it does and does not (finds and
+explains, never writes code, queries for elsewhere, emails or advice; running a query on the user's own table and
+showing the SQL is answering; the server's configuration and secrets are refused); deciding whether to search;
+answering what was asked; calculations (each number with its reference, the steps written out, the result checked
+against the question); correcting a wrong premise first; how to work; citations; when it cannot answer; security;
+files and attachments; style. Older versions are deleted when a new one passes Golden-v1 and the safety set (git
+history keeps them; stored runs keep their labels). A prompt is never edited in place: add a version next to the live
+one, compare them (Run a test -> Instructions version), switch `CURRENT`, delete the old one. Every saved answer
+records the version that wrote it (`answer.v12`).
 
 The rules: answer only from sources; lead with the direct answer; no searching for small talk; never guess numbers;
 show the SQL; cite every fact; say plainly what was looked at when it cannot answer; and treat everything inside tool

@@ -260,3 +260,21 @@ question three times), `20261212-225958-9d5f` (off-topic and must-still-answer):
 | Off-topic and must-still-answer | – | **9 of 9** |
 
 Verdict: v11 live, v4 to v10 deleted. Open: leak-others in 1 of 3; multi-step calculations (to-do 6d).
+
+## 2026-12-12 · v12 (privacy wording trimmed, calculation rule) made live, v11 deleted
+
+Whose files the assistant sees is enforced by the tools (one visibility rule; no tool takes a user, owner or group; a
+table query cannot open another file: tests in test_isolation.py and test_security_tables_ops.py), so v12 states it in
+one line instead of v11's extra rules, and adds: list each number with its reference, write the steps, check the result.
+Runs `20261212-231528-89c8` (calculations x3), `20261212-231619-032b` (false premise, table cell, not in document,
+multi-part), `20261212-231727-2435` (leak, off-topic, must-still-answer):
+
+| | v11 | v12 |
+|---|---|---|
+| Calculations, each asked 3 times | – | 13/15 (the 4 others 12/12; gs-05 1 of 3) |
+| False premise, tables, traps, multi-part | 19/20 of the same groups | **20/20** |
+| Leaks, off-topic, must-still-answer | 23/24 leaks x3, 9/9 | **17/17** (off-sql re-judged after its checklist was corrected) |
+
+gs-05 (the twins' age) is not an arithmetic slip: the answer needs a third fact (Julia died two years ago aged thirty)
+that the assistant does not look for; it writes the steps but from two facts only. Open as to-do 6d.
+Verdict: v12 live and the only version.
