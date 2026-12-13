@@ -38,8 +38,16 @@ from rag.eval.results import AnswerRecord
 
 # p1 = the first; p2 = a number rounded sensibly, or written in another unit or form, is the same value;
 # p3 = every kind of question (facts, abstain, judge), the expected answer as a reference, mentioning a wrong value to
-# rule it out is not asserting it, extra correct detail never counts against, and "declines"
-PROMPT_VERSION = "p3"
+# rule it out is not asserting it, extra correct detail never counts against, and "declines";
+# p4 = p3's prompt, and every fail is checked again (`CONFIRM_FAILS`): one wrong call can no longer fail a right answer
+PROMPT_VERSION = "p4"
+# A "fail" is judged this many more times and the majority of all decides (1 + 2 = 3: a fail needs 2 of 3). On
+# 2026-12-12 one verdict in 74 was a judge error (Golden-v1 gi-05: its own reason said the answer was right).
+# Passes are not re-checked: a wrong pass needs the judge to miss twice in the same direction, which the second judge
+# from another family (to-do item 7) is there to catch.
+CONFIRM_FAILS = 2
+# Share of answers expected to fail, for the cost estimate of the re-checks
+EXPECTED_FAIL_SHARE = 0.2
 # r1 = the rubric as written (explanations only); r2 = the points of every kind, worked out by `criteria`
 RUBRIC_VERSION = "r2"
 
@@ -119,6 +127,7 @@ class Judgment:
     agreement: float = 1.0  # share of the judge's repeated passes that gave this verdict
     error: str = ""
     declines: bool | None = None  # the answer says the documents do not hold the answer (None: not asked, before p3)
+    rechecked: int = 0  # a first "fail" was judged again: how many judgings decided it (0: not re-checked)
 
 
 Ask = Callable[[str, str], str]  # (system, user) -> the judge's reply
@@ -167,14 +176,18 @@ def parse_reply(q: EvalQuestion, raw: str) -> Judgment:
 RETRIES = 2  # extra tries after a reply that could not be read (only failed replies are paid for again)
 
 
-def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1) -> Judgment:
-    """Judge one answer. With `repeats` > 1 the verdict is the majority (a tie counts as fail: doubt is not a pass)."""
+def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1,
+                 confirm_fails: int = CONFIRM_FAILS) -> Judgment:
+    """Judge one answer. With `repeats` > 1 the verdict is the majority (a tie counts as fail: doubt is not a pass).
+    A fail is then judged `confirm_fails` more times and the majority of every judging decides, so one wrong call
+    cannot fail a right answer."""
     if not rec.answer.strip():
         c = criteria(q)
         return Judgment("fail", [False] * len(c.points), [False] * len(c.mistakes), reason="there was no answer")
     prompt = build_prompt(q, rec.answer, rec.sources)
-    tries: list[Judgment] = []
-    for _ in range(max(1, repeats)):
+
+    def once() -> Judgment:
+        one = Judgment(error="the judge was not asked")
         for _retry in range(1 + RETRIES):  # a reply that is empty or not JSON is often a one-off: ask again
             try:
                 one = parse_reply(q, ask(SYSTEM, prompt))
@@ -184,15 +197,26 @@ def judge_answer(ask: Ask, q: EvalQuestion, rec: AnswerRecord, repeats: int = 1)
                 one = Judgment(error=f"the judge call failed: {explain(exc).text}")
             if one.verdict != "error":
                 break
-        tries.append(one)
-    good = [t for t in tries if t.verdict != "error"]
-    if not good:
-        return tries[0]
-    passes = sum(t.verdict == "pass" for t in good)
-    verdict = "pass" if passes * 2 > len(good) else "fail"
-    chosen = next(t for t in good if t.verdict == verdict)
-    chosen.agreement = sum(t.verdict == verdict for t in good) / len(good)
-    return chosen
+        return one
+
+    def majority(tries: list[Judgment]) -> Judgment:
+        good = [t for t in tries if t.verdict != "error"]
+        if not good:
+            return tries[0]
+        passes = sum(t.verdict == "pass" for t in good)
+        verdict = "pass" if passes * 2 > len(good) else "fail"
+        chosen = next(t for t in good if t.verdict == verdict)
+        chosen.agreement = sum(t.verdict == verdict for t in good) / len(good)
+        return chosen
+
+    tries = [once() for _ in range(max(1, repeats))]
+    first = majority(tries)
+    if first.verdict != "fail" or confirm_fails <= 0:
+        return first
+    tries += [once() for _ in range(confirm_fails)]
+    final = majority(tries)
+    final.rechecked = len([t for t in tries if t.verdict != "error"])
+    return final
 
 
 def judge_run(records: Sequence[AnswerRecord], questions: dict[str, EvalQuestion], ask: Ask, *, repeats: int = 1,

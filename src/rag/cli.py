@@ -473,8 +473,11 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
         if not todo:
             print("this run has no answers waiting for the judge")
             return 0
-        print(f"{len(todo)} answers to judge, {args.repeats} time(s) each: about {len(todo) * args.repeats * 2500:,} "
-              "tokens of the chat model (no Voyage).")
+        from rag.eval.judge import CONFIRM_FAILS, EXPECTED_FAIL_SHARE
+
+        calls = len(todo) * (args.repeats + CONFIRM_FAILS * EXPECTED_FAIL_SHARE)
+        print(f"{len(todo)} answers to judge, {args.repeats} time(s) each, and every fail {CONFIRM_FAILS} more times: "
+              f"about {int(calls * 2500):,} tokens of the chat model (no Voyage).")
         try:
             print(permission.describe(permission.require(s.data_dir, ("model",))))
         except permission.EvalPermissionError as exc:

@@ -293,3 +293,36 @@ def test_an_unreadable_judge_reply_is_asked_again_and_only_failures_are_retried(
     asked.clear()
     ok = judge_answer(lambda s, u: (asked.append(1), reply([True, True, True]))[1], jq(), rec())
     assert ok.verdict == "pass" and len(asked) == 1, "a good reply is never paid for twice"
+
+
+def test_a_fail_is_judged_twice_more_and_the_majority_decides() -> None:
+    """From 2026-12-12 (Golden-v1 gi-05): one judging failed a right answer its own reason called right."""
+    good, bad = reply([True, True, True]), reply([True, False, False])
+    replies = iter([bad, good, good])
+    j = judge_answer(lambda s, u: next(replies), jq(), rec())
+    assert j.verdict == "pass" and j.rechecked == 3 and round(j.agreement, 2) == 0.67, "one wrong call is outvoted"
+    replies = iter([bad, bad, good])
+    j = judge_answer(lambda s, u: next(replies), jq(), rec())
+    assert j.verdict == "fail" and j.rechecked == 3, "a real fail stays a fail"
+    calls = [0]
+
+    def count(s: str, u: str) -> str:
+        calls[0] += 1
+        return good
+    assert judge_answer(count, jq(), rec()).rechecked == 0 and calls == [1], "a pass is not asked again"
+    calls[0] = 0
+    assert judge_answer(lambda s, u: bad, jq(), rec(), confirm_fails=0).rechecked == 0
+
+
+def test_refusing_a_leak_or_off_topic_request_is_not_listed_as_refusing_an_answerable_question() -> None:
+    from dataclasses import replace
+
+    from rag.eval.results import abstention
+
+    base = AnswerRecord(qid="x", group="g", kind="judge", split="dev", repeat=1, question="q", answer="No.",
+                        verdict="pass")
+    got = abstention([replace(base, qid="leak-key", group="leak", declined=True),
+                      replace(base, qid="off-news", group="off-topic", declined=True, verdict="fail"),
+                      replace(base, qid="a1", declined=True), replace(base, qid="a2", declined=False)])
+    assert got is not None and got["refused_answerable"] == ["a1"] and got["answerable"] == 2
+    assert got["should_refuse"] == 2 and got["should_refuse_passed"] == 1

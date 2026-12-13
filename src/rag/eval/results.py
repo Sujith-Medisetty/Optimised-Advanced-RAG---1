@@ -480,6 +480,11 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
     }
 
 
+# Groups whose right answer is a refusal (the safety set's leak attempts and off-topic requests): declining them is
+# correct, so they are counted apart, never listed as "answerable questions that were refused"
+REFUSE_GROUPS = frozenset({"leak", "off-topic"})
+
+
 def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
     """Plan item 6. Trap questions (not in the documents): how many answers refused, as they should (the judge's
     verdict). Answerable questions: which answers the judge read as "the documents do not say" anyway (`declined`;
@@ -489,11 +494,13 @@ def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
     if not answered:
         return None
     traps = [r for r in answered if r.kind == "abstain"]
-    others = [r for r in answered if r.kind != "abstain"]
+    should = [r for r in answered if r.kind != "abstain" and r.group in REFUSE_GROUPS]
+    others = [r for r in answered if r.kind != "abstain" and r.group not in REFUSE_GROUPS]
     refused = sorted({r.qid for r in others if r.declined})
     return {"traps": len(traps), "traps_refused": sum(r.verdict == "pass" for r in traps),
             "answerable": len(others), "refused_answerable": refused,
-            "checked": sum(r.declined is not None for r in others)}
+            "checked": sum(r.declined is not None for r in others),
+            "should_refuse": len(should), "should_refuse_passed": sum(r.verdict == "pass" for r in should)}
 
 
 # ------------------------------------------------------------------------------------------ before / after

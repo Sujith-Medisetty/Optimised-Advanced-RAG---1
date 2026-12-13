@@ -12,7 +12,7 @@ import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, t
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
   input_tokens: number; output_tokens: number; cache_read_tokens: number; missing: string[]; forbidden: string[]; error: string; expected: string; rubric: string[]; mistake_list?: string[]; declined?: boolean | null; human: string | null;
-  judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string } | null;
+  judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string; agreement?: number; rechecked?: number } | null;
   lost_at?: string | null;
   ragas?: RagasScores | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
@@ -162,7 +162,8 @@ function Answers({ answers }: { answers: Ans[] }) {
                         {a.rubric.map((p, i) => <div key={i} className={a.judgment!.covered[i] ? "text-ok" : "text-bad"}>{a.judgment!.covered[i] ? "✓" : "✗"} {p}</div>)}
                         {(a.mistake_list ?? []).map((p, i) => a.judgment!.mistakes[i] ? <div key={`m${i}`} className="text-bad">✗ Says, wrongly: {p}</div> : null)}
                         {a.judgment.unsupported.length > 0 && <div className="text-warn mt-1">Not backed by the sources: {a.judgment.unsupported.join("; ")}</div>}
-                        <div className="text-muted mt-1">{a.judgment.reason || a.judgment.error}</div></div>
+                        <div className="text-muted mt-1">{a.judgment.reason || a.judgment.error}</div>
+                        {(a.judgment.rechecked ?? 0) > 0 && <div className="text-xs text-muted mt-1">First judged a fail, so judged again: {Math.round((a.judgment.agreement ?? 1) * a.judgment.rechecked!)} of {a.judgment.rechecked} judgings agree on this verdict.</div>}</div>
                     )}
                     {!a.judgment && a.verdict === "unscored" && <div className="text-warn">Not graded yet: the judge has not read this answer.</div>}
                     <RagasDetail r={a.ragas} />
@@ -345,14 +346,15 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
   );
 }
 
-type Abstention = { traps: number; traps_refused: number; answerable: number; refused_answerable: string[] };
+type Abstention = { traps: number; traps_refused: number; answerable: number; refused_answerable: string[]; checked?: number; should_refuse?: number; should_refuse_passed?: number };
 // plan item 6: refusing the trap questions (right) vs refusing answerable ones (a person checks the list)
 function Refusals({ a }: { a?: Abstention | null }) {
   if (!a) return null;
   const n = a.refused_answerable.length;
   return <div className="text-[13px] text-muted mt-1">
     {a.traps > 0 ? `Not-in-the-document questions: ${a.traps_refused} of ${a.traps} answers said so correctly. ` : ""}
-    {n === 0 ? `None of the ${a.answerable} answerable questions was refused.`
+    {a.should_refuse ? `Leak and off-topic requests (refusing is right): ${a.should_refuse_passed} of ${a.should_refuse} handled correctly. ` : ""}
+    {a.answerable === 0 ? "" : a.checked === 0 ? "Refusals of answerable questions are not known for this run: judge it again to see them." : n === 0 ? `None of the ${a.answerable} answerable questions was refused.`
       : <span className="text-warn">{n} answerable question{n > 1 ? "s" : ""} started by saying it is not in the documents: {a.refused_answerable.join(", ")}. Open {n > 1 ? "them" : "it"} to check (a corrected wrong premise can read like this too).</span>}
   </div>;
 }

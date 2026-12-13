@@ -631,5 +631,6 @@ def test_abstention_counts_refused_traps_and_refused_answerable_questions() -> N
     refused = replace(rec("a1", "fail"), answer="I could not verify the fee from the sources.", declined=True)
     answered = replace(rec("a2", "pass"), answer="The fee is $5. It is not stated as refundable.", declined=False)
     got = abstention([trap_ok, trap_bad, refused, answered, replace(rec("e", "error"), answer="")])
-    assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"], "checked": 2}
+    assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"], "checked": 2,
+                   "should_refuse": 0, "should_refuse_passed": 0}
     assert abstention([replace(rec("s", "pass"), answer="")]) is None  # search-only runs have no answers

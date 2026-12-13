@@ -12,6 +12,7 @@ One job runs at a time. A run can be stopped; answers already started finish and
 from __future__ import annotations
 
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -174,7 +175,11 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
         else ASSUMED_SECONDS_PER_ANSWER
     # every answer is graded by the judge (scorer 8); the injection questions whose code word shows are not, but that is
     # not known before the run
-    judged = len(questions) * repeats * max(1, judge_repeats) if judge_repeats else 0
+    # every answer is judged; a fail is judged CONFIRM_FAILS more times (about a fifth of answers is assumed to fail)
+    from rag.eval.judge import CONFIRM_FAILS, EXPECTED_FAIL_SHARE
+
+    judged = (math.ceil(len(questions) * repeats * (max(1, judge_repeats) + CONFIRM_FAILS * EXPECTED_FAIL_SHARE))
+              if judge_repeats else 0)
     tokens = answers * per_tokens + judged * JUDGE_TOKENS_PER_CALL
     in_share = (statistics.fmean(r.input_tokens + r.cache_write_tokens for r in base) / per_tokens
                 if base and per_tokens else 0.9)

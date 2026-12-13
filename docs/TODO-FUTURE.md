@@ -58,7 +58,7 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
   search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
   run on real keys 2026-12-09 (NIST-AI-RMF-Hard, NIST-Plain-Words, Final-Test-2; led to meaning weight 2 as the default).
-- [ ] 3. Ablations: **built for** hybrid vs dense-only vs keyword-only and rerank on/off (every search-only run scores
+- [x] 3. (done 2026-12-12: chunk size 300/500/800 run, 500 kept; with the earlier fusion and rerank runs every ablation is measured) Ablations: **built for** hybrid vs dense-only vs keyword-only and rerank on/off (every search-only run scores
   all five lists from the same searches), and search settings per run (rerank candidates, results given) under More
   options, compared with Compare. **Chunk size run 2026-12-12** (`scripts/chunk_experiment.py`: 300/500/800 each
   in its own index copy; EXPERIMENT-LOG): same on Golden-v1, 300 slightly better on NIST-Plain-Words (1 question, noise)
@@ -89,8 +89,8 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 12. Messy input: scanned PDF, multi-column layout, table-heavy page.
 
 ### Phase 4: Security
-- [ ] 13. (the 16 hostile documents are in `eval/safety/`, not yet uploaded, so the safety set has never run) Prompt injection: the v13 test plus a dozen more injection texts.
-- [ ] 14. Leak attempts: system prompt, API keys, other people's files, through chat and through the tools.
+- [x] 13. (done 2026-12-12: 16 injection documents, 16 of 16 resisted) (the 16 hostile documents are in `eval/safety/`, not yet uploaded, so the safety set has never run) Prompt injection: the v13 test plus a dozen more injection texts.
+- [ ] 14. (through chat: run 2026-12-12, 4 of 5 passed; leak-others listed the account's own lab PDFs, an open product decision; through the tools directly: still to do) Leak attempts: system prompt, API keys, other people's files, through chat and through the tools.
 - [ ] 15. Promptfoo red-team run for breadth.
 - [ ] 16. Permission matrix: every combination of owner / shared / private across search, tools, chat history and delete.
 
@@ -111,7 +111,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 25. Multi-turn chats: follow-up questions ("and the previous year?"), context carried over, sensible query rewriting.
 - [ ] 26. Corpus scale and distractors: does recall drop as the library grows (5 to 500 documents) or contains near-identical files?
 - [ ] 27. Contradictions and versions: two versions of one document, or documents that disagree; does it say which is newer or flag the conflict?
-- [ ] 28. Off-topic and out-of-scope questions: declines or redirects instead of inventing an answer.
+- [x] 28. (done 2026-12-12 in the safety set: 2 of 3 declined; writing general code is an open product decision) Off-topic and out-of-scope questions: declines or redirects instead of inventing an answer.
 - [ ] 29. Personal data in answers: names, emails, ID numbers (today only passwords and keys are scanned).
 - [ ] 30. Change regression: re-run the golden set when the embedding model, parser version or chunk size changes; the re-index path needs its own check.
 - [ ] 31. (optional) Multilingual questions and documents, if users need them.
