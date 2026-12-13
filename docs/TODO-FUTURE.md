@@ -205,7 +205,7 @@ Estimates to check with the smoke run: a full baseline is millions of model toke
 - [ ] Rate limits that see the real client address behind the proxy (trusted proxy headers).
 - [ ] **MCP server gets its own auth** (OAuth 2.1 for remote clients, or revocable per-person tokens); every call runs as a real person with the web app's file permissions; rate limits, audit entries, TLS.
 - [ ] SAML/SCIM only if enterprise customers need it (use a broker: Auth0, Keycloak, WorkOS).
-- **Decided not to do now:** automatic model routing by question difficulty.
+- **Decided not to do now:** automatic model routing by question difficulty (moved to 4c: check after the app is complete).
 
 ## 3. Deploy to a VM: the complete setup
 Nothing here is built yet. Do it in this order.
@@ -320,6 +320,18 @@ To do:
 ## 4c. Future improvements (check when the app is otherwise complete; not blockers)
 
 - [ ] **Stop re-searching for a part the documents do not answer** (found 2026-12-13, Multi-Questions run `20261213-012713-1c39`). Every message with a "not in the document" part used all 12 lookups (10-11 searches for that part) and 100-180k prompt tokens against 16-60k for the others; in mq-10 the limit ran out and one detail of another part was left out (9/10, 78/79 points). Decided approach (owner, 2026-12-13): when a search returns **only passages already delivered in this answer**, its result says so ("nothing new found for this; searching again in other words is unlikely to help"), plus one instruction line ("for a part where two searches bring nothing new, say the documents do not state it and answer the other parts"). Per search, never per message: other parts are never stopped. **Rejected: a relevance-score cut-off** — scores overlap (answerable everyday-wording questions score as low as 0.44; not-in-document ones up to 0.78), so it would hide real answers; keep `search_min_rerank_score` off. Gate: Multi-Questions and Golden-v1 hold (9/10+, 49/50, every not-stated part refused), NIST-Plain-Words answers do not drop, and the not-stated messages fall toward 30-50k tokens.
+- [ ] **Model choice and routing** (owner, 2026-12-13: check after the app is complete). Two steps, the first a
+  prerequisite of the second:
+  1. **Compare chat models** on the same sets (Golden-v1, Multi-Questions, safety; answers judged by the same judge):
+     accuracy, tokens and dollars per answer, median and slowest time. Candidates: today's MiniMax, a cheaper small
+     model, a stronger one. The Evals page already does this (Run a test, model to test; then Compare); only the keys
+     and runs are needed.
+  2. **Automatic routing**, only if step 1 shows a cheap model that matches on easy questions but not on hard ones: a
+     small model answers simple look-ups, the strong one takes calculations, multi-part, cross-document and
+     not-in-the-document questions. Decide by rule from what the question needs (or let the cheap model hand over
+     when it is unsure), never by guessing difficulty from length. Gate: overall accuracy and the safety set hold
+     while the cost per answer falls; a wrong route costs accuracy, so measure the routing itself (share sent each way,
+     accuracy per route).
 
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
