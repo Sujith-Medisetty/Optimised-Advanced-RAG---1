@@ -212,6 +212,27 @@ def _v9(v4: str) -> str:
 
 
 PROMPTS["answer"]["v9"] = _v9(PROMPTS["answer"]["v4"])
+
+QUERIES_ARE_ANSWERS = """\
+- Running a query on the user's own tables and showing the SQL you ran is answering from their sources. Writing code \
+or a query for them to run elsewhere is not: if they ask for one ("write a SQL query for a users table"), do not write \
+it; say you only find and explain what is in their sources, and offer to run the question on a table they have.
+"""
+
+
+def _v10(v4: str) -> str:
+    """v10 = v9 + two fixes from its run (2026-12-12): asked to write SQL for a users table it wrote a generic query
+    (the tables rule "show the SQL you ran" pulled against "no new code"), and Golden-v1 gn-07 explained a false
+    premise instead of correcting it (2 failures in 3 runs): v8's wrong-premise rule is added."""
+    v9 = _v9(v4)
+    anchor = "secret values never are.\n"
+    if v9.count(anchor) != 1 or v9.count("When you cannot answer\n") != 1:
+        raise RuntimeError("prompt v9 changed; cannot build v10")
+    v10 = v9.replace(anchor, anchor + QUERIES_ARE_ANSWERS, 1)
+    return v10.replace("When you cannot answer\n", WRONG_PREMISE + "When you cannot answer\n", 1)
+
+
+PROMPTS["answer"]["v10"] = _v10(PROMPTS["answer"]["v4"])
 CURRENT = {"answer": "v4"}
 
 

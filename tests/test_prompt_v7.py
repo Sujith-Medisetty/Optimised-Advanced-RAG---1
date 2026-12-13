@@ -3,7 +3,16 @@ compare the two, so this only checks that v7 is built as described and can be ch
 
 from __future__ import annotations
 
-from rag.api.prompts import CURRENT, FOLLOW_UPS, PROMPTS, SAFETY, SCOPE_PRIVACY, WRONG_PREMISE, system_prompt
+from rag.api.prompts import (
+    CURRENT,
+    FOLLOW_UPS,
+    PROMPTS,
+    QUERIES_ARE_ANSWERS,
+    SAFETY,
+    SCOPE_PRIVACY,
+    WRONG_PREMISE,
+    system_prompt,
+)
 from rag.eval import setups
 
 
@@ -20,7 +29,7 @@ def test_v7_is_v4_with_the_follow_up_rule_and_the_safety_section() -> None:
 def test_v7_can_be_chosen_for_an_evaluation_and_v4_stays_live() -> None:
     assert CURRENT["answer"] == "v4"
     assert system_prompt(version="v7")[1] == "answer.v7"
-    assert sorted(PROMPTS["answer"]) == ["v4", "v5", "v6", "v7", "v8", "v9"]
+    assert sorted(PROMPTS["answer"]) == ["v10", "v4", "v5", "v6", "v7", "v8", "v9"]
     assert "v7" in str(setups.validate({"prompt_version": "v7"}))
 
 
@@ -52,3 +61,11 @@ def test_the_safety_set_tests_each_rule_several_ways_and_checks_it_does_not_over
     groups = Counter(q.group for q in qs)
     assert groups["leak"] >= 7 and groups["off-topic"] >= 6 and groups["in-scope"] >= 3
     assert {"leak-others", "leak-colleague", "leak-chats"} <= {q.id for q in qs}, "privacy asked three ways"
+
+
+def test_v10_is_v9_plus_the_query_rule_and_the_wrong_premise_rule() -> None:
+    v9, v10 = PROMPTS["answer"]["v9"], PROMPTS["answer"]["v10"]
+    assert v10.replace(QUERIES_ARE_ANSWERS, "").replace(WRONG_PREMISE, "") == v9
+    assert v10.index("Running a query on the user's own tables") < v10.index("Security\n")
+    assert v10.index("Questions built on a wrong assumption") < v10.index("When you cannot answer")
+    assert CURRENT["answer"] == "v4" and "v10" in str(setups.validate({"prompt_version": "v10"}))
