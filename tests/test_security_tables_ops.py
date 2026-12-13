@@ -285,3 +285,11 @@ def test_backup_says_what_it_cannot_cover(tmp_path: Path) -> None:
     info = backup(cfg(tmp_path, qdrant_url="http://qdrant:6333", manifest_backend="postgres", index_backend="qdrant"),
                   tmp_path / "bk2")
     assert any("Qdrant" in n for n in info["notes"]) and any("Postgres" in n for n in info["notes"])
+
+
+@pytest.mark.parametrize("form", ["read_csv('{p}')", "'{p}'", "read_text('{p}')", "glob('{d}/*')"])
+def test_a_query_cannot_read_any_file_but_the_one_the_tool_opened(csv_file: Path, tmp_path: Path, form: str) -> None:
+    other = tmp_path / "someone-elses.csv"
+    other.write_text("secret\nTOPSECRET\n")
+    with pytest.raises(tables.QueryError, match="Permission"):
+        tables.query(csv_file, "SELECT * FROM " + form.format(p=other, d=tmp_path))

@@ -152,3 +152,13 @@ def test_index_one_takes_an_owner_and_rejects_symlinks(tmp_path: Path) -> None:
     assert Tools(app, groups=(), viewer="alice").search_docs("zebra story")["results"]
     assert not Tools(app, groups=(), viewer="bob").search_docs("zebra story")["results"]
     app.close()
+
+
+def test_the_model_cannot_choose_whose_files_it_sees() -> None:
+    """Who the tools run as is set by the server from the logged-in person; no tool takes an owner, user or group."""
+    from rag.api.agent import TOOL_NAMES, tool_specs
+
+    for spec in tool_specs(TOOL_NAMES):
+        params = set(spec["input_schema"]["properties"])
+        assert not params & {"viewer", "owner", "owner_id", "user", "user_id", "groups", "acl_groups", "trusted",
+                             "all_users"}, spec["name"]
