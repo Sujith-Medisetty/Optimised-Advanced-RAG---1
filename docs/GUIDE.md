@@ -627,8 +627,13 @@ answer with what it has. A failing tool returns an error to the model instead of
 ### 8.3 The prompt
 
 Versioned in `prompts.py`. **v4 is live.** v5 (wider first search, stop rule, reuse of earlier answers), v6 (v4 plus a
-safety section) and v7 (v4 plus "Follow-up questions and changed files", with v6's safety section in place of v4's security section) are evaluation
-options only. A prompt is never edited in place: add a version, test it, switch `CURRENT`. Every saved answer records
+safety section), v7 (v4 plus "Follow-up questions and changed files", with v6's safety section in place of v4's security section),
+v8 (v4 plus "correct a wrong premise first"; shelved: v4 already passed 5 of 5) and v9 (v4 plus "What you do, and whose
+files you can see": find and explain, never write new code, emails or advice; say it cannot see other people's
+private files and never show the user's own in their place; show personal files' contents only as far as asked;
+refuse the server's configuration and secrets, while explaining their code stays allowed) are evaluation options only.
+v9 becomes live only if Golden-v1 and the safety set (33 questions, including in-scope questions it must still answer)
+both hold on it. A prompt is never edited in place: add a version, test it, switch `CURRENT`. Every saved answer records
 the version that wrote it (`answer.v4`).
 
 The rules: answer only from sources; lead with the direct answer; no searching for small talk; never guess numbers;
@@ -880,7 +885,7 @@ answers or the chat model, which a search-only run does not use.
 `rag agent-eval` (or the Evals page) asks real questions through the **real assistant** (same agent, tools, prompt)
 and stores every answer in `data/eval/results.sqlite`.
 
-**Question sets** (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, `safety` 24. A set lists
+**Question sets** (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, `safety` 33. A set lists
 the files it needs and the runner refuses to start without them. Questions are split **dev** (about 70%, used while
 tuning) and **test** (about 30%, held back) by a hash of the question id, so the split never changes; results show both
 separately.
