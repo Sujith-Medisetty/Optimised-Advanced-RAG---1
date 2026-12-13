@@ -197,7 +197,10 @@ input[type="checkbox"].switch:checked:active:not(:disabled)::before { transform:
 .guide h1 { font-size: 1.5rem; margin-top: 2.2em; padding-top: 0.9em; border-top: 1px solid var(--line); }
 .guide > h1:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .guide h2 { font-size: 1.2rem; margin-top: 2em; }
-.guide h3 { margin-top: 1.5em; }
+.guide h3 { font-size: 1.05rem; margin-top: 1.8em; }
+.guide h4 { font-size: 0.95rem; font-weight: 620; margin-top: 1.4em; color: var(--fg); }
+.guide h2 + p, .guide h3 + p, .guide h4 + p { margin-top: 0.5em; }
+.guide li > p { margin-top: 0.3em; }
 .guide pre { font-size: 0.9em; line-height: 1.45; }
 .guide hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
 

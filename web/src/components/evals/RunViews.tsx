@@ -54,7 +54,7 @@ function splitNote(by?: SplitRow): string {
   return parts.length ? ` · ${parts.join(", ")}` : "";
 }
 
-// how the trace found each quote in the indexed text (see the Guide, 13.2)
+// how the trace found each quote in the indexed text (see the Guide, 13.5)
 const MATCH: Record<string, string> = {
   exact: "word for word", formatting: "with different formatting", layout: "with the words in a different order (table, chart or diagram)",
   missing: "not in the indexed text", table: "as a spreadsheet row",

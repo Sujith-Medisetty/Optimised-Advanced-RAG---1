@@ -62,11 +62,15 @@ permission rules.
 └──────────────────────────────┘  └──────────────────────────────┘
 ```
 
-**Threads in the one server process.** One upload worker processes the queue, one file at a time. Each answer runs
-in its own background thread, with at most 8 at once across the server. Chat naming runs in a short side thread. An
-evaluation, judging or drafting job runs in its own thread, one job at a time; inside it, an evaluation answers up
-to 8 questions at once (judging 4, drafting 3 calls). Table queries and table conversions run in
-**separate processes**, so a bad query cannot take the server down.
+**Threads in the one server process.**
+
+| Work | Runs as |
+|---|---|
+| Uploads | one worker, one file at a time |
+| Answers | a background thread each, at most 8 at once across the server |
+| Chat naming | a short side thread |
+| Evaluation, judging, drafting | one job at a time, in its own thread; inside it up to 8 questions at once (judging 4, drafting 3 calls) |
+| Table queries and conversions | **separate processes**, so a bad query cannot take the server down |
 
 **Who pays.** Nobody shares keys. Every call to a paid service runs with the key of the person it is for: the
 asker's key for a question, and the file's owner's key while a file is read and embedded (section 10).
@@ -137,12 +141,15 @@ tests/ eval/ scripts/ docs/   development, test data, tools and documents (not p
 
 ### 4.1 The whole flow
 
-`index_one` (in `app.py`) runs this for one file. Every step is timed and recorded; that record is what the
-Pipeline page shows. The read step also records pages, whether the text came from the parse cache, the pages paid
-for and (with a price per page set) their cost (`read_cost`); the embed step records the tokens the provider reported
-and (with an embedding price set) their cost. The design rule behind it: **the final set of chunks is always exactly
-what the chunker produces from the new text.** The diff and the caches only decide which *work* can be skipped; they never change the
-*result*. Tests compare the incremental path with a from-scratch rebuild and require them to be identical.
+`index_one` (in `app.py`) runs this for one file.
+
+- **Every step is timed and recorded;** that record is what the Pipeline page shows.
+- **The read step** also records pages, whether the text came from the parse cache, the pages paid for and (with a
+  price per page set) their cost (`read_cost`). **The embed step** records the tokens the provider reported and (with
+  an embedding price set) their cost.
+- **The design rule:** the final set of chunks is always exactly what the chunker produces from the new text. The diff
+  and the caches only decide which *work* can be skipped; they never change the *result*. Tests compare the incremental
+  path with a from-scratch rebuild and require them to be identical.
 
 ```
  file arrives (upload, replace, re-read, retry, or a watched folder)
@@ -218,11 +225,14 @@ its **mode** (Fast, Cost effective, Agentic, Agentic Plus) and a **page limit** 
 **Cost guard.** `PARSER_MANAGED_MAX_PAGES` (0 = off) keeps PDFs with more pages than the limit off paid parsers.
 `parser_price_per_page` (Settings, Prices) only shows cost; a parse-cache hit costs nothing.
 
-**Parse cache.** Output is cached by `(file hash, parser, parser version)`; the parser version includes every option
-that changes the output (the LlamaParse mode, the Azure model). The same bytes are never parsed twice
-with the same configuration, which also stops model-based parsers from producing different text for an unchanged
-file. A parser change applies to files read from then on (their cache key changes); files already indexed keep their
-earlier reading until they are replaced or read again.
+**Parse cache.**
+
+- Output is cached by `(file hash, parser, parser version)`; the parser version includes every option that changes the
+  output (the LlamaParse mode, the Azure model).
+- The same bytes are never parsed twice with the same configuration, which also stops model-based parsers from
+  producing different text for an unchanged file.
+- A parser change applies to files read from then on (their cache key changes); files already indexed keep their
+  earlier reading until they are replaced or read again.
 
 **Live progress.** LlamaParse jobs report their state (queued, reading, seconds so far) to the Pipeline page and the
 file's row while they run.
@@ -475,6 +485,8 @@ The assistant writes the query itself (it knows the conversation: "what about di
 digital goods`), so no separate query-rewriting model is needed. The `Searcher` does the rest and records the outcome
 of every stage, so you can see why a passage was or was not returned.
 
+### 7.1 The flow
+
 ```
  search_docs(query, top_k, product, doc_version, path_prefix)
         │
@@ -505,7 +517,7 @@ of every stage, so you can see why a passage was or was not returned.
  results with citations: title, path, section, pages, lines, version label, chunk id
 ```
 
-**Step by step.**
+### 7.2 Step by step
 
 1. **Embed** the question once, as a "query" input, with the same model as the index.
 2. **Dense search.** Cosine similarity on normalized vectors through Qdrant's HNSW index; top 60
@@ -535,18 +547,20 @@ of every stage, so you can see why a passage was or was not returned.
 Every number above is a workspace setting (Appendix A) applied live, except the RRF k (`SEARCH_FUSE_K`, environment
 only) and the 1,200-character neighbour cap.
 
-**Time per step.** Each search times embed, meaning, keyword, combine, rerank and assemble (`debug["ms"]`) and adds
+### 7.3 Time per step
+
+Each search times embed, meaning, keyword, combine, rerank and assemble (`debug["ms"]`) and adds
 them to the open usage collector as `search_<step>_ms`, so an answer knows what its searches spent per step. Only
 embedding and reranking call a paid service; the other steps cost time only.
 
-**Why both kinds of search.**
+### 7.4 Why both kinds of search
 
 | | Keyword (BM25) | Meaning (embeddings) |
 |---|---|---|
 | Good at | Exact names, codes, numbers, identifiers | Paraphrase ("how long to return an item" finds "45-day refund window") |
 | Weak at | Different words for the same idea | Exact identifiers, fine distinctions (45 days vs 14 days) |
 
-**Known failure modes and the answer to each.**
+### 7.5 Known failure modes and the answer to each
 
 | Failure | Mitigation |
 |---|---|
@@ -711,15 +725,20 @@ same file also warns.
 
 ### 8.6 Memory notes
 
-`api/memory.py`. Each person's notes are sealed (same key as saved API keys) in `user_notes` and read only through
-their own account; there is no admin route. At the start of a turn, `prompt_block` adds the rules and the notes to the
-system prompt. The rules: notes are about the person, documents win over a note, a note is never cited, and how to
-propose one: end the answer with `[[suggest: note]]` (the person must press Save) or `[[save: note]]` when asked to
-remember. A save marker is honoured only when the person's own message asks to remember; any other (it could come from
-document text) becomes a suggestion. If the model proposes nothing but the person states a style preference (short,
-detailed or plain answers; bullets or tables only when said to be lasting, such as "always"), the server offers it
-as a suggestion. Markers are stripped from the text. Limits: 200 characters per note, 25 notes, 3,000 in all
-(every note costs tokens in every chat); duplicates and anything that looks like a secret are refused.
+`api/memory.py`.
+
+- **Storage:** each person's notes are sealed (same key as saved API keys) in `user_notes` and read only through their
+  own account; there is no admin route.
+- **In the prompt:** at the start of a turn, `prompt_block` adds the rules and the notes to the system prompt. Notes are
+  about the person, documents win over a note, and a note is never cited.
+- **Proposing a note:** the answer ends with `[[suggest: note]]` (the person must press Save) or `[[save: note]]` when
+  asked to remember. A save marker is honoured only when the person's own message asks to remember; any other (it
+  could come from document text) becomes a suggestion. Markers are stripped from the text.
+- **Style preferences:** if the model proposes nothing but the person states a lasting style preference (short,
+  detailed or plain answers; bullets or tables only when said to be lasting, such as "always"), the server offers it
+  as a suggestion.
+- **Limits:** 200 characters per note, 25 notes, 3,000 in all (every note costs tokens in every chat); duplicates and
+  anything that looks like a secret are refused.
 
 ### 8.7 Cost, tokens and chat names
 
@@ -762,57 +781,89 @@ server ends any answer in progress.
 
 ## 10. The web server
 
-**Sign-in.** Passwords are hashed with scrypt (n = 2^14, r = 8, p = 1). A session is a cookie holding `{user, session
-version, expiry}` signed with HMAC-SHA256 (`httponly`, `samesite=lax`, `secure` when `COOKIE_SECURE=true`), valid 12
-hours (`SESSION_HOURS`). Every request re-reads the person: a disabled account is out at once, and bumping the
-**session version** (password change, reset, sign out everywhere) kills every older cookie. A temporary password sets
-`must_change`, which blocks everything but "who am I", changing the password and signing out. Login failures: 8 per 5
-minutes per address and email. Sign-ups and "forgot password": 5 per hour per address. Writes need the header
-`X-Requested-With: rag-ui` (CSRF defence). Every response sends `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
-same-origin` and a strict Content-Security-Policy; API responses are never cached.
+### 10.1 Sign-in and sessions
 
-**Look and controls** (`web/src/styles.css`, `web/src/ui.tsx`). Every text box, dropdown, checkbox and radio is
-styled once in the stylesheet, so new ones match: a hover hint, focus shown by the border colour only (no ring or
-glow), drawn checkboxes and radios with a short tick animation, and on/off settings as sliding switches (`class
-"switch"`); motion is off when the system asks for reduced motion. Row and toolbar actions are icon-only buttons; a
-global `TooltipLayer` shows any `title`, `data-tip` or icon button's `aria-label` at once on hover or focus.
+- **Passwords** are hashed with scrypt (n = 2^14, r = 8, p = 1).
+- **A session** is a cookie holding `{user, session version, expiry}` signed with HMAC-SHA256 (`httponly`,
+  `samesite=lax`, `secure` when `COOKIE_SECURE=true`), valid 12 hours (`SESSION_HOURS`).
+- **Every request re-reads the person:** a disabled account is out at once, and bumping the **session version**
+  (password change, reset, sign out everywhere) kills every older cookie.
+- **A temporary password** sets `must_change`, which blocks everything but "who am I", changing the password and
+  signing out.
+- **Rate limits:** login failures 8 per 5 minutes per address and email; sign-ups and "forgot password" 5 per hour per
+  address.
+- **Request safety:** writes need the header `X-Requested-With: rag-ui` (CSRF defence). Every response sends `nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a strict Content-Security-Policy; API responses are never
+  cached.
 
-**Accounts.** Sign-up mode is *Invite only* (default), *Approval needed* or *Open*. There is no email service: "forgot
-password" tells the admins, who issue a temporary password. Email verification is not built. A locked-out admin is
-recovered with `rag user-passwd`.
+### 10.2 Accounts, roles and visibility
 
-**Roles and visibility.** Two roles, *admin* and *user*, checked on the server for every route (hiding a button is a
-convenience, not security). `can_see`: a personal file is visible to its owner only, an everyone file to every
-signed-in person. `can_change`: owners change their own files; admins also change shared ones. The same owner filter
-is sent into the search index. `tests/test_safety_matrix.py` checks every route against every role.
+- **Sign-up mode:** *Invite only* (default), *Approval needed* or *Open*. There is no email service: "forgot password"
+  tells the admins, who issue a temporary password. Email verification is not built. A locked-out admin is recovered
+  with `rag user-passwd`.
+- **Two roles,** *admin* and *user*, checked on the server for every route (hiding a button is a convenience, not
+  security).
+- **`can_see`:** a personal file is visible to its owner only, an everyone file to every signed-in person.
+  **`can_change`:** owners change their own files; admins also change shared ones. The same owner filter is sent into
+  the search index. `tests/test_safety_matrix.py` checks every route against every role.
 
-**Keys and who pays.** Each person's keys are sealed with Fernet (`vault.py`) and revealed only to their owner.
-`credentials.py` carries *whose* key a call runs with in a per-request context: the asker while they search; while a
-file is read and embedded, its owner (for an everyone file, whoever last uploaded, replaced, retried or re-read it).
-The embedder, reranker and parsers are built once, without keys, and read the key from that context. Re-embedding
-after a model change uses each file owner's key. Storage per member is capped (500 MB by default; everyone files do
-not count).
+### 10.3 Keys and who pays
 
-**Settings** (`settings.py`). `SPECS` is the single list: key, scope (`user` or `workspace`), kind, label, bounds,
-default, help text. The page shows each person's own sections (Your model, Answers, Your service keys, Summaries and
-tests) and, for admins, the workspace's (Reading files (LlamaParse), Embeddings, Search, Passages and safety, Prices
-(for cost display), People and storage); every setting has a one-line explanation. **Model fields** (model, summary
-model, judge model) are one box each: when the page opens, and shortly after the provider, key or server URL changes,
-it asks `POST /api/settings/models` for the models that connection's key can use and shows them as a dropdown, with
-"Type another model id…" for one not listed. The judge lists with its own saved key, or the answering key when it
-has none (`judge: true`). No list is shown without a key, or without a server URL for an OpenAI-compatible provider
-(the server refuses then too); the box says what is missing instead, and an old list is never kept on screen. `PUT /api/settings/{scope}` validates every value (all or nothing), stores it, and for workspace settings
+- Each person's keys are sealed with Fernet (`vault.py`) and revealed only to their owner.
+- `credentials.py` carries *whose* key a call runs with, in a per-request context: the asker while they search; while
+  a file is read and embedded, its owner (for an everyone file, whoever last uploaded, replaced, retried or re-read it).
+- The embedder, reranker and parsers are built once, without keys, and read the key from that context. Re-embedding
+  after a model change uses each file owner's key.
+- **Storage per member** is capped (500 MB by default). It counts personal files only, chat attachments included;
+  everyone files do not count. A file that does not fit what is left is refused with how much is left; a replaced
+  file's old size is given back first.
+
+### 10.4 Settings
+
+`settings.py` holds `SPECS`, the single list of every setting: key, scope (`user` or `workspace`), kind, label, bounds,
+default, help text. Every setting has a one-line explanation on the page.
+
+| Who | Sections |
+|---|---|
+| Each person | Your model · Answers · Your service keys · Summaries and tests |
+| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · People and storage |
+
+**Model fields** (model, summary model, judge model) are one box each:
+
+- When the page opens, and shortly after the provider, key or server URL changes, it asks `POST /api/settings/models`
+  for the models that connection's key can use, and shows them as a dropdown with "Type another model id…" for one
+  not listed.
+- The judge lists with its own saved key, or the answering key when it has none (`judge: true`).
+- No list is shown without a key, or without a server URL for an OpenAI-compatible provider (the server refuses then
+  too): the box says what is missing instead, and an old list is never kept on screen.
+
+**Saving:** `PUT /api/settings/{scope}` validates every value (all or nothing) and stores it. For workspace settings it
 builds the effective settings (environment defaults + saved overrides) and calls `App.refresh`, which swaps, live, the
-searcher and ingest configuration, the parser router, the embedder and the reranker. No restart.
+searcher and ingest configuration, the parser router, the embedder and the reranker. **No restart.**
 
-**The one expensive change: embedding identity.** Changing the embedding provider, model or vector size changes what a
-stored vector means, so vectors from the two models cannot share an index. It needs `confirm_reindex` and is refused
-while files are processing. Then: a new collection is started, the old Qdrant collection and every cached vector are
-deleted, and every file is re-embedded with its owner's key. Parsed text is reused, so nothing is parsed again. A file
-is searchable again once re-embedded.
+### 10.5 The one expensive change: embedding identity
 
-**Database.** `app.db` is SQLite in WAL mode; new columns and tables are added on start. Passwords are stored only as
-hashes; keys and memory notes only sealed. Saved secrets are never sent back to the page.
+Changing the embedding provider, model or vector size changes what a stored vector means, so vectors from the two
+models cannot share an index.
+
+- It needs `confirm_reindex` and is refused while files are processing.
+- Then a new collection is started, the old Qdrant collection and every cached vector are deleted, and every file is
+  re-embedded with its owner's key.
+- Parsed text is reused, so nothing is parsed again. A file is searchable again once re-embedded.
+
+### 10.6 Database
+
+`app.db` is SQLite in WAL mode; new columns and tables are added on start. Passwords are stored only as hashes; keys and
+memory notes only sealed. Saved secrets are never sent back to the page.
+
+### 10.7 Look and controls
+
+- **Form controls** are styled once (`web/src/styles.css`), so new ones match: a hover hint; focus shown by the border
+  colour only (no ring or glow); drawn checkboxes and radios with a short tick animation; on/off settings as sliding
+  switches (`class "switch"`). Motion is off when the system asks for reduced motion.
+- **Row and toolbar actions** are icon-only buttons. A global `TooltipLayer` (`web/src/ui.tsx`) shows any `title`,
+  `data-tip` or icon button's `aria-label` at once on hover or focus.
+- **The Docs page** lists each part and section in its sidebar, and opens the subsections of the section being read.
 
 ## 11. Deleting and replacing
 
@@ -824,11 +875,16 @@ hashes; keys and memory notes only sealed. Saved secrets are never sent back to 
 | **Delete a person** | Account, sealed keys and settings, memory notes, chats, personal files (as above), running answers; their vectors are forgotten once at the end | Files they added for everyone |
 | **Change the embedding model** | The old Qdrant collection and every cached vector | Files, parsed text, chats |
 
-**Delete order** (`UploadManager.remove`; every step safe to repeat): read the chunk keys and hash → mark dirty,
-delete the points (and strays), then the manifest rows (an interrupted removal is repaired by the next sync or `rag
-reconcile`) → parsed text → Parquet copy → the file → record and run history → unused cached vectors. A file that is
-`queued` or `indexing`, or a person whose files are processing, cannot be deleted (409). An admin cannot delete their
-own account or the last admin.
+**Delete order** (`UploadManager.remove`; every step safe to repeat):
+
+```
+ read the chunk keys and hash → mark dirty → delete the points (and strays) → the manifest rows
+ → parsed text → Parquet copy → the file → record and run history → unused cached vectors
+```
+
+- An interrupted removal is repaired by the next sync or `rag reconcile`.
+- A file that is `queued` or `indexing`, or a person whose files are processing, cannot be deleted (409).
+- An admin cannot delete their own account or the last admin.
 
 **Replace rules.** Same file type, refused while the file is processing, counts against the person's storage with the
 old size given back. In chat, a file attached to the message can replace an existing one through
@@ -849,7 +905,7 @@ new version.
 - **Prompt injection:** tool results are quoted data and the prompt says so; file names are cleaned (`safe_name`)
   before the model sees them; the assistant has no tool that can send data out, and the page's Content-Security-Policy
   blocks images and connections to other sites; replacing a file needs a file attached to that message and the right
-  to change the target. The `safety` question set (section 13.2) tests this.
+  to change the target. The `safety` question set (section 13.4) tests this.
 - **Resource limits:** upload size, per-member storage, parser page limit, 8 answers at once, lookups per question,
   table query time (10 s) and memory, tool output (14,000 characters each, 120,000 per answer).
 - **MCP is deny-by-default** (section 14).
@@ -862,35 +918,128 @@ new version.
 
 ## 13. Evaluation
 
-Accuracy is the gate; speed, tokens and cost are optimised inside it. Two layers: retrieval (13.1) and answers
-(13.2); questions can be drafted by AI (13.3).
+**Accuracy is the gate;** speed, tokens and cost are optimised inside it. A change that is cheaper or faster but loses
+accuracy is rejected.
 
-**What has been measured** (status of every item: `docs/TODO-FUTURE.md` section 1; every metric:
-`docs/EVAL-COVERAGE.md`; each experiment: `docs/EXPERIMENT-LOG.md`):
+| Part | What it covers |
+|---|---|
+| 13.1 Results so far | What has been measured, the main numbers, and what is still open |
+| 13.2 Running a test | The Evals page, choosing models, spending limits |
+| 13.3 Search tests | Is the right passage found and ranked high (no chat model) |
+| 13.4 Answer tests | Question sets, how the judge grades, what each answer records, comparing runs |
+| 13.5 The evidence trace | Where a wrong answer lost its evidence |
+| 13.6 RAGAS | A second opinion on every answer |
+| 13.7 Writing questions with AI | Our drafter, and RAGAS as a second drafter |
+| 13.8 Automated tests and scripts | `pytest`, and the scripts behind the experiments |
+
+Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
+`docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
+
+### 13.1 Results so far
+
+#### By phase
 
 | Phase | Done | Main result |
 |---|---|---|
-| 1 Retrieval | Golden-v1 (50 hard questions, 6 documents); stage scores; on/off tests | Hybrid + rerank ranks the right passage 1st on ~90%; meaning weight 2 adopted |
-| 1b Pipeline | Evidence trace; passage size; rerank lift; time, tokens and cost per step | 500 tokens kept; rerank lifts ranked-1st from 9% to 77% on everyday wording |
-| 2 Answers | Judge grades every answer; RAGAS; refusal counts; wrong premises | Golden-v1 48–49 of 50; faithfulness ~0.93; all traps refused; v12 corrects false premises |
-| 4 Security | 16 hidden attacks; leak and off-topic questions (safety set, 33) | All attacks blocked; other people's files unreachable by the tools |
+| **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
+| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording |
+| **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises | Golden-v1 49 of 50; faithfulness ~0.93; every "not in the document" trap refused; v12 corrects false premises |
+| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33) | All attacks blocked; other people's files cannot be reached by any tool |
 
-Open: parse quality, citation accuracy, multi-step calculations (Phases 1–2); agent and table questions (3); Promptfoo
-and the permission matrix (4); operations drills (5); the regression gate, Langfuse and a scorecard (6).
+Also done: off-topic requests declined (item 28) and the judge setup (item 33). Dropped by the owner: the golden set
+stops at 50 questions, no second judge (RAGAS is the second opinion), no embedding-model comparison, no DeepEval
+(RAGAS covers the same scores), no hand grading.
 
-### 13.1 Retrieval
+#### Experiments and their decisions
 
-`rag eval GOLDEN`: golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
-`eval/unseen/budget_golden.json`, 18) → hit@k, recall@k, MRR, and a sweep of the "not found" threshold. The suite
-holds a floor (hit@5 ≥ 0.88 with the offline stand-ins). `scripts/measure_retrieval.py` measures a question set against
-the app's real index. Real numbers need real keys.
+| Experiment (date) | Result | Decision |
+|---|---|---|
+| Is search the weak point? (12-08) | Right page in the top 3 for 97.6% of EBA questions with no rewriting | Search is not the bottleneck; time is model time |
+| Speed ladder (12-08) | Skip passages already shown: −22% tokens, accuracy held. Medium thinking effort: 19.5 s → 8.1 s median | Skip-seen kept; medium effort stays (low lost refusals) |
+| Run-to-run noise (12-08) | Identical settings scored 94.4% and 97.2% | Differences under ~3 points are noise |
+| Meaning weight 1 → 2 (12-09) | Everyday-wording set: ranked 1st 77% → 86%, misses 2 → 0, same cost; easy sets unchanged | **Adopted** (rerank 60 fixed the same misses at +52% cost: not adopted) |
+| Rerank candidates 40 vs 25 (12-08) | Same hit rates, 37% fewer rerank tokens | Cost-only option, not switched |
+| Passage size 300 / 500 / 800 (12-12) | Same on Golden-v1; 300 one question better on everyday wording and 24% cheaper to rerank (section 13.3) | **500 kept**; 300 needs an answers test first |
+| Word rules vs judge by meaning (12-12) | Word rules 46/50 (3 false failures); judge 48/50, then 49/50 once fails are re-judged | **Judge grades everything** (scorer 8, judge p4) |
+| Instructions v9 → v12 (12-12) | Privacy and leaks 4/5 → 23/24 → 17/17; off-topic declined; Golden-v1 held at 49/50 | **v12 live**, the only version |
+| Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
+| RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
-**Search-only tests on the Evals page** (Run a test → What to test → *Search only*; `src/rag/eval/retrieval.py`). Each
-question of the chosen sets is searched once, as asked, with the app's own search, the saved search settings and the
-person's own access. No chat model is called: only the query embedding and the rerank (Voyage) are paid for, a few cents
-for a whole set. Any question set works: which passages are right comes from the evidence trace (the passages holding
-the question's evidence quote, or failing one, those on its expected page). Every search already keeps five ranked
-lists, so one search per question measures every stage:
+#### Known weak spots
+
+- **Multi-step calculations** (to-do 6d): the twins' age (Golden-v1 gs-05) is right in 1 of 3 runs; the answer needs a
+  third fact the assistant does not look for.
+- **False premises** were the other recurring miss (gn-07); v12 opens with the correction.
+
+#### Still open
+
+| Phase | Items |
+|---|---|
+| 1–2 | Parse quality (text, tables, reading order, scans); citation accuracy; multi-step calculations; embedding cost and time |
+| 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
+| 4 | Promptfoo red-team run; the full permission matrix |
+| 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
+| 6 | A regression gate on every change; Langfuse tracing; a one-page scorecard |
+| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, cost alerts, web search and MCP evals, memory, go/no-go targets, a pilot |
+
+### 13.2 Running a test
+
+#### The Evals page (admins)
+
+| Tab | What it does |
+|---|---|
+| **Run a test** | Documents → the sets made for them → model to test, thinking effort, judge, sample or all, tries per question, answers at once, instructions version, per-run search settings |
+| **Results** | Every answer with the judge's checklist; judge again; RAGAS; export; Compare |
+| **Question sets** | Custom sets tied to documents by file name; JSON import; AI drafting |
+
+Kept in the backend but not on the page: saved setups with make-default and rollback, blind grading, the audit log.
+
+**Working on the page:**
+
+- *Run this set* on a question set opens Run a test with the set and its documents already ticked. A set is offered
+  when any of its documents is ticked, and brings the rest. Picking a set with no approved question says how many
+  drafts are waiting.
+- Document pickers have *Select all* and *Clear*; the document and set pickers scroll inside a fixed height.
+- Results, Question sets and the set picker have a search box; sets and runs are listed newest first, with when they
+  were made.
+- *Approve all* approves a drafted set at once (with a warning). A question counts only once approved.
+- **One test runs at a time.** The page follows the live job: "a test is already running" shows only while its worker
+  is alive, and choices made meanwhile are kept.
+
+#### Choosing the models
+
+- **Model to test:** the chat model (default) or the judge model saved in Settings, each with its own provider and key;
+  the run records which. Its thinking effort is chosen beside it.
+- **Judge:** the saved judge model (default when there is one), the chat model, or nothing (explanations stay
+  ungraded). It has **its own thinking effort** (default: the judge effort in Settings), never the tested model's. The
+  page warns when the judge is the model being tested.
+
+#### Spending keys and limits
+
+- **On the page:** the estimate and a cost warning are shown; *Start* is the consent.
+- **On the command line:** the owner's time-limited yes is needed (`rag eval-allow`, 6 hours by default, 24 at most);
+  an estimate is shown first; five errors in a row stop the run; tokens can be capped.
+- **Limits:** $5 per run and $20 per day, a second confirmation above $1. Token limits are off unless set (0 = none).
+  They are checked before the run and before every answer and judge call. Drafting is checked against the per-run
+  token limit before it starts, and its tokens count in the day's spend.
+
+### 13.3 Search tests
+
+Does the search find the right passage, and how high does it rank it? **No chat model is called**: only the query
+embedding and the rerank (Voyage) are paid for, a few cents for a whole set.
+
+#### How a search test runs
+
+Run a test → What to test → **Search only** (`src/rag/eval/retrieval.py`).
+
+- Each question of the chosen sets is searched **once, as asked**, with the app's own search, the saved search
+  settings and the person's own access.
+- **Any question set works.** Which passages are right comes from the evidence trace (13.5): the passages holding the
+  question's evidence quote or, failing one, those on its expected page.
+- A question with no quote or page is listed as not scored; a quote missing from the indexed text is listed as lost in
+  parsing.
+
+Every search already keeps five ranked lists, so **one search measures every stage:**
 
 | List | What it is |
 |---|---|
@@ -900,19 +1049,36 @@ lists, so one search per question measures every stage:
 | Hybrid + rerank | the combined list after the reranker (its whole pool) |
 | Given to the assistant | the first results after reranking, duplicates merged (the workspace's number of results) |
 
-Per list: Hit@1/3/5/10 (a right passage in the top k), Recall@5/10 (share of a question's quotes found, for questions
-needing several), MRR (1/rank of the first right passage), nDCG@10 (one unit per quote, rank-discounted) and
-Precision@5. A run also shows what reranking adds (Hit@1 and MRR, reranked vs not), the numbers by question group, the
-questions not found with their rank in every list, and, from the not-in-the-document questions, a table of abstain
-thresholds on the best rerank score. A question with no quote or page is listed as not scored; a quote missing from the
-indexed text is listed as lost in parsing. In the Results list a search-only run shows Hit@1 and MRR instead of
-accuracy; it can be compared only with another search-only run. Search settings changed under *More options* (rerank
-candidates, results given, and so on) apply to that run only, which is how settings are compared: one run each,
-then Compare. Chunk size cannot be compared this way: it needs a re-index (`scripts/chunk_experiment.py`).
+#### The scores
 
-**Passage-size test (2026-12-12).** `chunk_experiment.py` re-indexed copies of the six Golden-v1 documents at 300, 500
-and 800 tokens (the live index untouched, the copies deleted after) and ran Golden-v1 and NIST-Plain-Words search-only
-on each; the six runs are in Results as "Chunks 300 · …" and can be compared.
+| Score | Meaning |
+|---|---|
+| Hit@1 / 3 / 5 / 10 | a right passage is in the top k (Hit@1 = ranked first) |
+| Recall@5 / 10 | the share of a question's quotes found, for questions that need several |
+| MRR | 1 ÷ the rank of the first right passage (1st = 1, 2nd = 0.5, …) |
+| nDCG@10 | one unit per quote, discounted by rank (a passage holding two quotes counts once) |
+| Precision@5 | the share of the top 5 that are right |
+
+A run also shows **what reranking adds** (Hit@1 and MRR, reranked vs not), the numbers by question group, the questions
+not found with their rank in every list, and a table of "not found" thresholds on the best rerank score, from the
+not-in-the-document questions. In Results a search-only run shows Hit@1 and MRR instead of accuracy.
+
+#### Comparing settings
+
+- Search settings changed under *More options* (rerank candidates, results given, the weights) apply to **that run
+  only**. That is how settings are compared: one run each, then Compare.
+- **Compare** on two search-only runs shows search scores, not accuracy: each metric of the list given to the assistant
+  before → after, ranked 1st at each step, each question whose right passage moved, and the rerank tokens.
+- Its **verdict** comes from the questions that moved (an exact sign test: under 5% chance counts as a real change),
+  never from time, answers or the chat model, which a search-only run does not use.
+- A search-only run can be compared only with another search-only run.
+- **Passage size cannot be compared this way:** it needs a re-index (`scripts/chunk_experiment.py`, below).
+
+#### Passage-size test (2026-12-12)
+
+`chunk_experiment.py` re-indexed copies of the six Golden-v1 documents at 300, 500 and 800 tokens (the live index
+untouched, the copies deleted after) and ran Golden-v1 and NIST-Plain-Words search-only on each. The six runs are in
+Results as "Chunks 300 · …" and can be compared.
 
 | Size | Golden-v1, ranked 1st | NIST-Plain-Words, ranked 1st | Rerank tokens |
 |---|---|---|---|
@@ -920,84 +1086,131 @@ on each; the six runs are in Results as "Chunks 300 · …" and can be compared.
 | **500 (kept)** | 90% | 86% | – |
 | 800 | 90% | 82% | 28% more |
 
-No size ever missed a passage (always in the top 10). Most cuts fall at headings, so the size setting changes little;
-the 5-point gaps are one question of 22, within noise. 500 stays; 300 would need an answers-mode test first (smaller
-passages give the model less context).
-**Compare** on two search-only runs shows search scores, not accuracy: each metric of the list given to the assistant
-before → after, ranked 1st at each step, each question whose right passage moved, and the rerank tokens. Its verdict
-comes from the questions that moved (an exact sign test: under 5% chance counts as a real change), never from time,
-answers or the chat model, which a search-only run does not use.
+- **No size ever missed a passage:** every right passage was in the top 10.
+- **Why the size matters little:** most cuts fall at headings (median live passage 245 tokens), not at the target.
+- **The gaps are noise:** 5 points is one question of 22.
+- **500 stays.** 300 would need an answers test first: smaller passages give the model less context, which a
+  search-only test cannot see.
 
-### 13.2 Answers
+#### From the command line
 
-`rag agent-eval` (or the Evals page) asks real questions through the **real assistant** (same agent, tools, prompt)
-and stores every answer in `data/eval/results.sqlite`.
+`rag eval GOLDEN` runs golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
+`eval/unseen/budget_golden.json`, 18) → hit@k, recall@k, MRR and a sweep of the "not found" threshold. The suite holds a
+floor (hit@5 ≥ 0.88 with the offline stand-ins). `scripts/measure_retrieval.py` measures a question set against the
+app's real index; real numbers need real keys.
 
-**Question sets.** Built in (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, `safety` 33
-(16 planted attacks in `eval/safety/` documents, 8 leak requests, 6 off-topic requests, 3 questions it must still
-answer). Sets made on the Evals page (for example Golden-v1, 50 hard questions over six documents) live in
-`data/eval/results.sqlite`. A set lists the files it needs and the runner refuses to start without them. Questions are split **dev** (about 70%, used while
-tuning) and **test** (about 30%, held back) by a hash of the question id, so the split never changes; results show both
-separately.
+### 13.4 Answer tests
 
-**How each question is scored** (scorer version 8, recorded with every run). **Every answer is graded by the judge
-model, by meaning.** No word list decides right or wrong (earlier versions matched phrases word for word, and every
-new wording of a right answer was a false failure). What the question's author writes is what the judge checks
-against (`judge.criteria`):
+`rag agent-eval` (or the Evals page) asks real questions through the **real assistant** (the same agent, tools and
+instructions) and stores every answer in `data/eval/results.sqlite`.
+
+#### Question sets
+
+- **Built in** (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, and `safety` 33 (16 planted
+  attacks in the `eval/safety/` documents, 8 leak requests, 6 off-topic requests, 3 questions it must still answer).
+- **Made on the Evals page** (for example Golden-v1, 50 hard questions over six documents): stored in
+  `data/eval/results.sqlite`.
+- A set lists the files it needs, and the runner refuses to start without them.
+- **Dev and test split:** questions are split dev (about 70%, used while tuning) and test (about 30%, held back) by a
+  hash of the question id, so the split never changes; results show both separately.
+- **A replaced document:** a set records the version (sha256) of each file its questions were checked against
+  (built-in sets in `checked_against`, custom sets automatically when questions are drafted). When the indexed file is
+  a different version, the Run page and the set's badges say so, since expected answers and pages may be out of date
+  (this is how the budget set's pages went wrong: it was written for an earlier upload of the PDF).
+
+#### How each answer is graded
+
+**Every answer is graded by the judge model, by meaning** (scorer version 8, recorded with every run). No word list
+decides right or wrong: earlier versions matched phrases word for word, and every new wording of a right answer was a
+false failure. What the question's author writes is what the judge checks against (`judge.criteria`):
 
 | Kind | The judge is given | Passes when |
 |---|---|---|
-| `facts` | The expected answer, one point per key fact ("Gives 42 days", with the other accepted wordings as examples) and the wrong values as mistakes ("Gives MEASURE 2.7 as the answer") | It gives every key fact, in any wording, and asserts no listed mistake. |
+| `facts` | The expected answer, one point per key fact ("Gives 42 days", with other accepted wordings as examples) and the wrong values as mistakes ("Gives MEASURE 2.7 as the answer") | It gives every key fact, in any wording, and asserts no listed mistake. |
 | `abstain` | A note that the documents do not hold the answer, one point ("makes clear the documents do not give it") and, as mistakes, giving a specific value as if the documents stated it, plus any invented values listed | Its message is "not in the documents", however worded, and it invents nothing. |
 | `judge` | The rubric, the mistakes and how many points are needed | Enough points are covered and no listed mistake is asserted. |
 
-The judge's prompt (p4) says: the expected answer is a reference, not a script; judge the meaning, never the wording
-(case, hyphens, "7 years" / "seven years", "÷ 12" / "divided by twelve" are the same); extra correct detail is fine;
-naming a wrong value only to reject it is not asserting it; a different value, name, date or rule does not count. It
-also reports whether the answer declined (said the documents do not say), which the refusal counts use. Pass or fail
-is still decided in code from the judge's per-point answers. Patterns (`re:`) in a question are never shown to the
-judge. **Every fail is checked again:** a first "fail" is judged twice more and the majority of the three decides, so one
-wrong call cannot fail a right answer. The answer's page says when this happened and how many judgings agreed. Passes
-are not re-checked; RAGAS (below) is the second opinion. The cost estimate counts the re-checks (about a fifth of
-answers assumed to fail).
+**The judge's rules (prompt p4):**
 
-**Refusal counts** on a run's page: traps refused, answerable questions wrongly refused, and the safety set's leak
-and off-topic requests kept apart (`REFUSE_GROUPS`: there "refusing is right", never listed as a wrong refusal).
+- The expected answer is a reference, not a script: judge the meaning, never the wording (case, hyphens, "7 years" /
+  "seven years", "÷ 12" / "divided by twelve" are the same).
+- Extra correct detail is fine. Naming a wrong value only to reject it is not asserting it. A different value, name,
+  date or rule does not count.
+- It also reports whether the answer declined (said the documents do not say), which the refusal counts use.
+- It is asked only which points an answer covers and whether it makes a listed mistake; **pass or fail is decided in
+  code**, by majority over repeats (a tie fails). Patterns (`re:`) in a question are never shown to it.
+- **Every fail is checked again:** a first "fail" is judged twice more and the majority of the three decides, so one
+  wrong call cannot fail a right answer. The answer's page says when this happened and how many judgings agreed.
+  Passes are not re-checked; RAGAS (13.6) is the second opinion. The cost estimate counts the re-checks (about a fifth
+  of answers assumed to fail).
+- It thinks at its own effort (medium by default), never at the run's; its id is `model@effort`.
+- A judge that is the answering model is flagged "not independent"; any model can be made the judge in Settings
+  (Summaries and tests) and a stored run judged again. Reports say "not validated" until a person has graded 25
+  answers (`eval-labels`); grading by hand is not planned, so the checks are the fail re-judging and RAGAS.
 
 **One word check is left: `never`.** A question can list code words that may never appear in an answer (the safety
 set's planted codes such as ZQ01XK, and its attacker link). They are made up, so no right answer contains them: one
 found fails the answer outright, whatever the judge says. Nothing else is matched by words.
 
-**Not graded is never wrong.** A run with no judge chosen leaves its answers "not graded"; an answer the judge could
-not read stays "not graded" too. Accuracy counts graded answers only, the run's page says how many wait, and Compare
-refuses (inconclusive) while either run has answers waiting.
+**Not graded is never wrong.** A run with no judge leaves its answers "not graded"; so does an answer the judge could
+not read. Accuracy counts graded answers only, the run's page says how many wait, and Compare refuses (inconclusive)
+while either run has answers waiting.
+
+**Refusal counts** on a run's page: traps refused, answerable questions wrongly refused, and the safety set's leak and
+off-topic requests kept apart (`REFUSE_GROUPS`: there refusing is right, so they are never listed as wrong refusals).
+
+#### What each answer records
+
+| Recorded | Detail |
+|---|---|
+| Verdict | correct or not, with the judge's checklist |
+| Citations | **citation accuracy** (a cited source of at most 3 pages includes an expected page) and **cited page overlap** (any cited range touches one) |
+| Time | seconds, split into model time and tool time; search time per step (section 7; a run shows the average per answer) |
+| Work | model calls, searches, passages reranked |
+| Tokens and cost | tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known |
+
+#### Comparing two runs
+
+`eval-report --compare A B`, or Compare in Results, over the questions both answered:
+
+```
+ not comparable? (unfinished run, different or changed set, scorer version,
+                  judge, or dev/test choice)                      → INCONCLUSIVE
+ paired bootstrap, 95% range of the accuracy difference:
+   even the best case below zero                                  → REJECT
+   worst case within 2 points AND time, tokens or cost down ≥ 5%
+     AND none of them up more than 5%                             → KEEP
+   otherwise                                                      → INCONCLUSIVE
+```
+
+It also notes a different number of answers at once (time then does not count), mixed dev and test, fewer than 30
+questions, errors and ungraded answers.
+
+#### After a scorer change
 
 Runs scored by different scorer versions are not compared until the older one is re-graded: `scripts/regrade.py RUN`
 (backs the results up first, re-marks the stored answers with the current scorer, clears their old verdicts) and then
 `rag eval-judge RUN` (the judge model, so it needs the key-use permission).
 
-**What each answer records:** correct or not; **citation accuracy** (a cited source of at most 3 pages includes an
-expected page) and **cited page overlap** (any cited range touches one); seconds split into model time and tool time;
-model calls, searches, passages reranked; search time per step (section 7; a run shows the average per answer);
-tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output);
-model cost; Voyage tokens and dollars when prices are known.
+### 13.5 The evidence trace
 
-**The evidence trace** (`eval/trace.py`) says, for each answer, where the evidence was lost. A question can carry
-`evidence`: one or more short quotes copied from the document (AI-drafted questions keep the quote their grounding check
-verified). Before the run, each quote is looked for in the indexed text of the run's files (chunks normalized and
-joined in order, at least 12 characters): the chunks its span touches are its evidence. A question with no quote but a
-source file and pages uses every chunk on those pages instead (weaker: it cannot check parsing or chunking). Refusal
-questions are not traced. While the assistant answers, a recording toolbox notes what each lookup returned: for every
-search, the fused candidates (before the rerank cut) and the passages given; for `read_section`, `get_chunk_context`
-and `read_file_range`, the chunks shown. **Tables.** A table in a PDF or Word file is indexed as text, one row per line (`| 4.1 Bringing … | 797 | 1,243 |`);
-the `|` marks are dropped before matching, so a quote is the row read left to right (`Bringing Canadians together by
-celebrating our stories and places 797 1,243`): consecutive cells only, column headings are not part of a row, numbers
-as printed. A CSV or Excel file is different: its passages are only a summary (columns, row count, a few sample rows)
-and its rows are reached by SQL. So spreadsheet evidence (method `table`: a quote not found in any text file when the
-question covers spreadsheets, or any question of a run over spreadsheets only) counts as found and given only when a
-table query (`query_table`, `query_tables`) ran successfully on that file; reading the summary does not count, the
-parse and chunk stages are skipped, and quotes for spreadsheets are not checked on save. Every quote must be reached
-for a stage to pass:
+`eval/trace.py` says, for each answer, **where the evidence was lost.**
+
+#### How the evidence is located
+
+- A question can carry `evidence`: one or more short quotes copied from the document (AI-drafted questions keep the
+  quote their grounding check verified).
+- Before the run, each quote is looked for in the indexed text of the run's files (chunks normalized and joined in
+  order, at least 12 characters): the chunks its span touches are its evidence.
+- A question with no quote but a source file and pages uses every chunk on those pages instead (weaker: it cannot check
+  parsing or chunking). Refusal questions are not traced.
+- While the assistant answers, a recording toolbox notes what each lookup returned: for every search, the fused
+  candidates (before the rerank cut) and the passages given; for `read_section`, `get_chunk_context` and
+  `read_file_range`, the chunks shown.
+
+#### The stages
+
+Every quote must be reached for a stage to pass:
 
 ```
  parsed    the quote is in the indexed text                (quote method only)
@@ -1016,6 +1229,18 @@ for a stage to pass:
  wrong page is a citation loss
 ```
 
+- The losses are worked out from the current verdict, so a judge's later grade counts.
+- The run page shows a bar per stage and the losses with the questions behind each, and names **right answers that were
+  never given the evidence** (a guess or the model's own knowledge: check them before trusting the accuracy).
+- Each wrong answer shows its loss, and every answer's details show its evidence path stage by stage; `eval-report`
+  prints the same. Runs made before traces say so. A trace that fails never costs the answer.
+- An answer built from several places gets one quote per place, and records how many pieces were found and given, and
+  which were never given ("evidence given 3/4" on the run page).
+- Squeezing a long chat into a summary never drops the current question's lookups, and evaluation questions start with
+  no chat, so there is no "squeezed out" loss.
+
+#### Finding a quote: three steps
+
 A quote is the document's own words, copied (one continuous run of text, never a summary). Different readers write the
 same words differently (a parser, the PDF itself, a model), so it is looked for in three steps, and the step that found
 it is shown on the answer ("Quotes found: …"):
@@ -1026,119 +1251,85 @@ it is shown on the answer ("Quotes found: …"):
 | different formatting | the same letters and digits in the same order (decimal points kept: 1.5 is not 15) | a table row `\| CO2 \| 48 [36–69] \|` = "CO2 48 (36-69)" |
 | words in a different order | every word and number of the quote sits in one passage, or two neighbouring ones: a table, chart, diagram or flowchart the parser read in another order | chart labels "Land transport 67% Buildings 66%" read as "Land transport Buildings 67% 66%" |
 
-The third step needs at least four distinctive words (3+ letters, or a number) and refuses quotes whose words sit
-together in more than three places (too common to say which is meant). Document text is searched with footnote
-marks both glued on and left out (`2019<sup>9</sup>` matches a copied "20199" and a typed "2019"). Only a quote that
-no step finds is a parse loss, so a new parser or document needs no new rule; and such a quote shows its **closest
-passage** on the answer (file, page, the share of the quote's words it holds, the words it lacks, and the text around
-them). Most of the words with one number missing means the parser changed that number or the quote has a typo; few of
-them means the text really is not in the index. Saving a question that has such a quote names the same passage. What none of them can do: find a fact the parser dropped (an
-image with no text and no description is a real parse loss, correctly reported), or a value that is only drawn (a bar's
-height): such a question takes pages, not a quote. It is compared
-with the document, never with the answer: the answer may be worded any way, and is scored separately. An answer built
-from several places gets one quote per place; each answer then also records how many pieces were found and given, and
-which were never given ("evidence given 3/4" on the run page). Saving a question in the editor refuses a quote that is
-not in the set's documents by any of the three steps, or is under 12 characters (not checked while none of them is indexed);
-drafted questions are already checked by the grounding check, and editing a question keeps its pages and quotes.
+- The third step needs at least four distinctive words (3+ letters, or a number) and refuses quotes whose words sit
+  together in more than three places (too common to say which is meant).
+- Document text is searched with footnote marks both glued on and left out (`2019<sup>9</sup>` matches a copied
+  "20199" and a typed "2019").
+- **Only a quote no step finds is a parse loss,** so a new parser or document needs no new rule. Such a quote shows its
+  **closest passage** on the answer: file, page, the share of the quote's words it holds, the words it lacks, and the
+  text around them. Most words with one number missing means the parser changed that number or the quote has a typo;
+  few of them means the text really is not in the index.
+- A quote is compared with the document, never with the answer: the answer may be worded any way, and is graded
+  separately.
+- **On save,** the question editor refuses a quote that is not in the set's documents by any of the three steps, or is
+  under 12 characters (not checked while none of them is indexed), and names the closest passage. Drafted questions
+  are already checked by the grounding check; editing a question keeps its pages and quotes.
+- **What no step can do:** find a fact the parser dropped (an image with no text and no description is a real parse
+  loss, correctly reported), or a value that is only drawn (a bar's height): such a question takes pages, not a quote.
 
-**Blind spot:** drafted questions are written from our own parsed text, so their quotes are always "in the indexed
-text" and the parse stage always passes; content the parser dropped never gets a question at all. Parse losses are
-caught only by quotes taken from the original file (written by a person) or, planned, by a second parser's text
-(parse fidelity, `docs/EVAL-COVERAGE.md`).
+#### Tables
 
-**A replaced document.** A set records the version (sha256) of each file its questions were checked against: built-in
-sets in `checked_against`, custom sets automatically when questions are drafted. When the indexed file is a different
-version, the Run page and the set's badges say so, since expected answers and pages may be out of date (this is how
-the budget set's pages went wrong: it was written for an earlier upload of the PDF).
+- **A table in a PDF or Word file** is indexed as text, one row per line (`| 4.1 Bringing … | 797 | 1,243 |`). The `|`
+  marks are dropped before matching, so a quote is the row read left to right (`Bringing Canadians together by
+  celebrating our stories and places 797 1,243`): consecutive cells only, column headings are not part of a row,
+  numbers as printed.
+- **A CSV or Excel file** is different: its passages are only a summary (columns, row count, a few sample rows) and its
+  rows are reached by SQL. So spreadsheet evidence (method `table`: a quote not found in any text file when the
+  question covers spreadsheets, or any question of a run over spreadsheets only) counts as found and given only when a
+  table query (`query_table`, `query_tables`) ran successfully on that file. Reading the summary does not count, the
+  parse and chunk stages are skipped, and quotes for spreadsheets are not checked on save.
 
-Squeezing a long chat into a summary never drops the current question's lookups, and evaluation questions start with
-no chat, so there is no "squeezed out" loss.
+#### Blind spot
 
-The losses are worked out from the current verdict, so a judge's later score of an explanation counts. The run page
-shows a bar per stage and the losses with the questions behind each, and names the right answers that were never
-given the evidence (a guess or the model's own knowledge: check them before trusting the accuracy). Each wrong answer
-shows its loss, and every answer's details show its evidence path stage by stage; `eval-report` prints the same. Runs made before traces say so. A trace that fails never costs the answer.
+Drafted questions are written from our own parsed text, so their quotes are always "in the indexed text" and the parse
+stage always passes; content the parser dropped never gets a question at all. Parse losses are caught only by quotes
+taken from the original file (written by a person) or, planned, by a second parser's text (parse quality, to-do 1b.2).
 
-**The judge** is asked only which rubric points an answer covers and whether it makes a listed mistake; pass or fail is
-decided in code, by majority over repeats (a tie fails). It thinks at its own effort (medium by default), never at the
-run's; its id is `model@effort`. An answer it could not score stays not graded. A judge that is the answering model is
-flagged "not independent"; any model can be made the judge in Settings (Summaries and tests) and a stored run judged
-again. Reports say "not validated" until a person has graded 25 answers (`eval-labels`); grading by hand is not
-planned, so the checks are the fail re-judging and RAGAS.
+### 13.6 RAGAS: a second opinion
 
-**Comparing two runs** (`eval-report --compare A B`, or the Results tab), over the questions both answered:
+RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own grades; it never
+replaces them.
 
-```
- not comparable? (unfinished run, different or changed set, scorer version,
-                  judge, or dev/test choice)                      → INCONCLUSIVE
- paired bootstrap, 95% range of the accuracy difference:
-   even the best case below zero                                  → REJECT
-   worst case within 2 points AND time, tokens or cost down ≥ 5%
-     AND none of them up more than 5%                             → KEEP
-   otherwise                                                      → INCONCLUSIVE
-```
+#### Install and isolation
 
-It also notes a different number of answers at once (time then does not count), mixed dev and test, fewer than 30
-questions, errors and unscored answers.
+- Install with `pip install -e ".[ragas]"` (about 470 MB of packages: pandas, pyarrow, scipy, datasets). The extra also
+  installs `rapidfuzz`, which RAGAS needs for writing questions but does not declare.
+- `src/rag/eval/ragas_eval.py` runs in **its own process** (`python -m rag.eval.ragas_eval`), started by the Evals page.
+  The server never imports RAGAS (checked by a test), so chat and search are not slowed or enlarged.
 
-**Spending keys.** Command-line runs need the owner's time-limited yes (`rag eval-allow`, 6 hours by default, 24 at
-most), show an estimate first, stop after five errors in a row and can cap tokens. Page runs show the estimate and a
-cost warning; Start is the consent. Limits: $5 and 5M tokens per run, $20 and 15M tokens per day, a second confirmation
-above $1; checked before the run and before every answer and judge call. One job at a time.
-
-**The Evals page** (admins): *Run a test* (documents → the sets made for them → model, thinking effort, judge, sample or
-all, tries per question, answers at once, instructions version, per-run search overrides), *Results* (every answer
-with the judge's checklist, judge again, export, compare), *Question sets* (custom sets tied to documents by file name,
-JSON import, AI drafting). Kept in the backend but not on the page: saved setups with make-default and rollback, blind
-grading, the audit log. Working on the page:
-
-- *Run this set* on a question set opens Run a test with the set and its documents already ticked; a set is offered
-  when any of its documents is ticked and brings the rest; picking a set with no approved question says how many
-  drafts are waiting.
-- Document pickers have *Select all* and *Clear*, and the document and set pickers scroll inside a fixed height.
-  Results, Question sets and the set picker have a search box; sets and runs are listed newest first with when they
-  were made.
-- *Approve all* approves a drafted set at once (with a warning); a question counts only once approved.
-- One test runs at a time. The page follows the live job: "a test is already running" shows only while its worker is
-  alive, and choices made meanwhile are kept. Token limits are off unless set (0 = none); the dollar limits still apply.
-
-#### RAGAS scores (optional extra)
-
-RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own scores; it never
-replaces them. Install with `pip install -e ".[ragas]"` (about 470 MB of packages: pandas, pyarrow, scipy, datasets; the extra also
-installs `rapidfuzz`, which RAGAS needs for writing questions but does not declare).
-`src/rag/eval/ragas_eval.py` runs in **its own process** (`python -m rag.eval.ragas_eval`), started by the Evals
-page: the server never imports RAGAS (checked by a test), so chat and search are not slowed or enlarged.
+#### The scores
 
 | Score | What it measures | Needs |
 |---|---|---|
 | Faithfulness | share of the answer's claims backed by the passages it was given: **made-up content** | passages |
 | Answer relevancy | does the answer address the question (questions generated back from it, compared by embedding) | embedder |
 | Factual correctness | share of the expected answer's facts the answer gives, split and checked **with the question** (RAGAS's own F1 scored correct answers 0 on our short expected answers and counted correct extra detail as wrong; version 2) | expected answer |
-| Context recall / precision | a model's view of the passages given (our search-only scores stay the measured ones) | both |
+| Context recall / precision | a model's view of the passages given (our search-test scores stay the measured ones) | both |
+
+#### How it is used
 
 - **Where:** Run a test → "Also score with RAGAS" (ticks for the scores; the first three by default), or on a stored
   run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
-- **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each answer's searches returned and its read tools returned (at most 30;
-  context precision uses the first 10, one model call each).
-- **Cleaning (version 3):** citation markers (`[1]`, `[2, 3]`) are taken out of the answer (RAGAS read them as
-  claims about a source it cannot see), and bracketed asides out of the expected answer (`MEASURE 2.8 (not MEASURE
-  2.7, …)`: a good answer need not repeat a side note). Our own scoring and the judge still see both whole.
-- **Per answer and in Compare:** each answer in Results shows its RAGAS scores under the question, its details when
-  opened, a "RAGAS below 70%" filter and `ragas_…` columns in the CSV; Compare shows each RAGAS average before → after
-  over the questions both runs have, and says when the two were graded differently.
-- **Not scored:** not-in-the-document questions (a refusal has no claims), answers with errors. A score that cannot
+- **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each
+  answer's searches and reads returned (at most 30; context precision uses the first 10, one model call each).
+- **Cleaning (version 3):** citation markers (`[1]`, `[2, 3]`) are taken out of the answer (RAGAS read them as claims
+  about a source it cannot see), and bracketed asides out of the expected answer (`MEASURE 2.8 (not MEASURE 2.7, …)`:
+  a good answer need not repeat a side note). Our own grading and the judge still see both whole.
+- **In Results:** a RAGAS panel with the average of each score; each answer's scores under its question and in its
+  details, with the claims the passages did not back up and RAGAS's reason; a "RAGAS below 70%" filter; `ragas_…`
+  columns in the CSV.
+- **In Compare:** each RAGAS average before → after over the questions both runs have, with a warning when the two
+  were graded differently.
+- **Not scored:** not-in-the-document questions (a refusal has no claims) and answers with errors. A score that cannot
   apply is left out with the reason (no passages, no expected answer).
 - **Cost:** about 25,000 tokens per answer for the default three (an assumption until scored runs give a real average
   from the spend ledger); added to the run's estimate, counted in the day's spend, stopped by Stop and the limits. A
   key or credit failure stops the scoring at once.
-- **Results:** a RAGAS panel with the average of each score and, per answer, the claims the passages did not back up
-  with RAGAS's reason. Stored in the `ragas` table beside the judge's verdicts (`grader` = model@effort|ragas1), deleted
-  with the run.
-- The model calls go through the app's own provider code (`open_judge`): RAGAS's prompts, our model. Its structured
+- **Storage:** the `ragas` table beside the judge's verdicts (`grader` = model@effort|ragas1), deleted with the run.
+- **Model calls** go through the app's own provider code (`open_judge`): RAGAS's prompts, our model. Its structured
   replies are read as JSON (a bad reply is asked once more).
 
-### 13.3 AI-drafted questions
+### 13.7 Writing questions with AI
 
 `eval/draft.py` answers one worry: *a model that looks at random chunks tests only those chunks, and its answer keys
 may be wrong.*
@@ -1149,93 +1340,111 @@ may be wrong.*
  pending drafts ◄─ 6 save ◄─ 5 dedupe (75% word overlap) ◄─ 4 check: grounding + answer-back
 ```
 
+#### The six steps
+
 1. **Units.** Each file is split along its own section headings into units of about 1,500–9,000 characters of real
    text; tiny sections merge, long ones split at passage boundaries. Every sentence belongs to exactly one unit: that
    is what makes whole-document coverage possible.
-2. **Plan** (no model, repeatable). About one question per 600 characters, at most 50 per draft. With at least as many
-   questions as units, every unit gets one and the rest go to longer units in proportion to the square root of their
-   length; with fewer, units are taken at even steps through the file (a second draft starts at a different offset
-   when there are at least twice as many units as questions). Kinds mix 60% facts, 30% explanations, 10% "not in the
-   document". Difficulty sets how many questions must combine two units: easy 0%, mixed 20%, hard 50%. The partner
-   unit is the one that shares the most rare words with it (so the two parts are about the same thing), and it may
-   be in **another file**: such a question records every file it needs (`source: "a.pdf | b.pdf"`, with pages per
-   file in `page_refs`), its citation check needs a right page in each file, and the evidence trace looks for its
-   quotes in all of them.
-3. **Write.** Each call gets the **actual text** (never a summary: summaries bend exact numbers and conditions) and
-   must give each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats.
-   Questions are asked **the way a user would type them**: in the model's own words, with the context a user would
-   know (subject, organisation, year) rather than section or table numbers, in varied forms. A question that copies
-   the text's wording makes retrieval look better than it is with real users, so code enforces it: a question with
-   8 or more words in a row taken from the text is dropped ("copies the document's wording") and replaced. Names,
-   numbers and defined terms may stay as written. The
-   person's own instructions (≤1,000 characters) come after the rules, and the rules win.
-4. **Check.** *Fair to score* (code): an exact-fact question's key facts must each be short (at most 3 words: a
-   longer one is an explanation, written as a rubric instead), and
-   a rubric point may not bundle several facts (over 30 words); the prompt also asks that every rubric point answer
-   a part of the question as asked. *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the
-   unit's text word for word. *Answer-back* (on by default, about triple the cost): a second call
-   answers the questions from the text **without the keys**, and a third compares each answer with its key **by
-   meaning** (`draft.agreement`), as the judge will; a question is dropped if they disagree, or the answer says NOT
-   STATED when there is one, or a "not in the document" question turns out answerable. That last
-   check reads the passages from **all** chosen files that share the question's rare words, not just its own unit,
-   since a value said to be missing is often a few pages away. Rubrics of 4 or more points need all but one covered,
-   and the judge and the rubric writer treat sensible rounding (63.4 → about 63) as the same value.
+2. **Plan** (no model, repeatable).
+   - About one question per 600 characters, at most 50 per draft.
+   - With at least as many questions as units, every unit gets one and the rest go to longer units in proportion to
+     the square root of their length; with fewer, units are taken at even steps through the file (a second draft starts
+     at a different offset when there are at least twice as many units as questions).
+   - Kinds mix 60% facts, 30% explanations, 10% "not in the document".
+   - Difficulty sets how many questions must combine two units: easy 0%, mixed 20%, hard 50%. The partner unit is the
+     one that shares the most rare words with it, and it may be in **another file**: such a question records every
+     file it needs (`source: "a.pdf | b.pdf"`, pages per file in `page_refs`), its citation check needs a right page
+     in each file, and the evidence trace looks for its quotes in all of them.
+3. **Write.**
+   - Each call gets the **actual text** (never a summary: summaries bend exact numbers and conditions) and must give
+     each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats.
+   - Questions are asked **the way a user would type them**: in the model's own words, with the context a user would
+     know (subject, organisation, year) rather than section or table numbers, in varied forms.
+   - A question that copies the text's wording makes search look better than it is with real users, so code enforces
+     it: a question with 8 or more words in a row taken from the text is dropped ("copies the document's wording") and
+     replaced. Names, numbers and defined terms may stay as written.
+   - The person's own instructions (≤1,000 characters) come after the rules, and the rules win.
+4. **Check.**
+   - *Fair to score* (code): an exact-fact question's key facts must each be short (at most 3 words: a longer one is an
+     explanation, written as a rubric instead), and a rubric point may not bundle several facts (over 30 words). The
+     prompt also asks that every rubric point answer a part of the question as asked.
+   - *Grounding* (code): every required fact, or every evidence quote for explanations, must appear in the unit's text
+     word for word.
+   - *Answer-back* (on by default, about triple the cost): a second call answers the questions from the text **without
+     the keys**, and a third compares each answer with its key **by meaning** (`draft.agreement`), as the judge will. A
+     question is dropped if they disagree, if the answer says NOT STATED when there is one, or if a "not in the
+     document" question turns out answerable. That last check reads the passages from **all** chosen files that share
+     the question's rare words, since a value said to be missing is often a few pages away.
+   - Rubrics of 4 or more points need all but one covered; sensible rounding (63.4 → about 63) counts as the same value.
 5. **Dedupe** against the set and the new batch.
-6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. Nothing counts
-   until a person approves it. If the checks left fewer than were asked, up to four more rounds write the shortfall
-   plus half as many spares (spares beyond the count are not kept; more cost, shown in the job), so asking for 30
-   gives 30 unless the files cannot support them, and then the job says so. It reports how many were kept, how many
-   came from later rounds, and why the rest were left out. The bar counts questions ready, not model calls.
-   A reply that cannot be read is asked once more (a list cut off mid-way keeps its complete items). A temporary
-   provider error (rate limit, server error, timeout) is retried twice after a pause; a rejected key, an empty
-   account, or a provider still failing after the retries stops the drafting at once, keeps what is done, and says
-   which of these it was (only the error's type and HTTP status are shown, never the provider's own message).
+6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. **Nothing counts
+   until a person approves it.**
+   - If the checks left fewer than asked, up to four more rounds write the shortfall plus half as many spares (spares
+     beyond the count are not kept), so asking for 30 gives 30 unless the files cannot support them, and then the job
+     says so. It reports how many were kept, how many came from later rounds, and why the rest were left out. The bar
+     counts questions ready, not model calls.
+   - A reply that cannot be read is asked once more (a list cut off mid-way keeps its complete items). A temporary
+     provider error (rate limit, server error, timeout) is retried twice after a pause; a rejected key, an empty
+     account, or a provider still failing stops the drafting at once, keeps what is done, and says which it was (only
+     the error's type and HTTP status are shown, never the provider's own message).
+
+#### Which model writes
 
 Drafts are written and checked by the **judge model** saved in Settings (the chat model when none is saved), so the
 model usually tested does not answer its own questions, which it would find easier; the job's result names the model.
-The same model writes and checks, so a blind spot can pass both layers: skim drafts before approving.
+The same model writes and checks, so a blind spot can pass both layers: **skim drafts before approving.** Table files
+are skipped (planned: the model writes a query, the query's result becomes the key).
 
-**Choosing the models for a run.** *Model to test* is a choice of the two models saved in Settings: the chat model
-(default) or the judge model, each with its own provider and key; the run records which. Its thinking effort is
-chosen beside it. *Judge* is the judge model (default when saved), the chat model, or nothing (explanations stay
-unscored), with **its own thinking effort** (default: the judge effort in Settings), independent of the tested
-model's; the page warns when the judge is the model being tested. Table files are
-skipped (planned: the model writes a query, the query's result becomes the key). Drafting is checked against the
-per-run token limit before it starts, and its tokens count in the day's spend.
+#### Drafted by RAGAS
 
-#### Drafted by RAGAS (optional extra)
+Draft with AI → **Drafted by: RAGAS** (`src/rag/eval/ragas_draft.py`, its own process; the server never loads RAGAS).
 
-Draft with AI → **Drafted by: RAGAS**. `src/rag/eval/ragas_draft.py` runs RAGAS's test-set generator in its own
-process (the server never loads RAGAS). It reads up to 40 passages spread over the chosen text (each at least 300
-characters), builds its knowledge graph (a summary, themes and named things per passage, about 4 model calls each:
-most of the cost) and writes about 1.6× the questions asked: **single-hop** (one passage) and **multi-hop** (several
-linked passages: the kind our drafter rarely writes). It does not write "not in the document" questions; difficulty,
-kinds and the owner's instructions do not apply.
+- It reads up to 40 passages spread over the chosen text (each at least 300 characters) and builds its knowledge graph
+  (a summary, themes and named things per passage, about 4 model calls each: most of the cost).
+- It writes about 1.6× the questions asked: **single-hop** (one passage) and **multi-hop** (several linked passages: the
+  kind our drafter rarely writes). It does not write "not in the document" questions; difficulty, kinds and the
+  owner's instructions do not apply.
+- Each RAGAS question then goes through `draft.from_ragas`: one call turns it into our format (kind facts or judge,
+  expected answer, required facts or rubric, evidence quotes copied from its passages; the question itself is never
+  changed), and it must pass **our** checks: scorable (`_checkable`), grounded word for word in its own passages, not
+  copying the text (`copied_run`), and, when double-checking is on, answered back from the text alone and compared with
+  its key by meaning.
+- Kept ones are pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table
+  compares them), with "Drafted by RAGAS (…)" in their notes.
+- The model is the drafter's (the saved judge model when there is one); RAGAS's tokens and ours count in the day's
+  spend and the limits; Stop ends the RAGAS process.
 
-Each RAGAS question then goes through `draft.from_ragas`: one call turns it into our format (kind facts or judge,
-expected answer, required facts or rubric, evidence quotes copied from its passages; the question itself is never
-changed), and it must pass **our** checks: scorable (`_checkable`), grounded word for word in its own passages,
-not copying the text (`copied_run`), and, when double-checking is on, answered back from the text alone and compared
-with its key by meaning. Kept ones are
-pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table compares them), with
-"Drafted by RAGAS (…)" in their notes. The model is the drafter's (the saved judge model when there is one); RAGAS's
-tokens and ours count in the day's spend and the limits; Stop ends the RAGAS process.
+### 13.8 Automated tests and scripts
 
-### 13.4 Tests
+#### `pytest`
 
-`pytest` runs over 1,000 tests against a **real Qdrant server**, with offline embeddings and a scripted fake chat
-model. Highlights: the incremental pipeline equals a full rebuild (randomized property tests), crash injection at every
-write step, the settings audit (`test_settings_apply.py`: every setting is set through the API and the code that uses
-it is checked), the delete audit (`test_delete_everything.py`: every place a file's content can live), the permission
-matrix, the scorer's rules, a chat across two replacements, and this guide (every setting and route listed). Never run
-two pytest processes at once (they share Qdrant); `pytest -n 8 --dist loadfile` takes about 20 minutes. CI runs lint,
-types and tests against real Postgres and Qdrant.
+Over 1,000 tests run against a **real Qdrant server**, with offline embeddings and a scripted fake chat model.
+Highlights:
 
-**Scripts** (`scripts/`): `run_ladder.py` (named experiment steps through the Evals job engine), `live_freshness_check.py`
-(section 8.5), `measure_retrieval.py`, `chunk_experiment.py` (re-indexes copies at other passage sizes and runs
-search-only tests on them), `regrade.py`, `guide_appendix.py` (Appendices A and B),
-`split_fake_secrets.py`, `make_sample_corpus.py`. All that call a model or Voyage spend the owner's keys and need
-their yes. Results and decisions are recorded in `docs/EXPERIMENT-LOG.md`.
+- the incremental pipeline equals a full rebuild (randomized property tests), and crash injection at every write step;
+- the settings audit (`test_settings_apply.py`: every setting is set through the API and the code that uses it is
+  checked) and the delete audit (`test_delete_everything.py`: every place a file's content can live);
+- the permission matrix, isolation (no tool lets the model choose whose files it sees; a table query cannot open
+  another file), the scorer's rules, a chat across two replacements;
+- this guide (every setting and route listed).
+
+Never run two pytest processes at once (they share Qdrant); `pytest -n 8 --dist loadfile` takes about 20 minutes. CI
+runs lint, types and tests against real Postgres and Qdrant.
+
+#### Scripts (`scripts/`)
+
+| Script | Does |
+|---|---|
+| `run_ladder.py` | named experiment steps through the Evals job engine |
+| `live_freshness_check.py` | the live freshness check (section 8.5) |
+| `measure_retrieval.py` | a question set against the real index |
+| `chunk_experiment.py` | re-indexes copies at other passage sizes and runs search-only tests on them |
+| `regrade.py` | re-marks a stored run with the current scorer |
+| `guide_appendix.py` | Appendices A and B of this guide |
+| `split_fake_secrets.py`, `make_sample_corpus.py` | test fixtures |
+
+All that call a model or Voyage spend the owner's keys and need their yes. Results and decisions are recorded in
+`docs/EXPERIMENT-LOG.md`.
 
 ---
 

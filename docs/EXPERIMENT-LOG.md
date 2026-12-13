@@ -155,7 +155,7 @@ effort saves nothing on this simple task. v4 at medium stays live.
 
 ## 2026-12-09 · Search-only: meaning weight in the hybrid fusion (1.0 → 2.0, adopted)
 
-Search-only tests (GUIDE 13.1): one search per question, no model. `NIST-Plain-Words` is a hand-written set of 22
+Search-only tests (GUIDE 13.3): one search per question, no model. `NIST-Plain-Words` is a hand-written set of 22
 everyday-worded questions checked offline to be hard for keyword search (the right passage outside BM25's top 3 for
 every question). Results for "given to the assistant" (top 8 after rerank):
 

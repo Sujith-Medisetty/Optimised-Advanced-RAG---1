@@ -42,10 +42,10 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   precision/recall shown as a second opinion beside our measured search scores, which stay the main ones; a RAGAS
   panel in Results with unsupported sentences per answer; RAGAS scores in Compare). Graded by the saved judge model,
   inside the cost guards. Installed as an optional extra, run as its own process (never loaded by the server's chat).
-  **Built 2026-12-10: part (2), RAGAS scores** (`src/rag/eval/ragas_eval.py`, GUIDE 13.2 "RAGAS scores"): Run a
+  **Built 2026-12-10: part (2), RAGAS scores** (`src/rag/eval/ragas_eval.py`, GUIDE 13.6): Run a
   test → "Also score with RAGAS", the sparkle button on a stored run, the Results panel with unsupported claims. Not yet
   tested with a real model (needs the user's OK). **Built 2026-12-10:** RAGAS v3 cleaning, RAGAS in Compare, per-answer
-  RAGAS scores, and part (1), RAGAS as a second drafter (`src/rag/eval/ragas_draft.py`, `draft.from_ragas`; GUIDE 13.3).
+  RAGAS scores, and part (1), RAGAS as a second drafter (`src/rag/eval/ragas_draft.py`, `draft.from_ragas`; GUIDE 13.7).
   **Golden-v1 started 2026-12-10:** 30 hand-written hard questions saved as pending (budget 6, IPCC 6,
   Constitution 5, EBA 5, Speckled Band 4, NIST 4; 5 traps, 7 multi-part, 6 exact numbers/ids, 6 conditions, 4
   everyday wording; 9 held out as test), every quote checked against the indexed text. CSVs left for the tables
@@ -54,7 +54,7 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   RAGAS kept 20/33 (vaguer, almost all judge questions, 90% passed); ours kept 20/29 (run pending). Still to
   do: 30 from our drafter + 20 RAGAS multi-hop across all documents (with the user's OK) (50 RAGAS + 30 hand-written + 20 drafter, ≥8 per document, ~30
   held out; test with the chat model since both drafters use the judge model).
-- [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.1) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
+- [x] 2. (built 2026-12-09, `src/rag/eval/retrieval.py`, GUIDE 13.3) Own runner: Hit@1/3/5/10, Recall@5/10, MRR,
   nDCG@10, Precision@5, as a **search-only test** on the Evals page (Run a test → What to test → Search only): one
   search per question, no chat model, Voyage cost only; works on every question set through the evidence trace. Not
   run on real keys 2026-12-09 (NIST-AI-RMF-Hard, NIST-Plain-Words, Final-Test-2; led to meaning weight 2 as the default).
