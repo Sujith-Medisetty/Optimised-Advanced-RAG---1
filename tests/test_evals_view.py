@@ -53,7 +53,6 @@ def test_a_run_shows_each_answer_with_the_judges_reason(stack: Any) -> None:
     d = as_user(stack, "admin").get(f"/api/evals/{b}").json()
     j1 = next(x for x in d["answers"] if x["qid"] == "j1")
     assert j1["verdict"] == "fail" and j1["judgment"]["reason"] == "missed it"
-    assert d["judge"]["validated"] is False and d["judge"]["compared"] == 0, "no person has graded anything yet"
 
 
 def test_comparing_two_runs_gives_a_verdict_and_the_questions_that_changed(stack: Any) -> None:

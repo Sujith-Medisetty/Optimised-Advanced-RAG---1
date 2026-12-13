@@ -43,6 +43,7 @@ from rag.eval.jobs import (
     EvalJobs,
     JobError,
     RunRequest,
+    add_citation_estimate,
     add_ragas_estimate,
     judge_repeats,
     ledger,
@@ -105,6 +106,7 @@ class RunBody(BaseModel):
     answer_with: str = Field("chat", pattern="^(chat|judge)$")
     mode: str = Field("answers", pattern="^(answers|search)$")
     ragas: dict[str, Any] | None = None  # {"metrics": [...]}: RAGAS scores after the run (optional extra)
+    citations: bool = True  # ALCE citation recall and precision after the run (one judge call per answer)
     price_in: float | None = Field(None, ge=0, le=100000)
     price_out: float | None = Field(None, ge=0, le=100000)
     voyage_rerank_price: float | None = Field(None, ge=0, le=100000)
@@ -1270,7 +1272,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             set_name=body.set_name, set_names=body.set_names, label=body.label, split=body.split,
             groups=body.groups, limit=body.limit, spread=body.spread, repeats=body.repeats, workers=body.workers,
             overrides=body.overrides, answer_with=body.answer_with, mode=body.mode, ragas=body.ragas,
-            scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
+            citations=body.citations, scope_files=body.scope_files, judge=body.judge, price_in=body.price_in,
             price_out=body.price_out, voyage_rerank_price=body.voyage_rerank_price,
             voyage_embed_price=body.voyage_embed_price, max_tokens=body.max_tokens, max_usd=body.max_usd,
             acknowledged=body.acknowledged, confirmed_high=body.confirmed_high)
@@ -1334,6 +1336,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                search_only=search)
             if body.ragas is not None and not search:
                 add_ragas_estimate(est, store, ragas_answers(chosen, body.repeats))
+            if body.citations and not search:
+                add_citation_estimate(est, store, ragas_answers(chosen, body.repeats))
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []
@@ -1709,6 +1713,16 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         try:
             return jobs_of(request).start_ragas(run_id, {"metrics": body.metrics, "judge": body.judge},
                                                 user.email, user.name)
+        except JobError as exc:
+            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
+                                {"message": str(exc), "code": exc.code}) from exc
+
+    @api.post("/api/evals/{run_id}/citations")
+    def evals_citations(run_id: str, body: RagasBody, request: Request, user: User = Depends(admin_only),
+                        _: None = Depends(csrf)) -> dict[str, Any]:
+        """Check the citations of a stored run (ALCE recall and precision, one judge call per answer)."""
+        try:
+            return jobs_of(request).start_citations(run_id, body.judge, user.email, user.name)
         except JobError as exc:
             raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
                                 {"message": str(exc), "code": exc.code}) from exc

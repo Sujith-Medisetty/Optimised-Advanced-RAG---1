@@ -204,7 +204,8 @@ class Tools:
         return _untrusted({"doc_id": hit.doc_id, "source_path": hit.payload.get("source_path"),
                            "chunks": [{"chunk_id": c.chunk_id, "ordinal": c.ordinal,
                                        "is_target": c.chunk_id == chunk_id,
-                                       "section": c.payload.get("section"), "text": c.text} for c in chunks]})
+                                       "section": c.payload.get("section"), "page_start": c.payload.get("page_start"),
+                                       "page_end": c.payload.get("page_end"), "text": c.text} for c in chunks]})
 
     def read_file_range(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
         """Read lines of an INDEXED file (1-based, inclusive; at most 400 lines)."""

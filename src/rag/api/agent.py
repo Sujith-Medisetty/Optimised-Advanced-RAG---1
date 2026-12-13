@@ -139,6 +139,7 @@ _CITE = re.compile(r"\[(\d{1,3})\]")
 # a run of references like [2] or [1][4]. One glued to a name (argv[1], items[0]) or to a bracket (a Markdown link
 # label, matrix[0][1]) is code or a link, never a reference
 _CITE_RUN = re.compile(r"(?<![\w\]])(?:\[\d{1,3}\])+")
+_SPACED_RUN = re.compile(r"([ \t]*)((?<![\w\]])(?:\[\d{1,3}\])+)")
 # code the answer shows, where [n] is never a reference: fenced blocks (an unclosed fence runs to the end) and `inline`
 _CODE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t]*\1[ \t]*$|\Z)|\Z)|`[^`\n]+`", re.S | re.M)
 
@@ -169,10 +170,12 @@ def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dic
     mapping = {old: new for new, old in enumerate(order, start=1)}
 
     def fix(run: re.Match[str]) -> str:
-        out = _CITE.sub(lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "", run.group(0))
-        return re.sub(r"(\[\d+\])(?:\1)+", r"\1", out)
+        space, refs = run.group(1), run.group(2)
+        out = _CITE.sub(lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "", refs)
+        # a run whose every number was dropped goes with the space before it ("fact [9]." -> "fact.")
+        return space + re.sub(r"(\[\d+\])(?:\1)+", r"\1", out) if out else ""
 
-    text = "".join(part if code else _CITE_RUN.sub(fix, part) for code, part in parts)
+    text = "".join(part if code else _SPACED_RUN.sub(fix, part) for code, part in parts)
     return text, [{**known[old], "n": new} for old, new in mapping.items()], mapping
 
 
@@ -232,8 +235,9 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
     elif tool == "get_chunk_context":
         for c in result.get("chunks", []):
             c["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=result.get("source_path"),
-                                title=None, section=c.get("section"), snippet=_snip(c["text"]),
-                                chunk_id=c["chunk_id"], text=c["text"])
+                                title=None, section=c.get("section"), page_start=c.get("page_start"),
+                                page_end=c.get("page_end"), snippet=_snip(c["text"]), chunk_id=c["chunk_id"],
+                                text=c["text"])
     elif tool == "read_section":
         result["ref"] = refs.ref(("s", result["path"], result["section"]), kind="doc", path=result["path"],
                                  title=None, section=result["section"], page_start=result.get("page_start"),

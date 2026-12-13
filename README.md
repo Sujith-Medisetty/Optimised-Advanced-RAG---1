@@ -239,7 +239,7 @@ Changing a password or resetting it signs out every other device.
 - `src/rag/store/`: manifest + embedding cache (SQLite or Postgres; in-memory for tests) and per-document locks
 - `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
   `scoring.py`, `judge.py`, `live_judge.py`, `results.py`, `report.py`, `permission.py`), RAGAS scoring and drafting (`ragas_eval.py`, `ragas_draft.py`), runs from the
-  Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`)
+  Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
 - `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`

@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from rag.eval import qsets, retrieval
+from rag.eval import citations, qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, question_dict
@@ -190,13 +190,16 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     qs = questions_of(store, run["set"])
     meta = store.meta(run_id)
     grader, rg = store.ragas(run_id)
+    cgrader, cites = store.citations(run_id)
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "ragas": ragas_view(grader, rg, store.ragas_graders(run_id)),
+            "citations": {"grader": cgrader, "summary": citations.summarize(cites) if cites else None},
             "judge": judge_status(store, jid), "summary": summarize(records),
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
             "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid)),
-                         "ragas": rg.get((r.qid, r.repeat))} for r in records]}
+                         "ragas": rg.get((r.qid, r.repeat)), "citations": cites.get((r.qid, r.repeat))}
+                        for r in records]}
 
 
 def ragas_options() -> dict[str, Any]:

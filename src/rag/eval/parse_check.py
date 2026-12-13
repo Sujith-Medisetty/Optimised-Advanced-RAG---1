@@ -343,7 +343,8 @@ def run_and_store(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
         return None
     began = time.perf_counter()
     doc = check_document(path.name, path, parsed.markdown)
-    result = {**as_dict(doc), "version": CHECK_VERSION, "checked": time.time(), "seconds": round(time.perf_counter() - began, 2),
+    result = {**as_dict(doc), "version": CHECK_VERSION, "checked": time.time(),
+              "seconds": round(time.perf_counter() - began, 2),
               "parser": meta.parser}
     target = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)
     cache.write(target, json.dumps(result, default=str))

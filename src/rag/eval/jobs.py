@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from rag.config import Settings
-from rag.eval import permission, qsets, setups
+from rag.eval import citations, permission, qsets, setups
 from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live, open_search, run_eval
 from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
@@ -256,6 +256,23 @@ def add_ragas_estimate(est: dict[str, Any], store: AdminStore, answers: int) -> 
                                        f"{tokens:,} tokens more (included above).")
 
 
+def citation_tokens_per_answer(store: AdminStore) -> int:
+    """Measured from earlier citation checks (their spend), or a starting guess."""
+    rows = [(t, (d or {}).get("answers", 0)) for t, d in store.spend_rows("citations")]
+    answers = sum(a for _, a in rows)
+    return int(sum(t for t, _ in rows) / answers) if answers else citations.TOKENS_PER_ANSWER
+
+
+def add_citation_estimate(est: dict[str, Any], store: AdminStore, answers: int) -> None:
+    """Adds the citation check's judge tokens to a run estimate."""
+    tokens = answers * citation_tokens_per_answer(store)
+    est["citations"] = {"answers": answers, "tokens": tokens}
+    for k, f in (("low", 0.7), ("mid", 1.0), ("high", 1.5)):
+        est["tokens"][k] = int(est["tokens"][k] + tokens * f)
+    est.setdefault("notes", []).append(f"The citation check reads about {answers} answers with the judge model: "
+                                       f"about {tokens:,} tokens more (included above).")
+
+
 def estimate_search(store: AdminStore, searches: int, workers: int, voyage_rerank_price: float | None,
                     voyage_embed_price: float | None) -> dict[str, Any]:
     """A search-only test: no model tokens, one search (an embedding and a rerank) per question."""
@@ -300,6 +317,8 @@ class RunRequest:
     # RAGAS scores after the run (eval/ragas_eval.py, an optional extra): {"metrics": [...]}; None = not wanted. Graded
     # by the run's judge choice (the saved judge model when the run has none)
     ragas: dict[str, Any] | None = None
+    # ALCE citation recall and precision after the run (eval/citations.py): one judge call per answer
+    citations: bool = True
     price_in: float | None = None
     price_out: float | None = None
     voyage_rerank_price: float | None = None
@@ -370,7 +389,7 @@ class JobState:
                 "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
-                "active": self.status in ("starting", "running", "judging", "grading")}
+                "active": self.status in ("starting", "running", "judging", "grading", "citing")}
 
 
 def select_questions(questions: list[EvalQuestion], req: RunRequest) -> list[EvalQuestion]:
@@ -487,7 +506,7 @@ class EvalJobs:
                 if req.mode not in ("answers", "search"):
                     raise JobError("What to test: choose the answers or the search only.")
                 if req.mode == "search":  # no model answers, so nothing to judge and nothing to try twice
-                    req.judge, req.repeats, req.ragas = {"mode": "none"}, 1, None
+                    req.judge, req.repeats, req.ragas, req.citations = {"mode": "none"}, 1, None, False
                 if req.ragas is not None:
                     check_ragas(req.ragas)
                 if req.answer_with not in ("chat", "judge"):
@@ -500,6 +519,8 @@ class EvalJobs:
                                search_only=req.mode == "search")
                 if req.ragas is not None:
                     add_ragas_estimate(est, store, ragas_answers(questions, req.repeats))
+                if req.citations:
+                    add_citation_estimate(est, store, ragas_answers(questions, req.repeats))
                 day = ledger(store)["today"]
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
@@ -646,6 +667,15 @@ class EvalJobs:
                     if state.cancel.is_set():
                         final = "stopped"
                         break
+                if status == "done" and req.citations and not state.cancel.is_set():
+                    checked_before = state.done
+                    judge = req.judge if req.judge.get("mode", "none") != "none" else {"mode": "saved"}
+                    self._citations(state, store, run_id, judge, email, req.check_permission)
+                    state.done = checked_before
+                    state.status = "running"
+                    if state.cancel.is_set():
+                        final = "stopped"
+                        break
                 if status != "done":
                     final = status
                     break
@@ -656,7 +686,7 @@ class EvalJobs:
         finally:
             live.close()
             state.finished = time.time()
-            if state.status in ("running", "judging", "grading"):
+            if state.status in ("running", "judging", "grading", "citing"):
                 state.status = "done"
             try:
                 store.add_audit(who, f"run {state.status}", {"run": state.run_id, "answers": state.done,
@@ -1036,6 +1066,127 @@ class EvalJobs:
                         st.close()
 
             self._thread = threading.Thread(target=work, daemon=True, name=f"ragas-{state.id}")
+            self._thread.start()
+            return state.public()
+
+    def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
+                   check_permission: bool = False) -> None:
+        """ALCE citation recall and precision of each answer (eval/citations.py), one judge call per answer."""
+        from rag.app import doc_id_for
+        from rag.eval.live_judge import open_judge
+        from rag.store.manifest import SqliteStore
+
+        records = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
+        if not records:
+            return
+        man = SqliteStore(self.settings.store_path or self.settings.data_dir / "store.sqlite")
+        uploads = self.settings.data_dir / "uploads"
+        cache: dict[str, list[tuple[int, int, str]]] = {}
+
+        def find(path: str) -> list[tuple[int, int, str]]:
+            if path not in cache:
+                doc = doc_id_for(uploads / path if not Path(path).is_absolute() else Path(path))
+                cache[path] = [(c.page_start or 0, c.page_end or c.page_start or 0, c.text)
+                               for c in man.manifest.chunks(doc)]
+            return cache[path]
+
+        try:
+            todo = [(r.qid, r.repeat, r.question, r.answer, citations.passages_of(r.sources, find)) for r in records]
+        finally:
+            man.close()
+        state.status = "citing"
+        saved = (state.total, state.done)
+        state.total, state.done = len(todo), 0
+        mode = str(judge.get("mode", "saved"))
+        model = str(judge.get("model", "")).strip() or None if mode == "model" else None
+        try:
+            lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
+                            check_permission=check_permission, effort=judge_effort(judge))
+        except (ValueError, permission.EvalPermissionError) as exc:
+            state.message = f"The citation check could not start: {str(exc)[:200]}"
+            state.total, state.done = saved if state.kind == "run" else (state.total, state.done)
+            return
+
+        def used() -> int:
+            return int(getattr(lj, "tokens", 0) or 0)
+
+        try:
+            results = citations.check_run(todo, lambda prompt: lj.ask(citations.SYSTEM, prompt), workers=4,
+                                          guard=self._guard(state, used),
+                                          progress=lambda n, total: setattr(state, "done", n))
+        finally:
+            lj.close()
+            if state.kind == "run":
+                state.total, state.done = saved
+            spent = used()
+            state.tokens += spent
+            state.judge_tokens += spent
+            if spent:
+                store.add_spend("citations", run_id, spent, None,
+                                {**dict(getattr(lj, "used", {}) or {}), "answers": len(todo)})
+        name = getattr(lj, "judge_id_name", None) or f"{lj.name}@{getattr(lj, 'effort', 'medium')}"
+        grader = f"{name}|cite{citations.VERSION}"
+        for (qid, repeat), check in results.items():
+            store.put_citations(run_id, qid, repeat, grader, check.as_json())
+        summary = citations.summarize({k: v.as_json() for k, v in results.items()})
+        state.message = (f"Checked the citations of {len(results)} answers: recall "
+                         f"{summary['recall'] if summary['recall'] is not None else '–'}, precision "
+                         f"{summary['precision'] if summary['precision'] is not None else '–'}"
+                         + (f" ({summary['errors']} could not be checked)" if summary["errors"] else "") + ".")
+
+    def start_citations(self, run_id: str, judge: dict[str, Any], email: str, who: str,
+                        check_permission: bool = False) -> dict[str, Any]:
+        """Check the citations of an already stored run (again, or for a run made before the check existed)."""
+        with self._lock:
+            if self.active():
+                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            store = self.store()
+            try:
+                run = store.run(run_id)
+                if run is None:
+                    raise JobError("Unknown run.")
+                if run.get("mode") == "search" or str(run.get("fingerprint", "")).find('"mode": "search"') >= 0:
+                    raise JobError("A search-only run has no answers to check.")
+                if check_permission:
+                    try:
+                        permission.require(self.settings.data_dir, ("model",))
+                    except permission.EvalPermissionError as exc:
+                        raise JobError(str(exc), "permission") from exc
+                n = sum(1 for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error")
+                if not n:
+                    raise JobError("This run has no answers to check.")
+                lim = limits(store)
+                judge_effort(judge)
+                tokens = n * citation_tokens_per_answer(store)
+                if over(lim["per_run_tokens"], tokens):
+                    raise JobError("That is over the per-run token limit.", "limit")
+                day = ledger(store)["today"]
+                if over(lim["per_day_tokens"], day["tokens"] + tokens):
+                    raise JobError("That would go over today's token limit.", "limit")
+                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="citations",
+                                 label=f"Citations {run['label']}", set_name=run["set"], run_id=run_id,
+                                 run_ids=[run_id], total=n, check_permission=check_permission,
+                                 cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
+                                 day_usd=float(day["usd"]), day_cap_tokens=int(lim["per_day_tokens"]),
+                                 day_cap_usd=lim["per_day_usd"])
+                store.add_audit(who, "citation check started", {"run": run_id, "answers": n, "judge": judge})
+            finally:
+                store.close()
+            self._thread = None
+            self._job = state
+
+            def work() -> None:
+                st = self.store()
+                try:
+                    self._citations(state, st, run_id, judge, email, check_permission)
+                    state.status = "done"
+                except Exception as exc:  # noqa: BLE001
+                    state.status, state.message = "failed", f"the citation check stopped ({type(exc).__name__})"
+                finally:
+                    state.finished = time.time()
+                    st.close()
+
+            self._thread = threading.Thread(target=work, daemon=True, name=f"citations-{state.id}")
             self._thread.start()
             return state.public()
 

@@ -98,6 +98,7 @@ ROUTES = {  # "METHOD path": what it does
                               "questions whose result changed, a keep / reject / inconclusive verdict and warnings.",
     "POST /api/evals/{run_id}/judge": "Judge (or re-judge) a stored run with the saved, answering or a named model.",
     "POST /api/evals/{run_id}/ragas": "Score a stored run with RAGAS (optional extra), as a second opinion.",
+    "POST /api/evals/{run_id}/citations": "Check a stored run's citations: ALCE citation recall and precision.",
     "GET /api/evals/{run_id}/export": "Download a run's answers as CSV or JSON.",
     "PATCH /api/evals/{run_id}": "Rename a run, add a note or tags, archive or restore it.",
     "DELETE /api/evals/{run_id}": "Delete a stored run.",

@@ -35,6 +35,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const [judge, setJudge] = useState<JudgeChoice>({ mode: "answering", model: "", repeats: 1 });
   const [more, setMore] = useState(false);
   const [ragasOn, setRagasOn] = useState(false);  // also score the answers with RAGAS after the run
+  const [citesOn, setCitesOn] = useState(true);  // check each answer's citations after the run (on by default)
   const [ragasMetrics, setRagasMetrics] = useState<string[] | null>(null);  // null = the defaults
   const [prices, setPrices] = useState({ price_in: "", price_out: "", voyage_rerank: "", voyage_embed: "" });
   const [workers, setWorkers] = useState(2);
@@ -113,8 +114,9 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     judge: mode === "search" ? { mode: "none" } : judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
     ragas: mode === "answers" && ragasOn ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,
+    citations: mode === "answers" && citesOn,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics]);
+  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics, citesOn]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
@@ -236,6 +238,9 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {EFFORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
+          {mode === "answers" && <Field2 label="Citations" hint={`ALCE citation recall and precision: does each cited sentence say what its sources say, and does each citation help? Graded by ${judge.mode === "none" ? "the saved judge model" : "the judge chosen above"}, one call per answer (in the estimate).`}>
+            <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={citesOn} onChange={(e) => setCitesOn(e.target.checked)} />Also check citations</label>
+          </Field2>}
           {o.ragas && <RagasChoice opts={o.ragas} on={ragasOn} setOn={setRagasOn} metrics={ragasMetrics ?? o.ragas.defaults} setMetrics={setRagasMetrics} judgeNone={judge.mode === "none"} />}
           </>}
           <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
@@ -290,7 +295,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
             {est?.needs_confirm && <label className="flex items-start gap-2 text-sm cursor-pointer text-bad"><input type="checkbox" className="mt-1" checked={confirmHigh} onChange={(e) => setConfirmHigh(e.target.checked)} /> This is above ${o.limits.values.confirm_over_usd}. I confirm that I want to spend it.</label>}
             {msg && <div className="text-sm text-bad">{msg}</div>}
             {job?.active && mine && <div className="text-sm text-ok">Your test is running. Follow it at the top of the page; its result opens from there when it finishes.</div>}
-            {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : job.status === "grading" ? "RAGAS is scoring answers" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
+            {job?.active && !mine && <div className="text-sm text-warn">{job.kind === "draft" ? "Questions are being drafted" : job.status === "judging" ? "Answers are being judged" : job.status === "grading" ? "RAGAS is scoring answers" : job.status === "citing" ? "Citations are being checked" : "A test is already running"} (see the top of the page). Your choices here are kept: start when it has finished, or stop it first.</div>}
             <Button variant="primary" disabled={!canStart} onClick={start}><Play className="size-4" /> Start the test</Button>
             {est && <div className="text-xs text-muted">{fmtNum(est.answers)} {mode === "search" ? "searches" : "answers"}. You can stop it any time; {mode === "search" ? "searches" : "answers"} already started are kept.</div>}
           </div>

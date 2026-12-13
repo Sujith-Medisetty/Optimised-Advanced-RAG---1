@@ -1,9 +1,10 @@
-import { ArrowLeft, ChevronDown, ChevronRight, Download, Gavel, Pencil, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, BookCheck, ChevronDown, ChevronRight, Download, Gavel, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
+import { type CiteCheck, type CiteRun, CitationsDetail, CitationsPanel } from "./CitationsPanel";
 import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
 import { SearchCompare, type SearchCompareData } from "./SearchCompare";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
@@ -15,12 +16,13 @@ type Ans = {
   judgment: { verdict: string; covered: boolean[]; mistakes: boolean[]; unsupported: string[]; reason: string; error: string; agreement?: number; rechecked?: number } | null;
   lost_at?: string | null;
   ragas?: RagasScores | null;
+  citations?: CiteCheck | null;
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
   path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[]; closest?: Closest[] } | null;
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; answers: Ans[] };
+type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; citations?: CiteRun; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -168,6 +170,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                     )}
                     {!a.judgment && a.verdict === "unscored" && <div className="text-warn">Not graded yet: the judge has not read this answer.</div>}
                     <RagasDetail r={a.ragas} />
+                    <CitationsDetail c={a.citations} />
                   </div>
                 )}
               </Card>
@@ -196,6 +199,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const [failed, setFailed] = useState("");
   const [grading, setGrading] = useState(false), [rMetrics, setRMetrics] = useState<string[]>([]);
   const [rJudge, setRJudge] = useState<JudgeChoice>({ mode: "saved", model: "", repeats: 1 });
+  const [citing, setCiting] = useState(false), [cJudge, setCJudge] = useState<JudgeChoice>({ mode: "saved", model: "", repeats: 1 });
   const fill = (r: Detail) => { setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); };
   const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); fill(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
   // again when a job ends (a re-judge of this run changes its verdicts)
@@ -217,6 +221,14 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
     if (o) { setInfo(o.judge); setRJudge((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
     setRMetrics(d?.ragas?.defaults ?? []); setGrading(true);
   };
+  const openCites = async () => {
+    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
+    if (o) { setInfo(o.judge); setCJudge((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
+    setCiting(true);
+  };
+  const startCites = async () => {
+    try { await api(`/api/evals/${id}/citations`, { method: "POST", json: { judge: cJudge } }); setCiting(false); toast("ok", "Citation check started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+  };
   const startRagas = async () => {
     try { await api(`/api/evals/${id}/ragas`, { method: "POST", json: { metrics: rMetrics, judge: rJudge } }); setGrading(false); toast("ok", "RAGAS scoring started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
   };
@@ -237,6 +249,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
           <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
           {!search && <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>}
           {!search && d.ragas?.available && <Button size="icon" aria-label={busy ? "Score with RAGAS (wait: a job is running)" : d.ragas.summary ? "Score with RAGAS again" : "Score with RAGAS"} disabled={busy} onClick={openRagas}><Sparkles className="size-4" /></Button>}
+          {!search && <Button size="icon" aria-label={busy ? "Check citations (wait: a job is running)" : d.citations?.summary ? "Check citations again" : "Check citations"} disabled={busy} onClick={openCites}><BookCheck className="size-4" /></Button>}
           <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => { fill(d); setEdit(true); /* cancelled typing is not kept */ }}><Pencil className="size-4" /></Button>
           <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
         </>} />
@@ -258,6 +271,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
       <RagasPanel r={d.ragas} answers={d.answers} />
+      <CitationsPanel c={d.citations} />
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
       </>}
@@ -278,6 +292,11 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <div className="grid gap-1 mb-3">{(d.ragas?.metrics ?? []).map((m) => <label key={m} className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={rMetrics.includes(m)} onChange={() => setRMetrics(rMetrics.includes(m) ? rMetrics.filter((x) => x !== m) : [...rMetrics, m])} />{d.ragas?.labels[m] ?? m}</label>)}</div>
         <JudgePicker value={rJudge} onChange={setRJudge} info={info} allowNone={false} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setGrading(false)}>Cancel</Button><Button variant="primary" disabled={!rMetrics.length} onClick={startRagas}>Start scoring</Button></div>
+      </Dialog>
+      <Dialog open={citing} onClose={() => setCiting(false)} title="Check this run's citations" wide>
+        <p className="text-sm text-muted mb-3">The judge reads each stored answer with the passages it cites and scores ALCE citation recall (is each statement backed by its citations?) and precision (does each citation help?). Nothing is asked again of the tested model. One call per answer, roughly 9,000 tokens each.</p>
+        <JudgePicker value={cJudge} onChange={setCJudge} info={info} allowNone={false} />
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setCiting(false)}>Cancel</Button><Button variant="primary" onClick={startCites}>Start checking</Button></div>
       </Dialog>
       <Dialog open={judging} onClose={() => setJudging(false)} title="Judge this run" wide>
         <p className="text-sm text-muted mb-3">The judge grades every answer still waiting for it (an answer it already graded keeps its grade if a new try fails). This uses your saved key and costs a little: about 2,500 tokens per answer per repeat.</p>

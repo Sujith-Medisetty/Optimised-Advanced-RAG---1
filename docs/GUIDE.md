@@ -945,6 +945,7 @@ accuracy is rejected.
 | 13.7 Writing questions with AI | Our drafter, and RAGAS as a second drafter |
 | 13.8 Automated tests and scripts | `pytest`, and the scripts behind the experiments |
 | 13.9 Parse quality | Does the parse keep the file's words and numbers (PDF, Word, PowerPoint, HTML) |
+| 13.10 Citation quality | Do an answer's citations back what it says (ALCE citation recall and precision) |
 
 Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
 `docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
@@ -994,7 +995,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 | Phase | Items |
 |---|---|
-| 1–2 | Parse quality of tables cell by cell and of scans; citation accuracy; multi-step calculations; embedding cost and time |
+| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
 | 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run; the full permission matrix |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
@@ -1187,7 +1188,7 @@ off-topic requests kept apart (`REFUSE_GROUPS`: there refusing is right, so they
 | Recorded | Detail |
 |---|---|
 | Verdict | correct or not, with the judge's checklist |
-| Citations | **citation accuracy** (a cited source of at most 3 pages includes an expected page) and **cited page overlap** (any cited range touches one) |
+| Citations | **citation accuracy** (a cited source of at most 3 pages includes an expected page) and **cited page overlap** (any cited range touches one); with "Also check citations", **ALCE citation recall and precision** (section 13.10) |
 | Time | seconds, split into model time and tool time; search time per step (section 7; a run shows the average per answer) |
 | Work | model calls, searches, passages reranked |
 | Tokens and cost | tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known |
@@ -1553,6 +1554,60 @@ into a table.
 - **Scanned pages** (OCR quality): needs scans whose text is known.
 
 
+### 13.10 Citation quality
+
+Checks that an answer's citations back what it says (`src/rag/eval/citations.py`), with the industry standard:
+**ALCE citation recall and precision** (Gao et al., 2023, "Enabling Large Language Models to Generate Text with
+Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: RAGAS faithfulness checks claims against
+*all* the passages given, not the ones each sentence cites.
+
+#### How it works
+
+1. **Split the answer into statements** (sentences), each with the `[n]` it cites. A citation after the full stop or on
+   the next line belongs to the sentence before it; headings and code are skipped.
+2. **One judge call per answer:** the judge model reads every statement with the full text of the passages it cites
+   and says, for each statement:
+   - **claim or not:** does it state something from the documents? Framing ("Here is what the documents say") and
+     "not found" sentences are not scored;
+   - **supported:** yes, partly or no. Do the cited passages, together, back it? A claim with no citation is never
+     supported;
+   - **helps**, for each citation: does that passage back the statement (alone or as part of the support)?
+3. **Plain counting,** no model:
+
+| Score | Counted as |
+|---|---|
+| **Citation recall** | claims fully supported ÷ all claims ("partly" does not count; an uncited claim counts as not supported) |
+| **Citation precision** | citations that help ÷ all citations on claims |
+
+A run's scores are counted over all its statements, not averaged per answer. ALCE judged with a small NLI model; an
+LLM judge is used here, as later work does (NLI misses partly-supported claims).
+
+#### The passages it reads
+
+- Since this check exists, every test answer stores the **full text the model saw** for each cited source
+  (`passage`, in the run's results only, never in chats).
+- For runs made before that, the passage is found again in the index by file, page and the source's snippet (81 of
+  82 found on the Multi-Questions run).
+
+#### Where to see it and what it costs
+
+- **Run a test → "Also check citations",** ticked by default for answer tests (search-only runs have no citations).
+  It runs after the answers (and after the judge), with the judge chosen for the run (the saved judge when none).
+- **A finished run:** the book button ("Check citations") checks it later, without asking anything again of the
+  tested model.
+- **Results:** a "Citations (ALCE)" card with recall and precision, and in each answer the statements its sources do
+  not back and the citations that do not help.
+- **Cost:** one judge call per answer, about 9,000 tokens at first (then measured from earlier checks); in the run
+  estimate and the day's spend ("citations" in the ledger). Graded by a model, so a change of a few points can be
+  noise.
+
+#### Code checks that need no model
+
+- **Every `[n]` points to a real source:** before the answer is shown, references are numbered 1, 2, 3 in order of
+  use; a number that matches no source is dropped together with the space before it ("fact [9]." becomes "fact.").
+- **Neighbour passages carry pages:** sources from `get_chunk_context` now have their page numbers, like search
+  results, so their citation cards and page checks work.
+
 ## 14. Operating
 
 **Running.** `rag serve --port 8000` runs the API and the built UI; a Qdrant server must be reachable
@@ -1657,7 +1712,7 @@ activity view of an answer (every model call, tool call and result), and the ser
   EBA 13 test questions), so differences under about 5 points are noise. Drafting questions for tables is not built.
   Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
 - **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): parse quality of tables cell by cell and of
-  scanned pages (text is checked, section 13.9), citation accuracy, a Promptfoo red-team run, a regression gate that re-runs the sets on
+  scanned pages (text is checked, section 13.9), a first measured citation-quality run (section 13.10), a Promptfoo red-team run, a regression gate that re-runs the sets on
   every change, and **Langfuse** for tracing real requests (Cloud for public test documents, self-hosted before any
   private one; not the evaluation gate); evals for live web search (once built) and MCP.
 
@@ -1808,6 +1863,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, a keep / reject / inconclusive verdict and warnings. |
 | `POST /api/evals/{run_id}/judge` | admin | Judge (or re-judge) a stored run with the saved, answering or a named model. |
 | `POST /api/evals/{run_id}/ragas` | admin | Score a stored run with RAGAS (optional extra), as a second opinion. |
+| `POST /api/evals/{run_id}/citations` | admin | Check a stored run's citations: ALCE citation recall and precision. |
 | `GET /api/evals/{run_id}/export` | admin | Download a run's answers as CSV or JSON. |
 | `PATCH /api/evals/{run_id}` | admin | Rename a run, add a note or tags, archive or restore it. |
 | `DELETE /api/evals/{run_id}` | admin | Delete a stored run. |

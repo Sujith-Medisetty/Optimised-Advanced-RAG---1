@@ -16,7 +16,7 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 
 ## 1. Evaluation plan (Phases 1-6)
 
-**Current catalogue and status (2026-12-13):** `docs/EVAL-COVERAGE.md` lists 150 metrics across every stage and the other doors (57 built, 27 partial, 52 to build, 14 dropped), the coverage matrix, which tool fills which cell, and build-or-adopt decisions. `docs/EXPERIMENT-LOG.md` holds the evidence (run ids) for every change tried. Decisions so far: skip-seen kept; system-run first search is the candidate (about half the median time) pending the release-candidate run; prompt v5, low effort not adopted; rerank 25 is a cost-only choice; the "not in the document" scorer was fixed (scorer v2). **Build order:** (1) stage scorecard with evidence trace and failure waterfall (also explains `eba-E2`); (2) retrieval metrics incl. the assistant's own queries; (3) RAGAS scorers and the judge check against 25 human grades; (4) Langfuse trial and wiring; (5) ablations (chunk size, hybrid, embedding models) with decision records; (6) operations (regression gate, load, failure drills); (7) tables, parser tests, robustness sets.
+**Current catalogue and status (2026-12-13):** `docs/EVAL-COVERAGE.md` lists 150 metrics across every stage and the other doors (61 built, 26 partial, 49 to build, 14 dropped), the coverage matrix, which tool fills which cell, and build-or-adopt decisions. `docs/EXPERIMENT-LOG.md` holds the evidence (run ids) for every change tried. Decisions so far: skip-seen kept; system-run first search is the candidate (about half the median time) pending the release-candidate run; prompt v5, low effort not adopted; rerank 25 is a cost-only choice; the "not in the document" scorer was fixed (scorer v2). **Build order:** (1) stage scorecard with evidence trace and failure waterfall (also explains `eba-E2`); (2) retrieval metrics incl. the assistant's own queries; (3) RAGAS scorers and the judge check against 25 human grades; (4) Langfuse trial and wiring; (5) ablations (chunk size, hybrid, embedding models) with decision records; (6) operations (regression gate, load, failure drills); (7) tables, parser tests, robustness sets.
 
 Goal: measure every layer, know the numbers, block changes that make them worse. Do not call it "production ready" until Phase 5 and sections 2-3 are done.
 
@@ -83,7 +83,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [x] 6e. (added 2026-12-13) Several questions in one message: the Multi-Questions set (10 natural, unnumbered messages of 3-6 approved Golden-v1 parts, one document or several, one mixing in "not in the document" parts; 79 judged points) was run on 2026-12-13: 9/10 messages, 78/79 points, so one agent is enough (no sub-agents); the miss and the token cost come from re-searching parts the documents do not answer (to-do 4c). As planned: if every part is answered, one agent is enough; if parts are dropped or the 12-lookup limit runs out, consider a higher limit for many-part questions before any sub-agents (each sub-agent re-sends the instructions: roughly 2-4x the tokens). Lookups asked in one step already run at the same time (2026-12-13).
 - [ ] 6d. (added 2026-12-12) Multi-step calculations: Golden-v1 gs-05 (the twins' age from three dates in the story) was wrong in 2 of 4 runs (22, ten, 24, 24): the right lines are found, the arithmetic varies. Measure with repeats on the calculation group, then decide on a fix (for example asking for the steps to be written out and checked).
 - [-] 7. **(dropped 2026-12-12 by the owner: RAGAS on the same answers is the second opinion. Caveat: RAGAS grades with the same saved judge model, so it is not an independent family; every fail is already judged three times (p4))** (changed 2026-12-12 by the owner: no grading by hand; the Grade answers screen was removed) Judge check by a second judge instead: a stronger model from another family re-judges a sample of answers, and the two judges' agreement is reported (disagreements are read). Not built yet.
-- [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
+- [x] 8. Citation accuracy (done 2026-12-13): ALCE citation recall and precision, one judge call per answer, "Also check citations" ticked by default on Run a test, "Check citations" on a finished run; the two citation bugs fixed (section 4). Still to do: a first measured run.
 
 ### Phase 3: Agent, tables, robustness
 - [ ] 9. Agent metrics: right tool, steps per question, cost per question, no loops.
@@ -236,8 +236,8 @@ Nothing here is built yet. Do it in this order.
 - [ ] Security review pass (see `docs/TODO-before-deploy.md`) and a final run of eval Phases 4 and 5 on the VM.
 
 ## 4. Known bugs and loose ends
-- [ ] Dropped-reference numbering bug (numbering breaks when a reference is dropped).
-- [ ] `get_chunk_context` sources lack page numbers.
+- [x] Dropped-reference numbering bug (fixed 2026-12-13: numbers stay 1, 2, 3 and a dropped one takes its space with it).
+- [x] `get_chunk_context` sources lack page numbers (fixed 2026-12-13: they carry page_start and page_end).
 - [ ] Parser heading-level inconsistency (LlamaParse sometimes flips heading levels, changing section paths and causing extra re-embeds).
 - [ ] Shorter-answer prompt (v5).
 - [ ] Slow model call looks like a hang (found 2026-12-06, EBA test): one model call took 200 s (timeout 90 s x 2 retries) and the chat showed nothing, so it looked stuck. Fix: a shorter time-to-first-token limit, tell the person "the model is slow, retrying", and let them stop or switch model.

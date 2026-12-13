@@ -41,7 +41,9 @@ def fake_live(monkeypatch: pytest.MonkeyPatch, answer: Callable[[str], Answer] |
 
 
 def run_body(**over: Any) -> dict[str, Any]:
-    return {"set_name": "mine", "acknowledged": True, "workers": 1, **over}
+    # the citation check (on by default) is switched off here: these tests count the judge's calls and tokens without
+    # it; test_the_citation_check_runs_after_the_answers_by_default covers it
+    return {"set_name": "mine", "acknowledged": True, "workers": 1, "citations": False, **over}
 
 
 def wait_job(ctx: Any) -> dict[str, Any]:
@@ -255,7 +257,7 @@ def test_several_question_sets_are_run_one_after_another_as_separate_runs(
     make_set(c, "first", questions=[FACT])
     make_set(c, "second", questions=[FACT2, {**FACT, "id": "q3"}])
     r = c.post("/api/evals/start", json={"set_names": ["first", "second"], "label": "both", "acknowledged": True,
-                                         "workers": 1}, headers=H)
+                                         "workers": 1, "citations": False}, headers=H)
     assert r.status_code == 200, r.text
     job = wait_job(ctx)
     assert job["status"] == "done" and job["done"] == 3 and job["total"] == 3 and len(job["run_ids"]) == 2
@@ -390,6 +392,38 @@ def test_a_run_can_be_judged_in_the_same_job_and_judged_again_later(stack: Any, 
     wait_job(ctx)
     assert seen["model"] == "other" and judge.calls == 4
     assert c.post("/api/evals/nope/judge", json={"judge": {"mode": "saved"}}, headers=H).status_code == 400
+
+
+def test_the_citation_check_runs_after_the_answers_by_default(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import live_judge
+
+    _, ctx = stack
+    fake_live(monkeypatch, lambda q: Answer(text="The answer is 42 [1].", usage={"input_tokens": 1000},
+                                            sources=[{"n": 1, "path": "a.md", "passage": "It is 42.", "snippet": "x"}]))
+
+    class CiteJudge(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            self.calls += 1
+            assert "Passages the answer cites" in prompt and "It is 42." in prompt
+            return json.dumps({"statements": [{"i": 1, "claim": True, "supported": "yes", "helps": {"1": True}}]})
+
+    judge = CiteJudge()
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: judge)
+    c = admin(stack)
+    make_set(c, questions=[FACT])
+    est = c.post("/api/evals/estimate", json={**run_body(), "citations": True}, headers=H).json()
+    assert est["citations"]["answers"] == 1, "the check is in the estimate"
+    assert c.post("/api/evals/start", json={"set_name": "mine", "acknowledged": True, "workers": 1},
+                  headers=H).status_code == 200, "on when not said otherwise"
+    job = wait_job(ctx)
+    assert job["status"] == "done" and judge.calls == 1
+    run = c.get(f"/api/evals/{job['run_id']}").json()
+    assert run["citations"]["summary"]["recall"] == 1.0 and run["citations"]["summary"]["precision"] == 1.0
+    assert run["answers"][0]["citations"]["scores"]["claims"] == 1
+    assert c.post(f"/api/evals/{job['run_id']}/citations", json={"judge": {"mode": "saved"}},
+                  headers=H).status_code == 200, "a finished run can be checked again"
+    wait_job(ctx)
+    assert judge.calls == 2
 
 
 def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
@@ -570,7 +604,7 @@ def test_a_runs_spend_and_the_live_job_tell_in_cached_and_out_tokens_apart(
     assert job["tokens"] == 2040, "the total (limits use it) is in + out, cache apart"
     spend = c.get("/api/evals").json()["runs"][0]["spend"]
     assert (spend["input_tokens"], spend["output_tokens"], spend["cache_read_tokens"]) == (1800, 240, 8000)
-    est = c.post("/api/evals/estimate", json={"set_names": ["mine"], "workers": 1}, headers=H).json()
+    est = c.post("/api/evals/estimate", json={"set_names": ["mine"], "workers": 1, "citations": False}, headers=H).json()
     assert set(est["split"]) == {"input", "output", "cached"} and est["split"]["output"] > 0
     assert abs(est["split"]["input"] + est["split"]["output"] - est["tokens"]["mid"]) <= 2
 

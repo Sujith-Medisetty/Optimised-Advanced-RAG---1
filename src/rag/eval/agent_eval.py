@@ -12,6 +12,7 @@ Two parts:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import subprocess
 import time
@@ -19,7 +20,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rag.config import Settings
 from rag.eval import permission
@@ -28,6 +29,9 @@ from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, ResultStore, tokens_of
 from rag.eval.scoring import SCORER_VERSION, score_answer
 from rag.eval.trace import DocView, Evidence, Retrieval, chunks_in_lines, docs_from_manifest, locate, trace
+
+if TYPE_CHECKING:
+    from rag.api.agent import Refs
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
 
@@ -58,8 +62,23 @@ def count_searches(usage: dict[str, Any]) -> int:
 
 
 def keep_source(src: dict[str, Any]) -> dict[str, Any]:
-    return {k: src.get(k) for k in ("n", "path", "section", "page_start", "page_end") if src.get(k) is not None} | {
-        "snippet": str(src.get("snippet", ""))[:300]}
+    """What a test answer keeps of each cited source; "passage" (the full text the model was shown) lets the citation
+    check (citations.py) judge the citation later."""
+    return {k: src.get(k) for k in ("n", "path", "section", "page_start", "page_end", "passage")
+            if src.get(k) is not None} | {"snippet": str(src.get("snippet", ""))[:300]}
+
+
+def with_passages(sources: list[dict[str, Any]], refs: Refs) -> list[dict[str, Any]]:
+    """The answer's cited sources, each with the full text the model saw for it. The answer's sources were numbered
+    again (1, 2, 3 in order of use); each is matched back to the reference it came from."""
+    by_info = {json.dumps({k: v for k, v in info.items() if k != "n"}, sort_keys=True, default=str): old
+               for old, info in refs.sources.items()}
+    out = []
+    for s in sources:
+        old = by_info.get(json.dumps({k: v for k, v in s.items() if k not in ("n", "evidence")}, sort_keys=True,
+                                     default=str))
+        out.append({**s, "passage": refs.texts[old]} if old is not None and old in refs.texts else s)
+    return out
 
 
 def split_seconds(usage: dict[str, Any]) -> tuple[float, float]:
@@ -403,8 +422,9 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got)
         final: dict[str, Any] | None = None
         error = ""
+        refs = Refs(next_n=1)
         with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
-            for ev in agent.run(question, [], tools, Refs(next_n=1), None, "", setup=setup, creds=creds):
+            for ev in agent.run(question, [], tools, refs, None, "", setup=setup, creds=creds):
                 if ev["type"] == "final":
                     final = ev
                 elif ev["type"] == "error":
@@ -413,7 +433,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
             return Answer(error=error or "no answer", retrieval=got)
         used = {**final["usage"], **usage_count.voyage_fields(
             spent, effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok)}
-        return Answer(final["text"], list(final["sources"]), used, error, got)
+        return Answer(final["text"], with_passages(list(final["sources"]), refs), used, error, got)
 
     def close() -> None:
         rag.close()

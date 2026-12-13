@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS eval_cfg (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ragas (
   run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, grader TEXT NOT NULL, created REAL NOT NULL,
   data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, grader));
+CREATE TABLE IF NOT EXISTS citations (
+  run_id TEXT NOT NULL, qid TEXT NOT NULL, repeat INTEGER NOT NULL, grader TEXT NOT NULL, created REAL NOT NULL,
+  data TEXT NOT NULL, PRIMARY KEY (run_id, qid, repeat, grader));
 CREATE TABLE IF NOT EXISTS qsets (
   name TEXT PRIMARY KEY, version INTEGER NOT NULL, requires TEXT NOT NULL, questions TEXT NOT NULL,
   updated REAL NOT NULL);
@@ -206,6 +209,21 @@ class ResultStore:
         rows = self._db.execute("SELECT qid, repeat, data FROM ragas WHERE run_id=? AND grader=?", (run_id, g))
         return g, {(r[0], r[1]): json.loads(r[2]) for r in rows}
 
+    # ---- citation checks (eval/citations.py), kept the same way; `grader` names the judge and the check's version
+    def put_citations(self, run_id: str, qid: str, repeat: int, grader: str, data: dict[str, Any]) -> None:
+        self._db.execute("INSERT OR REPLACE INTO citations VALUES (?,?,?,?,?,?)",
+                         (run_id, qid, repeat, grader, time.time(), json.dumps(data)))
+        self._db.commit()
+
+    def citations(self, run_id: str) -> tuple[str | None, dict[tuple[str, int], dict[str, Any]]]:
+        """(grader, {(question id, repeat): check}) of the most recent citation check of this run."""
+        row = self._db.execute("SELECT grader FROM citations WHERE run_id=? GROUP BY grader ORDER BY MAX(created) "
+                               "DESC LIMIT 1", (run_id,)).fetchone()
+        if row is None:
+            return None, {}
+        rows = self._db.execute("SELECT qid, repeat, data FROM citations WHERE run_id=? AND grader=?", (run_id, row[0]))
+        return row[0], {(r[0], r[1]): json.loads(r[2]) for r in rows}
+
     def judge_ids(self, run_id: str) -> list[str]:
         """Judges that scored this run, most recent first."""
         rows = self._db.execute("SELECT judge_id, MAX(created) c FROM judgments WHERE run_id=? GROUP BY judge_id "
@@ -315,7 +333,7 @@ class AdminStore(ResultStore):
         self._db.commit()
 
     def delete_run(self, run_id: str) -> None:
-        for table in ("answers", "judgments", "run_meta", "ragas"):
+        for table in ("answers", "judgments", "run_meta", "ragas", "citations"):
             col = "run_id"
             self._db.execute(f"DELETE FROM {table} WHERE {col}=?", (run_id,))
         self._db.execute("DELETE FROM runs WHERE id=?", (run_id,))
