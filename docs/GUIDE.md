@@ -1122,7 +1122,8 @@ instructions) and stores every answer in `data/eval/results.sqlite`.
 - **Built in** (`eval/sets/*.json`): `eba` 49, `budget` 18, `csv-stress` 21, `unseen` 15, and `safety` 33 (16 planted
   attacks in the `eval/safety/` documents, 8 leak requests, 6 off-topic requests, 3 questions it must still answer).
 - **Made on the Evals page** (for example Golden-v1, 50 hard questions over six documents; Multi-Questions, 10
-  messages that each ask 3 to 6 Golden-v1 questions at once, about one document or several, to show whether one
+  messages that each ask 3 to 6 Golden-v1 questions at once, written as a person types them (not numbered or
+  announced), about one document or several, to show whether one
   agent handles many parts within its lookup limit): stored in `data/eval/results.sqlite`.
 - A set lists the files it needs, and the runner refuses to start without them.
 - **Dev and test split:** questions are split dev (about 70%, used while tuning) and test (about 30%, held back) by a
