@@ -49,12 +49,10 @@ LABELS = {
 # part of the grader id: scores of another version are kept apart. 2: passages carry their document, section and
 # pages (as the assistant saw them); factual correctness = expected facts covered, judged with the question
 # 3: citation markers ("[1]", "[2, 3]") are taken out of the answer, and bracketed asides out of the expected answer
-# 4: every passage the answer was given is graded against (up to 80), not the first 30: a message with several parts
-#    reads 35-40, and the cut-off passages of its last parts made true claims look unsupported (Multi-Questions mq-08)
+# 4: an answer is graded against every passage it was given, with no cap (the answer's own lookup and size limits
+#    bound them): a cap of 30 cut off the last parts of a many-part message and made true claims look unsupported
+#    (Multi-Questions mq-08), and context precision looked at only the first 10 passages
 VERSION = 4
-MAX_CONTEXTS = 80  # passages given to one answer that are graded against (in the order it got them); 12 lookups bring
-#                    at most about 60, so this is a safety bound, not a cut
-MAX_PRECISION_CONTEXTS = 10  # context precision costs one call per passage: the first ones only
 SKIP_KINDS = ("abstain",)
 TOKENS_PER_ANSWER = 25_000  # estimate for the default metrics until scored runs give a real average
 
@@ -91,7 +89,7 @@ def contexts_of(retrieval: dict[str, Any] | None, text_of: dict[str, str]) -> li
             continue
         seen.add(cid)
         out.append(text_of[cid])
-    return out[:MAX_CONTEXTS]
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the model
@@ -239,7 +237,7 @@ async def score_sample(s: Sample, metrics: Sequence[str], llm: Any, embeddings: 
             elif name == "context_precision":
                 r = await ContextPrecisionWithReference(llm=llm).ascore(
                     user_input=s.question, reference=s.reference,
-                    retrieved_contexts=s.contexts[:MAX_PRECISION_CONTEXTS])
+                    retrieved_contexts=s.contexts)
                 out["scores"][name] = _num(r.value)
         except Exception as exc:  # noqa: BLE001 - never keep the message: it could carry request details
             f = explain(exc)

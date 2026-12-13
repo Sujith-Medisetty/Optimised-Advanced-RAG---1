@@ -141,12 +141,12 @@ def test_contexts_are_the_passages_given_in_order_without_repeats() -> None:
     assert contexts_of(None, text) == []
 
 
-def test_a_many_part_answer_is_graded_against_all_its_passages_not_the_first_30() -> None:
-    # Multi-Questions mq-08 read 40 passages; cutting at 30 dropped its last part's pages and true claims about them
-    # were marked unsupported
-    text = {f"p{i}": f"P{i}" for i in range(45)}
-    got = contexts_of({"searches": [{"returned": [f"p{i}" for i in range(45)]}]}, text)
-    assert len(got) == 45 and got[-1] == "P44"
+def test_a_many_part_answer_is_graded_against_every_passage_it_was_given() -> None:
+    # Multi-Questions mq-08 read 40 passages; a cap of 30 dropped its last part's pages and true claims about them
+    # were marked unsupported. There is no cap: the answer's own lookup limits bound what it was given.
+    text = {f"p{i}": f"P{i}" for i in range(150)}
+    got = contexts_of({"searches": [{"returned": [f"p{i}" for i in range(150)]}]}, text)
+    assert got == [f"P{i}" for i in range(150)]
 
 
 def test_unknown_metrics_are_refused_and_none_means_the_defaults() -> None:
