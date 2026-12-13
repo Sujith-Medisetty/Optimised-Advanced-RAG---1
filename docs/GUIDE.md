@@ -981,6 +981,9 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 - **Multi-step calculations** (to-do 6d): the twins' age (Golden-v1 gs-05) is right in 1 of 3 runs; the answer needs a
   third fact the assistant does not look for.
 - **False premises** were the other recurring miss (gn-07); v12 opens with the correction.
+- **Parts the documents do not answer** (Multi-Questions, 12-13: 9 of 10 messages and 78 of 79 points right, six
+  parts in one message handled): the assistant keeps re-searching such a part until the 12 lookups run out, costing
+  3-6× the tokens, and once dropped a detail of another part. A "nothing new found" note is planned (to-do 4c).
 
 #### Still open
 

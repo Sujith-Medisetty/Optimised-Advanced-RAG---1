@@ -294,3 +294,12 @@ Runs: `20261213-005603-b959` (Golden-v1, 50) and `20261213-005942-b3f0` (safety,
 Why: the shorter "How to work" wording lost its pull toward few tool rounds; every extra round re-sends the whole
 conversation, so a smaller prompt cost more in total. Verdict: **v13 deleted, v12 stays the only version.** Lesson: a
 prompt is measured by tokens per answer and accuracy, never by its own length.
+
+## 2026-12-13 · Several questions in one message (Multi-Questions)
+
+Run `20261213-012713-1c39`: 10 natural, unnumbered messages of 3-6 approved Golden-v1 parts (79 judged points), v12,
+lookups of one step running at the same time. **9/10 messages, 78/79 points.** Six parts in one message: 16/16 with 6
+lookups. The three messages with "not in the document" parts each used all 12 lookups (100-180k prompt tokens against
+16-60k for the rest); in mq-10 the limit ran out and Part 1 left out the Article 2(2) conditions. Verdict: one agent is
+enough, no sub-agents; the fix is to stop re-searching a part that brings nothing new (to-do 4c). A relevance-score
+cut-off was rejected: answerable everyday-wording questions score as low as 0.44, not-in-document ones up to 0.78.
