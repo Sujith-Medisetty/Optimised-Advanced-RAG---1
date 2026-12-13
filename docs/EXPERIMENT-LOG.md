@@ -304,6 +304,17 @@ lookups. The three messages with "not in the document" parts each used all 12 lo
 enough, no sub-agents; the fix is to stop re-searching a part that brings nothing new (to-do 4c). A relevance-score
 cut-off was rejected: answerable everyday-wording questions score as low as 0.44, not-in-document ones up to 0.78.
 
+## 2026-12-13 · Citation quality, first run (ALCE)
+
+`20261213-005603-b959` (v13 · Golden-v1, 50 answers), checked with the saved judge (MiniMax), 119,055 tokens (about
+2,400 per answer, far below the 9,000 guessed). **Citation precision 96%** (206 of 214 citations help their
+statement). **Citation recall 56%** (126 of 227 claims fully backed). The low recall is mostly *uncited* sentences, not
+wrong citations: 75 claims (33%) cite nothing, because the assistant cites once per paragraph (the first sentence of a
+paragraph often has no `[n]`, the last one does); 25 are only partly backed (often a second number in the sentence comes
+from another passage); 1 is not backed. Of the claims that do cite, 83% (126 of 152) are fully backed. Next: decide
+whether every factual sentence must carry its own citation (an instructions change, tested like any other) before
+reading recall as a quality problem.
+
 ## 2026-12-13 · Parse quality, text (`rag parse-check`)
 
 The six Golden-v1 PDFs' LlamaParse output (cost-effective tier) against each PDF's own text layer, page by page, with

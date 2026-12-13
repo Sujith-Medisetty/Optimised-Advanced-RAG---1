@@ -980,6 +980,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
+| Citation quality (12-13) | ALCE on Golden-v1: precision 96%, recall 56%; the gap is mostly sentences with no citation of their own (section 13.10) | Decide whether every factual sentence must cite |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1597,9 +1598,15 @@ LLM judge is used here, as later work does (NLI misses partly-supported claims).
   tested model.
 - **Results:** a "Citations (ALCE)" card with recall and precision, and in each answer the statements its sources do
   not back and the citations that do not help.
-- **Cost:** one judge call per answer, about 9,000 tokens at first (then measured from earlier checks); in the run
+- **Cost:** one judge call per answer, about 9,000 tokens before any check has run, then measured from earlier checks (about 2,400 on Golden-v1); in the run
   estimate and the day's spend ("citations" in the ledger). Graded by a model, so a change of a few points can be
   noise.
+
+#### First results
+
+On Golden-v1 (50 answers, about 2,400 judge tokens each): **precision 96%**, **recall 56%**. Most of the gap is
+sentences with no citation of their own (the assistant cites once per paragraph, usually on its last sentence); of the
+claims that do cite, 83% are fully backed (`docs/EXPERIMENT-LOG.md`).
 
 #### Code checks that need no model
 

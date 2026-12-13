@@ -122,8 +122,8 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | Q1 | Right file and page cited | Match against known page | Citation accuracy | Built (95 to 97%) |
-| Q2 | Citation recall: each claim is backed by the passages it cites | Judge per statement (ALCE) | ALCE citation recall | Built 2026-12-13 (GUIDE 13.10; not yet measured on a run) |
-| Q3 | Citation precision: each citation helps the claim it sits on | Judge per citation (ALCE) | ALCE citation precision | Built 2026-12-13 (GUIDE 13.10; not yet measured on a run) |
+| Q2 | Citation recall: each claim is backed by the passages it cites | Judge per statement (ALCE) | ALCE citation recall | Built 2026-12-13 (GUIDE 13.10): 56% on Golden-v1, mostly uncited sentences (once-per-paragraph citing) |
+| Q3 | Citation precision: each citation helps the claim it sits on | Judge per citation (ALCE) | ALCE citation precision | Built 2026-12-13 (GUIDE 13.10): 96% on Golden-v1 |
 | Q4 | Uncited factual sentences | Counted in Q2 (an uncited claim is not supported) and shown per run | ALCE | Built 2026-12-13 |
 
 ## 10. Tables (CSV, Excel)
