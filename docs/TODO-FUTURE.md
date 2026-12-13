@@ -317,6 +317,10 @@ To do:
 - [ ] Evals for it (add to the plan): freshness (answers match today's facts), citation accuracy on web pages, injection from a hostile page, source quality (does it prefer reliable sources), latency (deep mode is slower: set a target and show progress) and cost per question, with a cap on rounds and pages.
 - [ ] Check the terms of use of the chosen search provider and of fetching pages.
 
+## 4c. Future improvements (check when the app is otherwise complete; not blockers)
+
+- [ ] **Stop re-searching for a part the documents do not answer** (found 2026-12-13, Multi-Questions run `20261213-012713-1c39`). Every message with a "not in the document" part used all 12 lookups (10-11 searches for that part) and 100-180k prompt tokens against 16-60k for the others; in mq-10 the limit ran out and one detail of another part was left out (9/10, 78/79 points). Decided approach (owner, 2026-12-13): when a search returns **only passages already delivered in this answer**, its result says so ("nothing new found for this; searching again in other words is unlikely to help"), plus one instruction line ("for a part where two searches bring nothing new, say the documents do not state it and answer the other parts"). Per search, never per message: other parts are never stopped. **Rejected: a relevance-score cut-off** — scores overlap (answerable everyday-wording questions score as low as 0.44; not-in-document ones up to 0.78), so it would hide real answers; keep `search_min_rerank_score` off. Gate: Multi-Questions and Golden-v1 hold (9/10+, 49/50, every not-stated part refused), NIST-Plain-Words answers do not drop, and the not-stated messages fall toward 30-50k tokens.
+
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
 - After any code or web change, restart the :8000 server and say it is live.
