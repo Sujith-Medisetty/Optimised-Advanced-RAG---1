@@ -44,6 +44,8 @@ def test_clean_deletes_only_the_copy_folder(tmp_path: Path) -> None:
 def test_the_copy_reads_the_live_parse_cache(tmp_path: Path) -> None:
     s = settings(tmp_path)
     (tmp_path / "parse_cache").mkdir()
+    (tmp_path / ".embed_dimension").write_text('{"model": "m", "dimension": 1024}')
     d = chunk_exp.copy_dir(s, 800)
     chunk_exp._share_parse_cache(s, d)
     assert (d / "parse_cache").is_symlink() and (d / "parse_cache").resolve() == (tmp_path / "parse_cache").resolve()
+    assert (d / ".embed_dimension").read_text() == (tmp_path / ".embed_dimension").read_text()

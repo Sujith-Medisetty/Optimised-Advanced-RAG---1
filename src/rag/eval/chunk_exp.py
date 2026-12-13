@@ -48,6 +48,11 @@ def _share_parse_cache(settings: Settings, d: Path) -> None:
     link = d / "parse_cache"
     if not link.exists() and (settings.data_dir / "parse_cache").is_dir():
         link.symlink_to((settings.data_dir / "parse_cache").resolve(), target_is_directory=True)
+    # the vector size the live app learned at its first start (model and size only, no key): the copy uses the same
+    # embedding model, and without it a deferred (keyless) start refuses
+    dim = settings.data_dir / ".embed_dimension"
+    if dim.is_file() and not (d / ".embed_dimension").exists():
+        shutil.copyfile(dim, d / ".embed_dimension")
 
 
 @dataclass
