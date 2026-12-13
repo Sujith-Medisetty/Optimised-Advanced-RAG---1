@@ -1,4 +1,4 @@
-import { BookOpen } from "lucide-react";
+import { BookOpen, ChevronRight } from "lucide-react";
 import { Children, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -38,7 +38,9 @@ export function GuidePage() {
   const toast = useToast();
   const [md, setMd] = useState<string | null>(null);
   const [active, setActive] = useState("");
+  const [toggled, setToggled] = useState<Record<string, boolean>>({}); // sections opened or closed by hand
   const scroller = useRef<HTMLDivElement>(null);
+  const jumping = useRef(0); // while a jump lands, the scroll position does not move the highlight
   useEffect(() => { api<{ markdown: string }>("/api/guide").then((r) => setMd(r.markdown)).catch((e) => { toast("bad", e.message); setMd(""); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const toc = useMemo(() => (md ? headingsOf(md) : []), [md]);
 
@@ -47,6 +49,7 @@ export function GuidePage() {
     const root = scroller.current;
     if (!root || !md) return;
     const onScroll = () => {
+      if (Date.now() < jumping.current) return;
       let current = "";
       for (const h of toc) {
         const el = root.querySelector<HTMLElement>(`[id="${h.id}"]`);
@@ -64,7 +67,15 @@ export function GuidePage() {
     const h = toc.find((x) => x.id === active);
     return h ? (h.level === 3 ? h.parent : h.level === 2 ? h.id : "") : "";
   }, [toc, active]);
-  const jump = (id: string) => scroller.current?.querySelector<HTMLElement>(`[id="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const hasSubs = useMemo(() => new Set(toc.filter((h) => h.level === 3).map((h) => h.parent)), [toc]);
+  const isOpen = (id: string) => toggled[id] ?? id === openSection;
+  // straight to the heading, no scrolling through the sections in between
+  const go = (h: Heading) => {
+    jumping.current = Date.now() + 400;
+    setActive(h.id);
+    if (h.level === 2) setToggled((t) => { const n = { ...t }; delete n[h.id]; return n; }); // follow the reader again
+    scroller.current?.querySelector<HTMLElement>(`[id="${h.id}"]`)?.scrollIntoView({ behavior: "auto", block: "start" });
+  };
   const heading = (Tag: "h1" | "h2" | "h3" | "h4") => ({ children }: { children?: ReactNode }) => <Tag id={slug(textOf(children))} className="scroll-mt-4">{children}</Tag>;
 
   return (
@@ -74,15 +85,24 @@ export function GuidePage() {
           <div className="sticky top-4 max-h-[calc(100vh-3rem)] overflow-y-auto pr-2">
             <div className="text-[11px] uppercase tracking-wider text-muted font-medium mb-2 flex items-center gap-1.5"><BookOpen className="size-3.5" />Contents</div>
             <ul className="space-y-0.5">
-              {toc.filter((h) => h.level < 3 || h.parent === openSection).map((h) => (
-                <li key={h.id} className={h.level === 3 ? "ml-3 border-l border-line" : undefined}>
-                  <button onClick={() => jump(h.id)} className={cx("w-full text-left rounded-md px-2 py-1 cursor-pointer transition-colors",
-                    h.level === 1 ? "mt-3 text-[13px] font-semibold text-fg"
-                      : h.level === 2 ? cx("text-[13px] hover:text-fg hover:bg-surface2", openSection === h.id ? "text-fg font-medium" : "text-muted")
-                      : "ml-1 py-0.5 text-[12.5px] text-muted hover:text-fg hover:bg-surface2",
-                    active === h.id && "bg-accentsoft !text-accent")}>{h.text}</button>
-                </li>
-              ))}
+              {toc.filter((h) => h.level < 3 || isOpen(h.parent)).map((h) => {
+                const subs = h.level === 2 && hasSubs.has(h.id);
+                const open = subs && isOpen(h.id);
+                return (
+                  <li key={h.id} className={cx(h.level === 3 && "ml-[13px] border-l border-line", "flex items-center")}>
+                    {h.level === 2 && (subs
+                      ? <button type="button" onClick={() => setToggled((t) => ({ ...t, [h.id]: !open }))} aria-label={open ? `Close ${h.text}` : `Open ${h.text}`} aria-expanded={open}
+                          className="size-5 shrink-0 grid place-items-center rounded text-muted hover:text-fg hover:bg-surface2 cursor-pointer">
+                          <ChevronRight className={cx("size-3.5 transition-transform duration-150", open && "rotate-90")} />
+                        </button>
+                      : <span className="size-5 shrink-0" />)}
+                    <button onClick={() => go(h)} className={cx("flex-1 min-w-0 text-left rounded-md px-2 py-1 cursor-pointer transition-colors",
+                      h.level === 1 ? "mt-3 text-[13px] font-semibold text-fg"
+                        : h.level === 2 ? cx("text-[13px] hover:text-fg hover:bg-surface2", openSection === h.id ? "text-fg font-medium" : "text-muted")
+                        : "ml-1 py-0.5 text-[12.5px] text-muted hover:text-fg hover:bg-surface2",
+                      active === h.id && "bg-accentsoft !text-accent")}>{h.text}</button>
+                  </li>);
+              })}
             </ul>
           </div>
         </nav>

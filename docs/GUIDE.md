@@ -863,7 +863,9 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   switches (`class "switch"`). Motion is off when the system asks for reduced motion.
 - **Row and toolbar actions** are icon-only buttons. A global `TooltipLayer` (`web/src/ui.tsx`) shows any `title`,
   `data-tip` or icon button's `aria-label` at once on hover or focus.
-- **The Docs page** lists each part and section in its sidebar, and opens the subsections of the section being read.
+- **The Docs page** lists each part and section in its sidebar. A section with subsections has an arrow that opens or
+  closes them; the section being read opens by itself. A click jumps straight to the heading (no scrolling through the
+  sections in between), and the highlight holds still while it lands.
 
 ## 11. Deleting and replacing
 
