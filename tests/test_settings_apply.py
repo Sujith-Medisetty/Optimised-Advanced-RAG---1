@@ -50,7 +50,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
 }
 # changing these re-embeds every file: asked first, so tested apart (see test_the_embedding_settings_...)
 REINDEX = {"embedder", "voyage_embed_model", "voyage_output_dimension", "hashing_dimension"}
-SEPARATE = {"code_access", "code_roots"}  # covered by their own tests (they need a real folder)
+SEPARATE: set[str] = set()  # settings covered by their own tests instead (none at the moment)
 
 
 def test_every_workspace_setting_has_a_check_here() -> None:

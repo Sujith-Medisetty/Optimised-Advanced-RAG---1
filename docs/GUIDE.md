@@ -5,7 +5,7 @@ why. It is written for the developers who build and run it. Each topic is explai
 it. Numbers given here are the defaults; every one that is a setting is listed in Appendix A, and every web route in
 Appendix B. Both appendices are generated from the code, and `tests/test_guide.py` fails if they drift.
 
-Contents: 1 Architecture · 2 Where data lives · 3 Code map · 4 Ingestion · 5 Tables · 6 Code folders ·
+Contents: 1 Architecture · 2 Where data lives · 3 Code map · 4 Ingestion · 5 Tables · 6 Source code (not supported) ·
 7 Retrieval · 8 The agent · 9 Answers that outlive the tab · 10 The web server · 11 Deleting and replacing ·
 12 Security · 13 Evaluation · 14 Operating · 15 Extending · 16 Design decisions · 17 Known limits and what is next
 
@@ -19,7 +19,6 @@ The app answers questions from three kinds of content, each handled the way that
 |---|---|---|
 | **Documents** | PDF, Word (.docx), PowerPoint (.pptx), HTML, Markdown, reStructuredText, text | Parsed to Markdown, cut into passages (chunks), embedded, and found by meaning **and** by exact words. |
 | **Tables** | CSV, TSV, Excel (.xlsx) | A short summary is indexed so search finds the right file; the answer comes from **exact SQL** (DuckDB) over the whole file. Rows are never embedded. |
-| **Code** | Server folders an admin connects | Never indexed. Explored live with find / grep / read tools, like a developer would. |
 
 `.eml` and `.xls` are refused at upload (415), before any key check.
 
@@ -46,7 +45,7 @@ permission rules.
 ┌────────────────────────────────────────────────────────────────┐
 │              THE CORE  (rag/app.py and below)                  │
 │                                                                │
-│ ingestion · search · tools · tables · code navigation          │
+│ ingestion · search · tools · tables                            │
 │ also used by: the `rag` command line and the MCP server        │
 └────────────────────────────────────────────────────────────────┘
                                  │
@@ -117,7 +116,6 @@ src/rag/
   search/           searcher (the retrieval pipeline), RRF fusion, rerankers
   store/            SQLite and Postgres manifest + embedding cache; per-document locks
   security/         secret scanning and redaction
-  code/             live code navigation (glob, grep in a separate process, read)
   eval/             retrieval metrics (golden.py) and the answer-evaluation system (section 13)
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
@@ -236,7 +234,7 @@ Pattern-based (`security/`), at three points:
 2. **After parsing, before embedding.** The workspace rule applies to the parsed text: **redact** (default) replaces
    each match inside its line, so line numbers and citations never shift; **skip** refuses the file (status *Not
    searchable*); **off** disables the scan.
-3. **Tables** are redacted before SQL sees them (section 5); **code** results are redacted as they are returned.
+3. **Tables** are redacted before SQL sees them (section 5).
 
 It is a safety net, not a guarantee.
 
@@ -460,20 +458,11 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
   lines are handled; a header with no rows is an empty table. Excel formula cells give the value Excel last saved.
 - **Measured:** a 6.3 GB CSV (45M rows) converted in 18 s with a 395 MB peak; queries took 0.1–0.9 s.
 
-## 6. Code folders
+## 6. Source code (not supported)
 
-Admins list server folders (`CODE_ROOTS`, checked when saved, applied at once). Code is **never indexed or copied**.
-The assistant explores it live:
-
-| Tool | Does |
-|---|---|
-| `glob_files` | Find files by path pattern (`src/**/test_*.py`). |
-| `grep_code` | Exact text or regex search; path, line, match, optional context. Runs in a separate process stopped after 20 s, so a hostile pattern cannot hang the server. |
-| `read_code` | A line range, at most 400 lines, line-numbered so it can be cited. |
-
-These work for every language because they only read text. Safety: only files under the listed folders; `..`,
-outside absolute paths and symlinks that leave a folder are refused; `.env` files, private keys, credential files
-and the app's own data folder are invisible; secrets in results are redacted. Access is *admins* or *everyone*.
+This workspace answers from **documents and tables** only. Source code files are refused at upload and never
+indexed; there are no code-search tools. Live code search (find files, grep, read lines) existed until December 2026
+and was removed to keep the app focused; it is kept in git under the tag `code-search-last` for a separate app.
 
 ---
 
@@ -554,7 +543,7 @@ only) and the 1,200-character neighbour cap.
 | Failure | Mitigation |
 |---|---|
 | The question's wording differs from the document | Dense search; the agent rephrases and searches again |
-| Exact code, id or number | Keyword search; exact code tools |
+| Exact code, id or number | Keyword search |
 | A chunk lost its context ("it", "the above") | Title and section path in every embedding; neighbours on request (`get_chunk_context`) |
 | Wrong version (v1 vs v2) | Version metadata and filters; the version is cited ("latest preferred" ranking is not built) |
 | Answer spread over several chunks | `get_chunk_context`; `read_section`; the agent loop |
@@ -616,7 +605,6 @@ ignored.
 | `get_document_outline`, `read_section`, `read_file_range` | Navigate a long document; a section up to 12,000 characters; up to 400 lines. |
 | `list_documents` | What exists, by folder or kind. |
 | `describe_table`, `query_table`, `query_tables` | Schema, then exact SQL (section 5). |
-| `glob_files`, `grep_code`, `read_code` | Live code (section 6), only when code folders are connected. |
 | `find_uploaded_files`, `replace_uploaded_file` | Web only (`api/filetools.py`). Replacing needs a file attached to the very message that asks, the right to change the target, and a question back when names are ambiguous. The attached copy is removed after the replace; the person replacing pays for re-embedding. |
 
 Every tool runs **as the asking person** and sees only what they may see. Each result is cut at 14,000 characters (and to
@@ -788,7 +776,7 @@ not count).
 **Settings** (`settings.py`). `SPECS` is the single list: key, scope (`user` or `workspace`), kind, label, bounds,
 default. `PUT /api/settings/{scope}` validates every value (all or nothing), stores it, and for workspace settings
 builds the effective settings (environment defaults + saved overrides) and calls `App.refresh`, which swaps, live, the
-searcher and ingest configuration, the parser router, the embedder, the reranker and the code navigator. No restart.
+searcher and ingest configuration, the parser router, the embedder and the reranker. No restart.
 
 **The one expensive change: embedding identity.** Changing the embedding provider, model or vector size changes what a
 stored vector means, so vectors from the two models cannot share an index. It needs `confirm_reindex` and is refused
@@ -825,13 +813,13 @@ new version.
 - **Authentication and sessions:** section 10. **Authorisation** on the server for every route; permission filters
   inside the search index, not after it.
 - **Secrets never reach a service** (unless the rule is *off*): refused before a paid parser, scanned again before
-  embedding, redacted before SQL, redacted from code results (section 4.4).
+  embedding, redacted before SQL (section 4.4).
 - **Prompt injection:** tool results are quoted data and the prompt says so; file names are cleaned (`safe_name`)
   before the model sees them; the assistant has no tool that can send data out, and the page's Content-Security-Policy
   blocks images and connections to other sites; replacing a file needs a file attached to that message and the right
   to change the target. The `safety` question set (24 questions over 16 hostile documents, plus leak requests) tests this.
 - **Resource limits:** upload size, per-member storage, parser page limit, 8 answers at once, lookups per question,
-  table query time (10 s) and memory, tool output (14,000 characters each, 120,000 per answer), code grep (20 s).
+  table query time (10 s) and memory, tool output (14,000 characters each, 120,000 per answer).
 - **MCP is deny-by-default** (section 14).
 - **Honest limits:** whoever can read both the database and the sealing key can read saved keys and memory notes.
   Secret scanning is pattern-based. A scanned PDF has no text to check before it goes to the parser.
@@ -1254,7 +1242,7 @@ activity view of an answer (every model call, tool call and result), and the ser
 | Hybrid search, fused by rank, then a cross-encoder | Each retriever covers the other's blind spot; ranks are comparable where scores are not; the reranker gives the biggest single gain. |
 | The agent writes the queries | It knows the conversation, so no separate rewriter is needed, and it can search again. |
 | Tables by SQL, never by embedding rows | Counts and totals must be exact. |
-| Code explored live, not indexed | Code changes constantly, so an index is always slightly wrong and costs money to refresh; exact names are what grep is best at. Trade-off: vague "where do we handle X?" questions need good search words, and huge repositories make each question slower. |
+| No source code | The app is for documents and tables; code search (removed December 2026) belongs in a separate app built for it. |
 | Qdrant server only, no embedded mode | Only the real engine is tested. |
 | Everyone brings their own keys | On a shared deployment nobody pays for anyone else. |
 | Warn about stale answers with an appended note, never edit history | Keeps the provider's prompt cache valid; the newest note restates everything that is out of date. |
@@ -1272,7 +1260,7 @@ activity view of an answer (every model call, tool call and result), and the ser
   runs). The app does no OCR of its own: scanned pages are read only by the parser (Docling's OCR is off by default and has
   not been checked on scanned files).
 - **Not built:** `git diff` change detection and commit SHAs in citations, records for ignored files, "latest version
-  preferred" ranking, doc-versus-code conflict detection, a code index, version history of uploads, automatic model
+  preferred" ranking, version history of uploads, automatic model
   routing (parked: each person keeps one model).
 - **Chat history is not rewritten** when a quoted file is deleted; freshness is per file, not per passage.
 - **Memory** is capped by size, has no admin view, and is not shared between people.
@@ -1283,7 +1271,7 @@ activity view of an answer (every model call, tool call and result), and the ser
   evidence through parse, chunk, search, rerank and citation; RAGAS-style answer scores and a regression gate;
   **Langfuse** for tracing and monitoring real requests (the only observability tool in the plan: Cloud for public test
   documents, self-hosted before any private one; not the evaluation gate); the mid-chat replace check (G9) in the full
-  eval run; evals for code search, live web search (once built) and MCP; larger question sets.
+  eval run; evals for live web search (once built) and MCP; larger question sets.
 
 ---
 
@@ -1351,9 +1339,6 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Accounts** (admins) | | | | |
 | Who can create an account | `signup_mode` | admin | closed | Admins can always add people themselves from the People page. |
 | Storage for each member's own files (MB) | `member_storage_mb` | admin | 500 | Protects the server on a public deployment. 0 = no limit. |
-| **Code folders** (admins) | | | | |
-| Who may explore code | `code_access` | admin | admins | Code is read live, never copied. |
-| Code folders | `code_roots` | admin | [] | Folders on the server that hold your repositories. The assistant can search and read files in them. |
 
 ## Appendix B · Web routes
 

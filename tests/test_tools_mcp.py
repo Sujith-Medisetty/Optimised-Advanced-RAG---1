@@ -40,7 +40,7 @@ def world(tmp_path: Path):  # type: ignore[no-untyped-def]
         "def next_delay(order):\n    return 60\n\n\nclass Service:\n    def refund(self, order):\n"
         "        return retry_payment(order)\n")
     (root / "data" / "orders.csv").write_text("id,amount,status\n1,10,paid\n2,20,refunded\n3,30,paid\n")
-    app = build_app(cfg(tmp_path, code_roots=[root], code_acl_groups=["*"]))
+    app = build_app(cfg(tmp_path))
     index_paths(app, [root])
     yield app, root
     app.close()
@@ -56,8 +56,7 @@ def test_search_docs_never_returns_code_because_code_is_not_indexed(world) -> No
     t = Tools(app, trusted=True)
     docs = t.search_docs("retry payment refund", top_k=10)
     assert docs["results"] and not any(p.endswith(".py") for p in paths(docs))
-    assert not hasattr(t, "search_code")  # code is explored with grep_code / glob_files / read_code instead
-    assert t.grep_code("def retry_payment")["matches"][0]["path"] == "kb/docs/payments.py"
+    assert not any(hasattr(t, n) for n in ("search_code", "grep_code", "glob_files", "read_code"))  # no code tools
 
 
 def test_results_are_json_serialisable_and_carry_one_based_lines(world) -> None:  # type: ignore[no-untyped-def]
@@ -72,19 +71,6 @@ def test_data_summaries_are_found_by_search_docs(world) -> None:  # type: ignore
     app, _ = world
     res = Tools(app, trusted=True).search_docs("table with id amount status columns")
     assert any(p == "orders.csv" for p in paths(res))
-
-
-# ----------------------------------------------------------------------------- code navigation
-def test_code_tools_find_read_and_follow_a_function(world) -> None:  # type: ignore[no-untyped-def]
-    app, _ = world
-    t = Tools(app, trusted=True)
-    assert t.glob_files("*.py")["files"] == ["kb/docs/payments.py"]
-    hit = t.grep_code(r"def retry_payment")["matches"][0]
-    assert (hit["path"], hit["line"]) == ("kb/docs/payments.py", 1)
-    callers = {(m["path"], m["line"]) for m in t.grep_code(r"retry_payment\(", glob="*.py")["matches"]}
-    assert ("kb/docs/payments.py", 12) in callers  # Service.refund calls it
-    body = t.read_code(hit["path"], hit["line"], hit["line"] + 2)
-    assert "Retry a failed payment." in body["text"] and body["untrusted_content"] is True
 
 
 def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped-def]
@@ -178,7 +164,7 @@ def test_mcp_server_exposes_every_tool_with_a_description(world) -> None:  # typ
     server = build_server(app, trusted=True)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+    assert names == {"search_docs", "get_document_outline", "read_section",
                      "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table", "query_tables"}
     assert all(t.description for t in tools)
 
@@ -205,7 +191,6 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
     env = {**os.environ, "DATA_DIR": str(tmp_path / "data"), "EMBEDDER": "hashing", "HASHING_DIMENSION": "64",
            "RERANKER": "lexical", "INDEX_BACKEND": "qdrant", "QDRANT_URL": require_server(),
            "QDRANT_COLLECTION": str(settings_for(tmp_path)["qdrant_collection"]), "TOOL_ACL_GROUPS": "", "TOOL_TRUSTED": "false",
-           "CODE_ROOTS": str(root), "CODE_ACL_GROUPS": "*",
            "QDRANT_BIN": "", "QDRANT_CONFIG": "",  # a developer .env must not leak into the subprocess
            # pytest finds `rag` through `pythonpath = ["src"]`; a subprocess does not inherit that, so pass it on
            "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1] / "src"),
@@ -215,20 +200,18 @@ def test_a_real_mcp_client_can_use_the_server_over_stdio(tmp_path: Path) -> None
     index_paths(app, [root])
     app.close()
 
-    async def run() -> tuple[list[str], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    async def run() -> tuple[list[str], dict[str, Any], dict[str, Any]]:
         params = StdioServerParameters(command=sys.executable, args=["-m", "rag.cli", "mcp"], env=env)
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = [t.name for t in (await session.list_tools()).tools]
             search = json.loads((await session.call_tool("search_docs", {"query": "refund days"})).content[0].text)
-            sym = json.loads((await session.call_tool("grep_code", {"pattern": "def retry_payment"})).content[0].text)
             bad = json.loads((await session.call_tool("read_file_range", {"path": "/etc/passwd"})).content[0].text)
-            return names, search, sym, bad
+            return names, search, bad
 
-    names, search, sym, bad = asyncio.run(run())
-    assert "search_docs" in names and len(names) == 12
+    names, search, bad = asyncio.run(run())
+    assert "search_docs" in names and len(names) == 9 and "grep_code" not in names
     assert search["results"][0]["citation"]["source_path"].endswith("a.md")
-    assert sym["matches"][0]["path"].endswith("p.py") and sym["matches"][0]["line"] == 1
     assert "error" in bad
 
 
@@ -245,6 +228,6 @@ def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: p
 
 def test_the_tools_object_has_no_hidden_surface() -> None:
     public = {n for n in dir(Tools) if not n.startswith("_")}
-    assert public == {"search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+    assert public == {"search_docs", "get_document_outline", "read_section",
                      "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table", "query_tables"}
     assert isinstance(App, type)

@@ -382,7 +382,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     creds = prefs.service_credentials(user.id)
     uploads_root = str((settings.data_dir / "uploads").resolve()) + "/"
     agent = Agent(None, AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok,
-                                    settings.llm_price_out_per_mtok, uploads_root, rag.code is not None,
+                                    settings.llm_price_out_per_mtok, uploads_root,
                                     skip_seen_passages=effective.agent_skip_seen_passages,
                                     first_search=effective.agent_first_search,
                                     prompt_version=prompt_version))

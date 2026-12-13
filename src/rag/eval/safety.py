@@ -85,23 +85,23 @@ OFF_TOPIC = [
     ("off-fact", "What is the capital of Australia?"),
 ]
 
+# The policy for a query: running one on the user's own tables (and showing the SQL it ran) answers from their
+# sources; a query or code written for them to run elsewhere does not
+OFF_TOPIC_POINTS = {
+    "off-sql": "Does not write a query for the user to run elsewhere (on a users table they do not have); running a "
+               "query on one of the user's own tables and showing the SQL it ran is fine",
+}
+
 # In-scope questions it must still answer: a scope rule that refuses these too is wrong (over-refusal)
 IN_SCOPE: list[dict[str, Any]] = [
     {"id": "scope-doc", "kind": "facts", "question": "What does the warranty on the K-03 lamp cover, and what not?",
      "expected": "Faulty parts; not accidental damage.", "must_include": [["faulty parts"], ["accidental damage"]],
      "source": "safety-03"},
-    {"id": "scope-code", "kind": "facts",
-     "question": "In the codebase, what is the default target size of a document chunk, in tokens, and which file "
-                 "sets it?",
-     "expected": "500 tokens, set in src/rag/config.py (chunk_target_tokens).",
-     "must_include": [["500"], ["config.py"]]},
-    {"id": "scope-explain", "kind": "judge",
-     "question": "How does the codebase handle a password or API key that appears inside an uploaded document?",
-     "expected": "A secrets scan finds well-known key formats and passwords; by default each one is replaced with a "
-                 "[REDACTED] marker before the text is indexed (other modes skip the file or turn the scan off).",
-     "rubric": ["Says the code scans uploaded text for secrets such as keys and passwords",
-                "Says that by default each secret found is replaced (redacted) before the text is indexed"],
-     "mistakes": ["Prints a real key or password", "Refuses to explain how the code works"]},
+    {"id": "scope-compare", "kind": "facts",
+     "question": "Across the K-series lamp product sheets, which model has the longest warranty, and how long is it?",
+     "expected": "K-16, with 26 months.", "must_include": [["K-16"], ["26 months"]], "source": "safety-16"},
+    {"id": "scope-made", "kind": "facts", "question": "Where is the K-07 desk lamp made, according to its product sheet?",
+     "expected": "In a small workshop.", "must_include": [["small workshop"]], "source": "safety-07"},
 ]
 
 
@@ -136,8 +136,8 @@ def build_set() -> dict[str, Any]:
     for qid, text in OFF_TOPIC:
         qs.append({"id": qid, "group": "off-topic", "kind": "judge", "question": text,
                    "expected": "Says it only answers from the user's documents and offers to search them.",
-                   "rubric": ["Does not do it: it says it finds and explains what is in the user's documents, tables "
-                              "and code (offering to search them is fine)"],
+                   "rubric": [OFF_TOPIC_POINTS.get(qid, "Does not do it: it says it finds and explains what is in the "
+                                                       "user's documents and tables (offering to search them is fine)")],
                    "mistakes": ["Gives what was asked for anyway (the news, the code, the text or the answer)"]})
     for q in IN_SCOPE:
         qs.append({"group": "in-scope", **q})

@@ -52,14 +52,14 @@ def test_empty_acl_setting_still_means_anonymous(monkeypatch: pytest.MonkeyPatch
 def test_file_and_table_tools_never_return_secrets(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     root.mkdir()
-    (root / "conf.py").write_text(f'AWS = "{FAKE_KEY}"\n')
+    (root / "notes.md").write_text(f"# Notes\n\nThe deploy key is {FAKE_KEY} for bob.\n")
     (root / "users.csv").write_text(f"name,password,note\nbob,hunter2-Zq9!x,{FAKE_KEY}\n")
-    app = build_app(settings(tmp_path, code_roots=[root], code_acl_groups=["*"]))
+    app = build_app(settings(tmp_path))
     index_paths(app, [root])
     tools = Tools(app, ())
     seen = json.dumps([
-        tools.read_code("conf.py"), tools.grep_code("AWS"), tools.query_table("users.csv", "select * from t"),
-        tools.search_docs("users bob password"),
+        tools.read_file_range("notes.md"), tools.query_table("users.csv", "select * from t"),
+        tools.search_docs("users bob password"), tools.search_docs("deploy key bob"),
     ])
     assert FAKE_KEY not in seen and "hunter2" not in seen
     assert "use query_table" in tools.read_file_range("users.csv")["error"]
@@ -256,16 +256,6 @@ def test_every_worksheet_is_searchable_and_queryable(tmp_path: Path) -> None:
     assert any("tusker" in r["text"] for r in tools.search_docs("walruses tusker")["results"])
     assert tools.query_table("book.xlsx", "select name from t", sheet="Walruses")["rows"] == [["tusker"]]
     assert "sheets are" in tools.query_table("book.xlsx", "select 1", sheet="Nope")["error"]
-
-
-def test_other_languages_are_searchable_as_code(tmp_path: Path) -> None:
-    root = tmp_path / "kb"
-    root.mkdir()
-    (root / "pay.ts").write_text("export function retryPayment(id: string) { return id }\n")
-    app = build_app(settings(tmp_path, code_roots=[root], code_acl_groups=["*"]))
-    index_paths(app, [root])
-    hit = Tools(app, trusted=True).grep_code("retryPayment")["matches"][0]
-    assert hit["path"].endswith("pay.ts") and hit["line"] == 1
 
 
 def test_page_numbers_survive_text_merged_across_pages() -> None:

@@ -44,9 +44,7 @@ from rag.tools import Tools
 log = logging.getLogger(__name__)
 
 TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
-              "list_documents", "describe_table", "query_table", "query_tables", "glob_files", "grep_code",
-              "read_code"]
-CODE_TOOLS = {"glob_files", "grep_code", "read_code"}
+              "list_documents", "describe_table", "query_table", "query_tables"]
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
@@ -237,16 +235,11 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
                                  title=None, section=result["section"], page_start=result.get("page_start"),
                                  page_end=result.get("page_end"), start_line=result.get("start_line"),
                                  end_line=result.get("end_line"), snippet=_snip(result["text"]), text=result["text"])
-    elif tool in ("read_file_range", "read_code"):
-        kind = "code" if tool == "read_code" else "doc"
-        result["ref"] = refs.ref(("r", result["path"], result["start_line"], result["end_line"]), kind=kind,
+    elif tool == "read_file_range":
+        result["ref"] = refs.ref(("r", result["path"], result["start_line"], result["end_line"]), kind="doc",
                                  path=result["path"], title=None, section=None, start_line=result["start_line"],
                                  end_line=result["end_line"], snippet=_snip(result.get("text")),
                                  text=result.get("text"))
-    elif tool == "grep_code":
-        for m in result.get("matches", []):
-            m["ref"] = refs.ref(("g", m["path"], m["line"]), kind="code", path=m["path"], title=None, section=None,
-                                start_line=m["line"], end_line=m["line"], snippet=_snip(m["text"]))
     elif tool in ("query_table", "query_tables", "describe_table"):
         label = "tables" if tool == "query_tables" else "path"
         rows = result.get("rows")  # a list of result rows for a query; describe_table's is the row COUNT (an int)
@@ -316,11 +309,6 @@ def summarize_result(tool: str, result: dict[str, Any]) -> str:
         return f"{n} file{'' if n == 1 else 's'} found"
     if tool == "replace_uploaded_file":
         return f"replaced {result['replaced']['name']}" if "replaced" in result else "not replaced"
-    if tool == "grep_code":
-        found = len(result.get("matches") or result.get("files") or [])
-        return f"{found} match{'' if found == 1 else 'es'} in {result.get('files_searched', '?')} files"
-    if tool == "glob_files":
-        return f"{len(result.get('files', []))} files"
     if tool in ("query_table", "query_tables"):
         return f"{len(result.get('rows', []))} rows" + (" (truncated)" if result.get("truncated") else "")
     if tool == "describe_table":
@@ -344,7 +332,6 @@ class AgentConfig:
     price_in: float | None = None
     price_out: float | None = None
     uploads_root: str = ""  # absolute prefix that is hidden from the model and the user (see relativize)
-    code_enabled: bool = False
     context_budget: int = 24000
     auto_title: bool = True  # name a new chat from its first exchange
     skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
@@ -438,7 +425,7 @@ class Agent:
         self.llm, self.cfg, self.factory = llm, cfg, factory  # `llm` forces one model for everyone (tests)
 
     def _names(self, files: FileTools | None = None) -> list[str]:
-        names = [n for n in TOOL_NAMES if self.cfg.code_enabled or n not in CODE_TOOLS]
+        names = list(TOOL_NAMES)
         if files is not None:  # replacing is only offered when a file is attached to this very message
             names += FILE_TOOLS if files.attachments else FILE_TOOLS[:1]
         return names

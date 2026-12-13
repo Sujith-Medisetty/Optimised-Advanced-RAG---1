@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 CHUNK = 1024 * 1024
 _SAFE = re.compile(r"[^A-Za-z0-9._() \-]")
 
-# The steps of each kind of file, in order. Source code is not here: it is never ingested (see PIPELINE_BLUEPRINT).
+# The steps of each kind of file, in order. Source code files are refused at upload (see check_type).
 DOC_PLAN: Plan = [("upload", "Upload"), ("fingerprint", "Fingerprint"), ("parse", "Parse to Markdown"),
                   ("redact", "Scan for secrets"), ("chunk", "Split into chunks"), ("diff", "Diff against last version"),
                   ("embed", "Embed changed chunks"), ("index", "Write to index")]
@@ -156,8 +156,8 @@ class UploadManager:
     def check_type(name: str) -> None:
         kind, _ = classify(Path(name))
         if kind in ("code_python", "code_other"):
-            raise UploadError("Source code is not uploaded: it is explored live from the configured code folders "
-                              "(CODE_ROOTS).", 415)
+            raise UploadError("Source code files are not accepted: this workspace answers from documents and "
+                              "tables.", 415)
         # .eml has no parser in the web app and old .xls cannot be converted: refuse them now instead of failing later
         if kind not in ("doc", "data") or Path(name).suffix.lower() in (".eml", ".xls"):
             raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "

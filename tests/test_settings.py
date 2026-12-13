@@ -145,46 +145,14 @@ def test_a_rejected_key_is_reported_without_leaking_it(stack: Any) -> None:
     assert "API key" in err["message"] and SECRET not in r.text
 
 
-# ------------------------------------------------------------------------------------ code folders
-def test_admins_add_code_folders_from_the_ui_and_the_assistant_can_use_them(stack: Any, tmp_path: Path) -> None:
+# ------------------------------------------------------------------------- no code folders any more
+def test_code_folder_settings_were_removed(stack: Any) -> None:
     _, ctx = stack
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "pay.py").write_text("def refund(order):\n    return order.total\n")
-    admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
-    assert ctx.rag.code is None
-    for bad in ("relative/path", "/definitely/not/here", str(repo / "pay.py"), "/", "/etc", "/private/etc",
-                str(Path.home()), str(ctx.settings.data_dir), str(ctx.settings.data_dir / "uploads")):
-        assert put(admin, "workspace", code_roots=[bad]).status_code == 400, bad
-    assert put(alice, "workspace", code_roots=[str(repo)]).status_code == 400  # members cannot
-    assert put(admin, "workspace", code_roots=[str(repo)]).status_code == 200
-    assert ctx.rag.code is not None  # live, no restart
-    assert admin.get("/api/overview").json()["repos"] and alice.get("/api/overview").json()["repos"] == []
-    out = ctx.rag.code and ctx.agent.cfg.code_enabled
-    assert out
-    put(admin, "workspace", code_access="everyone")
-    assert alice.get("/api/overview").json()["repos"]
-    put(admin, "workspace", code_roots=[])
-    assert ctx.rag.code is None and not ctx.agent.cfg.code_enabled
-
-
-def test_a_project_that_contains_the_apps_data_folder_is_allowed_but_the_data_stays_hidden(stack: Any) -> None:
-    """The app's own repository holds ./data: adding it must work, without exposing the keys and database."""
-    _, ctx = stack
-    project = ctx.settings.data_dir.parent  # contains data/ (app.db, .settings_key, uploads)
-    (project / "app.py").write_text("def main():\n    return 1\n")
-    (ctx.settings.data_dir / "notes.txt").write_text("the database password is hunter2\n")
     admin = as_user(stack, "admin")
-    assert put(admin, "workspace", code_roots=[str(project)]).status_code == 200
-    code = ctx.rag.code
-    assert code is not None
-    seen = [p.name for p in code.walk()]
-    assert "app.py" in seen and "notes.txt" not in seen and "app.db" not in seen and ".settings_key" not in seen
-    from rag.code.nav import CodeError
-
-    for hidden in (ctx.settings.data_dir / "notes.txt", ctx.settings.data_dir / ".settings_key"):
-        with pytest.raises(CodeError):
-            code.resolve(str(hidden))
+    for key, value in (("code_roots", [str(ctx.settings.data_dir.parent)]), ("code_access", "everyone")):
+        r = put(admin, "workspace", **{key: value})
+        assert r.status_code == 400 and "Unknown setting" in r.text, key
+    assert not hasattr(ctx.rag, "code") and not hasattr(ctx.settings, "code_roots")
 
 
 # ------------------------------------------------------------------- everyone brings their own keys

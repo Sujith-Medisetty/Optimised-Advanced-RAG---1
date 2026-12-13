@@ -1,4 +1,4 @@
-import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, Code2, FileText, Paperclip, FolderSearch, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
+import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, FileText, Paperclip, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
@@ -27,9 +27,6 @@ function stepInfo(s: Step): { icon: ReactNode; label: string; detail?: string } 
     case "describe_table": return { icon: <Table2 className={ic} />, label: "Inspected a table", detail: String(i.path ?? "") };
     case "query_table": return { icon: <Table2 className={ic} />, label: "Ran a query on a table", detail: String(i.sql ?? "") };
     case "query_tables": return { icon: <Table2 className={ic} />, label: `Joined ${(i.files as string[] | undefined)?.length ?? "several"} tables`, detail: String(i.sql ?? "") };
-    case "glob_files": return { icon: <FolderSearch className={ic} />, label: `Found files matching ${q(i.pattern)}` };
-    case "grep_code": return { icon: <Code2 className={ic} />, label: `Searched code for ${q(i.pattern)}` };
-    case "read_code": return { icon: <Code2 className={ic} />, label: `Read code${lines}`, detail: String(i.path ?? "") };
     default: return { icon: <Wrench className={ic} />, label: s.name };
   }
 }

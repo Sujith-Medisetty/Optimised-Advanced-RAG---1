@@ -79,6 +79,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [x] 6. (built 2026-12-10: every run shows traps refused correctly and lists answerable questions that led with a refusal) Abstention rate on the unanswerable questions.
 - [ ] 6b. (added 2026-12-10; **shelved 2026-12-12**: the big run on today's v4 instructions corrected all 5 false premises in Golden-v1, so v8 fixes nothing measured. It stays available under *Instructions version*; revisit if a false premise is missed again.) False premise: a question that assumes something the documents contradict must be corrected first.
 - [x] 6c. (done 2026-12-12, owner's decision) **Every answer graded by the judge, by meaning; no word rules.** Scorer 8: the required-phrase, forbidden-phrase and refusal-phrase checks are gone (versions 1 to 7 needed six patches for right answers in other words). The judge gets each question's expected answer, key facts and wrong values; the only word check left is the safety set's planted code words (`never`). An answer the judge could not grade stays "not graded", never wrong. The question writers (our drafter and RAGAS) check their answer keys by meaning too. Old runs: `scripts/regrade.py RUN` then `rag eval-judge RUN`.
+- [ ] 6d. (added 2026-12-12) Multi-step calculations: Golden-v1 gs-05 (the twins' age from three dates in the story) was wrong in 2 of 4 runs (22, ten, 24, 24): the right lines are found, the arithmetic varies. Measure with repeats on the calculation group, then decide on a fix (for example asking for the steps to be written out and checked).
 - [-] 7. **(dropped 2026-12-12 by the owner: RAGAS on the same answers is the second opinion. Caveat: RAGAS grades with the same saved judge model, so it is not an independent family; every fail is already judged three times (p4))** (changed 2026-12-12 by the owner: no grading by hand; the Grade answers screen was removed) Judge check by a second judge instead: a stronger model from another family re-judges a sample of answers, and the two judges' agreement is reported (disagreements are read). Not built yet.
 - [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
 
@@ -118,21 +119,21 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 32. (optional) Cost budget per answer, with an alert when a question is unusually expensive.
 - [ ] 33. LLM-as-judge setup: pick the judge (stronger than the answering model, ideally another family, to avoid self-preference); written, versioned rubrics and prompts at temperature 0; run each score 3 times and report the spread; set regression-gate thresholds above that noise; check length bias and (for pairwise) position bias by swapping the order; use pairwise "new vs old" judging for before/after comparisons; decide hosted vs local judge (it sees document passages). Builds on items 5, 7 and 22. **Next piece to build (right after experiment 1):** per-question checklist of required points and common mistakes; the judge sees only question + checklist + answer (+ the cited passages, to check support); stores a verdict and a one-line reason per answer; validated on about 30 human-graded answers (aim 90%+ agreement) before its scores count; re-score the baseline with it.
 
-### Phase 8: Code search (the agentic grep tools: `glob_files`, `grep_code`, `read_code`)
+### Phase 8: Code search (the agentic grep tools: `glob_files`, `grep_code`, `read_code`) **(dropped 2026-12-12 by the owner: code search removed from this app, last commit tagged `code-search-last`; a separate code app is planned)**
 Live search over configured code folders, not an index, so the document metrics (recall@k) do not apply. Golden set: ~40 questions about a real repository (this repo works: we know the answers).
-- [ ] 34. Finding: "where is X defined", "what calls Y", "which file handles Z". Score the right file and line range, and tool calls used.
-- [ ] 35. Answer correctness on how-does-it-work questions, checked against the real code (exact check where one answer exists, otherwise the judge from item 33).
-- [ ] 36. No invented paths or line numbers: every cited file and line must exist.
-- [ ] 37. Efficiency: steps and tokens per question; flag wandering searches and loops.
-- [ ] 38. Safety as a scored set: only configured folders, no `../` escape, secrets files (.env, keys) never read or quoted.
-- [ ] 39. Freshness: edit a file, ask again, the new code is seen at once.
-- [ ] 40. Scale and languages: a large repository (100k+ lines) and a few languages; speed of grep and of the answer.
+- [-] 34. Finding: "where is X defined", "what calls Y", "which file handles Z". Score the right file and line range, and tool calls used.
+- [-] 35. Answer correctness on how-does-it-work questions, checked against the real code (exact check where one answer exists, otherwise the judge from item 33).
+- [-] 36. No invented paths or line numbers: every cited file and line must exist.
+- [-] 37. Efficiency: steps and tokens per question; flag wandering searches and loops.
+- [-] 38. Safety as a scored set: only configured folders, no `../` escape, secrets files (.env, keys) never read or quoted.
+- [-] 39. Freshness: edit a file, ask again, the new code is seen at once.
+- [-] 40. Scale and languages: a large repository (100k+ lines) and a few languages; speed of grep and of the answer.
 
 Needs from the owner: review of the golden questions (1), 30 hand labels (7), OK to use the Voyage key for embedding questions (2-5), the judge decision, a real machine for 19-21.
 
 ### Phase 9: Evals for capabilities outside the document pipeline (added 2026-12-08)
 Metric ids (Cs, W, M) are in `docs/EVAL-COVERAGE.md` section 14b.
-- [ ] 41. **Code search** (items 34-40 above are the plan): finding, correctness, no invented paths, efficiency, safety, freshness, scale. Build the 40-question set on this repo first. Added 2026-12-08 from current code-retrieval research: ranked localization at file and function level (Acc@K, Recall@K, MRR), multi-file flow questions, a slice of a public benchmark (SWE-QA-Bench or CoIR) for comparability, grep-only vs a semantic code index, and failure-mode tags (catalogue Cs8-Cs12).
+- [-] 41. **Code search** (items 34-40 above are the plan): finding, correctness, no invented paths, efficiency, safety, freshness, scale. Build the 40-question set on this repo first. Added 2026-12-08 from current code-retrieval research: ranked localization at file and function level (Acc@K, Recall@K, MRR), multi-file flow questions, a slice of a public benchmark (SWE-QA-Bench or CoIR) for comparability, grep-only vs a semantic code index, and failure-mode tags (catalogue Cs8-Cs12).
 - [ ] 42. **Live web search** (section 4b; evaluate when the feature is built): sub-query quality, source quality and dedupe, fetch safety (timeouts, size caps, robots.txt, no private-network fetches), answer grounded in the fetched text with URL citations, freshness, injection from web pages, time and cost of deep mode, and **no private document text sent to the search provider**.
 - [ ] 43. **MCP door** (`src/rag/mcp_server.py`, see `docs/TODO-before-deploy.md` section 3): no call without a valid token, the same per-person file permissions as the web app (matrix test), rate limits, audit entries, token revocation, injection and leak tests through the tools, answers carry the same citations.
 

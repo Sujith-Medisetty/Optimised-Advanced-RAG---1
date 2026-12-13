@@ -20,15 +20,14 @@ function pages(s: Source) {
 function Passage({ s, active, group }: { s: Source; active: boolean; group: Source[] }) {
   const [view, setView] = useState<View | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
-  const canText = !!s.start_line && s.kind !== "table";
+  const canText = !!s.start_line && s.kind === "doc";  // older chats may hold code citations: shown, not loaded
   const where = [tidy(s.section), pages(s)].filter(Boolean).join(" · ");
-  const code = s.kind === "code";
 
   async function load() {
     setState("loading");
     try {
       const end = Math.min(s.end_line ?? s.start_line!, s.start_line! + MAX_LINES - 1);
-      const q = new URLSearchParams({ path: s.path, start: String(s.start_line), end: String(end), kind: code ? "code" : "doc" });
+      const q = new URLSearchParams({ path: s.path, start: String(s.start_line), end: String(end) });
       setView(await api<View>(`/api/source?${q}`));
       setState("idle");
     } catch { setState("error"); }
@@ -52,12 +51,9 @@ function Passage({ s, active, group }: { s: Source; active: boolean; group: Sour
         </div>
       </div>
       {state === "loading" && <div className="mt-2 text-xs text-muted flex items-center gap-1.5"><Spinner className="size-3.5" /> Loading</div>}
-      {view && (code
-        ? <pre className="mt-2.5 text-xs leading-5 font-mono bg-surface2 rounded-lg p-2.5 overflow-x-auto">{view.text.split("\n").map((line, i) => (
-            <div key={i} className={cx("whitespace-pre", view.start_line + i >= view.highlight[0] && view.start_line + i <= view.highlight[1] && "bg-accentsoft -mx-2.5 px-2.5")}>{line}</div>))}</pre>
-        : <div className="mt-2.5 prose-answer text-[13px] rounded-lg bg-surface2/70 p-3 max-h-72 overflow-y-auto"><Markdown remarkPlugins={[remarkGfm]} components={{ img: ({ alt }) => <span className="text-muted">[image{alt ? `: ${alt}` : ""} not shown]</span> }}>{hit}</Markdown></div>)}
+      {view && (<div className="mt-2.5 prose-answer text-[13px] rounded-lg bg-surface2/70 p-3 max-h-72 overflow-y-auto"><Markdown remarkPlugins={[remarkGfm]} components={{ img: ({ alt }) => <span className="text-muted">[image{alt ? `: ${alt}` : ""} not shown]</span> }}>{hit}</Markdown></div>)}
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        {canText && !view && state !== "loading" && <button onClick={load} className="text-xs text-accent hover:underline cursor-pointer">{state === "error" ? "Could not load. Try again" : code ? "Show the lines" : "Show the full passage"}</button>}
+        {canText && !view && state !== "loading" && <button onClick={load} className="text-xs text-accent hover:underline cursor-pointer">{state === "error" ? "Could not load. Try again" : "Show the full passage"}</button>}
         {view && <button onClick={() => setView(null)} className="text-xs text-muted hover:text-fg cursor-pointer">Hide passage</button>}
       </div>
     </motion.div>

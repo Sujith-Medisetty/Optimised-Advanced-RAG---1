@@ -3,15 +3,14 @@ export type SignupMode = "closed" | "approval" | "open";
 export type MissingKey = { key: string; label: string; why: string };
 export type Person = User & { disabled: boolean; reset_requested?: number | null; files: number; bytes: number; chats: number; keys: string[]; usage: { answers: number; cost_usd: number } };
 export type SignupRequest = { id: string; email: string; name: string; status: "pending" | "rejected"; created: number };
-export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; code: boolean; upload_max_mb: number; context_budget: number };
+export type Me = { user: User; llm: boolean; model: string | null; model_source: "you" | null; model_hint: string | null; missing_keys: MissingKey[]; pending_requests: number; upload_max_mb: number; context_budget: number };
 export type Doc = {
   id: string; filename: string; space: "company" | "personal"; size: number; kind: "table" | "document";
   status: "queued" | "indexing" | "ready" | "skipped" | "failed"; note: string; chunks: number;
   created: number; updated: number;
   stale?: boolean; // read by an older pipeline: reading it again applies later fixes
 };
-export type Repo = { name: string; files: number; truncated: boolean; languages: { name: string; files: number }[] };
-export type Overview = { documents: number; tables: number; repos: Repo[]; problems: number; company: number; personal: number };
+export type Overview = { documents: number; tables: number; problems: number; company: number; personal: number };
 
 export type StageStatus = "pending" | "running" | "ok" | "failed" | "skipped";
 export type Stage = { key: string; label: string; status: StageStatus; ms: number | null; detail: Record<string, unknown> };
@@ -23,7 +22,7 @@ export type Run = {
 };
 export type RunsResponse = { runs: Run[]; counts: { running: number; queued: number; succeeded: number; failed: number } };
 export type LaneStage = { key: string; label: string; what: string };
-export type Lane = { kind: "document" | "table" | "code"; title: string; subtitle: string; indexed: boolean; summary?: string; stages: LaneStage[]; ask?: LaneStage[] };
+export type Lane = { kind: "document" | "table"; title: string; subtitle: string; indexed: boolean; summary?: string; stages: LaneStage[]; ask?: LaneStage[] };
 
 export type Source = {
   n: number; kind: "doc" | "code" | "table"; path: string; title: string | null; section: string | null;

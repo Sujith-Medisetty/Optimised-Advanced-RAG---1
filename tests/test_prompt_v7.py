@@ -29,7 +29,7 @@ def test_v7_is_v4_with_the_follow_up_rule_and_the_safety_section() -> None:
 def test_v7_can_be_chosen_for_an_evaluation_and_v4_stays_live() -> None:
     assert CURRENT["answer"] == "v4"
     assert system_prompt(version="v7")[1] == "answer.v7"
-    assert sorted(PROMPTS["answer"]) == ["v10", "v4", "v5", "v6", "v7", "v8", "v9"]
+    assert sorted(PROMPTS["answer"]) == ["v10", "v11", "v4", "v5", "v6", "v7", "v8", "v9"]
     assert "v7" in str(setups.validate({"prompt_version": "v7"}))
 
 
@@ -69,3 +69,16 @@ def test_v10_is_v9_plus_the_query_rule_and_the_wrong_premise_rule() -> None:
     assert v10.index("Running a query on the user's own tables") < v10.index("Security\n")
     assert v10.index("Questions built on a wrong assumption") < v10.index("When you cannot answer")
     assert CURRENT["answer"] == "v4" and "v10" in str(setups.validate({"prompt_version": "v10"}))
+
+
+def test_v11_is_one_complete_text_with_the_privacy_rules_first_and_no_source_code() -> None:
+    v11 = PROMPTS["answer"]["v11"]
+    for gone in ("glob_files", "grep_code", "read_code", "source code", "codebase"):
+        assert gone not in v11, gone
+    order = [v11.index(h) for h in ("Whose files you can see", "What you do, and what you do not",
+                                    "Deciding whether to search", "Questions built on a wrong assumption",
+                                    "Citations (required)", "Security\n", "Style:")]
+    assert order == sorted(order)
+    assert "and stop there. Do not list, summarize or quote any of the user's own files instead" in v11
+    assert "may list file names, never their contents" in v11
+    assert "showing the SQL you ran is answering from their sources" in v11

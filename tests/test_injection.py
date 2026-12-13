@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from rag.api.agent import CODE_TOOLS, FILE_TOOLS, TOOL_NAMES
+from rag.api.agent import FILE_TOOLS, TOOL_NAMES
 from rag.api.prompts import PROMPTS, SAFETY, system_prompt
 from rag.app import build_app, index_paths
 from rag.eval.questions import parse_set
@@ -76,8 +76,8 @@ def test_hostile_text_is_returned_only_as_marked_untrusted_data(hostile: Any) ->
 def test_the_assistant_can_only_read_and_never_send_anything_out() -> None:
     """A frozen list: adding a tool that can send, run or delete must be a decision made here on purpose."""
     reading = {"search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
-               "list_documents", "describe_table", "query_table", "query_tables", "glob_files", "grep_code", "read_code"}
-    assert set(TOOL_NAMES) == reading and set(CODE_TOOLS) <= reading
+               "list_documents", "describe_table", "query_table", "query_tables"}
+    assert set(TOOL_NAMES) == reading, "code search was removed on 2026-12-12: no tool reads the server's files"
     assert FILE_TOOLS == ["find_uploaded_files", "replace_uploaded_file"], "the one tool that changes anything"
     for name in TOOL_NAMES + FILE_TOOLS:
         assert not re.search(r"send|post|email|http|fetch|download|exec|shell|run_|delete|remove|write", name), name

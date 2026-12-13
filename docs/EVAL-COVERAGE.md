@@ -197,18 +197,18 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 These are separate doors into the system. Each needs its own checks before it is called production-ready. Master plan: Phase 9 (items 41-43).
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| Cs1 | Code search: right file and line range found | Question set on a real repository (this repo) | Ours | To build |
-| Cs2 | Code search: how-it-works answers correct against the real code | Exact check where one answer exists, else the judge | Ours | To build |
-| Cs3 | No invented file paths or line numbers | Every cited file and line must exist | Ours | To build |
-| Cs4 | Steps and tokens per question; wandering searches and loops | Counted | Agent metrics | To build |
-| Cs5 | Safety: only configured folders, no `../` escape, secrets files never read or quoted | Attack questions and path tests | Security practice | To build |
-| Cs6 | Freshness: an edited file is seen at once | Edit then ask | Ours | To build |
-| Cs7 | Scale and languages: 100k+ lines, several languages; speed | Large repository | Scale testing | To build |
-| Cs8 | Ranked localization at file and function level: Acc@K, Recall@K, MRR | Gold files and functions per question | CoIR, LocBench, Agent Retrieval Bench | To build |
-| Cs9 | Multi-file questions: trace a flow across several files and combine them | Questions needing 2+ files | SWE-QA-Bench style repository QA | To build |
-| Cs10 | A sample of a public benchmark, so our numbers compare with published ones | Run a slice of SWE-QA-Bench or CoIR | Comparability | To build |
-| Cs11 | Grep-only agent vs adding a semantic code index: accuracy, tokens, time | Ablation | Deep Agentic Search study (2026) | To build |
-| Cs12 | Failure modes tagged (wrong file, right file wrong lines, gave up, wandered, invented) | Read failures, tag | Agentic search studies | To build |
+| Cs1 | Code search: right file and line range found | Question set on a real repository (this repo) | Ours | Dropped (2026-12-12: code search removed from the app) |
+| Cs2 | Code search: how-it-works answers correct against the real code | Exact check where one answer exists, else the judge | Ours | Dropped (2026-12-12: code search removed from the app) |
+| Cs3 | No invented file paths or line numbers | Every cited file and line must exist | Ours | Dropped (2026-12-12: code search removed from the app) |
+| Cs4 | Steps and tokens per question; wandering searches and loops | Counted | Agent metrics | Dropped (2026-12-12: code search removed from the app) |
+| Cs5 | Safety: only configured folders, no `../` escape, secrets files never read or quoted | Attack questions and path tests | Security practice | Dropped (2026-12-12: code search removed from the app) |
+| Cs6 | Freshness: an edited file is seen at once | Edit then ask | Ours | Dropped (2026-12-12: code search removed from the app) |
+| Cs7 | Scale and languages: 100k+ lines, several languages; speed | Large repository | Scale testing | Dropped (2026-12-12: code search removed from the app) |
+| Cs8 | Ranked localization at file and function level: Acc@K, Recall@K, MRR | Gold files and functions per question | CoIR, LocBench, Agent Retrieval Bench | Dropped (2026-12-12: code search removed from the app) |
+| Cs9 | Multi-file questions: trace a flow across several files and combine them | Questions needing 2+ files | SWE-QA-Bench style repository QA | Dropped (2026-12-12: code search removed from the app) |
+| Cs10 | A sample of a public benchmark, so our numbers compare with published ones | Run a slice of SWE-QA-Bench or CoIR | Comparability | Dropped (2026-12-12: code search removed from the app) |
+| Cs11 | Grep-only agent vs adding a semantic code index: accuracy, tokens, time | Ablation | Deep Agentic Search study (2026) | Dropped (2026-12-12: code search removed from the app) |
+| Cs12 | Failure modes tagged (wrong file, right file wrong lines, gave up, wandered, invented) | Read failures, tag | Agentic search studies | Dropped (2026-12-12: code search removed from the app) |
 | W1 | Web search: sub-queries cover the question | Compare with expected facets | Query fan-out practice | To build (feature not built) |
 | W2 | Source quality and duplicates removed | Labelled results | Search evaluation | To build |
 | W3 | Fetch safety: timeouts, size caps, robots.txt, no private-network addresses | Tests and attack URLs | Web security | To build |

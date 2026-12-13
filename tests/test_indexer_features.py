@@ -258,19 +258,14 @@ def test_the_indexer_never_indexes_its_own_data_directory(tmp_path: Path) -> Non
     app.close()
 
 
-def test_config_and_source_files_are_not_indexed_but_are_found_live(tmp_path: Path) -> None:
+def test_config_and_source_files_are_not_indexed(tmp_path: Path) -> None:
     root = tmp_path / "kb"
     root.mkdir()
     (root / "Dockerfile").write_text("FROM python:3.11-slim\nRUN pip install uvicorn\nCMD [\"uvicorn\", \"app:main\"]\n")
     (root / "settings.toml").write_text("[server]\nport = 8443\nworkers = 4\n")
-    app = build_app(cfg(tmp_path, code_roots=[root], code_acl_groups=["*"]))
+    app = build_app(cfg(tmp_path))
     run = index_paths(app, [root])
     assert run.indexed == 0 and app.index.count() == 0
-    from rag.tools import Tools
-
-    tools = Tools(app, groups=())
-    assert tools.grep_code("uvicorn", glob="Dockerfile")["matches"][0]["line"] == 2
-    assert tools.glob_files("*.toml")["files"] == ["kb/settings.toml"]
     app.close()
 
 

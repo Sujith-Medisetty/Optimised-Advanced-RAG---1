@@ -230,7 +230,7 @@ def test_bad_uploads_are_refused_with_a_clear_reason(stack: Any) -> None:
     def post(name: str, data: bytes) -> Any:
         return c.post("/api/documents", files={"file": (name, io.BytesIO(data))}, data={"space": "personal"})
 
-    assert post("app.py", b"print(1)").status_code == 415 and "explored live" in post("app.py", b"x").json()["detail"]
+    assert post("app.py", b"print(1)").status_code == 415 and "not accepted" in post("app.py", b"x").json()["detail"]
     assert post("movie.mp4", b"xx").status_code == 415
     assert post("empty.md", b"").status_code == 400
     assert post("big.md", b"a" * (1024 * 1024 + 10)).status_code == 413  # limit is 1 MB in this fixture
@@ -505,7 +505,7 @@ def test_every_tool_has_a_valid_schema() -> None:
     q = specs["query_tables"]["input_schema"]
     assert q["properties"]["files"] == {"type": "array", "items": {"type": "string"}} and q["required"] == ["files", "sql"]
     assert specs["search_docs"]["input_schema"]["properties"]["top_k"] == {"type": "integer"}
-    assert specs["grep_code"]["input_schema"]["properties"]["ignore_case"] == {"type": "boolean"}
+    assert not {"glob_files", "grep_code", "read_code"} & set(specs)  # code search was removed
     assert all(s["description"] for s in specs.values())
 
 
@@ -516,15 +516,14 @@ def test_sources_are_numbered_once_per_distinct_citation() -> None:
     r1 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha", "context_before": "x"}]}, refs)
     r2 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha"}]}, refs)
     assert r1["results"][0]["ref"] == r2["results"][0]["ref"] == 1 and "context_before" not in r1["results"][0]
-    g = annotate("grep_code", {"matches": [{"path": "repo/a.py", "line": 9, "text": "def f():"}]}, refs)
-    assert g["matches"][0]["ref"] == 2 and refs.sources[2]["kind"] == "code"
+    f = annotate("read_file_range", {"path": "company/b.md", "start_line": 1, "end_line": 2, "text": "beta"}, refs)
+    assert f["ref"] == 2 and refs.sources[2]["kind"] == "doc"
     assert annotate("search_docs", {"error": "boom"}, refs) == {"error": "boom"}
 
 
-def test_the_agent_without_code_roots_does_not_offer_code_tools(tmp_path: Path) -> None:
-    agent = Agent(None, AgentConfig(code_enabled=False))
-    assert "grep_code" not in agent._names() and "search_docs" in agent._names()
-    assert "grep_code" in Agent(None, AgentConfig(code_enabled=True))._names()
+def test_the_agent_offers_no_code_tools(tmp_path: Path) -> None:
+    names = Agent(None, AgentConfig())._names()
+    assert "search_docs" in names and not {"glob_files", "grep_code", "read_code"} & set(names)
 
 
 def test_slow_logins_do_not_leak_whether_an_email_exists(stack: Any) -> None:
@@ -634,36 +633,19 @@ def test_runs_disappear_with_their_file_and_the_list_has_counts(stack: Any) -> N
     assert alice.get("/api/pipeline/runs").json()["runs"] == []
 
 
-def test_overview_counts_what_the_user_can_ask_about_and_lists_code_repositories(stack: Any, tmp_path: Path) -> None:
+def test_overview_counts_what_the_user_can_ask_about(stack: Any, tmp_path: Path) -> None:
     _, ctx = stack
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     upload(admin, ctx, "refunds.md", POLICY, "company")
     upload(as_user(stack, "bob"), ctx, "salaries.md", SALARY)
     upload(alice, ctx, "t.csv", "a,b\n1,2\n")
     o = alice.get("/api/overview").json()
-    assert (o["documents"], o["tables"], o["company"], o["personal"], o["repos"]) == (1, 1, 1, 1, [])
-    from rag.code.nav import CodeNavigator
-
-    repo = tmp_path / "svc"
-    (repo / "src").mkdir(parents=True)
-    (repo / "src" / "a.py").write_text("x = 1\n")
-    (repo / "src" / "b.py").write_text("y = 2\n")
-    (repo / "README.md").write_text("# hi\n")
-    (repo / ".env").write_text("SECRET=1\n")
-    ctx.rag.code = CodeNavigator([repo])
-    ctx.settings.code_acl_groups[:] = ["*"]
-    o = alice.get("/api/overview").json()
-    assert o["repos"][0]["name"] == "svc" and o["repos"][0]["files"] == 3  # the secret file is not counted
-    assert o["repos"][0]["languages"][0] == {"name": "Python", "files": 2}
-    ctx.settings.code_acl_groups[:] = ["ops"]
-    ctx.code_overview._cache = None  # type: ignore[union-attr]
-    assert alice.get("/api/overview").json()["repos"] == []  # no access, no listing
+    assert (o["documents"], o["tables"], o["company"], o["personal"]) == (1, 1, 1, 1) and "repos" not in o
 
 
-def test_blueprint_describes_documents_tables_and_code(stack: Any) -> None:
+def test_blueprint_describes_documents_and_tables(stack: Any) -> None:
     lanes = as_user(stack, "alice").get("/api/pipeline/blueprint").json()["lanes"]
-    assert [lane["kind"] for lane in lanes] == ["document", "table", "code"]
-    assert lanes[2]["indexed"] is False and [s["key"] for s in lanes[2]["stages"]] == ["discover", "search", "read"]
+    assert [lane["kind"] for lane in lanes] == ["document", "table"]
     assert [s["key"] for s in lanes[0]["stages"]][-3:] == ["diff", "embed", "index"]
 
 

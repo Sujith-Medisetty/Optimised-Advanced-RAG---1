@@ -1,8 +1,8 @@
-import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Code2, Cpu, Database, Equal, FileSpreadsheet, FileText, Fingerprint, Hash, History, Info, Layers, Link2, Loader2, Minus, Plus, RefreshCw, Scissors, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
+import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Cpu, Database, Equal, FileSpreadsheet, FileText, Fingerprint, Hash, History, Info, Layers, Link2, Loader2, Minus, Plus, RefreshCw, Scissors, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import type { Lane, Overview, Run, RunsResponse, Stage } from "../types";
+import type { Lane, Run, RunsResponse, Stage } from "../types";
 import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
 
 const KIND: Record<Run["kind"], { label: string; icon: typeof FileText }> = {
@@ -222,11 +222,11 @@ function RunCard({ run, open, onToggle, onRetry }: { run: Run; open: boolean; on
   );
 }
 
-function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | null }) {
-  const icons = { document: FileText, table: FileSpreadsheet, code: Code2 };
+function Blueprint({ lanes }: { lanes: Lane[] }) {
+  const icons = { document: FileText, table: FileSpreadsheet };
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted max-w-3xl">Each kind of content has its own flow. Documents are split into passages and every passage is embedded. Tables only get a short summary embedded, and their numbers come from SQL over the whole file at question time. Code is never copied: it is searched live.</p>
+      <p className="text-sm text-muted max-w-3xl">Each kind of content has its own flow. Documents are split into passages and every passage is embedded. Tables only get a short summary embedded, and their numbers come from SQL over the whole file at question time.</p>
       {lanes.map((lane, li) => {
         const Icon = icons[lane.kind];
         return (
@@ -257,9 +257,6 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
                   </ol>
                 </>
               )}
-              {lane.kind === "code" && (
-                <div className="mt-4 rounded-xl bg-warnsoft/60 text-[13px] px-4 py-3 leading-relaxed">No ingestion run exists for code on purpose: there is nothing to keep in sync. A commit is visible to the assistant the moment it is on disk.{overview && overview.repos.length > 0 && <> Currently reachable: <b>{overview.repos.map((r) => `${r.name} (${fmtNum(r.files)} files)`).join(", ")}</b>.</>}</div>
-              )}
             </Card>
           </motion.div>
         );
@@ -268,7 +265,7 @@ function Blueprint({ lanes, overview }: { lanes: Lane[]; overview: Overview | nu
   );
 }
 
-export function PipelinePage({ overview, focus, clearFocus }: { overview: Overview | null; focus: string | null; clearFocus: () => void }) {
+export function PipelinePage({ focus, clearFocus }: { focus: string | null; clearFocus: () => void }) {
   const [data, setData] = useState<RunsResponse | null>(null);
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [tab, setTab] = useState<"runs" | "how">("runs");
@@ -307,7 +304,7 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
         <PageHeader title="Pipeline" subtitle="Each file from upload to searchable, step by step." actions={<Segmented label="View" value={tab} onChange={setTab} items={[{ id: "runs", label: "Runs" }, { id: "how", label: "How it works" }]} />} />
         <AnimatePresence mode="wait" initial={false}>
           {tab === "how" ? (
-            <motion.div key="how" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease}><Blueprint lanes={lanes} overview={overview} /></motion.div>
+            <motion.div key="how" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease}><Blueprint lanes={lanes} /></motion.div>
           ) : (
             <motion.div key="runs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease}>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -323,7 +320,6 @@ export function PipelinePage({ overview, focus, clearFocus }: { overview: Overvi
               ) : (
                 <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} onRetry={(run) => void retryRun(run)} />)}</AnimatePresence></ul>
               )}
-              <Card className="mt-6 px-4 py-3 flex items-start gap-3 text-[13px] text-muted"><Code2 className="size-4 mt-0.5 shrink-0" /><span><b className="text-fg">Source code has no runs.</b> It is never ingested, so there is nothing to wait for. See “How it works”.</span></Card>
             </motion.div>
           )}
         </AnimatePresence>

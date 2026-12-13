@@ -128,7 +128,7 @@ def test_a_personal_upload_of_source_code_is_not_indexed(tmp_path: Path) -> None
     app = build_app(cfg(tmp_path))
     run = index_one(app, up / "script.py", owner_id="alice")
     app.close()
-    assert run.indexed == 0 and sum(run.skipped.values()) == 1  # code is explored live, only by permitted callers
+    assert run.indexed == 0 and sum(run.skipped.values()) == 1  # source code is never indexed
 
 
 def test_overlapping_rules_cannot_make_a_restricted_document_public() -> None:

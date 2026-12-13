@@ -1,50 +1,8 @@
-"""What the workspace contains and how each kind of content is processed (shown on the Sources and Pipeline pages)."""
+"""How each kind of content is processed (shown on the Pipeline page)."""
 
 from __future__ import annotations
 
-import time
-from collections import Counter
-from pathlib import Path
 from typing import Any
-
-from rag.code.nav import CodeError, CodeNavigator
-
-LANGUAGES = {
-    ".py": "Python", ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript", ".jsx": "JavaScript",
-    ".java": "Java", ".kt": "Kotlin", ".go": "Go", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".cs": "C#",
-    ".c": "C", ".h": "C", ".cpp": "C++", ".swift": "Swift", ".sql": "SQL", ".sh": "Shell", ".md": "Markdown",
-    ".json": "JSON", ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML", ".html": "HTML", ".css": "CSS",
-}
-CACHE_SECONDS = 120.0
-
-
-class CodeOverview:
-    """File counts per code repository, cached because walking a big repository takes a moment."""
-
-    def __init__(self) -> None:
-        self._cache: tuple[float, list[dict[str, Any]]] | None = None
-
-    def repos(self, nav: CodeNavigator) -> list[dict[str, Any]]:
-        if self._cache and time.monotonic() - self._cache[0] < CACHE_SECONDS:
-            return self._cache[1]
-        out = [scan_repo(nav, root) for root in nav.roots]
-        self._cache = (time.monotonic(), out)
-        return out
-
-
-def scan_repo(nav: CodeNavigator, root: Path) -> dict[str, Any]:
-    counts: Counter[str] = Counter()
-    files = 0
-    truncated = False
-    try:
-        for p in nav.walk(root):
-            files += 1
-            counts[LANGUAGES.get(p.suffix.lower(), "Other")] += 1
-    except CodeError:
-        truncated = True
-    langs = [{"name": n, "files": c} for n, c in counts.most_common(6)]
-    return {"name": root.name, "files": files, "truncated": truncated, "languages": langs}
-
 
 # What happens to each kind of content. The Pipeline page shows this next to the real runs.
 BLUEPRINT: list[dict[str, Any]] = [
@@ -82,11 +40,5 @@ BLUEPRINT: list[dict[str, Any]] = [
          {"key": "describe", "label": "describe_table", "what": "Reads the exact column names and types from the file before any query is written."},
          {"key": "query", "label": "query_table / query_tables", "what": "Read-only SQL (DuckDB) over the whole file, or a join of several files. Own process, 10 s limit, 1.5 GB memory, at most 200 rows back."},
          {"key": "answer", "label": "Answer from the result", "what": "The numbers in the answer are the query's result, and the SQL is shown in the activity view."},
-     ]},
-    {"kind": "code", "title": "Source code", "subtitle": "Any language, any repository",
-     "indexed": False, "stages": [
-         {"key": "discover", "label": "Find files", "what": "glob_files walks the repository live, skipping build folders, symlinks and secret files."},
-         {"key": "search", "label": "Search text", "what": "grep_code runs a regular-expression search in a separate process with a deadline."},
-         {"key": "read", "label": "Read lines", "what": "read_code returns only the lines needed, with secrets redacted."},
      ]},
 ]

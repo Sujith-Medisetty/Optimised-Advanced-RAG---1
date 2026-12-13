@@ -1,4 +1,4 @@
-import { ArrowUp, FileText, FolderGit2, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
+import { ArrowUp, FileText, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
@@ -195,7 +195,6 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
                   <button onClick={() => go("sources")} className="mt-5 group inline-flex items-center gap-3 rounded-xl border border-line bg-surface hover:border-linestrong px-3.5 py-2 text-[13px] text-muted hover:text-fg transition-colors cursor-pointer">
                     <span className="inline-flex items-center gap-1.5"><FileText className="size-3.5" /><b className="text-fg font-semibold tabular">{overview.documents}</b> documents</span>
                     <span className="inline-flex items-center gap-1.5"><Table2 className="size-3.5" /><b className="text-fg font-semibold tabular">{overview.tables}</b> tables</span>
-                    {overview.repos.length > 0 && <span className="inline-flex items-center gap-1.5"><FolderGit2 className="size-3.5" /><b className="text-fg font-semibold tabular">{overview.repos.length}</b> code {overview.repos.length === 1 ? "repo" : "repos"}</span>}
                   </button>
                 )}
                 {!me.llm && <div className="mt-4 flex flex-wrap items-center justify-center gap-2"><Badge tone="warn">{me.model_hint ?? "Add your API key in Settings to start chatting."}</Badge><Button size="sm" variant="primary" onClick={() => go("settings")}><KeyRound className="size-3.5" /> Open Settings</Button></div>}

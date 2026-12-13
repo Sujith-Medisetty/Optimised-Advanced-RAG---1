@@ -29,7 +29,7 @@ from rag.api.freshness import answer_tag, build_notice, stale_answers
 from rag.api.live import LiveRuns
 from rag.api.memory import MemoryError_, MemoryService, extract_markers, honour_saves, style_suggestions
 from rag.api.models import LLMError, list_models
-from rag.api.overview import BLUEPRINT, CodeOverview
+from rag.api.overview import BLUEPRINT
 from rag.api.passage import readable
 from rag.api.prompts import safe_name
 from rag.api.settings import SettingsError, SettingsService
@@ -83,7 +83,6 @@ class Ctx:
     limiter: auth.LoginLimiter
     chat_slots: threading.BoundedSemaphore
     signup_limiter: auth.LoginLimiter | None = None
-    code_overview: CodeOverview | None = None
     memory: MemoryService | None = None
     evals: EvalJobs | None = None
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
@@ -284,13 +283,13 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         mgr.quota_mb = int(prefs.workspace_value("member_storage_mb"))
         model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
-                          str(mgr.root) + "/", built.code is not None,
+                          str(mgr.root) + "/",
                           skip_seen_passages=settings.agent_skip_seen_passages,
                           first_search=settings.agent_first_search)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
-                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0), CodeOverview())
+                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0))
         app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
         app.state.ctx.evals = EvalJobs(settings, evals_view.store_path(settings.data_dir))
         mgr.start()
@@ -534,7 +533,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def health(request: Request) -> dict[str, Any]:
         c = ctx_of(request)
         s = c.settings
-        return {"ok": True, "embedder": s.embedder, "reranker": s.reranker, "code": c.rag.code is not None}
+        return {"ok": True, "embedder": s.embedder, "reranker": s.reranker}
 
     @api.post("/api/auth/login")
     def login(body: LoginBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
@@ -656,7 +655,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 "model_hint": None if forced or setup else c.prefs.model_hint(user),
                 "missing_keys": c.prefs.missing_keys(user),
                 "pending_requests": (c.db.pending_requests() + c.db.reset_requests()) if user.is_admin else 0,
-                "code": c.rag.code is not None, "upload_max_mb": c.settings.upload_max_mb,
+                "upload_max_mb": c.settings.upload_max_mb,
                 "context_budget": setup.context_budget if setup else 24000}
 
     @api.patch("/api/me")
@@ -807,20 +806,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return FileResponse(rec["stored_path"], filename=rec["filename"])
 
     # ------------------------------------------------------------------------- overview / pipeline
-    def code_allowed(c: Ctx, user: User) -> bool:
-        allowed = set(c.settings.code_acl_groups)
-        return c.rag.code is not None and ("*" in allowed or (user.is_admin and bool(allowed)))
-
     @api.get("/api/overview")
     def overview(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
-        """Everything the user can ask about: documents, tables and code repositories."""
+        """Everything the user can ask about: documents and tables."""
         c = ctx_of(request)
         docs = [r for r in c.db.uploads() if can_see(r, user)]
         kinds = [upload_json(r)["kind"] for r in docs]
-        repos: list[dict[str, Any]] = []
-        if code_allowed(c, user) and c.rag.code is not None and c.code_overview is not None:
-            repos = c.code_overview.repos(c.rag.code)
-        return {"documents": kinds.count("document"), "tables": kinds.count("table"), "repos": repos,
+        return {"documents": kinds.count("document"), "tables": kinds.count("table"),
                 "problems": sum(r["status"] in ("failed", "skipped") for r in docs),
                 "company": sum(r["space"] == "company" for r in docs),
                 "personal": sum(r["space"] == "personal" for r in docs)}
@@ -861,25 +853,23 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         return result
 
     @api.get("/api/source")
-    def source(path: str, request: Request, start: int = 1, end: int = 0, kind: str = "doc",
+    def source(path: str, request: Request, start: int = 1, end: int = 0,
                user: User = Depends(current_user)) -> dict[str, Any]:
         """The exact lines a citation points to, with a little context, read as the logged-in user."""
         c = ctx_of(request)
         lo = max(1, start - 4)
         hi = (end or start) + 4
         tools = tools_for(c, user)
-        out = tools.read_code(path, lo, hi) if kind == "code" else tools.read_file_range(path, lo, hi)
+        out = tools.read_file_range(path, lo, hi)
         out = relativize(out, str(c.uploads.root) + "/")
         if "error" in out:
             raise HTTPException(404, str(out["error"]))
-        shown: str | None = None
-        if kind != "code":  # a document passage: readable text (no line numbers, real tables), only the cited lines
-            rows = str(out["text"]).split("\n")
-            first, last = start - int(out["start_line"]), (end or start) - int(out["start_line"])
-            shown = readable(rows[max(0, first):max(0, last) + 1])
+        # a document passage: readable text (no line numbers, real tables), only the cited lines
+        rows = str(out["text"]).split("\n")
+        first, last = start - int(out["start_line"]), (end or start) - int(out["start_line"])
+        shown = readable(rows[max(0, first):max(0, last) + 1])
         return {"path": out["path"], "start_line": out["start_line"], "end_line": out["end_line"],
-                "highlight": [start, end or start], "text": out["text"],
-                **({"passage": shown} if shown is not None else {})}
+                "highlight": [start, end or start], "text": out["text"], "passage": shown}
 
     # -------------------------------------------------------------------------------------- chat
     @api.get("/api/conversations")
@@ -1099,10 +1089,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         switched = c.rag.refresh(effective)
         c.settings = effective
         c.prefs.set_policy(effective)
-        c.agent.cfg.code_enabled = c.rag.code is not None
         c.agent.cfg.skip_seen_passages = effective.agent_skip_seen_passages
         c.agent.cfg.first_search = effective.agent_first_search
-        c.code_overview = CodeOverview()
         return switched
 
     @api.get("/api/settings")

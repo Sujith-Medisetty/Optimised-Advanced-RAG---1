@@ -1,11 +1,11 @@
-import { AlertTriangle, Code2, Download, FileSpreadsheet, FileText, FolderGit2, FolderOpen, Globe, Lock, Plus, RefreshCw, Replace, Search, SearchX, Trash2, UploadCloud, Users, Workflow, X } from "lucide-react";
+import { AlertTriangle, Download, FileSpreadsheet, FileText, FolderOpen, Globe, Lock, Plus, RefreshCw, Replace, Search, SearchX, Trash2, UploadCloud, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ApiError, api, replaceFile, uploadFile } from "../api";
 import type { Doc, Me, Overview, SearchResult } from "../types";
 import { Badge, Button, Card, Dialog, Empty, PageHeader, Segmented, Skeleton, Spinner, cx, ease, fmtAgo, fmtBytes, fmtNum, spring, usePoll, useToast } from "../ui";
 
-type Tab = "all" | "documents" | "tables" | "code";
+type Tab = "all" | "documents" | "tables";
 type Pending = { name: string; pct: number; error?: string; done?: boolean };
 
 const STATUS: Record<Doc["status"], { tone: "ok" | "warn" | "bad" | "accent" | "neutral"; label: string; help: string }> = {
@@ -195,7 +195,6 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   const shown = useMemo(() => (docs ?? []).filter((d) =>
     (tab === "all" || (tab === "documents" && d.kind === "document") || (tab === "tables" && d.kind === "table")) &&
     (space === "all" || d.space === space) && (!q.trim() || d.filename.toLowerCase().includes(q.trim().toLowerCase()))), [docs, tab, space, q]);
-  const repos = (overview?.repos ?? []).filter((r) => !q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase()));
   const nameMatches = q.trim() ? shown.length : 0;
   const grouped = useMemo(() => {
     const m = new Map<string, NonNullable<SearchResult["results"]>>();
@@ -214,14 +213,12 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
     return n;
   }, [docs]);
 
-  const nDocs = overview?.documents ?? 0, nTables = overview?.tables ?? 0, nRepos = overview?.repos.length ?? 0;
-  const showFiles = tab !== "code";
-  const showCode = (tab === "code" || tab === "all") && nRepos > 0;
+  const nDocs = overview?.documents ?? 0, nTables = overview?.tables ?? 0;
 
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
-        <PageHeader title="Sources" subtitle="Documents, tables and code the assistant answers from."
+        <PageHeader title="Sources" subtitle="Documents and tables the assistant answers from."
           actions={<div className="flex gap-2">{failedCount > 0 && <Button onClick={() => void retryAll()}><RefreshCw className="size-4" /> Retry {failedCount} failed</Button>}<Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button></div>} />
 
         <div className="relative">
@@ -231,8 +228,8 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <Segmented label="Type" value={tab} onChange={setTab} items={[{ id: "all", label: "All", count: nDocs + nTables + nRepos }, { id: "documents", label: "Documents", count: nDocs }, { id: "tables", label: "Tables", count: nTables }, ...(nRepos ? [{ id: "code" as const, label: "Code", count: nRepos }] : [])]} />
-          {showFiles && <Segmented label="Space" value={space} onChange={setSpace} items={[{ id: "all", label: "All" }, { id: "company", label: "Everyone" }, { id: "personal", label: "Mine" }]} />}
+          <Segmented label="Type" value={tab} onChange={setTab} items={[{ id: "all", label: "All", count: nDocs + nTables }, { id: "documents", label: "Documents", count: nDocs }, { id: "tables", label: "Tables", count: nTables }]} />
+          <Segmented label="Space" value={space} onChange={setSpace} items={[{ id: "all", label: "All" }, { id: "company", label: "Everyone" }, { id: "personal", label: "Mine" }]} />
         </div>
         {!!overview?.problems && <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => go("pipeline")} className="mt-3 mr-2 inline-flex items-center gap-2 text-[13px] text-warn bg-warnsoft rounded-lg px-3 py-1.5 cursor-pointer"><AlertTriangle className="size-3.5" />{overview.problems} file{overview.problems > 1 ? "s are" : " is"} not searchable. See why on the Pipeline page.</motion.button>}
 
@@ -259,8 +256,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
           </motion.section>
         )}
 
-        {showFiles && (
-          <section className="mt-6" aria-label="Files">
+        <section className="mt-6" aria-label="Files">
             <h2 className="text-sm font-semibold mb-2.5 flex items-center gap-2">{q.trim() ? "File names" : "Files"} <span className="text-muted font-normal text-xs">{docs ? shown.length : ""}</span></h2>
             <Card className="overflow-hidden">
               {docs === null ? <div className="p-4 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div> : shown.length === 0 ? (
@@ -299,25 +295,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
                 </ul>
               )}
             </Card>
-          </section>
-        )}
-
-        {showCode && (
-          <section className="mt-8" aria-label="Code repositories">
-            <h2 className="text-sm font-semibold mb-1 flex items-center gap-2"><FolderGit2 className="size-4 text-muted" /> Code repositories</h2>
-            <p className="text-xs text-muted mb-3">Code is never copied or embedded. The assistant reads it live, so answers always match the files as they are right now.</p>
-            <div className="grid sm:grid-cols-2 gap-3">
-              {repos.map((r) => (
-                <motion.div key={r.name} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={ease}><Card className="p-4">
-                  <div className="flex items-center gap-2.5"><div className="size-9 rounded-lg bg-surface2 text-muted grid place-items-center"><Code2 className="size-4" /></div><div className="min-w-0"><div className="font-medium text-sm truncate">{r.name}</div><div className="text-xs text-muted tabular">{fmtNum(r.files)}{r.truncated ? "+" : ""} files</div></div></div>
-                  <div className="mt-3 flex h-1.5 rounded-full overflow-hidden bg-surface2" aria-hidden>{r.languages.map((l, i) => <div key={l.name} style={{ width: `${(l.files / Math.max(1, r.files)) * 100}%`, opacity: 1 - i * 0.14 }} className="bg-accent" />)}</div>
-                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">{r.languages.slice(0, 4).map((l) => <span key={l.name}>{l.name} <span className="tabular">{fmtNum(l.files)}</span></span>)}</div>
-                </Card></motion.div>
-              ))}
-            </div>
-          </section>
-        )}
-        {tab === "code" && nRepos === 0 && <Card className="mt-6"><Empty icon={<Code2 className="size-5" />} title="No code repositories" hint="Set CODE_ROOTS to the folders that hold your repositories." /></Card>}
+        </section>
       </div>
 
       <AnimatePresence>{dragging && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-40 grid place-items-center bg-accent/10 backdrop-blur-[2px] pointer-events-none"><div className="rounded-2xl border-2 border-dashed border-accent bg-surface px-10 py-8 text-center"><UploadCloud className="size-8 mx-auto text-accent" /><p className="mt-2 font-medium">Drop to add files</p></div></motion.div>}</AnimatePresence>

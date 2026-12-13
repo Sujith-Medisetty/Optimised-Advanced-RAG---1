@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 from rag import tables
-from rag.code.nav import CodeNavigator
 from rag.config import Settings
 from rag.discovery.classify import classify
 from rag.discovery.scanner import FileRecord, sha256_file, walk
@@ -199,7 +198,6 @@ class App:
     ingest: IngestConfig
     parse_cache: ParseCache
     store: SqliteStore  # local SQLite: manifest and embedding cache (unless Postgres is configured)
-    code: CodeNavigator | None
     pg: PostgresStore | None = None
     qdrant_proc: Any = None  # a Qdrant server this app started (stopped again on close); None if it was already up
     identity: str = ""  # which embedding setup the index was built with (see embedding_identity)
@@ -246,7 +244,6 @@ class App:
         self.ingest = ingest_config(s)
         self.router = router
         self.settings = s
-        self.code = CodeNavigator(s.code_roots, redact=_redactor(s), blocked=[s.data_dir]) if s.code_roots else None
         if switched and not ephemeral:
             remember_dimension(s, embedder)
         return switched
@@ -307,17 +304,12 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
-    code = CodeNavigator(s.code_roots, redact=_redactor(s), blocked=[s.data_dir]) if s.code_roots else None
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s, deferred), ingest_config(s),
-               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, code, pg, qdrant_proc,
+               ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, pg, qdrant_proc,
                identity, collection, pending, deferred)
 
 
 # ---------------------------------------------------------------------------------- helpers
-def _redactor(s: Settings) -> Callable[[str], str] | None:
-    return (lambda text: secrets.redact(text)[0]) if s.secrets_action != "off" else None
-
-
 def doc_id_for(path: Path) -> str:
     return uuid.uuid5(_DOC_NS, str(path.resolve())).hex
 
@@ -371,7 +363,7 @@ def pipeline_versions(app: App) -> dict[str, str]:
 
 
 _SOURCE_KIND = {"doc": "doc", "data": "data", "code_python": "code", "code_other": "code", "config": "code"}
-CODE_NOT_INDEXED = "source code is not indexed (agents search it live: see CODE_ROOTS)"
+CODE_NOT_INDEXED = "source code files are not indexed: this workspace answers from documents and tables"
 
 
 # ------------------------------------------------------------------------------------ results
@@ -433,7 +425,7 @@ def prepare(app: App, rec: FileRecord, roots: list[Path], versions: dict[str, st
     acl = tuple(x.strip() for x in rules.get("acl_groups", "").split(",") if x.strip())
     existing = app.manifest.get_doc(doc_id)
     dirty = app.manifest.is_dirty(doc_id) or force  # `force`: read the file again even though it looks unchanged
-    if source_kind == "code":  # code is explored live by the code tools; an older indexed copy must go
+    if source_kind == "code":  # source code is not part of this workspace; an older indexed copy must go
         return Prepared(path, doc_id, "remove" if existing else "skip", note=CODE_NOT_INDEXED)
     pv = versions[source_kind]
 

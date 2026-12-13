@@ -20,7 +20,6 @@ from typing import Any
 
 from rag import tables
 from rag.app import App
-from rag.code.nav import CodeError, CodeNavigator
 from rag.discovery.scanner import sha256_file
 from rag.index.base import SearchFilter, visible
 from rag.ingest.headings import clean_heading
@@ -122,51 +121,13 @@ class Tools:
     # --------------------------------------------------------------------------------- search
     def search_docs(self, query: str, top_k: int | None = None, product: str | None = None,
                     doc_version: str | None = None, path_prefix: str | None = None) -> dict[str, Any]:
-        """Search documentation and data summaries (not source code: use grep_code and the code tools for that).
+        """Search documentation and data summaries.
         `top_k` is how many passages to return; leave it out to use the workspace's setting."""
         flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
                         source_kinds=["doc", "data"])
         resp = self.app.searcher.search(query, flt, top_k=top_k)
         self.last_search = resp  # for the activity view only: how each passage ranked; never sent to the model
         return self._response(resp)
-
-    # ------------------------------------------------------------------------------- source code
-    # Code is not indexed: these tools explore the files live, like a coding agent does (find, search, read a few
-    # lines). Access: trusted callers, or callers in one of CODE_ACL_GROUPS ("*" = everyone).
-    def _code(self) -> CodeNavigator:
-        nav = self.app.code
-        if nav is None:
-            raise CodeError("no source code is configured (set CODE_ROOTS)")
-        allowed = self.app.settings.code_acl_groups
-        if self.groups is not None and "*" not in allowed and not set(self.groups) & set(allowed):
-            raise CodeError("you do not have access to the source code tools")
-        return nav
-
-    @staticmethod
-    def _code_result(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        try:
-            return _untrusted(fn())
-        except CodeError as exc:
-            return {"error": str(exc)}
-
-    def glob_files(self, pattern: str, path_prefix: str | None = None, limit: int = 200) -> dict[str, Any]:
-        """Find source files by path pattern, e.g. "*.py", "src/**/test_*.py", "Dockerfile". Paths look like
-        `<code root>/<file>`; pass them to read_code and grep_code."""
-        return self._code_result(lambda: self._code().glob(pattern, path_prefix, limit))
-
-    def grep_code(self, pattern: str, path_prefix: str | None = None, glob: str | None = None,
-                  ignore_case: bool = False, fixed_string: bool = False, context_lines: int = 0, limit: int = 50,
-                  files_only: bool = False) -> dict[str, Any]:
-        """Search the TEXT of source files with a regular expression (or a plain string with fixed_string=true).
-        Returns path, line number and the matching line (plus up to 5 context lines). Use `glob` ("*.py") and
-        `path_prefix` to narrow it. Exact names and error messages are found reliably."""
-        return self._code_result(lambda: self._code().grep(pattern, path_prefix, glob, ignore_case, fixed_string,
-                                                           context_lines, limit, files_only))
-
-    def read_code(self, path: str, start_line: int = 1, end_line: int = 200) -> dict[str, Any]:
-        """Read lines of a source file (1-based, inclusive, at most 400 lines), live from disk. Read just the part
-        you need: use a line number from a grep_code hit."""
-        return self._code_result(lambda: self._code().read(path, start_line, end_line))
 
     # ------------------------------------------------------------------------------ documents
     def get_document_outline(self, path: str) -> dict[str, Any]:
@@ -327,7 +288,7 @@ class Tools:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-for _name in ("search_docs", "glob_files", "grep_code", "read_code", "get_document_outline", "read_section",
+for _name in ("search_docs", "get_document_outline", "read_section",
               "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table",
               "query_tables"):
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))

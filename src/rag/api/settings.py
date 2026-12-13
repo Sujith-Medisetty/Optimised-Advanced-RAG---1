@@ -30,7 +30,6 @@ PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
 STYLES = ["concise", "balanced", "detailed"]
 EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"]  # how hard the model thinks (MiniMax `reasoning_effort`)
-MAX_ROOTS = 20
 WORKSPACE = "workspace"
 
 
@@ -38,7 +37,7 @@ WORKSPACE = "workspace"
 class Spec:
     key: str
     scope: str  # "user" | "workspace"
-    kind: str  # text | secret | number | choice | bool | list
+    kind: str  # text | secret | number | choice | bool | map
     label: str
     help: str = ""
     group: str = ""
@@ -202,21 +201,10 @@ SPECS: list[Spec] = [
     Spec("member_storage_mb", "workspace", "number", "Storage for each member's own files (MB)",
          "Protects the server on a public deployment. 0 = no limit.", "Accounts", lo=0, hi=1000000, integer=True,
          default=500),
-    Spec("code_access", "workspace", "choice", "Who may explore code", "Code is read live, never copied.",
-         "Code folders", ("admins", "everyone"), "admins"),
-    Spec("code_roots", "workspace", "list", "Code folders",
-         "Folders on the server that hold your repositories. The assistant can search and read files in them.",
-         "Code folders"),
 ]
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
 # workspace secrets that may still come from the server environment (older setups), and what they map to
 _URL_OK = {"http", "https"}
-_DENIED_ROOTS = {"/", "/etc", "/var", "/usr", "/bin", "/sbin", "/System", "/Library", "/private", "/dev", "/proc",
-                 "/sys", "/root", "/home", "/Users", "/Volumes", "/tmp", "/opt", "/boot", "/lib", "/run",
-                 "/private/var", "/private/tmp", "/private/etc"}  # whole-system folders: too broad to choose
-_DENIED_PREFIXES = ("/etc", "/private/etc", "/proc", "/sys", "/dev", "/boot", "/root")  # nothing inside these either
-
-
 class SettingsError(Exception):
     """The change was refused; the message is meant for the person who made it."""
 
@@ -236,34 +224,6 @@ class ModelSetup:
     price_in: float | None = None
     price_out: float | None = None
     thinking_effort: str = "default"
-
-
-def validate_code_root(raw: str, data_dir: Path | None = None) -> str:
-    """An absolute, existing folder that is not a system location, a hidden folder in the home directory (.ssh, .aws)
-    or where this app keeps its own data and keys. Returns its resolved path."""
-    text = raw.strip()
-    if not text or "\0" in text or "\n" in text:
-        raise SettingsError("Give a folder path.")
-    path = Path(text).expanduser()
-    if not path.is_absolute():
-        raise SettingsError(f"{text!r} is not an absolute path (it should start with / or ~).")
-    try:
-        real = path.resolve(strict=True)
-    except OSError as exc:
-        raise SettingsError(f"{text!r} does not exist on the server.") from exc
-    if not real.is_dir():
-        raise SettingsError(f"{text!r} is a file, not a folder.")
-    home = Path.home().resolve()
-    name = str(real)
-    if name in _DENIED_ROOTS or real == home or name.startswith(tuple(p + "/" for p in _DENIED_PREFIXES)):
-        raise SettingsError(f"{real} is too broad or private. Choose the folder of one project or repository.")
-    if home in real.parents and any(part.startswith(".") for part in real.relative_to(home).parts):
-        raise SettingsError(f"{real} is a hidden folder in your home directory (it may hold keys). Choose a project.")
-    if data_dir is not None:
-        mine = data_dir.resolve()
-        if real == mine or mine in real.parents:  # a project that contains the data folder is fine: it is hidden
-            raise SettingsError("That folder is this app's own data and keys. Choose a project folder.")
-    return name
 
 
 class SettingsService:
@@ -302,8 +262,6 @@ class SettingsService:
             return float(raw) if "." in raw and not spec.integer else int(float(raw))
         if spec.kind == "bool":
             return raw == "true"
-        if spec.kind == "list":
-            return list(json.loads(raw))
         if spec.kind == "map":
             return dict(json.loads(raw))
         return raw
@@ -339,8 +297,6 @@ class SettingsService:
             else:
                 raw = self._raw(scope, spec.key) if row is not None else None
                 shown = self._parse(spec, raw) if raw is not None else self._env_default(spec.key, spec)
-                if spec.key == "code_roots" and raw is None:
-                    shown = [str(p) for p in self.env.code_roots]
                 item.update(value=shown if shown is not None else spec.default, set=row is not None)
             if spec.key == "model_provider" and not user.is_admin:
                 item["choices"] = [c for c in spec.choices if c != "openai_compatible"]
@@ -393,13 +349,6 @@ class SettingsService:
             if any(len(k) > 200 or re.search(r"[\r\n\0]", k) for k in pairs):
                 raise SettingsError(f"{label}: that pattern is not valid.")
             return json.dumps(pairs)
-        if spec.kind == "list":
-            if not isinstance(value, list):
-                raise SettingsError(f"{label} must be a list.")
-            roots = list(dict.fromkeys(validate_code_root(str(v), self.env.data_dir) for v in value))
-            if len(roots) > MAX_ROOTS:
-                raise SettingsError(f"At most {MAX_ROOTS} folders.")
-            return json.dumps(roots)
         text = str(value).strip()
         if len(text) > 600 or re.search(r"[\r\n\0]", text):
             raise SettingsError(f"{label}: that value is not valid.")
@@ -499,13 +448,6 @@ class SettingsService:
         # the web app reads documents with LlamaParse only (Docling and Azure are command-line options)
         out.update(parser_default="llamaparse", parser_hard="", parser_fallback=[], parser_by_ext={}, parser_force={},
                    parser_hard_if_scanned=False)
-        if (raw := self.db.get_setting(WORKSPACE, "code_roots")) is not None:
-            out["code_roots"] = [Path(p) for p in json.loads(raw["value"])]
-        access = self._saved(WORKSPACE, "code_access")
-        if access:
-            out["code_acl_groups"] = ["*"] if access == "everyone" else ["admin"]
-        elif not self.env.code_acl_groups:
-            out["code_acl_groups"] = ["admin"]  # nothing chosen anywhere: admins may use the folders they add
         return out
 
     def connection(self, user: User) -> tuple[str, str, str]:
