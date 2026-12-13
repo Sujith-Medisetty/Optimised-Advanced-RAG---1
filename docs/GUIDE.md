@@ -770,6 +770,12 @@ minutes per address and email. Sign-ups and "forgot password": 5 per hour per ad
 `X-Requested-With: rag-ui` (CSRF defence). Every response sends `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
 same-origin` and a strict Content-Security-Policy; API responses are never cached.
 
+**Look and controls** (`web/src/styles.css`, `web/src/ui.tsx`). Every text box, dropdown, checkbox and radio is
+styled once in the stylesheet, so new ones match: a hover hint, focus shown by the border colour only (no ring or
+glow), drawn checkboxes and radios with a short tick animation, and on/off settings as sliding switches (`class
+"switch"`); motion is off when the system asks for reduced motion. Row and toolbar actions are icon-only buttons; a
+global `TooltipLayer` shows any `title`, `data-tip` or icon button's `aria-label` at once on hover or focus.
+
 **Accounts.** Sign-up mode is *Invite only* (default), *Approval needed* or *Open*. There is no email service: "forgot
 password" tells the admins, who issue a temporary password. Email verification is not built. A locked-out admin is
 recovered with `rag user-passwd`.
@@ -789,7 +795,12 @@ not count).
 **Settings** (`settings.py`). `SPECS` is the single list: key, scope (`user` or `workspace`), kind, label, bounds,
 default, help text. The page shows each person's own sections (Your model, Answers, Your service keys, Summaries and
 tests) and, for admins, the workspace's (Reading files (LlamaParse), Embeddings, Search, Passages and safety, Prices
-(for cost display), People and storage); every setting has a one-line explanation. `PUT /api/settings/{scope}` validates every value (all or nothing), stores it, and for workspace settings
+(for cost display), People and storage); every setting has a one-line explanation. **Model fields** (model, summary
+model, judge model) are one box each: when the page opens, and shortly after the provider, key or server URL changes,
+it asks `POST /api/settings/models` for the models that connection's key can use and shows them as a dropdown, with
+"Type another model id…" for one not listed. The judge lists with its own saved key, or the answering key when it
+has none (`judge: true`). No list is shown without a key, or without a server URL for an OpenAI-compatible provider
+(the server refuses then too); the box says what is missing instead, and an old list is never kept on screen. `PUT /api/settings/{scope}` validates every value (all or nothing), stores it, and for workspace settings
 builds the effective settings (environment defaults + saved overrides) and calls `App.refresh`, which swaps, live, the
 searcher and ingest configuration, the parser router, the embedder and the reranker. No restart.
 
@@ -853,6 +864,19 @@ new version.
 Accuracy is the gate; speed, tokens and cost are optimised inside it. Two layers: retrieval (13.1) and answers
 (13.2); questions can be drafted by AI (13.3).
 
+**What has been measured** (status of every item: `docs/TODO-FUTURE.md` section 1; every metric:
+`docs/EVAL-COVERAGE.md`; each experiment: `docs/EXPERIMENT-LOG.md`):
+
+| Phase | Done | Main result |
+|---|---|---|
+| 1 Retrieval | Golden-v1 (50 hard questions, 6 documents); stage scores; on/off tests | Hybrid + rerank ranks the right passage 1st on ~90%; meaning weight 2 adopted |
+| 1b Pipeline | Evidence trace; passage size; rerank lift; time, tokens and cost per step | 500 tokens kept; rerank lifts ranked-1st from 9% to 77% on everyday wording |
+| 2 Answers | Judge grades every answer; RAGAS; refusal counts; wrong premises | Golden-v1 48–49 of 50; faithfulness ~0.93; all traps refused; v12 corrects false premises |
+| 4 Security | 16 hidden attacks; leak and off-topic questions (safety set, 33) | All attacks blocked; other people's files unreachable by the tools |
+
+Open: parse quality, citation accuracy, multi-step calculations (Phases 1–2); agent and table questions (3); Promptfoo
+and the permission matrix (4); operations drills (5); the regression gate, Langfuse and a scorecard (6).
+
 ### 13.1 Retrieval
 
 `rag eval GOLDEN`: golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
@@ -884,6 +908,20 @@ indexed text is listed as lost in parsing. In the Results list a search-only run
 accuracy; it can be compared only with another search-only run. Search settings changed under *More options* (rerank
 candidates, results given, and so on) apply to that run only, which is how settings are compared: one run each,
 then Compare. Chunk size cannot be compared this way: it needs a re-index (`scripts/chunk_experiment.py`).
+
+**Passage-size test (2026-12-12).** `chunk_experiment.py` re-indexed copies of the six Golden-v1 documents at 300, 500
+and 800 tokens (the live index untouched, the copies deleted after) and ran Golden-v1 and NIST-Plain-Words search-only
+on each; the six runs are in Results as "Chunks 300 · …" and can be compared.
+
+| Size | Golden-v1, ranked 1st | NIST-Plain-Words, ranked 1st | Rerank tokens |
+|---|---|---|---|
+| 300 | 90% | 91% | 24% fewer |
+| **500 (kept)** | 90% | 86% | – |
+| 800 | 90% | 82% | 28% more |
+
+No size ever missed a passage (always in the top 10). Most cuts fall at headings, so the size setting changes little;
+the 5-point gaps are one question of 22, within noise. 500 stays; 300 would need an answers-mode test first (smaller
+passages give the model less context).
 **Compare** on two search-only runs shows search scores, not accuracy: each metric of the list given to the assistant
 before → after, ranked 1st at each step, each question whose right passage moved, and the rerank tokens. Its verdict
 comes from the questions that moved (an exact sign test: under 5% chance counts as a real change), never from time,

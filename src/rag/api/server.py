@@ -1168,7 +1168,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.post("/api/settings/models")
     def models(body: ModelsBody, request: Request, user: User = Depends(current_user),
                _: None = Depends(csrf)) -> dict[str, Any]:
-        """List the models the key can use. Uses the saved key unless one is typed in (so it can be tested first)."""
+        """List the models a key can use (`judge: true`: the judge's connection). Uses the saved key unless one is
+        typed in (so it can be tested first)."""
         c = ctx_of(request)
         saved_provider, saved_key, saved_url = (c.prefs.judge_connection(user) if body.judge
                                                 else c.prefs.connection(user))
