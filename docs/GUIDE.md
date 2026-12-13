@@ -145,7 +145,8 @@ tests/ eval/ scripts/ docs/   development, test data, tools and documents (not p
 `index_one` (in `app.py`) runs this for one file.
 
 - **Every step is timed and recorded;** that record is what the Pipeline page shows.
-- **After the read step,** a PDF's parse is checked against the PDF's own text, in the background (section 13.9);
+- **After the read step,** a PDF, Word, PowerPoint or HTML file's parse is checked against the file's own text, in
+  the background (section 13.9);
   the result shows under **Parse quality** on the file's run.
 - **The read step** also records pages, whether the text came from the parse cache, the pages paid for and (with a
   price per page set) their cost (`read_cost`). **The embed step** records the tokens the provider reported and (with
@@ -943,7 +944,7 @@ accuracy is rejected.
 | 13.6 RAGAS | A second opinion on every answer |
 | 13.7 Writing questions with AI | Our drafter, and RAGAS as a second drafter |
 | 13.8 Automated tests and scripts | `pytest`, and the scripts behind the experiments |
-| 13.9 Parse quality | Does the parse keep the PDF's words and numbers (`rag parse-check`) |
+| 13.9 Parse quality | Does the parse keep the file's words and numbers (PDF, Word, PowerPoint, HTML) |
 
 Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
 `docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
@@ -1478,24 +1479,38 @@ All that call a model or Voyage spend the owner's keys and need their yes. Resul
 
 ### 13.9 Parse quality
 
-Checks what LlamaParse made of each indexed PDF (`src/rag/eval/parse_check.py`). No model and no paid call: it reads
-the original PDF and the cached parse, in about a second.
+Checks what LlamaParse made of each indexed document (`src/rag/eval/parse_check.py`). No model and no paid call: it
+reads the original file and the cached parse, in about a second.
+
+#### Which files
+
+| File | Checked? | Against |
+|---|---|---|
+| PDF | Yes, page by page | The PDF's embedded text layer (pypdf) |
+| PowerPoint (`.pptx`) | Yes, slide by slide (whole text if the parse is not one part per slide) | Each slide's text, read from the file's XML in the order shown |
+| Word (`.docx`) | Yes, as one whole text (Word has no fixed pages) | The body, footnotes and endnotes, read from the file's XML |
+| HTML | Yes, as one whole text | The page's text, without scripts and styles |
+| Markdown, text | No: read as they are, no parser in between | (the panel says so) |
+| CSV, Excel | No: read locally cell by cell, answers come from SQL | (the panel says so) |
+
+Word, PowerPoint and HTML are checked by tests on files built for them; none has been uploaded yet, so the results
+below are PDFs only.
 
 #### Where to see it
 
-- **Pipeline page:** open a PDF's run → **Parse quality**. It shows words kept, numbers kept, possible misreads and
+- **Pipeline page:** open a document's run → **Parse quality**. It shows words kept, numbers kept, possible misreads and
   pages that cannot be checked, then each flagged page. Click a flag (or **Compare a page**) to see that page's text
-  in the PDF beside the parse, with the flagged words marked. The ↻ button checks again.
-- **When it runs:** automatically after every PDF is read (in the background, so the next file does not wait); for a
+  in the file beside the parse, with the flagged words marked. The ↻ button checks again.
+- **When it runs:** automatically after every PDF, Word, PowerPoint or HTML file is read (in the background, so the next file does not wait); for a
   file read before this existed, the first time its panel is opened.
 - **Where it is kept:** beside the cached parse (`data/parse_cache/…/<key>.check`), so deleting or replacing the file
   deletes it too. Only people who can see the file can see its check.
-- **Command line:** `rag parse-check [NAME…]` checks every shared PDF (`--private` adds personal ones) and saves a
+- **Command line:** `rag parse-check [NAME…]` checks every shared document (`--private` adds personal ones) and saves a
   report to `data/reports/parse-check-<time>.json`.
 
 #### What it compares with
 
-The **PDF's own text layer** (the text embedded in the file, read with pypdf). It has no layout, so it says which words
+For a PDF, its **own text layer** (the text embedded in the file, read with pypdf). It has no layout, so it says which words
 and numbers are on a page, not how they are arranged. Running headers, footers and page numbers are taken out of it
 first: a good parse drops them.
 
@@ -1512,8 +1527,8 @@ first: a good parse drops them.
 | **Reading order** | How similar the order of the shared words is (1.0 = same order) |
 | **No text layer** | Pages with almost no embedded text (blank, a picture, a scan): listed, not checkable this way |
 
-When a whole document's reading order is low, the PDF's text layer is the weak side (two columns read straight across,
-or an old OCR layer); the report says so, and its numbers then say more about the PDF than about the parse.
+When a whole document's reading order is low, the file's own text is the weak side (two columns read straight across,
+or an old OCR layer); the report says so, and its numbers then say more about the file than about the parse.
 
 #### Results on the six Golden-v1 PDFs (2026-12-13)
 
@@ -1556,7 +1571,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `reconcile` | Repair drift between the manifest and the index. |
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
-| `parse-check [NAME…] [--private]` | Check indexed PDFs' parses against their own text layer (section 13.9; no API call). |
+| `parse-check [NAME…] [--private]` | Check indexed documents' parses against their own text (section 13.9; no API call). |
 | `gc` | Delete cached vectors nothing uses (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
@@ -1744,9 +1759,9 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/overview` | signed in | Everything you can ask about, by kind, with counts and readiness. |
 | `GET /api/pipeline/blueprint` | signed in | The lanes and steps the Pipeline page draws. |
 | `GET /api/pipeline/runs` | signed in | Recent and live processing runs, with per-step timings. |
-| `GET /api/pipeline/parse-check/{upload_id}` | signed in | A PDF's parse checked against its own text (made on first view). |
-| `POST /api/pipeline/parse-check/{upload_id}` | signed in | Check a PDF's parse again. |
-| `GET /api/pipeline/parse-check/{upload_id}/page/{page}` | signed in | One page: the PDF's own text beside the parse. |
+| `GET /api/pipeline/parse-check/{upload_id}` | signed in | A document's parse checked against its own text (made when first asked). |
+| `POST /api/pipeline/parse-check/{upload_id}` | signed in | Check a document's parse again. |
+| `GET /api/pipeline/parse-check/{upload_id}/page/{page}` | signed in | One page or slide: the file's own text beside the parse. |
 | `GET /api/search` | signed in | Search your files without the assistant. |
 | `GET /api/source` | signed in | The exact lines a citation points to, with a little context. |
 | `GET /api/conversations` | signed in | Your chats (with which ones are answering right now). |

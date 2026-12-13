@@ -1,9 +1,15 @@
-"""Parse quality: what the PDF reader produced, checked page by page against the PDF's own text layer.
+"""Parse quality: what the parser (LlamaParse) made of a file, checked against the file's own text.
+
+PDF, Word, PowerPoint and HTML files go through the parser; Markdown and text files are read as they are, and tables
+cell by cell, so those have nothing to check. The reference is the text the file itself holds: a PDF's embedded text
+layer (pypdf), the words of a Word document or of each PowerPoint slide (read from the file's XML), an HTML page's
+text. PDFs are compared page by page and PowerPoint files slide by slide (when the parse has one part per slide); Word
+and HTML have no fixed pages, so the whole text is compared at once. For a PDF:
 
 The reference is the text embedded in the PDF (read with pypdf). It has no layout, so it says which words and numbers
 are on a page, not how they are arranged. Running headers, footers and page numbers are taken out of it first (a
-line found on a tenth of the pages and on three or more, or a line that is only a number): a good parse drops them. Each page of
-the parse (LlamaParse marks pages with form feeds) is then compared with the same page of the PDF:
+line found on a tenth of the pages and on three or more, or a line that is only a number): a good parse drops them.
+Each page of the parse (LlamaParse marks pages with form feeds) is then compared with the same page of the PDF:
 
 - **words:** the share of the page's words the parse kept (recall; a word the parse put on the page before or after
   counts as kept, and is reported as moved) and the share of the parse's words that are on the page (precision;
@@ -26,8 +32,10 @@ import json
 import re
 import time
 import unicodedata
+import zipfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +54,7 @@ _HEADING = re.compile(r"^#{1,6}\s+(.*)$", re.M)
 MIN_LAYER_WORDS = 15  # fewer embedded words than this: the page is a scan or a figure, not checkable here
 LOW_RECALL = 0.9  # a page that keeps less than this share of its words is listed
 WEAK_ORDER = 0.8  # median order below this: the text layer itself is out of order (columns, OCR)
+CHECK_VERSION = 2  # a stored check made by another version is made again (its fields may differ)
 REPEATED_SHARE = 0.1  # a line on this share of the pages or more (and on 3 or more) is a running header or footer
 
 
@@ -108,7 +117,8 @@ def misreads(ref: list[str], got: list[str]) -> list[tuple[str, str]]:
         if op.tag != "replace" or op.src_end - op.src_start != 1 or op.dest_end - op.dest_start != 1:
             continue
         a, b = ref[op.src_start], got[op.dest_start]
-        if is_number(a) and is_number(b) and a != b and op.src_start > 0 and op.src_end < len(ref) and a not in in_got and b not in in_ref:
+        inside = op.src_start > 0 and op.src_end < len(ref)  # words on both sides
+        if inside and is_number(a) and is_number(b) and a != b and a not in in_got and b not in in_ref:
             out.append((a, b))
     return out
 
@@ -168,9 +178,10 @@ def check_page(page: int, layer_text: str, parse_md: str, neighbours: str = "", 
 @dataclass
 class DocCheck:
     name: str
-    pages_in_pdf: int
+    pages_in_file: int
     pages_in_parse: int
     pages: list[PageCheck]
+    unit: str = "page"  # page | slide | document (Word, HTML: compared whole)
 
     def summary(self) -> dict[str, Any]:
         checked = [p for p in self.pages if p.checkable]
@@ -180,7 +191,8 @@ class DocCheck:
         orders = sorted(p.order for p in checked if p.order is not None)
         order_median = orders[len(orders) // 2] if orders else None
         return {
-            "file": self.name, "pages_in_pdf": self.pages_in_pdf, "pages_in_parse": self.pages_in_parse,
+            "file": self.name, "unit": self.unit, "pages_in_file": self.pages_in_file,
+            "pages_in_parse": self.pages_in_parse,
             "pages_checked": len(checked),
             "no_text_layer": [p.page for p in self.pages if not p.checkable],
             "word_recall": round(sum(p.kept + p.moved for p in checked) / ref, 4) if ref else None,
@@ -188,7 +200,7 @@ class DocCheck:
             "word_precision": round(sum(p.right for p in checked) / got, 4) if got else None,
             "numbers": nums,
             "number_recall": round(sum(p.numbers_kept for p in checked) / nums, 4) if nums else None,
-            "possible_misreads": [{"page": p.page, "pdf": a, "parse": b} for p in checked for a, b in p.misreads],
+            "possible_misreads": [{"page": p.page, "file": a, "parse": b} for p in checked for a, b in p.misreads],
             "headings_not_on_page": [{"page": p.page, "headings": p.headings_not_on_page}
                                      for p in checked if p.headings_not_on_page],
             "low_recall_pages": [{"page": p.page, "recall": round(p.recall, 3), "lost": p.lost_words[:12],
@@ -204,18 +216,102 @@ class DocCheck:
         }
 
 
-def check_document(name: str, pdf: Path, parsed_markdown: str) -> DocCheck:
-    from pypdf import PdfReader  # a dependency of the app already (page counts)
+# ------------------------------------------------------------------------- the file's own text, per format
+CHECKED = {".pdf", ".docx", ".pptx", ".html", ".htm"}  # what the parser converts; Markdown and text are read as-is
 
-    layer = strip_running_lines([(pg.extract_text() or "") for pg in PdfReader(str(pdf)).pages])
+
+def _xml_paragraphs(xml: str, para: str, text: str) -> str:
+    """The text runs of an Office XML part, one line per paragraph."""
+    xml = re.sub(r"<w:tab\s*/>|<a:tab\s*/>|<w:br\s*/>|<a:br\s*/>", " ", xml)
+    run = re.compile(rf"<{text}(?:\s[^>]*)?>([^<]*)</{text}>")
+    lines = ("".join(run.findall(p)) for p in xml.split(f"</{para}>"))
+    return html.unescape("\n".join(line for line in lines if line.strip()))
+
+
+def _docx_text(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:
+        parts = ["word/document.xml"] + [n for n in ("word/footnotes.xml", "word/endnotes.xml") if n in z.namelist()]
+        return "\n".join(_xml_paragraphs(z.read(n).decode("utf-8", "replace"), "w:p", "w:t") for n in parts)
+
+
+def _pptx_slides(path: Path) -> list[str]:
+    """Each slide's text, in the order the presentation shows them."""
+    with zipfile.ZipFile(path) as z:
+        rels = z.read("ppt/_rels/presentation.xml.rels").decode("utf-8", "replace")
+        target = {m.group(1): m.group(2) for m in re.finditer(r'Id="([^"]+)"[^>]*Target="([^"]+)"', rels)}
+        target.update({m.group(2): m.group(1) for m in re.finditer(r'Target="([^"]+)"[^>]*Id="([^"]+)"', rels)})
+        order = re.findall(r'<p:sldId\b[^>]*r:id="([^"]+)"', z.read("ppt/presentation.xml").decode("utf-8", "replace"))
+        names = ["ppt/" + target[r].lstrip("/").removeprefix("ppt/") for r in order if r in target]
+        return [_xml_paragraphs(z.read(n).decode("utf-8", "replace"), "a:p", "a:t") for n in names if n in z.namelist()]
+
+
+class _HTMLText(HTMLParser):
+    BLOCK = {"p", "div", "br", "li", "tr", "td", "th", "table", "section", "article",
+             "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style", "noscript", "template"):
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.out.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style", "noscript", "template"):
+            self.skip = max(0, self.skip - 1)
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            self.out.append(data)
+
+
+def _html_text(path: Path) -> str:
+    reader = _HTMLText()
+    reader.feed(path.read_text(encoding="utf-8", errors="replace"))
+    return "".join(reader.out)
+
+
+def file_text(path: Path) -> tuple[str, list[str]]:
+    """The file's own text: (unit, one text per page or slide). Word and HTML give one text: unit "document"."""
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        from pypdf import PdfReader  # a dependency of the app already (page counts)
+
+        return "page", strip_running_lines([(pg.extract_text() or "") for pg in PdfReader(str(path)).pages])
+    if suffix == ".pptx":
+        return "slide", _pptx_slides(path)
+    if suffix == ".docx":
+        return "document", [_docx_text(path)]
+    if suffix in (".html", ".htm"):
+        return "document", [_html_text(path)]
+    raise ValueError(f"no own-text reader for {suffix} files")
+
+
+def paired(path: Path, parsed_markdown: str) -> tuple[str, list[str], list[str]]:
+    """(unit, the file's text per unit, the parse per unit). Slides whose parse is not one part per slide, and every
+    Word and HTML file, are compared as one whole text."""
+    unit, ref = file_text(path)
     parsed = parsed_markdown.split("\f")
+    if unit == "slide" and len(parsed) != len(ref):
+        unit = "document"
+    if unit == "document":
+        return unit, ["\n".join(ref)], [parsed_markdown.replace("\f", "\n")]
+    return unit, ref, parsed
+
+
+def check_document(name: str, path: Path, parsed_markdown: str) -> DocCheck:
+    unit, ref, parsed = paired(path, parsed_markdown)
 
     def at(texts: list[str], i: int) -> str:
         return texts[i] if 0 <= i < len(texts) else ""
 
-    pages = [check_page(i + 1, layer[i], at(parsed, i), at(parsed, i - 1) + "\n" + at(parsed, i + 1),
-                        at(layer, i - 1) + "\n" + at(layer, i + 1)) for i in range(len(layer))]
-    return DocCheck(name, len(layer), len(parsed), pages)
+    pages = [check_page(i + 1, ref[i], at(parsed, i), at(parsed, i - 1) + "\n" + at(parsed, i + 1),
+                        at(ref, i - 1) + "\n" + at(ref, i + 1)) for i in range(len(ref))]
+    return DocCheck(name, len(ref), len(parsed), pages, unit)
 
 
 def as_dict(doc: DocCheck) -> dict[str, Any]:
@@ -224,27 +320,30 @@ def as_dict(doc: DocCheck) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------- stored checks (the Pipeline page)
 def checkable(meta: DocMeta) -> bool:
-    return meta.doc_type == "pdf" and Path(meta.source_path).suffix.lower() == ".pdf"
+    """A document the parser converted (not a table, not Markdown or text, which are read as they are)."""
+    return meta.source_kind == "doc" and Path(meta.source_path).suffix.lower() in CHECKED
 
 
 def stored(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
     """The saved check of this file's current reading, or None."""
     path = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)
     try:
-        return json.loads(path.read_text()) if path.is_file() else None
+        found = json.loads(path.read_text()) if path.is_file() else None
     except (OSError, ValueError):
         return None
+    return found if isinstance(found, dict) and found.get("version") == CHECK_VERSION else None
 
 
 def run_and_store(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
-    """Check this PDF's current reading and save the result beside the reading. None: not a PDF, or no reading."""
+    """Check this file's current reading and save the result beside the reading. None: not a converted document, or no
+    reading."""
     parsed = cache.get(meta.file_hash, meta.parser, meta.parser_version)
-    pdf = Path(meta.source_path)
-    if not checkable(meta) or parsed is None or not pdf.is_file():
+    path = Path(meta.source_path)
+    if not checkable(meta) or parsed is None or not path.is_file():
         return None
     began = time.perf_counter()
-    doc = check_document(pdf.name, pdf, parsed.markdown)
-    result = {**as_dict(doc), "checked": time.time(), "seconds": round(time.perf_counter() - began, 2),
+    doc = check_document(path.name, path, parsed.markdown)
+    result = {**as_dict(doc), "version": CHECK_VERSION, "checked": time.time(), "seconds": round(time.perf_counter() - began, 2),
               "parser": meta.parser}
     target = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)
     cache.write(target, json.dumps(result, default=str))
@@ -255,16 +354,13 @@ def run_and_store(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
 
 
 def page_texts(cache: ParseCache, meta: DocMeta, page: int) -> dict[str, Any] | None:
-    """One page as the PDF's text layer has it and as the parse has it, for a side-by-side view."""
-    from pypdf import PdfReader
-
+    """One page (slide, or the whole Word or HTML text) as the file has it and as the parse has it, side by side."""
     parsed = cache.get(meta.file_hash, meta.parser, meta.parser_version)
-    pdf = Path(meta.source_path)
-    if not checkable(meta) or parsed is None or not pdf.is_file():
+    path = Path(meta.source_path)
+    if not checkable(meta) or parsed is None or not path.is_file():
         return None
-    pages = PdfReader(str(pdf)).pages
-    if not 1 <= page <= len(pages):
+    unit, ref, parts = paired(path, parsed.markdown)
+    if not 1 <= page <= len(ref):
         return None
-    parts = parsed.markdown.split("\f")
-    return {"page": page, "pages": len(pages), "pdf": pages[page - 1].extract_text() or "",
+    return {"page": page, "pages": len(ref), "unit": unit, "file": ref[page - 1],
             "parse": parts[page - 1] if page <= len(parts) else ""}

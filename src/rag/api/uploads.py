@@ -349,8 +349,8 @@ class UploadManager:
             self.app.writer.forget_vectors(gone)
 
     def _check_parse(self, doc_id: str) -> None:
-        """Check a PDF's new reading against the PDF's own text (shown on the Pipeline page). In the background, so the
-        next file does not wait, and never able to fail the file."""
+        """Check a document's new reading against the file's own text (shown on the Pipeline page). In the background,
+        so the next file does not wait, and never able to fail the file."""
         state = self.app.manifest.get_doc(doc_id)
         if state is None or not parse_check.checkable(state[0]) or parse_check.stored(self.app.parse_cache, state[0]):
             return

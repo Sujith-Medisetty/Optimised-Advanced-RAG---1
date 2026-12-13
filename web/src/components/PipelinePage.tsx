@@ -2,7 +2,7 @@ import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Cpu
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { ParseQuality } from "./ParseQuality";
+import { AS_IS, CHECKED, NothingToCheck, ParseQuality } from "./ParseQuality";
 import type { Lane, Run, RunsResponse, Stage } from "../types";
 import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
 
@@ -220,7 +220,7 @@ function RunCard({ run, open, onToggle, onRetry }: { run: Run; open: boolean; on
                 <div className="pt-4"><StageGraph run={run} selected={sel} onSelect={setSel} /></div>
                 <Waterfall run={run} />
                 <AnimatePresence mode="wait"><Detail stage={run.stages.find((s) => s.key === sel)} /></AnimatePresence>
-                {run.kind === "document" && run.status === "success" && /\.pdf$/i.test(run.filename) && <ParseQuality uploadId={run.upload_id} />}
+                {run.status === "success" && (run.kind === "table" ? <NothingToCheck kind="table" /> : CHECKED.test(run.filename) ? <ParseQuality uploadId={run.upload_id} /> : AS_IS.test(run.filename) ? <NothingToCheck kind="text" /> : null)}
               </div>
             </motion.div>
           )}

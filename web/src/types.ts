@@ -21,16 +21,16 @@ export type Run = {
   created: number; started: number | null; finished: number | null; space: "company" | "personal";
 };
 export type ParseCheckSummary = {
-  file: string; pages_in_pdf: number; pages_checked: number; no_text_layer: number[];
+  file: string; unit: "page" | "slide" | "document"; pages_in_file: number; pages_checked: number; no_text_layer: number[];
   word_recall: number | null; word_precision: number | null; words_moved: number; numbers: number; number_recall: number | null;
-  possible_misreads: { page: number; pdf: string; parse: string }[];
+  possible_misreads: { page: number; file: string; parse: string }[];
   headings_not_on_page: { page: number; headings: string[] }[];
   low_recall_pages: { page: number; recall: number; lost: string[]; lost_numbers: string[] }[];
   pages_losing_numbers: { page: number; numbers: string[] }[];
   order_median: number | null; order_low_pages: number[]; reference_weak: boolean;
 };
 export type ParseCheck = { summary: ParseCheckSummary; checked: number; seconds: number; parser: string };
-export type ParsePage = { page: number; pages: number; pdf: string; parse: string };
+export type ParsePage = { page: number; pages: number; unit: "page" | "slide" | "document"; file: string; parse: string };
 export type RunsResponse = { runs: Run[]; counts: { running: number; queued: number; succeeded: number; failed: number } };
 export type LaneStage = { key: string; label: string; what: string };
 export type Lane = { kind: "document" | "table"; title: string; subtitle: string; indexed: boolean; summary?: string; stages: LaneStage[]; ask?: LaneStage[] };

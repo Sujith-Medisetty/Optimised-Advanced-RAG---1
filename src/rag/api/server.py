@@ -821,21 +821,21 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         counts["failed"] = sum(r["status"] == "failed" for r in recent)
         return {"runs": out[: max(1, min(limit, 200))], "counts": counts}
 
-    def readable_pdf(c: Ctx, upload_id: str, user: User) -> DocMeta:
+    def checkable_doc(c: Ctx, upload_id: str, user: User) -> DocMeta:
         rec = c.db.upload(upload_id)
         if rec is None or not can_see(rec, user):
             raise HTTPException(404, "No such file.")
         state = c.rag.manifest.get_doc(doc_id_for(Path(rec["stored_path"])))
         if state is None or not parse_check.checkable(state[0]):
-            raise HTTPException(404, "Only an indexed PDF has a parse check.")
+            raise HTTPException(404, "Only an indexed PDF, Word, PowerPoint or HTML file has a parse check.")
         return state[0]
 
     @api.get("/api/pipeline/parse-check/{upload_id}")
     def get_parse_check(upload_id: str, request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
-        """The check of this PDF's current reading against the PDF's own text; made now if it was never made (files
-        read before the check existed)."""
+        """The check of this file's current reading against the file's own text; made now if it was never made
+        (files read before the check existed)."""
         c = ctx_of(request)
-        meta = readable_pdf(c, upload_id, user)
+        meta = checkable_doc(c, upload_id, user)
         found = parse_check.stored(c.rag.parse_cache, meta)
         return {"check": found if found is not None else parse_check.run_and_store(c.rag.parse_cache, meta)}
 
@@ -843,13 +843,13 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def rerun_parse_check(upload_id: str, request: Request, user: User = Depends(current_user),
                           _: None = Depends(csrf)) -> dict[str, Any]:
         c = ctx_of(request)
-        return {"check": parse_check.run_and_store(c.rag.parse_cache, readable_pdf(c, upload_id, user))}
+        return {"check": parse_check.run_and_store(c.rag.parse_cache, checkable_doc(c, upload_id, user))}
 
     @api.get("/api/pipeline/parse-check/{upload_id}/page/{page}")
     def parse_check_page(upload_id: str, page: int, request: Request,
                          user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        found = parse_check.page_texts(c.rag.parse_cache, readable_pdf(c, upload_id, user), page)
+        found = parse_check.page_texts(c.rag.parse_cache, checkable_doc(c, upload_id, user), page)
         if found is None:
             raise HTTPException(404, "No such page.")
         return found

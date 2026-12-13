@@ -123,10 +123,10 @@ def test_a_pdfs_check_is_stored_beside_its_reading_and_finds_a_misread(tmp_path:
     cache, meta = stored_setup(tmp_path, LINE1.replace("55", "65") + "\f" + LINE2)
     assert parse_check.stored(cache, meta) is None
     made = parse_check.run_and_store(cache, meta)
-    assert made is not None and made["summary"]["possible_misreads"] == [{"page": 1, "pdf": "55", "parse": "65"}]
+    assert made is not None and made["summary"]["possible_misreads"] == [{"page": 1, "file": "55", "parse": "65"}]
     assert parse_check.stored(cache, meta) == json.loads(json.dumps(made, default=str))
     page = parse_check.page_texts(cache, meta, 2)
-    assert page is not None and "senator" in page["pdf"] and page["parse"] == LINE2 and page["pages"] == 2
+    assert page is not None and "senator" in page["file"] and page["parse"] == LINE2 and page["pages"] == 2
     assert parse_check.page_texts(cache, meta, 3) is None
 
 
@@ -147,7 +147,8 @@ def test_only_a_pdf_with_a_reading_is_checked(tmp_path: Any) -> None:
     from rag.eval import parse_check
 
     cache, meta = stored_setup(tmp_path, LINE1 + "\f" + LINE2)
-    assert parse_check.run_and_store(cache, replace(meta, doc_type="md")) is None
+    assert parse_check.run_and_store(cache, replace(meta, source_path=meta.source_path[:-4] + ".md")) is None
+    assert parse_check.run_and_store(cache, replace(meta, source_kind="data")) is None  # a table
     assert parse_check.run_and_store(cache, replace(meta, file_hash="no-such-reading")) is None
 
 
@@ -162,3 +163,71 @@ def test_the_parse_check_of_a_file_is_only_for_people_who_can_see_it(stack: Any)
     assert alice.get(f"/api/pipeline/parse-check/{rec['id']}").status_code == 404  # not a PDF: nothing to check
     assert bob.get(f"/api/pipeline/parse-check/{rec['id']}/page/1").status_code == 404
     assert bob.post(f"/api/pipeline/parse-check/{rec['id']}", headers={"X-Requested-With": "rag-ui"}).status_code == 404
+
+
+# ------------------------------------------------------------------------------- Word, PowerPoint and HTML
+def office(path: Any, parts: dict[str, str]) -> Any:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as z:
+        for name, body in parts.items():
+            z.writestr(name, body)
+    return path
+
+
+def docx(path: Any, paragraphs: list[str]) -> Any:
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)
+    return office(path, {"word/document.xml": f'<w:document xmlns:w="w"><w:body>{body}</w:body></w:document>'})
+
+
+def pptx(path: Any, slides: list[str], order: list[int]) -> Any:
+    """Slides stored as slide1..N but shown in `order` (1-based numbers of the stored slides)."""
+    parts = {f"ppt/slides/slide{i}.xml": f"<p:sld><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"
+             for i, t in enumerate(slides, start=1)}
+    parts["ppt/_rels/presentation.xml.rels"] = "<Relationships>" + "".join(
+        f'<Relationship Id="rId{i}" Type="slide" Target="slides/slide{i}.xml"/>' for i in range(1, len(slides) + 1)
+    ) + "</Relationships>"
+    parts["ppt/presentation.xml"] = "<p:presentation><p:sldIdLst>" + "".join(
+        f'<p:sldId id="{255 + n}" r:id="rId{n}"/>' for n in order) + "</p:sldIdLst></p:presentation>"
+    return office(path, parts)
+
+
+def test_a_word_documents_own_text_is_read_and_compared_whole(tmp_path: Any) -> None:
+    from rag.eval.parse_check import check_document, file_text
+
+    path = docx(tmp_path / "memo.docx", [LINE1, "Tom &amp; Jerry", LINE2])
+    unit, texts = file_text(path)
+    assert unit == "document" and texts == [f"{LINE1}\nTom & Jerry\n{LINE2}"]
+    doc = check_document("memo.docx", path, f"# Memo\n\n{LINE1.replace('85', '58')}\f\nTom & Jerry\n\n{LINE2}")
+    summary = doc.summary()
+    assert summary["unit"] == "document" and summary["pages_in_file"] == 1
+    assert summary["possible_misreads"] == [{"page": 1, "file": "85", "parse": "58"}]
+
+
+def test_powerpoint_slides_are_read_in_the_order_shown_and_compared_one_by_one(tmp_path: Any) -> None:
+    from rag.eval.parse_check import check_document, file_text
+
+    path = pptx(tmp_path / "deck.pptx", [LINE2, LINE1], order=[2, 1])
+    assert file_text(path) == ("slide", [LINE1, LINE2])
+    doc = check_document("deck.pptx", path, LINE1 + "\f" + LINE2.replace("thirty", "forty"))
+    summary = doc.summary()
+    assert summary["unit"] == "slide" and summary["pages_checked"] == 2
+    assert summary["low_recall_pages"] == [] and doc.pages[1].lost_words == ["thirty"]
+
+
+def test_slides_whose_parse_is_not_one_part_per_slide_are_compared_whole(tmp_path: Any) -> None:
+    from rag.eval.parse_check import check_document
+
+    path = pptx(tmp_path / "deck.pptx", [LINE1, LINE2], order=[1, 2])
+    assert check_document("deck.pptx", path, LINE1 + "\n" + LINE2).summary()["unit"] == "document"
+
+
+def test_an_html_pages_text_leaves_out_scripts_and_styles(tmp_path: Any) -> None:
+    from rag.eval.parse_check import file_text
+
+    path = tmp_path / "page.html"
+    path.write_text(f"<html><head><style>p {{color: red}}</style><script>var x = 42;</script></head>"
+                    f"<body><h1>Costs</h1><p>{LINE1}</p></body></html>")
+    unit, texts = file_text(path)
+    assert unit == "document" and "Costs" in texts[0] and LINE1 in texts[0]
+    assert "42" not in texts[0] and "color" not in texts[0]
