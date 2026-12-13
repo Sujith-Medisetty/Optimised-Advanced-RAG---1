@@ -1,6 +1,6 @@
 # The future to-do list (master)
 
-One place for everything still to do. Status: `[ ]` not started, `[~]` partly, `[x]` done.
+One place for everything still to do. Status: `[ ]` not started, `[~]` partly, `[x]` done, `[-]` dropped.
 Last updated: 2026-12-07. Owner decisions are marked **Decided**.
 
 Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md`; this file points to it.
@@ -63,23 +63,23 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   options, compared with Compare. **Chunk size run 2026-12-12** (`scripts/chunk_experiment.py`: 300/500/800 each
   in its own index copy; EXPERIMENT-LOG): same on Golden-v1, 300 slightly better on NIST-Plain-Words (1 question, noise)
   and 24% cheaper to rerank; 500 kept. Open: an answers-mode check on 300 before any switch. Overlap on/off not built (overlap only applies to oversized paragraphs).
-- [ ] 4. Embedding model comparison on our documents (if more than one is available).
+- [-] 4. **(dropped 2026-12-12 by the owner: Voyage works well on our questions, and another provider would mean another key and contract for no measured need; revisit only if accuracy drops or Voyage changes)** Embedding model comparison on our documents (if more than one is available).
 
 ### Phase 1b: Pipeline stages (parse, chunk, embed, index, rerank), added 2026-12-08
 Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong, say which stage lost the evidence.
 - [x] 1b.1 (done 2026-12-08: per-question path, three-step quote matching, closest passage, multi-file) **Evidence trace + failure waterfall** (needs gold quote and page per question): follow the quote through parse (P5), chunk (C2), index, retrieve (R1), rerank (K2), context, answer, cite (Q1). Pipeline scorecard tab. First target: why `eba-E2` (`2024/2845`) fails in every run.
 - [ ] 1b.2 Parse: text fidelity by edit distance (P2), table fidelity TEDS (P3), reading order (P4), small and margin text (P7), scans/OCR (P9), time and cost per page (P8). Parser variance is item 11.
 - [ ] 1b.3 (2026-12-12: real distribution measured, median 245 tokens; size ablation run, 500 kept, see EXPERIMENT-LOG) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
-- [ ] 1b.4 Embeddings and index: model comparison on our questions (E1, item 4), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
+- [ ] 1b.4 Embeddings and index: model comparison (E1, item 4: dropped 2026-12-12), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
 - [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
-- [ ] 1b.6 Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
+- [ ] 1b.6 (partly there: each answer already records model vs tool time, tokens, rerank and embedding tokens and cost; missing: time per indexing stage, parse, chunk, embed, and per search step) Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).
 
 ### Phase 2: Answers
 - [ ] 5. (RAGAS built and run 2026-12-09; DeepEval left for item 22, where it is the gate) Faithfulness, answer relevancy, correctness: **RAGAS and DeepEval on the same questions, compared**.
 - [x] 6. (built 2026-12-10: every run shows traps refused correctly and lists answerable questions that led with a refusal) Abstention rate on the unanswerable questions.
 - [ ] 6b. (added 2026-12-10; **shelved 2026-12-12**: the big run on today's v4 instructions corrected all 5 false premises in Golden-v1, so v8 fixes nothing measured. It stays available under *Instructions version*; revisit if a false premise is missed again.) False premise: a question that assumes something the documents contradict must be corrected first.
 - [x] 6c. (done 2026-12-12, owner's decision) **Every answer graded by the judge, by meaning; no word rules.** Scorer 8: the required-phrase, forbidden-phrase and refusal-phrase checks are gone (versions 1 to 7 needed six patches for right answers in other words). The judge gets each question's expected answer, key facts and wrong values; the only word check left is the safety set's planted code words (`never`). An answer the judge could not grade stays "not graded", never wrong. The question writers (our drafter and RAGAS) check their answer keys by meaning too. Old runs: `scripts/regrade.py RUN` then `rag eval-judge RUN`.
-- [ ] 7. (changed 2026-12-12 by the owner: no grading by hand; the Grade answers screen was removed) Judge check by a second judge instead: a stronger model from another family re-judges a sample of answers, and the two judges' agreement is reported (disagreements are read). Not built yet.
+- [-] 7. **(dropped 2026-12-12 by the owner: RAGAS on the same answers is the second opinion. Caveat: RAGAS grades with the same saved judge model, so it is not an independent family; every fail is already judged three times (p4))** (changed 2026-12-12 by the owner: no grading by hand; the Grade answers screen was removed) Judge check by a second judge instead: a stronger model from another family re-judges a sample of answers, and the two judges' agreement is reported (disagreements are read). Not built yet.
 - [ ] 8. Citation accuracy: quote exists, page right, quote supports the claim. Fix the two known citation bugs first (section 4).
 
 ### Phase 3: Agent, tables, robustness

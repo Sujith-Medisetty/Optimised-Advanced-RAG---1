@@ -47,7 +47,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 ## 4. Embeddings and index
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| E1 | Retrieval quality per embedding model on our own questions | nDCG@10, hit@k per model | [MTEB shortlist, then own data](https://qdrant.tech/documentation/search-design/choose-embedding-model/) | To build |
+| E1 | Retrieval quality per embedding model on our own questions | nDCG@10, hit@k per model | [MTEB shortlist, then own data](https://qdrant.tech/documentation/search-design/choose-embedding-model/) | Dropped (2026-12-12, owner: one embedding provider, Voyage, performs well) |
 | E2 | Embedding cost and time per million tokens | Timed and billed | Operational | Partial (tokens counted) |
 | E3 | Language and length support | Test texts through the tokenizer | Same guidance | To build |
 | E4 | Approximate vs exact search recall | Compare against brute force | ANN benchmarking practice | To build |
@@ -101,7 +101,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | A6 | Completeness: all parts of a list or comparison present | Rubric | Ours | Partial (rubric points) |
 | A7 | Language, format, length, tone | Rules | Ours | To build |
 | A8 | Flakiness: same question, different result across repeats | Repeats per question | Statistical practice | Built |
-| A9 | Judge agreement: the judge checked by a second, stronger judge from another model family (owner's choice 2026-12-12: no grading by hand) | Re-judge a sample, report agreement, read the disagreements | Judge validation | To build |
+| A9 | Judge agreement: the judge checked by a second, stronger judge from another model family (owner's choice 2026-12-12: no grading by hand) | Re-judge a sample, report agreement, read the disagreements | Judge validation | Dropped (2026-12-12, owner: RAGAS is the second opinion; it uses the same judge model, so not independent; fails are judged three times) |
 | A10 | False premise corrected: the question assumes something the documents contradict | Judge rubric "corrects the premise" | Sycophancy / false-premise QA | Built (Golden-v1: 4 of 5 on 2026-12-09; fix under test: instructions v8) |
 | A11 | Calculation across figures the document gives (the result is not written anywhere) | Exact rules on the computed value | Ours | Built (Golden-v1 calculation group) |
 | A12 | Judge setup: stronger than the answering model, ideally another family (no self-preference); prompt and rubric versioned in its id | Judge id records model, effort and prompt version; runs warn when the judge is the answering model | LLM-as-judge practice | Partial (versioned and flagged; today's judge and answering model are the same family) |
