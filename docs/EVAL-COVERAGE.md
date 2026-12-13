@@ -41,7 +41,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | C1 | Chunk size distribution and share over the limit | Token counts | Ours | Built (unit tests; six Golden-v1 PDFs 2026-12-10: 614 passages, median 245 tokens, 16% under 120, none over 800, because a passage never crosses a heading) |
 | C2 | **Evidence intact**: the whole answer sits inside one chunk | Gold quote vs chunk text | Ours | Built (evidence trace, "intact") |
 | C3 | Token-level precision, recall, IoU | Overlap between needed tokens and retrieved chunks | [Chroma](https://trychroma.com/research/evaluating-chunking), [paper](https://arxiv.org/pdf/2502.15854) | To build |
-| C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | Partial: size built 2026-12-10 (`scripts/chunk_experiment.py`, each size in its own index copy and collection, search-only runs on each), not yet run; overlap on/off not built (overlap only applies to oversized paragraphs) |
+| C4 | Chunk-size and overlap ablation (for example 300/500/800, overlap on/off) | Re-index and compare R1-R5, A1 | Same sources; best size depends on the domain | Partial: size run 2026-12-12 (each size in its own index copy; same on Golden-v1, 300 slightly better on NIST-Plain-Words and 24% cheaper to rerank, inside the noise; 500 kept, answers-mode check on 300 open); overlap on/off not built (overlap only applies to oversized paragraphs) |
 | C5 | Section boundaries respected, no duplicate chunks | Structural checks | Ours | Partial |
 
 ## 4. Embeddings and index

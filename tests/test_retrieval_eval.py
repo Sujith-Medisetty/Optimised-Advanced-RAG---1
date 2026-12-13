@@ -259,3 +259,12 @@ def test_sets_keep_their_creation_time_and_are_listed_newest_first(tmp_path: Any
     order = [s["name"] for s in evals_view.sets_overview(store, tmp_path) if s["source"] == "custom"]
     assert order == ["c", "b", "a"]
     store.close()
+
+
+def test_ndcg_never_passes_one_when_a_passage_holds_two_pieces() -> None:
+    from rag.eval.retrieval import _ndcg
+
+    assert _ndcg({"pieces": [1, 1]}) == 1.0  # both pieces in the top passage: perfect, not 1.23
+    assert _ndcg({"pieces": [1, 2]}) == 1.0
+    assert 0 < _ndcg({"pieces": [2, 2]}) < 1
+    assert 0 < _ndcg({"pieces": [1, None]}) < 1

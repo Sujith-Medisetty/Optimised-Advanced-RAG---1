@@ -174,3 +174,25 @@ Verdict: weight 2.0 and rerank 60 fix the same misses with the same scores; 2.0 
 default (`search_dense_weight`). The easy sets stayed at 100%. Caveats: one search per question (the assistant searches
 several times and may have recovered some misses itself), 22 hard questions on one document. Still to check: an
 answers-mode run of NIST-Plain-Words, and the weight on a second document with everyday-worded questions.
+
+## 2026-12-12 · Chunk size 300 / 500 / 800 (search only, eval plan item 3, C4)
+
+Each size indexed into its own copy (`scripts/chunk_experiment.py`: own folder and Qdrant collection, live parse cache
+reused, live index untouched) from the six Golden-v1 PDFs; the 500 copy has exactly the live index's 614 passages. Same
+search settings as live (meaning weight 2, rerank 40). Results for "given to the assistant":
+
+| Size (target tokens) | Passages | Golden-v1 (42 placed) hit@1 / hit@3 / MRR / nDCG@10 | NIST-Plain-Words (22) hit@1 / hit@3 / MRR / nDCG@10 | Rerank tokens (both sets) |
+|---|---|---|---|---|
+| 300 (`20261212-195024-8ed6`, `-195031-e86a`) | 866 | 0.90 / 0.98 / 0.942 / 0.935 | **0.91 / 1.00 / 0.947 / 0.960** | **818k (-24%)** |
+| 500, today (`-195035-4fb4`, `-195042-c567`) | 614 | 0.90 / 0.98 / 0.946 / 0.952 | 0.86 / 0.95 / 0.917 / 0.934 | 1,077k |
+| 800 (`-195046-29b3`, `-195055-f13f`) | 478 | 0.90 / 0.98 / 0.946 / 0.947 | 0.82 / 0.95 / 0.895 / 0.918 | 1,374k (+28%) |
+
+No question was missed at any size (every right passage was in the top 10). Building the copies took ~513k embedding
+tokens. Found on the way: nDCG could exceed 1 when one passage held two pieces of a question's evidence (both counted at
+rank 1); fixed the same day (a shared passage counts once), the numbers above are after the fix.
+
+Verdict: **keep 500 for now.** On Golden-v1 the three sizes are the same. On NIST-Plain-Words smaller is better, but
+91% vs 86% vs 82% is one question each way out of 22: inside the noise. 300 is the interesting candidate because it is
+also 24% cheaper to rerank. Before switching: an answers-mode run on the 300 copy (smaller passages give the model less
+context around each fact, which search-only tests cannot see). Most cuts in these documents are set by headings
+(median live passage 245 tokens), which is why the target changes little.

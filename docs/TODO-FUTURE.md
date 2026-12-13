@@ -60,16 +60,16 @@ Judges send document passages to a model: decide the judge (own key + hosted mod
   run on real keys 2026-12-09 (NIST-AI-RMF-Hard, NIST-Plain-Words, Final-Test-2; led to meaning weight 2 as the default).
 - [ ] 3. Ablations: **built for** hybrid vs dense-only vs keyword-only and rerank on/off (every search-only run scores
   all five lists from the same searches), and search settings per run (rerank candidates, results given) under More
-  options, compared with Compare. **Chunk size built 2026-12-10** (`scripts/chunk_experiment.py`: 300/500/800 each
-  in its own index copy and collection, never the production one; search-only runs on Golden-v1 and NIST-Plain-Words),
-  **not yet run** (Voyage only, about $1). Overlap on/off not built (overlap only applies to oversized paragraphs).
+  options, compared with Compare. **Chunk size run 2026-12-12** (`scripts/chunk_experiment.py`: 300/500/800 each
+  in its own index copy; EXPERIMENT-LOG): same on Golden-v1, 300 slightly better on NIST-Plain-Words (1 question, noise)
+  and 24% cheaper to rerank; 500 kept. Open: an answers-mode check on 300 before any switch. Overlap on/off not built (overlap only applies to oversized paragraphs).
 - [ ] 4. Embedding model comparison on our documents (if more than one is available).
 
 ### Phase 1b: Pipeline stages (parse, chunk, embed, index, rerank), added 2026-12-08
 Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong, say which stage lost the evidence.
 - [x] 1b.1 (done 2026-12-08: per-question path, three-step quote matching, closest passage, multi-file) **Evidence trace + failure waterfall** (needs gold quote and page per question): follow the quote through parse (P5), chunk (C2), index, retrieve (R1), rerank (K2), context, answer, cite (Q1). Pipeline scorecard tab. First target: why `eba-E2` (`2024/2845`) fails in every run.
 - [ ] 1b.2 Parse: text fidelity by edit distance (P2), table fidelity TEDS (P3), reading order (P4), small and margin text (P7), scans/OCR (P9), time and cost per page (P8). Parser variance is item 11.
-- [ ] 1b.3 (2026-12-10: real distribution measured, median 245 tokens; size ablation built, not run) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
+- [ ] 1b.3 (2026-12-12: real distribution measured, median 245 tokens; size ablation run, 500 kept, see EXPERIMENT-LOG) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison on our questions (E1, item 4), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
 - [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
 - [ ] 1b.6 Per-stage time, tokens and cost (S2, S9), shown on the pipeline scorecard and in Langfuse (item 23).

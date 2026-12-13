@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -98,12 +98,18 @@ def _rr(r: dict[str, Any]) -> float:
 
 
 def _ndcg(r: dict[str, Any], k: int = NDCG_K) -> float:
+    """Gain at a rank = the pieces first found there (one passage can hold two pieces' evidence). The ideal puts the
+    same gains, plus one per piece not found in the top k, at ranks 1, 2, ... in descending order, so the score is at
+    most 1. (Before 2026-12-12 two pieces in one passage both counted at rank 1 against an ideal of ranks 1 and 2,
+    which gave scores above 1.)"""
     pieces = r["pieces"]
     if not pieces:
         return 0.0
-    dcg = sum(1 / math.log2(1 + p) for p in pieces if p is not None and p <= k)
-    ideal = sum(1 / math.log2(1 + i) for i in range(1, min(len(pieces), k) + 1))
-    return dcg / ideal if ideal else 0.0
+    found = Counter(p for p in pieces if p is not None and p <= k)
+    dcg = sum(g / math.log2(1 + p) for p, g in found.items())
+    gains = sorted([*found.values(), *[1] * (len(pieces) - sum(found.values()))], reverse=True)
+    ideal = sum(g / math.log2(1 + i) for i, g in enumerate(gains[:k], start=1))
+    return min(1.0, dcg / ideal) if ideal else 0.0
 
 
 def _precision(r: dict[str, Any], k: int = PRECISION_K) -> float:
