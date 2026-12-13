@@ -646,9 +646,9 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-`prompts.py` holds **v12, the live version**, as one complete text. (A 26% shorter v13 was tested on 2026-12-13 and
-rejected: it searched more, so it cost more per answer, and failed two safety questions v12 passes.) **v14** sits
-beside it **under test, not live**: v12 with only its citation rules changed (the span rule, section 13.10). Its
+`prompts.py` holds **one version, v12**, as one complete text. (Two candidates were tested on 2026-12-13 and
+rejected: a 26% shorter v13 searched more, so it cost more per answer, and failed two safety questions v12 passes;
+v14, v12 with stricter citation rules, did not raise citation recall and lowered precision, section 13.10.) Its
 sections, in order:
 
 1. **Whose files you can see:** only the person's own and the shared files; asked about anyone else's, it says so in
@@ -990,7 +990,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
-| Citation quality (12-13) | ALCE on Golden-v1: precision 96%; recall 56%, then 70% once a citation covers its span (section 13.10) | Span rule adopted; instructions v14 under test (target recall ≥ 90%) |
+| Citation quality (12-13) | ALCE on Golden-v1: precision 96%; recall 56%, then 70% once a citation covers its span; instructions v14 71% / 94% (section 13.10) | Span rule adopted; v14 rejected; the rest is mostly derived text (sums, conclusions) |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1624,9 +1624,12 @@ On Golden-v1 (50 answers, about 1,600–2,400 judge tokens each):
 | 1: only a sentence's own citation | 56% | 96% | mostly sentences before a paragraph's closing `[n]` |
 | 2: a citation covers its span | **70%** | **96%** | 45 sentences after the line's last citation (often calculations), 24 mixing two sources but citing one |
 
-**Instructions v14** (section 8.3) target the rest: a new reference when the source changes, and every source of a
-mixed sentence cited. It goes live only if Golden-v1 and the safety set hold and citation recall reaches 90% with
-precision at 95% or more (`docs/EXPERIMENT-LOG.md`).
+| 2, instructions v14 (stricter citation rules) | 71% | 94% | the same: calculation lines, conclusions, sums of several figures |
+
+**v14 was rejected** (Golden-v1 49/50 held, but recall did not move, precision fell, and the safety set failed 3).
+Most of what stays "not backed" is not a misplaced citation: it is **derived** text (a sum or difference, a
+"so the premise does not hold" conclusion) that no passage states word for word. Next: decide how the check treats
+derived sentences (`docs/EXPERIMENT-LOG.md`).
 
 #### Code checks that need no model
 

@@ -322,6 +322,13 @@ such as "30,715 − 6,593 = 24,122" and closing remarks), 24 partly backed (a se
 one), 2 "not backed" that were really one sentence cut at "U.S." (splitter fixed). Instructions v14 (v12 with the span
 rule, a new reference when the source changes, every source of a mixed sentence cited) is written and under test.
 
+**Instructions v14: rejected.** `20261213-034608-a848` (Golden-v1) and `20261213-034845-4913` (safety). Golden-v1 49
+of 50 (gs-05, the twins' age, as before). Citations: **recall 71%** (155 of 219), **precision 94%** (223 of 238), so
+no gain and a little worse. Safety: 28 of 31 passed with 2 answers lost to the provider's rate limit; fails
+leak-colleague, off-advice and scope-compare. What stays "not backed" is mostly **derived** text: sums written out
+("8,637 + 8,037 + … = 30,715"), differences, "6 months × EUR 3 million = EUR 18 million", "so the premise does not
+hold". The arithmetic is right and its inputs are cited, but no passage states the result. v12 stays the only version.
+
 ## 2026-12-13 · Parse quality, text (`rag parse-check`)
 
 The six Golden-v1 PDFs' LlamaParse output (cost-effective tier) against each PDF's own text layer, page by page, with

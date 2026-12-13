@@ -7,18 +7,9 @@ from rag.api.prompts import CURRENT, PROMPTS, system_prompt
 from rag.eval import setups
 
 
-def test_v12_is_live_and_v14_is_only_under_test() -> None:
-    # v14 (the citation span rule) sits beside v12 until its test run decides; then only one version is kept again
-    assert list(PROMPTS["answer"]) == ["v12", "v14"] and CURRENT["answer"] == "v12"
-    assert system_prompt()[1] == "answer.v12" and setups.BY_KEY["prompt_version"].choices == ("v12", "v14")
-
-
-def test_v14_is_v12_with_only_the_citation_rules_changed() -> None:
-    v12, v14 = PROMPTS["answer"]["v12"], PROMPTS["answer"]["v14"]
-    head, tail = v12.split("Citations (required)")[0], v12.split("When you cannot answer")[1]
-    assert v14.startswith(head) and v14.endswith(tail)
-    cites = v14.split("Citations (required)")[1].split("When you cannot answer")[0]
-    assert "covers every sentence since the previous reference" in cites and "cite each" in cites
+def test_there_is_one_version_and_it_is_live() -> None:
+    assert list(PROMPTS["answer"]) == ["v12"] and CURRENT["answer"] == "v12"
+    assert system_prompt()[1] == "answer.v12" and setups.BY_KEY["prompt_version"].choices == ("v12",)
 
 
 def test_v12_puts_whose_files_first_and_has_every_section() -> None:
