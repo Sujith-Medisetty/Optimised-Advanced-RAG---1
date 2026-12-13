@@ -745,7 +745,7 @@ def test_the_prompt_lets_the_model_decide_whether_to_search() -> None:
 
     text, version = system_prompt()
     assert "Deciding whether to search" in text and "greetings" in text and "clarifying question" in text
-    assert version == "answer.v4"
+    assert version == "answer.v11"
 
 
 def test_with_a_model_every_message_goes_to_it_and_it_decides_whether_to_use_tools(stack: Any) -> None:

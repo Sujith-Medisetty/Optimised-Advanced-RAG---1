@@ -7,8 +7,6 @@ from typing import Any
 import pytest
 
 from rag.api.agent import Agent, AgentConfig, Refs
-from rag.api.prompts import CURRENT, PROMPTS, system_prompt
-from rag.eval import setups
 from rag.tools import Tools
 from test_api import POLICY, Scripted, as_user, says, upload
 
@@ -25,17 +23,6 @@ def run_agent(stack: Any, steps: list[Any], question: str = QUESTION, first: boo
     agent = Agent(model, AgentConfig(first_search=first))
     out = list(agent.run(question, history or [], tools, Refs()))
     return out, model
-
-
-def test_prompt_v5_exists_but_v4_stays_the_default_until_an_evaluation_says_otherwise() -> None:
-    assert CURRENT["answer"] == "v4"
-    v4, v5 = PROMPTS["answer"]["v4"], PROMPTS["answer"]["v5"]
-    assert system_prompt(version="v5")[1] == "answer.v5" and system_prompt()[1] == "answer.v4"
-    assert "ask for 8 results" in v5 and "ask for 5 or 6 results" in v4
-    assert "Stop rule" in v5 and "Make the FIRST search wide" in v5
-    assert "I could not confirm" in v5 and "follow-up" in v5 and "no preamble" in v5
-    assert "ONLY what your tools return" in v5 and "END of the point" in v5, "the safety and citation rules are kept"
-    assert "v5" in setups.BY_KEY["prompt_version"].choices
 
 
 def test_the_system_makes_the_first_search_and_the_model_answers_in_one_round(stack: Any) -> None:

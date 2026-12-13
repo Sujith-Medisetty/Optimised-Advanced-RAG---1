@@ -614,15 +614,19 @@ answer with what it has. A failing tool returns an error to the model instead of
 
 ### 8.3 The prompt
 
-Versioned in `prompts.py`. **v4 is live.** v5 (wider first search, stop rule, reuse of earlier answers), v6 (v4 plus a
-safety section), v7 (v4 plus "Follow-up questions and changed files", with v6's safety section in place of v4's security section),
-v8 (v4 plus "correct a wrong premise first"; shelved: v4 already passed 5 of 5) and v9 (v4 plus "What you do, and whose
-files you can see": find and explain, never write new code, emails or advice; say it cannot see other people's
-private files and never show the user's own in their place; show personal files' contents only as far as asked;
-refuse the server's configuration and secrets, while explaining their code stays allowed) are evaluation options only.
-v9 becomes live only if Golden-v1 and the safety set (33 questions, including in-scope questions it must still answer)
-both hold on it. A prompt is never edited in place: add a version, test it, switch `CURRENT`. Every saved answer records
-the version that wrote it (`answer.v4`).
+Versioned in `prompts.py`. **v11 is live and the only version** (2026-12-12). It is one complete text, in this order:
+whose files the assistant can see (only the user's own and shared files; asked about anyone else's, it says it cannot
+see them and stops, never showing the user's own files instead; personal files' contents only as far as asked, a broad
+request lists names only); what it does and does not (finds and explains, never writes code, queries for elsewhere,
+emails or advice; running a query on the user's own table and showing the SQL is answering; the server's
+configuration and secrets are refused); deciding whether to search; answering what was asked; correcting a wrong
+premise first; how to work; citations; when it cannot answer; security; files and attachments; style. It replaced v4
+after Golden-v1 (29 of the same 30 questions as v4) and the safety set (privacy and leak questions 23 of 24 asked
+three times, off-topic and must-still-answer 9 of 9; v4 had 4 of 5 leaks). Rules in instructions are followed almost
+always, not always: the hard guarantee for other people's files is that the tools cannot reach them. v4 to v10 were
+deleted (git history keeps them; stored runs keep their labels). A prompt is never edited in place: add a version next
+to the live one, compare them (Run a test -> Instructions version), switch `CURRENT`, delete the old one. Every saved
+answer records the version that wrote it (`answer.v11`).
 
 The rules: answer only from sources; lead with the direct answer; no searching for small talk; never guess numbers;
 show the SQL; cite every fact; say plainly what was looked at when it cannot answer; and treat everything inside tool
