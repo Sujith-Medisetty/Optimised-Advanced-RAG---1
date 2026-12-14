@@ -556,7 +556,7 @@ class EvalJobs:
         one): mark it failed, so it does not show as running forever or block every comparison with it."""
         try:
             store = self.store()
-        except Exception:  # noqa: BLE001 - a store that cannot open is reported where it is used
+        except Exception:
             return
         try:
             for run in store.runs():
@@ -729,7 +729,7 @@ class EvalJobs:
                 raise permission.EvalPermissionError(f"The cost limit (${state.cap_usd:.2f}) was reached.")
             if state.day_cap_tokens and state.day_tokens + used >= state.day_cap_tokens:
                 raise permission.EvalPermissionError(f"Today's token limit ({state.day_cap_tokens:,}) was reached.")
-            if (state.day_cap_usd is not None and state.usd is not None
+            if (state.day_cap_usd and state.usd is not None  # 0 = no limit, as for the other limits
                     and state.day_usd + state.usd >= state.day_cap_usd):
                 raise permission.EvalPermissionError(f"Today's cost limit (${state.day_cap_usd:.2f}) was reached.")
         return guard
@@ -750,7 +750,7 @@ class EvalJobs:
             state.status, state.message, state.finished = "failed", str(exc)[:300], time.time()
             store.close()
             return
-        except Exception as exc:  # noqa: BLE001 - never keep the message: it could carry request details
+        except Exception as exc:
             state.status, state.finished = "failed", time.time()
             state.message = f"could not start ({type(exc).__name__})"
             store.close()
@@ -853,7 +853,7 @@ class EvalJobs:
             if state.status != "failed":
                 state.status = final
                 state.message = " ".join(x for x in (state.message, state.closing_note) if x)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             state.status, state.message = "failed", f"the run stopped unexpectedly ({type(exc).__name__})"
         finally:
             live.close()
@@ -1010,9 +1010,7 @@ class EvalJobs:
                     def more_calls(n: int) -> None:  # a top-up round replaces drafts the checks left out
                         state.total += n
 
-                    def drafting_tokens() -> int:
-                        return int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
-                    guard = self._guard(state, drafting_tokens)
+                    guard = self._guard(state)  # state.tokens already holds every token drafting has used
                     limit_hit: list[str] = []
 
                     def stop_now() -> bool:  # Stop, or a token limit reached: no further model call starts
@@ -1063,7 +1061,7 @@ class EvalJobs:
                     st.add_audit(who, f"drafting {state.status}", {"set": name, "asked": res.asked,
                                                                  "drafted": len(res.drafted), "left out": dropped,
                                                                  "why": dict(res.dropped)})
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     state.status, state.message = "failed", f"drafting stopped unexpectedly ({type(exc).__name__})"
                 finally:
                     state.finished = time.time()
@@ -1254,7 +1252,7 @@ class EvalJobs:
                 try:
                     self._ragas(state, st, run_id, opts, email, check_permission)
                     state.status = "stopped" if state.cancel.is_set() else "done"
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     state.status, state.message = "failed", f"RAGAS stopped unexpectedly ({type(exc).__name__})"
                 finally:
                     state.finished = time.time()
@@ -1349,7 +1347,7 @@ class EvalJobs:
                 run = store.run(run_id)
                 if run is None:
                     raise JobError("Unknown run.")
-                if run.get("mode") == "search" or str(run.get("fingerprint", "")).find('"mode": "search"') >= 0:
+                if (run.get("fingerprint") or {}).get("mode") == "search":
                     raise JobError("A search-only run has no answers to check.")
                 if check_permission:
                     try:
@@ -1384,7 +1382,7 @@ class EvalJobs:
                 try:
                     self._citations(state, st, run_id, judge, email, check_permission)
                     state.status = "done"
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     state.status, state.message = "failed", f"the citation check stopped ({type(exc).__name__})"
                 finally:
                     state.finished = time.time()
@@ -1439,7 +1437,7 @@ class EvalJobs:
                     state.status = "judging"
                     self._judge(state, st, run_id, judge, email, run["set"], check_permission)
                     state.status = "done"
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     state.status, state.message = "failed", f"the judge stopped unexpectedly ({type(exc).__name__})"
                 finally:
                     state.finished = time.time()

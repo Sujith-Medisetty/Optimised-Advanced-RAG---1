@@ -109,7 +109,7 @@ def drop_old_collection(s: Settings, old: str, current: str) -> None:
                 client.delete_collection(old)
         finally:
             client.close()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logging.getLogger(__name__).exception("could not delete the old collection %s", old)
 
 
@@ -226,7 +226,7 @@ class App:
             old = self.index
             # nothing is indexed in the new collection yet; the old model's cached vectors are of no further use
             self.writer.forget_all()
-            self.index = self.writer.index = self.searcher._index = index  # noqa: SLF001
+            self.index = self.writer.index = self.searcher._index = index
             self.identity, self.collection, self.reindex_pending = ident, collection, True
             if not ephemeral:
                 _remember_embedding(s, ident, collection)
@@ -234,14 +234,14 @@ class App:
             if callable(drop) and not ephemeral:
                 try:
                     drop()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logging.getLogger(__name__).exception("could not delete the old collection")
             close = getattr(old, "close", None)
             if callable(close):
                 close()
-        self.embedder = self.writer.embedder = self.searcher._embedder = embedder  # noqa: SLF001
+        self.embedder = self.writer.embedder = self.searcher._embedder = embedder
         self.writer.embed_price_per_mtok = s.voyage_embed_price_per_mtok
-        self.searcher._reranker = reranker  # noqa: SLF001
+        self.searcher._reranker = reranker
         self.searcher.config = search_config(s)
         self.writer.policy = diff_policy(s)
         self.ingest = ingest_config(s)
@@ -396,7 +396,7 @@ class IndexRun:
         self.added += r.added
         self.removed += r.removed
         self.embedded += r.embedded
-        self.cache_hits += r.cache_hits + r.reembedded_in_place
+        self.cache_hits += r.cache_hits  # reused vectors of passages rewritten in place are already in it
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -496,7 +496,7 @@ def prepare(app: App, rec: FileRecord, versions: dict[str, str], owner_id: str =
                                         cache_dir=s.data_dir / "tables")
                 try:  # the query copy and its data profile now, so the first question does not wait for them
                     profiled = tables.prepare(path, s.secrets_action != "off", s.data_dir / "tables")
-                except Exception:  # noqa: BLE001 - a help for queries, never a reason to fail the upload
+                except Exception:
                     profiled = 0
                 step.update(profiled=profiled, engine=("DuckDB + Parquet" if tables.is_big(path) else
                                     "openpyxl, one summary per sheet" if path.suffix.lower() == ".xlsx" else

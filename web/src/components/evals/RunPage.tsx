@@ -116,7 +116,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     ragas: mode === "answers" && ragasOn && !onlyTables ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,
     citations: mode === "answers" && citesOn && !onlyTables,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics, citesOn, onlyTables]);
+  const key = JSON.stringify([picked, chosenSets.map((s) => s.hash), size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics, citesOn, onlyTables]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {

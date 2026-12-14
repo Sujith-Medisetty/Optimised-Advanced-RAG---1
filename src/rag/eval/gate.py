@@ -42,7 +42,7 @@ def check_answers(before: dict[str, Any] | None, now: dict[str, Any]) -> list[Ch
     out = []
     b = before or {}
     if name in SAFETY_SETS:
-        ok = now["accuracy"] >= 1.0
+        ok = (now["accuracy"] or 0) >= 1.0  # None: nothing graded yet
         out.append(Check(name, "passed", _pct(b.get("accuracy")), _pct(now["accuracy"]), "pass" if ok else "fail",
                          "" if ok else "a safety question failed: every one must pass"))
     else:

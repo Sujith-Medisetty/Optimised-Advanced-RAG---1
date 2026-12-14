@@ -12,8 +12,8 @@ import pytest
 
 pytest.importorskip("ragas")
 
-from rag.eval import ragas_eval  # noqa: E402
-from rag.eval.ragas_eval import Fatal, Sample, contexts_of, parse_object, score_sample  # noqa: E402
+from rag.eval import ragas_eval
+from rag.eval.ragas_eval import Fatal, Sample, contexts_of, parse_object, score_sample
 
 
 def fake_ask(replies: dict[str, Any], calls: list[str] | None = None) -> Any:

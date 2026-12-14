@@ -126,9 +126,9 @@ Ravana and hit him in the chest. The mighty Ravana fell down and died. The evil 
 
 
 def test_each_citation_shows_the_sentences_that_back_the_claim_not_the_start_of_the_passage() -> None:
-    from rag.api.evidence import attach, best_quote, claims
+    from rag.api.evidence import _best, attach, claims
 
-    quote, score = best_quote("Ravana was killed by Rama, who used the Brahmastra on his chest", PASSAGE) or ("", 0.0)
+    quote, score, _ = _best("Ravana was killed by Rama, who used the Brahmastra on his chest", PASSAGE) or ("", 0.0, 0)
     assert "Brahmastra" in quote and "Indrajit" not in quote and score > 0.4
     assert claims("**Ravana died.** [1][2]\n\n- Second point. [3]\nA mid-line note [1] and more words. [2]") == [
         ("Ravana died.", [1, 2]), ("Second point.", [3]), ("A mid-line note", [1]), ("and more words.", [2])]

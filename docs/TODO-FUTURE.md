@@ -367,6 +367,87 @@ To do:
   5. Tests (item 43): no call without a valid sign-in, the permission matrix through the door, masking applied,
      limits enforced; stand-in callers, no keys. About 1-2 days. See also section 2, "MCP server gets its own auth".
 
+## 4d. Whole-code review (2026-12-14, six read-only reviewers, one per area; stopped early to save budget)
+
+Fixed the same day (each verified in the code before the change):
+
+- [x] Saved workspace switches (hide card/ID/bank numbers, check citations, first search, skip seen passages) were
+  ignored after every restart until a setting was saved again: the assistant was built from the environment values.
+- [x] A decimal in "Most lookups per question", "Longest answer" or "Shorten the chat after" broke the account
+  (`int("2.5")`): the three are whole numbers now, and a saved decimal still loads.
+- [x] Queuing more than 500 files at once deleted the oldest queued runs, leaving those files "queued" for ever: only
+  finished runs are pruned.
+- [x] Replacing a file on the Sources page skipped the missing-key check every other path makes.
+- [x] A cookie with a non-ASCII signature gave a 500, not a 401.
+- [x] `read_section` reported its first line wrongly (0-based, and a first line of 0 dropped).
+- [x] Evals: drafting counted its tokens twice against the limits (stopped at half); a daily dollar limit of 0 stopped
+  every job (0 means no limit everywhere else); the "choose a value from x to y" messages of run options were
+  replaced by "that value is not valid"; the regression check crashed on a safety run not graded yet; the
+  search-only refusal of "check citations" could never trigger.
+- [x] Question writer: a string where the model should give a list was split into letters and stored as the answer
+  key; a `null` quote became the quote "None".
+- [x] `rag user-add` accepted a password longer than sign-in allows; the "reused vectors" count of a re-read file
+  counted passages rewritten in place twice.
+- [x] Page: every test archived left no way to show archived tests; opening another run showed the old one until it
+  loaded; a finished background job wiped what was being typed in "Edit this run"; "Create a question set" opened
+  nothing while a set's page was open; the estimate did not refresh when a ticked set's questions changed; a failed
+  "clear all chats" still said "All chats cleared"; approving questions then "Run this set" said none were approved.
+- [x] Removed: six functions nothing used (`find_set`, `read_token`, `best_quote`, `Retrieval.from_json`,
+  `Agent._run_tool`, `citations.BACKED`) and 58 leftover lint comments.
+
+Open, most valuable first (bugs, each with the reviewer's failing case):
+
+- [ ] Citations check of a stored run: Stop and the token limits do nothing (every answer is queued at once), and the
+  job says "done" when stopped (`citations.py` check_run, `jobs.py` start_citations / start_judging).
+- [ ] Chat: a call that already ran is reported to the model as "Not run" when an earlier result of the same step
+  fills the size budget (matters for the replace-file tool); once the size budget is spent nothing forces an
+  answer; after a summary the kept part of a chat can start on an assistant message (`agent.py`).
+- [ ] Number masking also rewrites file names and table names in tool results, so the next lookup by that name fails
+  (owner's call: leaving names unmasked lets a number in a file name reach the model).
+- [ ] Tables: a decimal comma ("12,50") is read as 1250 (`tables.py` `_typed_select`, `_number`,
+  `tables_profile.CLEAN`); a cell over 131,072 characters stops a CSV upload (`csv.field_size_limit`).
+- [ ] `rag search --groups ''` is documented as "anonymous" but turns the access check off (`cli.py`
+  `_filter_from_args`).
+- [ ] A stopped answer gets "interrupted because the app restarted" added at the next restart; "Retry failed"
+  stops at the first file missing a key after restarting earlier ones; sign-in does more work for an unknown email
+  than a known one (the comment says the opposite).
+- [ ] Question writer: a table "abstain" draft whose check reply is missing is kept as "checked"; a RAGAS draft's
+  progress bar cannot reach the end with the double-check on; a facts draft's evidence quote is never checked yet
+  decides its pages; the "text is short" note is wrong when tables take the remainder; `golden.filter_from` maps a
+  `languages` field the search filter no longer has.
+- [ ] Page: quick clicks between two chats can show one chat's messages under the other; the sidebar "New chat"
+  during an answer leaves Stop showing; a loaded passage carries over to another answer's source [1]; a partly
+  failed upload re-uploads the files that succeeded; the scorecard and the "files not searchable" banner go stale;
+  a failed "Add person" still closes the dialog; the parse-quality rows never highlight; the "memory refused" and
+  "compacted" notes are never shown.
+
+Open, tidying (no behaviour change):
+
+- [ ] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two
+  RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable;
+  `ledger()` builds a week bucket nothing reads.
+- [ ] `server.py`: `Ctx.memory` / `evals` / `signup_limiter` are never None (dead 503 branches); several parameters
+  never passed; the busy statuses, the client address and the JobError mapping written out several times.
+- [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
+  already disagree on an unreadable check reply); `ragas_draft` `cached()` / `where()` unused.
+- [ ] Dead fields and parameters: `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`,
+  `ParsedDocument.meta`, `_Block.page`, `PipeTable.columns`, `sentences.Unit.end`, `Spec.reindex`,
+  `ModelSetup.source`, `App.refresh(ephemeral=)`, `JobState.judge_tokens`, `seconds_mean`, `recall@all`.
+- [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", `setup_name` in the run request,
+  the `/api/source` fallback, the `indeterminate` checkbox styles, 13 `x == null ? "–" : pct(x)` guards that `pct`
+  already covers, three identical openers and starters in `RunViews.tsx`.
+- [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`); "which parsers are paid" three times.
+- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `cli.py --prompt` example v12, README "add
+  ,docling", `draft.py` "checked by rules", `agent.py` "three nodes".
+
+Prompts (measured 2026-12-14): the answer instructions are 1,147 words (about 1,400 tokens), sent with every model
+call. Shortening them was tried as v13 (26% fewer words) and rejected: two new safety failures and about 4× the
+tokens on calculations. The review found only about 40 words of repeats left in v17 (the stop rule said twice, "from
+memory" said three times), so they stay as they are. Candidates that need no answer test but change what the judge
+or the writer is sent (a version bump each): judge `SYSTEM` (~15 words), citation check (two sentences said twice),
+question-writer `_RULES` (~30 words), tool descriptions (`query_table` repeats "describe first", ~14 words, sent
+with every call), `CONTENT_NOTICE` (21 words on every tool result, could be 11).
+
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
 - After any code or web change, restart the :8000 server and say it is live.

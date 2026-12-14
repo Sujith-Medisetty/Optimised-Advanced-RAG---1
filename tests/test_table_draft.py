@@ -114,9 +114,9 @@ def test_difficulty_is_described_for_tables_not_for_reading_text(tmp_path: Path)
     tabs = make_tables(tmp_path)
     d = TableDrafter([by_name(tabs, "orders")], runner(tmp_path))
     job = d.plan(Options(n=1, kinds=("facts",)))[0][0]
-    hard = d._system(job, Options(complexity="hard"))  # noqa: SLF001
+    hard = d._system(job, Options(complexity="hard"))
     assert "several conditions together" in hard and "careful reading" not in hard
-    assert "one obvious group" in d._system(job, Options(complexity="easy"))  # noqa: SLF001
+    assert "one obvious group" in d._system(job, Options(complexity="easy"))
 
 
 def test_queries_that_fail_change_data_find_nothing_or_list_too_much_are_left_out_with_their_reason(
@@ -160,14 +160,14 @@ def test_a_second_query_that_finds_the_question_unanswerable_or_does_not_run_dro
     d = TableDrafter([by_name(tabs, "orders")], runner(tmp_path))
     job = d.plan(Options(n=1, kinds=("facts",)))[0][0]
     it = {"question": "How many orders?", "_rows": [[12]]}
-    assert d._agrees(job, it, {"n": 1, "cannot": "x"}) == "a second query found the tables cannot answer it"  # noqa: SLF001
-    assert d._agrees(job, it, {"n": 1, "sql": "SELEC 1"}) == "the second query did not run"  # noqa: SLF001
-    assert d._agrees(job, it, {"n": 1, "sql": "SELECT COUNT(*) AS orders FROM orders"}) == ""  # noqa: SLF001
+    assert d._agrees(job, it, {"n": 1, "cannot": "x"}) == "a second query found the tables cannot answer it"
+    assert d._agrees(job, it, {"n": 1, "sql": "SELEC 1"}) == "the second query did not run"
+    assert d._agrees(job, it, {"n": 1, "sql": "SELECT COUNT(*) AS orders FROM orders"}) == ""
     # csv-stress, 2026-12-14: "customers from Canada" was keyed on the orders' country. Two readings, two answers: the
     # check says so instead of writing one query that may or may not match the key
     both = {"n": 1, "sql": "SELECT COUNT(*) FROM orders", "unclear": "customer's country / order's country"}
-    assert d._agrees(job, it, both) == draft.UNCLEAR  # noqa: SLF001
-    assert "more than one way" in table_draft._SECOND and '"unclear"' in table_draft._SECOND  # noqa: SLF001
+    assert d._agrees(job, it, both) == draft.UNCLEAR
+    assert "more than one way" in table_draft._SECOND and '"unclear"' in table_draft._SECOND
 
 
 @pytest.mark.parametrize(("key", "other", "same"), [

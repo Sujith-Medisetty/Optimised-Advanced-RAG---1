@@ -79,20 +79,22 @@ function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: bool
   async function start() {
     setBusy(true);
     setPending(files.map((f) => ({ name: f.name, pct: 0 })));
-    let failed = 0;
+    const bad = new Set<number>();
     await Promise.all(files.map(async (f, i) => {
       try {
         await uploadFile(f, space, (pct) => setPending((p) => p.map((x, j) => (j === i ? { ...x, pct } : x))));
         setPending((p) => p.map((x, j) => (j === i ? { ...x, pct: 100, done: true } : x)));
       } catch (e) {
-        failed++;
+        bad.add(i);
         const msg = e instanceof ApiError ? e.message : "Upload failed";
         setPending((p) => p.map((x, j) => (j === i ? { ...x, error: msg } : x)));
       }
     }));
     setBusy(false);
     onDone();
-    if (!failed) { toast("ok", `${files.length} file${files.length > 1 ? "s" : ""} added. Follow the steps on the Pipeline page.`); onClose(); }
+    // only the failed ones stay for another try: the others are uploaded, and a second upload would duplicate them
+    if (bad.size) { setFiles((fs) => fs.filter((_, i) => bad.has(i))); setPending((p) => p.filter((_, i) => bad.has(i))); }
+    if (!bad.size) { toast("ok", `${files.length} file${files.length > 1 ? "s" : ""} added. Follow the steps on the Pipeline page.`); onClose(); }
   }
 
   return (

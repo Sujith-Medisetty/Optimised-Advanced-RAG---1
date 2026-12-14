@@ -26,7 +26,7 @@ def main() -> int:
             info = tables.build_big(path, bool(req["scrub"]), dest)
         else:
             info = tables.build_small(path, req.get("sheet"), bool(req["scrub"]), dest)
-    except Exception as exc:  # noqa: BLE001 - a short reason for the person, not the tail of a traceback
+    except Exception as exc:
         json.dump({"error": tables.reason(exc)}, sys.stdout)
         return 0
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

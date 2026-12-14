@@ -26,15 +26,15 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   const load = () => api<Listing>("/api/users").then(setData).catch((e) => toast("bad", e.message));
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function act(fn: () => Promise<unknown>, done: string) {
-    try { await fn(); toast("ok", done); await load(); onChanged(); }
-    catch (err) { toast("bad", err instanceof Error ? err.message : "That did not work"); }
+  async function act(fn: () => Promise<unknown>, done: string): Promise<boolean> {
+    try { await fn(); toast("ok", done); await load(); onChanged(); return true; }
+    catch (err) { toast("bad", err instanceof Error ? err.message : "That did not work"); return false; }
   }
   const call = (method: string, url: string, json?: unknown) => api(url, { method, json });
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    await act(() => call("POST", "/api/users", form), `Added ${form.name}`);
+    if (!await act(() => call("POST", "/api/users", form), `Added ${form.name}`)) return;  // the form stays to be corrected
     setAdding(false); setForm({ email: "", name: "", password: "", role: "user" });
   }
   async function setMode(mode: SignupMode) {

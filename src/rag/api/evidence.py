@@ -107,11 +107,6 @@ def _places(sentence: str, passage: str) -> list[str]:
     return out[:MAX_PLACES] if wanted and len(held) / len(wanted) >= MIN_SHARE else []
 
 
-def best_quote(claim: str, passage: str) -> tuple[str, float] | None:
-    hit = _best(claim, passage)
-    return (hit[0], hit[1]) if hit else None
-
-
 def _best(claim: str, passage: str) -> tuple[str, float, int] | None:
     """(quote, share of the claim's content words it holds, how many words that is)."""
     wanted = _words(claim)

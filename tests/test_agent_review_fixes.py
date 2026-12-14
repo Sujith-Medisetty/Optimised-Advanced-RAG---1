@@ -323,7 +323,7 @@ def test_a_file_tool_that_raises_does_not_end_the_answer() -> None:
         def find_uploaded_files(self, name_contains: str = "") -> dict[str, Any]:
             raise OSError("disk gone")
 
-    result, _ = Agent(None, AgentConfig())._run_tool(None, ToolCall("x", "find_uploaded_files", {}), Refs(), Boom())  # type: ignore[arg-type]
+    result, failed = Agent(None, AgentConfig())._fetch(None, ToolCall("x", "find_uploaded_files", {}), Boom())  # type: ignore[arg-type]
     assert "OSError" in result["error"]
 
 

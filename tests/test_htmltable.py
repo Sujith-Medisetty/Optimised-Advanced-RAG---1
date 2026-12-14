@@ -8,7 +8,7 @@ from rag.ingest.normalize import NormalizeConfig, normalize_markdown
 from rag.ingest.units import split_units
 
 
-def chunks_of(md: str, **cfg: int):  # noqa: ANN202
+def chunks_of(md: str, **cfg: int):
     doc = normalize_markdown(md, NormalizeConfig())
     return chunk_units(split_units(doc), ChunkerConfig(**cfg) if cfg else None)
 
@@ -96,11 +96,11 @@ def test_a_table_split_across_a_page_break_keeps_its_columns_labelled() -> None:
 
 
 def test_a_table_row_is_quoted_with_its_column_header() -> None:
-    from rag.api.evidence import best_quote
+    from rag.api.evidence import _best
 
     table = ("| | 2026-27 | 2027-28 | Total |\n| --- | --- | --- | --- |\n"
              "| Bringing Canadians together | 797 | 1,243 | 5,026 |\n| Connecting communities | 5 | 407 | 1,341 |")
-    quote, _ = best_quote("Bringing Canadians together gets 1,243 in 2027-28", table)  # type: ignore[misc]
+    quote, _, _ = _best("Bringing Canadians together gets 1,243 in 2027-28", table)  # type: ignore[misc]
     assert quote.startswith("| | 2026-27 | 2027-28 | Total |")
     assert "Bringing Canadians together" in quote and "1,243" in quote and "---" not in quote
 

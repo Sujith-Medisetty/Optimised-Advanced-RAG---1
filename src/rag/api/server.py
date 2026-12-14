@@ -274,9 +274,9 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         model = None if isinstance(llm, str) else llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/",
-                          skip_seen_passages=settings.agent_skip_seen_passages,
-                          first_search=settings.agent_first_search,
-                          check_citations=settings.agent_check_citations, mask_ids=settings.mask_personal_ids)
+                          skip_seen_passages=effective.agent_skip_seen_passages,
+                          first_search=effective.agent_first_search,
+                          check_citations=effective.agent_check_citations, mask_ids=effective.mask_personal_ids)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
@@ -538,7 +538,7 @@ def memory_events(c: Ctx, user: User, message: str, marks: list[tuple[str, str]]
 
 
 # ------------------------------------------------------------------------------------------ routes
-def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes reads better than many files
+def register(api: FastAPI) -> None:
     @api.middleware("http")
     async def headers(request: Request, call_next: Any) -> Response:
         resp: Response = await call_next(request)
@@ -759,7 +759,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                          user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         """Replace THIS file's content (explicit request). Only the passages that changed are re-embedded."""
         c = ctx_of(request)
-        own_or_admin(c, doc_id, user)
+        key_gap(c, user, own_or_admin(c, doc_id, user)["filename"])
         try:
             rec = c.uploads.replace(doc_id, file.filename or "", file.file, user.id)
         except UploadError as exc:
@@ -1659,7 +1659,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                         try:
                             info = tables.describe(path, scrub=scrub, sheet=sheet,
                                                    cache_dir=c.rag.settings.data_dir / "tables")
-                        except Exception as exc:  # noqa: BLE001 - an unreadable sheet is named, the rest go on
+                        except Exception as exc:
                             notes.append(f"{name}{'#' + sheet if sheet else ''} could not be read "
                                          f"({type(exc).__name__}).")
                             continue

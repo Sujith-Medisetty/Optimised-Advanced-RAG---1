@@ -196,7 +196,7 @@ def test_explanations_carry_a_rubric_and_a_quote_that_must_be_in_the_text() -> N
 def test_duplicates_and_existing_questions_are_not_drafted_again_and_ids_stay_unique() -> None:
     first = topics(0)[0][0]
     existing = [{"id": "draft-1", "question": f"What is the limit for {first}?"}]
-    forgetful = lambda system, prompt: writer(system, prompt.split("Already written")[0] + "Text:" + prompt.split("Text:", 1)[1])  # noqa: E731,E501
+    forgetful = lambda system, prompt: writer(system, prompt.split("Already written")[0] + "Text:" + prompt.split("Text:", 1)[1])  # noqa: E731
     res = run(Options(n=6, complexity="easy", kinds=("facts",), check=False), existing=existing, ask=forgetful)
     assert all(f"for {first}?" not in q["question"] for q in res.drafted)
     ids = [q["id"] for q in res.drafted]

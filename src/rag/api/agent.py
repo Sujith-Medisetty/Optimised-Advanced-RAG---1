@@ -430,13 +430,6 @@ class Agent:
             names += FILE_TOOLS if files.attachments else FILE_TOOLS[:1]
         return names
 
-    def _run_tool(self, tools: Tools, call: ToolCall, refs: Refs, files: FileTools | None = None,
-                  room: int = MAX_TOOL_RESULT_CHARS) -> tuple[dict[str, Any], str]:
-        """Run one call and return (result, the text the model is sent). `room`: how much tool output this answer
-        may still add; a result longer than that (or than MAX_TOOL_RESULT_CHARS) is cut, and says so."""
-        result, failed = self._fetch(tools, call, files)
-        return (result, "") if failed else self._finish(call, result, refs, room)
-
     def _fetch(self, tools: Tools, call: ToolCall, files: FileTools | None = None) -> tuple[dict[str, Any], bool]:
         """Do the lookup itself (search, read, query): (result, whether it failed before producing anything). Safe to
         run for several calls of one answer at once: it touches nothing the answer shares."""

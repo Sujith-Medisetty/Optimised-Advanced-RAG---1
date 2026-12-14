@@ -653,7 +653,7 @@ class QueryError(Exception):
 
 def _rss_mb(pid: int) -> float:
     try:
-        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True,  # noqa: S603, S607
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True,
                              timeout=5, check=False).stdout.strip()
         return int(out) / 1024 if out else 0.0
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -677,7 +677,7 @@ def _run_watched(cmd: list[str], request: dict[str, Any], *, timeout: float, max
                  env: dict[str, str] | None = None) -> dict[str, Any]:
     """Run a helper process with a JSON request on stdin and a JSON reply on stdout; kill it if it runs too long
     or its memory grows past `max_rss_mb`."""
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,  # noqa: S603
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, env=env)
     box: dict[str, tuple[str, str]] = {}
     thread = threading.Thread(target=lambda: box.update(out=proc.communicate(json.dumps(request))), daemon=True)

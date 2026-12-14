@@ -301,7 +301,9 @@ class AppDB:
         self._run("INSERT INTO runs (id, upload_id, filename, kind, status, stages, created, user_id) "
                   "VALUES (?,?,?,?,?,?,?,?)",
                   (rid, upload_id, filename, kind, "queued", json.dumps(stages), time.time(), user_id))
-        self._run("DELETE FROM runs WHERE id IN (SELECT id FROM runs ORDER BY created DESC LIMIT -1 OFFSET 500)")
+        # only finished runs are pruned: a queued one that lost its row would never be processed
+        self._run("DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE status NOT IN ('queued', 'running') "
+                  "ORDER BY created DESC LIMIT -1 OFFSET 500)")
         return rid
 
     def last_run_user(self, upload_id: str) -> str:

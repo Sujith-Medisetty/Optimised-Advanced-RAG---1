@@ -361,14 +361,14 @@ class TableDrafter:
         if not sql or len(sql) > MAX_SQL_CHARS:
             return "unusable"
         if job.kind == "mixed":
-            quotes = draft._quotes(it)  # noqa: SLF001 - the same reading of "evidence" as the document drafter
+            quotes = draft._quotes(it)
             if not quotes:  # the passage and the table had nothing natural in common: a question on the table
                 it["_kind"] = "table"
             elif not job.unit or not all(contains(job.unit.text, q) for q in quotes):
                 return "not found word for word in the text"
         try:
             res = self.run_sql(job.tables, sql)
-        except Exception:  # noqa: BLE001 - bad SQL, a refused statement, a timeout: the draft is simply left out
+        except Exception:
             return "the query did not run"
         rows = [list(r) for r in res.get("rows") or []]
         cols = [str(c.get("name") if isinstance(c, dict) else c) for c in res.get("columns") or []]
@@ -418,7 +418,7 @@ class TableDrafter:
             return "a second query found the tables cannot answer it"
         try:
             rows = [list(r) for r in self.run_sql(job.tables, sql).get("rows") or []]
-        except Exception:  # noqa: BLE001 - bad SQL or a timeout in the check: the draft is not confirmed
+        except Exception:
             return "the second query did not run"
         if not same_result(it["_rows"], rows):
             return "a second query, written separately, got a different answer (the question is unclear or a query " \
@@ -446,7 +446,7 @@ class TableDrafter:
                                + ("this query, checked" if opts.check else "this query, not double-checked")
                                + f"): {raw['_sql']}")[:2000]}
             if kind == "mixed":
-                base["evidence"] = draft._quotes(raw)  # noqa: SLF001
+                base["evidence"] = draft._quotes(raw)
         try:
             return {**question_dict(parse_question(base)), "status": "pending"}
         except (ValueError, TypeError, KeyError):

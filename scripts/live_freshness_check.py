@@ -116,7 +116,7 @@ def run_chat(owner_setup: Any, prompt: str, qdrant_url: str) -> list[dict[str, A
             if c.collection_exists(collection):
                 c.delete_collection(collection)
             c.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     return rows
 

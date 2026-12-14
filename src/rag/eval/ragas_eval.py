@@ -240,7 +240,7 @@ async def score_sample(s: Sample, metrics: Sequence[str], llm: Any, embeddings: 
                     user_input=s.question, reference=s.reference,
                     retrieved_contexts=s.contexts)
                 out["scores"][name] = _num(r.value)
-        except Exception as exc:  # noqa: BLE001 - never keep the message: it could carry request details
+        except Exception as exc:
             f = explain(exc)
             if f.kind in ("key", "quota"):
                 raise Fatal(f.text) from exc
@@ -383,7 +383,7 @@ def run(args: dict[str, Any]) -> int:
     try:
         lj = open_judge(settings, args.get("email") or None, None, use_separate=judge.get("mode", "saved") == "saved",
                         check_permission=bool(args.get("check_permission")), effort=judge.get("effort") or None)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
         return 2
     embed_fn, db = open_embedder(settings, args.get("email")) if "answer_relevancy" in metrics else (None, None)
@@ -423,7 +423,7 @@ def run(args: dict[str, Any]) -> int:
             code = 1
         else:
             emit(type="done", done=state["done"], total=len(todo), tokens=lj.tokens, grader=grader)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         emit(type="error", kind=explain(exc).kind, text=explain(exc).text)
         code = 1
     finally:

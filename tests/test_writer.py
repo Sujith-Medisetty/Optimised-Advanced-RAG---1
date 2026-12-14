@@ -296,15 +296,15 @@ def test_a_failed_manifest_remove_leaves_a_mark_that_the_next_sync_repairs(backe
     s = make_stack(backend, flaky=True)
     text = md([para(i) for i in range(12)])
     s.ingest(text)
-    real_remove = s.manifest._inner.remove  # noqa: SLF001
+    real_remove = s.manifest._inner.remove
 
     def broken(doc_id: str) -> None:
         raise RuntimeError("simulated crash in manifest.remove")
 
-    s.manifest._inner.remove = broken  # noqa: SLF001
+    s.manifest._inner.remove = broken
     with pytest.raises(RuntimeError):
         s.writer.remove("d1")
-    s.manifest._inner.remove = real_remove  # noqa: SLF001
+    s.manifest._inner.remove = real_remove
     assert s.manifest.is_dirty("d1"), "the file looks finished although its passages are gone"
     assert s.raw_index.chunk_ids("d1") == set()
     s.ingest(text)  # the next sync repairs first

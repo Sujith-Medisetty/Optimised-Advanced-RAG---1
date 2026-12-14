@@ -208,7 +208,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const [rJudge, setRJudge] = useState<JudgeChoice>({ mode: "saved", model: "", repeats: 1 });
   const [citing, setCiting] = useState(false), [cJudge, setCJudge] = useState<JudgeChoice>({ mode: "saved", model: "", repeats: 1 });
   const fill = (r: Detail) => { setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); };
-  const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); fill(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
+  const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
   // again when a job ends (a re-judge of this run changes its verdicts)
   useEffect(() => { load(); }, [id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const openJudge = async () => {

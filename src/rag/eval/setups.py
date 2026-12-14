@@ -76,7 +76,6 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
         if value is None or value == "":
             if opt.nullable:
                 out[key] = None
-                continue
             continue  # an empty field means "leave it as it is"
         try:
             if opt.kind == "bool":
@@ -99,6 +98,8 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
                 if len(text) > 120 or any(ch in text for ch in "\n\r\0"):
                     raise ValueError
                 out[key] = text
+        except OverrideError:
+            raise  # it already says what to choose
         except (TypeError, ValueError):
             raise OverrideError(f"{opt.label}: that value is not valid.") from None
     return out

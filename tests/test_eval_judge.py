@@ -22,7 +22,7 @@ from rag.eval.judge import (
     parse_reply,
     to_judge,
 )
-from rag.eval.questions import EvalQuestion, find_set, load_questions, parse_question
+from rag.eval.questions import EvalQuestion, load_questions, parse_question
 from rag.eval.results import AnswerRecord, ResultStore, apply_judgments, summarize
 
 REPO = Path(__file__).resolve().parent.parent
@@ -217,11 +217,6 @@ def test_an_answer_the_judge_never_reached_stays_ungraded_and_blocks_a_compariso
     assert any("not graded yet (2 before, 2 after)" in b for b in blockers), "a hidden answer could change the result"
     unjudged = summarize(store.answers(run_id))
     assert unjudged["accuracy"] is None and unjudged["unscored"] == 3, "with no judge at all they stay unscored"
-
-
-def test_find_set_looks_a_set_up_by_name() -> None:
-    assert find_set("eba-rts-2026-08", REPO / "eval" / "sets") == REPO / "eval" / "sets" / "eba.json"
-    assert find_set("no-such-set", REPO / "eval" / "sets") is None
 
 
 def test_the_judge_command_refuses_without_permission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

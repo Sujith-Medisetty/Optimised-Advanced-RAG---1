@@ -36,10 +36,11 @@ function From({ r, open }: { r: Base; open: (id: string) => void }) {
   );
 }
 
-export function Scorecard({ open, reloadKey }: { open: (id: string) => void; reloadKey: number }) {
+export function Scorecard({ open, reloadKey, active }: { open: (id: string) => void; reloadKey: number; active: boolean }) {
   const [card, setCard] = useState<Card_ | null>(null);
   const [failed, setFailed] = useState("");
-  useEffect(() => { api<Card_>("/api/evals/scorecard").then(setCard).catch((e) => setFailed(e.message)); }, [reloadKey]);
+  // again each time the tab is shown: runs are deleted, archived and tagged on the other tabs while this one is hidden
+  useEffect(() => { if (active) api<Card_>("/api/evals/scorecard").then((c) => { setCard(c); setFailed(""); }).catch((e) => setFailed(e.message)); }, [reloadKey, active]);
   if (failed) return <Card className="p-4 text-sm text-bad">The scorecard could not be loaded: {failed}</Card>;
   if (!card) return <Skeleton className="h-40" />;
   const stale = [...new Set([...card.answers, ...card.search].filter((r) => r.index_changed).map((r) => r.set))];

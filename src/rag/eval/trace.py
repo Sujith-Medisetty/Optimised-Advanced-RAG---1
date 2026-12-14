@@ -110,13 +110,6 @@ class Retrieval:
     def to_json(self) -> dict[str, Any]:
         return {"searches": self.searches, "read": self.read, "tables": self.tables}
 
-    @staticmethod
-    def from_json(d: dict[str, Any] | None) -> Retrieval:
-        d = d or {}
-        return Retrieval([{k: list(s.get(k, [])) for k in ("candidates", "returned", "dense", "sparse")
-                           if k in s or k in ("candidates", "returned")}
-                          for s in d.get("searches", [])], list(d.get("read", [])), list(d.get("tables", [])))
-
 
 # ------------------------------------------------------------------------------------------- locating evidence
 def matching_docs(source: str, docs: Iterable[DocView]) -> list[DocView]:

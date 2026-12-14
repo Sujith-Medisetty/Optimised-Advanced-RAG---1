@@ -47,7 +47,6 @@ VERSION = 5
 PASSAGE_CHARS = 6000  # a cited passage longer than this is cut for the judge (passages are ~500 tokens)
 TOKENS_PER_ANSWER = 2500  # estimate before any run has measured it (version 2 measured about 1,600-2,400)
 LABELS = ("supported", "derived", "partly", "unsupported", "not_claim")
-BACKED = ("supported", "derived")
 UNSCORED = ("not_claim", "unchecked")
 _MARK = re.compile(r"[*_`#>]+")
 
@@ -139,7 +138,7 @@ def check_answer(ask: Ask, question: str, answer: str, passages: dict[int, str])
         return CitationCheck()
     try:
         raw = ask(build_prompt(question, found, passages))
-    except Exception as exc:  # noqa: BLE001 - a failed call leaves this answer unchecked, never the run
+    except Exception as exc:
         return CitationCheck(error=f"the judge call failed: {type(exc).__name__}")
     return parse_reply(raw, found, set(passages))
 

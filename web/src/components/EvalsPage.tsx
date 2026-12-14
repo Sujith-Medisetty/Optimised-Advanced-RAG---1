@@ -92,7 +92,7 @@ export function EvalsPage() {
   return (
     <div ref={scroller} className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl px-4 sm:px-8 py-8">
       {view.kind !== "tabs" && jobPanel /* a re-judge started from a run's page is followed there too */}
-      {view.kind === "run" && <div className="fade-in"><RunView id={view.id} back={back} onChanged={reloadAll} refreshJob={refresh} reloadKey={finished} busy={!!job?.active} /></div>}
+      {view.kind === "run" && <div className="fade-in"><RunView key={view.id} id={view.id} back={back} onChanged={reloadAll} refreshJob={refresh} reloadKey={finished} busy={!!job?.active} /></div>}
       {view.kind === "compare" && <div className="fade-in"><CompareView a={view.a} b={view.b} back={back} /></div>}
       <div hidden={view.kind !== "tabs"}>
           <PageHeader title="Evaluations" subtitle="Measure answer quality on question sets for your documents." />
@@ -100,7 +100,7 @@ export function EvalsPage() {
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={setTab} items={TABS} /></div>
           <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} active={tab === "run" && view.kind === "tabs"} /></div>
           {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} changed={loadRuns} /> : <Skeleton className="h-40" />}</div>}
-          {visited.has("scorecard") && <div hidden={tab !== "scorecard"} className={tab === "scorecard" ? "fade-in" : undefined}><Scorecard open={openRun} reloadKey={finished} /></div>}
+          {visited.has("scorecard") && <div hidden={tab !== "scorecard"} className={tab === "scorecard" ? "fade-in" : undefined}><Scorecard open={openRun} reloadKey={finished} active={tab === "scorecard"} /></div>}
           {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}
       </div>
     </div></div>

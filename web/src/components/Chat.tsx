@@ -32,7 +32,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<{ sources: Source[]; active: number | null } | null>(null);
+  const [panel, setPanel] = useState<{ id: string; sources: Source[]; active: number | null } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -57,12 +57,15 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
   const [shown, setShown] = useState(0);  // bumped each time a chat's saved messages are loaded
   useEffect(() => {
     setPanel(null);
-    if (!convId) { setMsgs([]); return; }
+    // a new chat opened from the sidebar while an answer was streaming: stop watching it, or Send stays replaced by Stop
+    if (!convId) { abort.current?.abort(); setBusy(false); setMsgs([]); return; }
     if (skipLoad.current === convId) { skipLoad.current = null; return; }
     abort.current?.abort();  // another chat was opened: stop watching the old one (its answer keeps being written)
     setBusy(false);
+    let current = true;  // a slower reply for a chat left since must not replace the one now open
     api<{ messages: (Omit<ChatMsg, "id"> & { id: number })[]; running: boolean }>(`/api/conversations/${convId}`)
       .then((r) => {
+        if (!current) return;
         let loaded: ChatMsg[] = r.messages.map((m) => ({ ...m, id: String(m.id) }));
         stick.current = true;
         setShown((n) => n + 1);  // another chat's messages: ease them in instead of swapping in place
@@ -83,7 +86,8 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
           })
           .finally(() => { if (abort.current === ctl) { abort.current = null; setBusy(false); onConvsChanged(); } });
       })
-      .catch((e) => toast("bad", e.message));
+      .catch((e) => { if (current) toast("bad", e.message); });
+    return () => { current = false; };
   }, [convId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // follow the answer while it streams (instant, so it never fights the text), glide when a new message starts
@@ -165,7 +169,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); }
   };
   const stop = () => { if (convId) void api(`/api/conversations/${convId}/stop`, { method: "POST" }).catch(() => {}); abort.current?.abort(); };
-  const cite = (m: ChatMsg, n: number) => setPanel({ sources: m.sources ?? [], active: n });
+  const cite = (m: ChatMsg, n: number) => setPanel({ id: m.id, sources: m.sources ?? [], active: n });
   const empty = msgs.length === 0;
 
   return (
@@ -250,7 +254,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       <AnimatePresence initial={false}>
         {panel && (
           <motion.div key="panel" initial={{ width: 0, opacity: 0 }} animate={{ width: "min(420px, 100vw)", opacity: 1 }} exit={{ width: 0, opacity: 0 }} transition={spring} className="shrink-0 overflow-hidden max-lg:absolute max-lg:right-0 max-lg:inset-y-0 max-lg:z-20 max-lg:bg-bg">
-            <div className="w-[min(420px,100vw)] h-full"><Sources sources={panel.sources} active={panel.active} onClose={() => setPanel(null)} /></div>
+            <div className="w-[min(420px,100vw)] h-full"><Sources key={panel.id} sources={panel.sources} active={panel.active} onClose={() => setPanel(null)} /></div>
           </motion.div>
         )}
       </AnimatePresence>

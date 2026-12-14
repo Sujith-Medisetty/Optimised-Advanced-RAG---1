@@ -194,7 +194,7 @@ def to_pipe_table(html: str, inherit: tuple[str, ...] | None = None) -> PipeTabl
     try:
         parser.feed(html)
         parser.close()
-    except Exception:  # noqa: BLE001 - malformed markup: keep the original text rather than lose it
+    except Exception:
         return None
     if parser.outside or parser.lossy or not parser.rows:
         return None

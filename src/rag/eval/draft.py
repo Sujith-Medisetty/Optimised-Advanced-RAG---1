@@ -426,7 +426,7 @@ def agreement(ask: Ask, kind: str, items: Sequence[tuple[int, dict[str, Any], st
         if kind == "facts":
             lines.append("KEY FACTS: " + "; ".join(g[0] for g in _groups(it)))
         elif it.get("rubric"):
-            lines.append("POINTS: " + "; ".join(str(p) for p in it.get("rubric", [])))
+            lines.append("POINTS: " + "; ".join(str(p) for p in _as_list(it.get("rubric"))))
         lines.append(f"INDEPENDENT: {answer.strip()[:1500]}")
         blocks.append("\n".join(lines))
     try:
@@ -486,9 +486,13 @@ def _salvage(reply: str) -> list[Any]:
             out.append(obj)
 
 
+def _as_list(value: Any) -> list[Any]:
+    """What the model gave where a list was asked for: a lone value counts as a one-item list, nothing as empty."""
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
 def _quotes(item: dict[str, Any]) -> list[str]:
-    ev = item.get("evidence", "")
-    return [str(x) for x in (ev if isinstance(ev, list) else [ev]) if str(x).strip()]
+    return [str(x) for x in _as_list(item.get("evidence")) if x is not None and str(x).strip()]
 
 
 FACT_MAX_WORDS = 3  # a key fact longer than this is a description: an explanation question, not an exact fact
@@ -505,7 +509,7 @@ def _checkable(item: dict[str, Any], kind: str) -> str:
         if any(min(len(words(a)) for a in g) > FACT_MAX_WORDS for g in groups):
             return "a key fact longer than a short fact (an explanation, not an exact fact)"
     elif kind == "judge":
-        points = [str(p) for p in item.get("rubric", []) or []]
+        points = [str(p) for p in _as_list(item.get("rubric"))]
         if any(len(words(p)) > RUBRIC_MAX_WORDS for p in points):
             return "a rubric point that bundles several facts"
     return ""
@@ -513,8 +517,8 @@ def _checkable(item: dict[str, Any], kind: str) -> str:
 
 def _groups(item: dict[str, Any]) -> list[list[str]]:
     out = []
-    for g in item.get("must_include", []) or []:
-        alts = [str(p) for p in (g if isinstance(g, list) else [g]) if str(p).strip()]
+    for g in _as_list(item.get("must_include")):
+        alts = [str(p) for p in _as_list(g) if p is not None and str(p).strip()]
         if alts:
             out.append(alts)
     return out
@@ -685,8 +689,8 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
     if kind == "facts":
         base["must_include"] = _groups(raw)
     elif kind == "judge":
-        base["rubric"] = [str(p)[:300] for p in raw.get("rubric", [])][:6]
-        base["mistakes"] = [str(p)[:300] for p in (raw.get("mistakes", []) or [])][:4]
+        base["rubric"] = [str(p)[:300] for p in _as_list(raw.get("rubric"))][:6]
+        base["mistakes"] = [str(p)[:300] for p in _as_list(raw.get("mistakes"))][:4]
         base["must_include"] = _groups(raw)
         # a long rubric is passed at all points but one (with no listed mistake made): one point said in other words,
         # or a side result left out, must not fail an answer that is otherwise right
@@ -774,7 +778,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         for attempt in range(CALL_RETRIES + 1):
             try:
                 return run_with.process(ask, job, opts, recent, locked_step)
-            except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest (never keep its message: it may name a host)
+            except Exception as exc:
                 why = explain(exc)
                 if not why.retry or attempt == CALL_RETRIES or stopped():
                     break
@@ -963,7 +967,7 @@ def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit
             return sample, job, None, ""
         try:
             got, why = check_ragas(ask, sample, job, opts)
-        except Exception as exc:  # noqa: BLE001 - never keep the message
+        except Exception as exc:
             f = explain(exc)
             if not f.retry:
                 with lock:

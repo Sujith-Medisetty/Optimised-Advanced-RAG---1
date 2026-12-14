@@ -312,12 +312,6 @@ def test_a_table_query_on_the_evidence_file_counts_as_reaching_it() -> None:
     assert trace(ev, other, "fail", None)["lost_at"] == "retrieve"  # it queried the wrong file
 
 
-def test_table_queries_survive_storing_and_reading_back() -> None:
-    r = Retrieval([{"candidates": ["a"], "returned": ["a"]}], ["b"], ["/x/orders.csv"])
-    assert Retrieval.from_json(r.to_json()) == r
-    assert Retrieval.from_json({"searches": [], "read": []}).tables == []  # answers stored before table queries
-
-
 def test_the_recording_toolbox_notes_a_real_table_query(stack: Any) -> None:
     _, ctx = stack
     alice = as_user(stack, "alice")
@@ -372,8 +366,6 @@ def test_the_trace_says_which_kind_of_search_found_the_evidence() -> None:
     found_by_keywords = Retrieval([{"candidates": ["c1"], "returned": ["c1"], "dense": ["c9"], "sparse": ["c1"]}])
     t = trace(EV, found_by_keywords, "pass", None)
     assert (t["stages"]["by_meaning"], t["stages"]["by_keyword"]) == (False, True)
-    older = Retrieval.from_json({"searches": [{"candidates": ["c1"], "returned": ["c1"]}], "read": []})
-    assert "dense" not in older.searches[0]  # answers stored before this keep their shape
     card = scorecard([Rec("a", "pass", t)])
     assert card is not None and card["stages"]["by_keyword"] == {"passed": 1, "of": 1}
 

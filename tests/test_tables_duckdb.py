@@ -342,7 +342,7 @@ def test_a_helper_process_that_exceeds_the_memory_cap_is_killed_not_the_server()
 def test_a_failed_conversion_leaves_no_cache_behind(tmp_path: Path) -> None:
     p = tmp_path / "broken.xlsx"
     p.write_bytes(b"this is not a workbook")
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    with pytest.raises(Exception):  # noqa: B017
         tables.describe(p, cache_dir=tmp_path / "c")
     c = tmp_path / "c"
     assert not c.exists() or not (list(c.glob("*.parquet")) + list(c.glob(".build-*")))
@@ -425,6 +425,6 @@ def test_a_failed_conversion_is_one_readable_line_not_a_traceback_tail() -> None
 
     try:
         duckdb.sql("SELECT * FROM read_csv('/nonexistent/nowhere.csv')").fetchall()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         text = tables.reason(exc)
     assert "\n" not in text and "Traceback" not in text and len(text) <= 300

@@ -118,12 +118,12 @@ def invoke_patiently(cold: Any, patient: Any, state: dict[str, bool], messages: 
             if state["fixed"]:
                 try:
                     return cold.invoke(messages)
-                except Exception as exc:  # noqa: BLE001 - classified below; never its message (it may name a host)
+                except Exception as exc:
                     if explain(exc).kind in PASSING:
                         raise
                     state["fixed"] = False  # this provider refuses a fixed temperature: judge without it
             return patient.invoke(messages)
-        except Exception as exc:  # noqa: BLE001 - re-raised unless it passes with time
+        except Exception as exc:
             if explain(exc).kind not in PASSING or attempt == retries:
                 raise
             sleep(pause)

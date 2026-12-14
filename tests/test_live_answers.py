@@ -128,7 +128,7 @@ def test_deleting_a_chat_while_it_answers_leaves_nothing_behind(stack: Any) -> N
     gate.set()
     asked.join(15)
     time.sleep(0.5)
-    left = ctx.db._conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (chat["id"],)).fetchone()[0]  # noqa: SLF001
+    left = ctx.db._conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (chat["id"],)).fetchone()[0]
     assert left == 0, "the answer was written into a chat that no longer exists"
 
 

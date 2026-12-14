@@ -118,6 +118,6 @@ def test_build_app_stops_a_server_it_started_if_the_app_cannot_be_built(fake, tm
     cfg = Settings(_env_file=None, data_dir=tmp_path / "data", embedder="hashing", hashing_dimension=96,  # type: ignore[call-arg]
                    reranker="lexical", index_backend="qdrant", qdrant_url=url, qdrant_bin=binary,
                    qdrant_config=config)
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    with pytest.raises(Exception):  # noqa: B017
         build_app(cfg)
     assert not is_up(url)  # the process the app started was cleaned up

@@ -179,7 +179,7 @@ def run(args: dict[str, Any]) -> int:
     try:
         lj = open_judge(settings, args.get("email") or None, None, use_separate=True,
                         check_permission=bool(args.get("check_permission")))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         emit(type="error", kind="other", text=f"the model could not start: {str(exc)[:200]}")
         return 2
     embed, db = open_embedder(settings, args.get("email"))
@@ -207,7 +207,7 @@ def run(args: dict[str, Any]) -> int:
         for s in samples:
             emit(type="sample", **s)
         emit(type="done", written=len(samples), tokens=lj.tokens, calls=calls["n"])
-    except Exception as exc:  # noqa: BLE001 - never print the message: it could carry request details
+    except Exception as exc:
         f = explain(exc)
         emit(type="error", kind=f.kind, text=f.text, tokens=lj.tokens, where=where(exc))
         code = 1

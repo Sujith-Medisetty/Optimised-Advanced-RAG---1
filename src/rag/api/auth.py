@@ -75,19 +75,13 @@ def make_token(secret: bytes, user_id: str, hours: int, now: float | None = None
     return f"{body}.{sig}"
 
 
-def read_token(secret: bytes, token: str | None, now: float | None = None) -> str | None:
-    """The user id in a valid, unexpired token, else None."""
-    session = read_session(secret, token, now)
-    return session[0] if session else None
-
-
 def read_session(secret: bytes, token: str | None, now: float | None = None) -> tuple[str, int] | None:
     """(user id, session version) of a valid, unexpired token, else None. A token from before versions has 0."""
     if not token or "." not in token:
         return None
     body, _, sig = token.partition(".")
     want = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
-    if not hmac.compare_digest(sig, want):
+    if not hmac.compare_digest(sig.encode(), want.encode()):  # str form rejects non-ASCII
         return None
     try:
         data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))

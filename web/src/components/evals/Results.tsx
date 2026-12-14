@@ -13,7 +13,8 @@ export function Results({ runs, open, compare, showArchived, setShowArchived, go
   const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   // a ticked run that was deleted or archived since is no longer offered for comparing
   useEffect(() => { setPick((p) => p.filter((id) => runs.some((r) => r.id === id))); }, [runs]);
-  if (runs.length === 0) return <Empty icon={<Archive className="size-5" />} title={showArchived ? "No archived tests" : "No tests yet"} hint="Run your first test and its results appear here." action={<Button variant="primary" size="sm" onClick={goRun}>Run a test</Button>} />;
+  // the checkbox stays reachable here: with every test archived the list is empty, and it is the only way back
+  if (runs.length === 0) return <div><Empty icon={<Archive className="size-5" />} title={showArchived ? "No archived tests" : "No tests yet"} hint="Run your first test and its results appear here." action={<Button variant="primary" size="sm" onClick={goRun}>Run a test</Button>} /><label className="mt-3 flex items-center justify-center gap-1.5 text-sm cursor-pointer"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived</label></div>;
   const shown = runs.filter((r) => matches(query, r.label, r.set, r.params.model, r.params.mode === "search" ? "search only" : "", ...r.tags));
   const allShown = shown.length > 0 && shown.every((r) => pick.includes(r.id));
   const toggleAll = () => setPick((p) => (allShown ? p.filter((id) => !shown.some((r) => r.id === id)) : [...new Set([...p, ...shown.map((r) => r.id)])]));

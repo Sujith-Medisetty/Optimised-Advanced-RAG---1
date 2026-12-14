@@ -161,11 +161,12 @@ class Tools:
             return {"error": f"no section {section!r}; see get_document_outline"}
         text = "\n\n".join(c.text for c in chunks)
         pages = [p for c in chunks for p in (c.page_start, c.page_end) if p]
-        lines = [n for c in chunks for n in (c.start_line, c.end_line) if n]
+        starts = [c.start_line for c in chunks if c.start_line is not None]  # stored 0-based; shown 1-based
+        ends = [c.end_line for c in chunks if c.end_line]
         return _untrusted({"path": found[0].source_path, "section": section, "text": text[:MAX_SECTION_CHARS],
                            "truncated": len(text) > MAX_SECTION_CHARS, "chunk_ids": [c.chunk_id for c in chunks],
                            "page_start": min(pages) if pages else None, "page_end": max(pages) if pages else None,
-                           "start_line": min(lines) if lines else None, "end_line": max(lines) if lines else None})
+                           "start_line": min(starts) + 1 if starts else None, "end_line": max(ends) if ends else None})
 
     def list_documents(self, path_prefix: str | None = None, source_kind: str | None = None,
                        limit: int = 50) -> dict[str, Any]:

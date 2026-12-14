@@ -88,7 +88,7 @@ def style_suggestions(message: str) -> list[str]:
             if pattern.search(message) and (lasting or not needs_lasting)]
 
 
-class MemoryError_(Exception):  # noqa: N818 - named to avoid the built-in MemoryError
+class MemoryError_(Exception):
     """A note could not be saved (too long, too many, looks like a secret). The message is shown to the person."""
 
 

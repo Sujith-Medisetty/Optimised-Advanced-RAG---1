@@ -167,17 +167,6 @@ def question_dict(q: EvalQuestion) -> dict[str, object]:
     return out
 
 
-def find_set(set_name: str, root: str | Path = "eval/sets") -> Path | None:
-    """The question file whose `set` name is `set_name` (a stored run only remembers the name)."""
-    for path in sorted(Path(root).glob("*.json")):
-        try:
-            if json.loads(path.read_text(encoding="utf-8")).get("set", path.stem) == set_name:
-                return path
-        except (OSError, ValueError):
-            continue
-    return None
-
-
 def load_requires(path: str | Path) -> list[str]:
     """File names (as uploaded in the app) the set needs before its questions can be answered."""
     raw = json.loads(Path(path).read_text(encoding="utf-8"))

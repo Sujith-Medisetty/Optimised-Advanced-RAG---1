@@ -170,12 +170,12 @@ def test_everything_needs_a_session(stack: Any) -> None:
 def test_tokens_cannot_be_forged_or_reused_after_expiry() -> None:
     secret = b"s3cret"
     t = auth.make_token(secret, "u_1", 1, now=1000.0)
-    assert auth.read_token(secret, t, now=1100.0) == "u_1"
-    assert auth.read_token(secret, t, now=1000.0 + 3601) is None  # expired
-    assert auth.read_token(b"other", t, now=1100.0) is None  # wrong secret
+    assert auth.read_session(secret, t, now=1100.0) == ("u_1", 0)
+    assert auth.read_session(secret, t, now=1000.0 + 3601) is None  # expired
+    assert auth.read_session(b"other", t, now=1100.0) is None  # wrong secret
     body, sig = t.split(".")
-    assert auth.read_token(secret, body + "x." + sig, now=1100.0) is None  # tampered
-    assert auth.read_token(secret, None) is None and auth.read_token(secret, "garbage") is None
+    assert auth.read_session(secret, body + "x." + sig, now=1100.0) is None  # tampered
+    assert auth.read_session(secret, None) is None and auth.read_session(secret, "garbage") is None
 
 
 def test_only_admins_manage_users(stack: Any) -> None:

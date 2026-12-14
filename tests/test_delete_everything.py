@@ -106,7 +106,7 @@ def test_deleting_a_chat_removes_every_message_and_its_summary(stack: Any) -> No
     bob = as_user(stack, "bob")
     bob.put("/api/settings/user", json={"values": {"api_key": "sk-" "ant-api03-FAKE-KEY-123456", "model_name": "m"}})
     cid = next(e["id"] for e in events(bob.post("/api/chat", json={"message": "tell me about zebras"})) if e["type"] == "conversation")
-    db = ctx.db._conn  # noqa: SLF001 - looking at the raw tables is the point
+    db = ctx.db._conn
     assert db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (cid,)).fetchone()[0] >= 2
     assert bob.delete(f"/api/conversations/{cid}").status_code == 200
     assert db.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (cid,)).fetchone()[0] == 0
@@ -149,7 +149,7 @@ def test_deleting_a_person_removes_their_files_chats_keys_and_everything_derived
     after = places(ctx, mine)
     assert not after["disk"] and not after["manifest"] and not after["index"] and not after["parsed"]
     assert not {k for k in before["keys"] if k in set(ctx.rag.cache.all_keys())}
-    db = ctx.db._conn  # noqa: SLF001
+    db = ctx.db._conn
     assert db.execute("SELECT COUNT(*) FROM users WHERE id = ?", (bob_id,)).fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM conversations WHERE user_id = ?", (bob_id,)).fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM app_settings WHERE scope = ?", (bob_id,)).fetchone()[0] == 0  # their keys

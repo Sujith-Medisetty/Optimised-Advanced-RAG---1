@@ -98,8 +98,8 @@ export default function App() {
   }
 
   async function clearAll() {
-    await api("/api/conversations", { method: "DELETE" }).catch((e) => toast("bad", e.message));
     setClearing(false);
+    try { await api("/api/conversations", { method: "DELETE" }); } catch (e) { toast("bad", (e as Error).message); return; }
     setConvs([]);
     go("chat");
     toast("ok", "All chats cleared");

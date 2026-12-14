@@ -73,7 +73,7 @@ def test_two_writers_updating_one_document_leave_no_stray_chunks(tmp_path: Path)
         try:
             w.sync(DocMeta(doc_id="d1", source_path="/data/d1.md", title="Billing", doc_type="md"),
                    chunk_markdown(text, CFG))
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=run, args=(w, t)) for w, t in zip(writers, docs, strict=True)]

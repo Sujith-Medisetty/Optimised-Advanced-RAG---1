@@ -909,8 +909,8 @@ def cmd_user_add(args: argparse.Namespace) -> int:
 
     s = load_settings()
     password = getpass.getpass("Password (min 8 characters): ")
-    if len(password) < auth.MIN_PASSWORD or password != getpass.getpass("Repeat: "):
-        print("Passwords differ or are too short.")
+    if auth.check_new_password(password) or password != getpass.getpass("Repeat: "):
+        print("Passwords differ, or are too short or too long.")
         return 2
     db = AppDB(s.data_dir / "app.db")
     if db.user_by_email(args.email):

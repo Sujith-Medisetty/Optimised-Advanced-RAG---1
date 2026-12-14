@@ -328,7 +328,7 @@ def test_changing_the_embedding_model_asks_first_then_re_embeds_every_file(stack
     assert all(d["status"] == "ready" and d["chunks"] > 0 for d in admin.get("/api/documents").json()["documents"])
     hits = admin.get("/api/search?q=refund window physical goods").json()
     assert hits["results"] and "45 days" in json.dumps(hits)  # search works again, on the new index
-    assert ctx.rag.searcher._embedder.dimension == 256  # noqa: SLF001
+    assert ctx.rag.searcher._embedder.dimension == 256
     if ctx.rag.settings.index_backend == "qdrant":  # the old collection (a copy of every file) is deleted
         from qdrant_client import QdrantClient
         client = QdrantClient(url=str(ctx.rag.settings.qdrant_url))
