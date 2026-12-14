@@ -84,6 +84,15 @@ def test_the_answer_key_is_computed_by_running_the_query_not_written_by_the_mode
     assert "orders" in write.prompts[0] and "order_id" in write.prompts[0], "the model saw the table's columns"
 
 
+def test_difficulty_is_described_for_tables_not_for_reading_text(tmp_path: Path) -> None:
+    tabs = make_tables(tmp_path)
+    d = TableDrafter([by_name(tabs, "orders")], runner(tmp_path))
+    job = d.plan(Options(n=1, kinds=("facts",)))[0][0]
+    hard = d._system(job, Options(complexity="hard"))  # noqa: SLF001
+    assert "several conditions together" in hard and "careful reading" not in hard
+    assert "one obvious group" in d._system(job, Options(complexity="easy"))  # noqa: SLF001
+
+
 def test_queries_that_fail_change_data_find_nothing_or_list_too_much_are_left_out_with_their_reason(
         tmp_path: Path) -> None:
     tabs = make_tables(tmp_path)

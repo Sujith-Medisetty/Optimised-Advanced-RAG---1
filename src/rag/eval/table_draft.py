@@ -184,6 +184,16 @@ _KIND = {
                "\"missing\" (what is not in the tables), no \"sql\".",
 }
 
+_LEVEL = {  # what difficulty means for a table (the document drafter's wording is about reading text)
+    "easy": "Difficulty: easy. One number over the whole table or one obvious group: a count, total, average, "
+            "smallest or largest.",
+    "mixed": "Difficulty: mixed. Some one-number questions, some with a condition or grouping (a year, a category, "
+             "a status) or the top one by a measure.",
+    "hard": "Difficulty: hard. Questions that need careful work: several conditions together, a ranking, a share or "
+            "a difference between two groups, a period over dates stored as text, or values that need cleaning "
+            "(blanks, numbers written as text). Never a question answered by reading one cell.",
+}
+
 _REVIEW = """You check test questions about spreadsheets before they are used. You get the tables' columns, then
 items. An item has a QUESTION, the SQL query that computes its answer and the query's RESULT; some also have
 DOCUMENT WORDS the query must use.
@@ -321,7 +331,7 @@ class TableDrafter:
         return ""
 
     def _system(self, job: TableJob, opts: Options) -> str:
-        parts = [_RULES, _KIND[job.kind], draft._LEVEL.get(opts.complexity, draft._LEVEL["mixed"])]  # noqa: SLF001
+        parts = [_RULES, _KIND[job.kind], _LEVEL.get(opts.complexity, _LEVEL["mixed"])]
         extra = " ".join(opts.instructions.split())[:1000]
         if extra:
             parts.append("The person who owns these tests added instructions. Follow them unless they would break "

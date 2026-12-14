@@ -1554,6 +1554,12 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 | Document and table (`drafted-doc-and-table`) | A value the document states (a limit, a period, a rate) used in the query; its words are quoted and found word for word in the passage; the question must not give the value away. With nothing natural in common, the model writes a table-only question instead | 30% when documents are chosen too |
 | Cannot answer (`drafted-not-in-table`) | A plausible question no chosen table can answer (a missing column or period) | 10% when "not in the document" is ticked |
 
+- **Difficulty, for tables:** easy is one number over the table or an obvious group; mixed adds a condition,
+  grouping or top-one; hard needs several conditions, a ranking, a share or difference between groups, dates stored
+  as text or values that need cleaning. It also sets the share of joins (table above).
+- **The dialog's settings:** how many, difficulty, "Exact facts" (every answered table question), "Not in the
+  document" (here: the tables cannot answer it), double-check and your own instructions all apply. "Explanations"
+  and RAGAS are for documents only: RAGAS writes from text and cannot write or run a query.
 - **Check** (when double-checking is on): one call reads each question with the columns, the query and its result,
   and keeps it only if the query computes exactly what the question asks: the same rows, measure, period and grouping,
   one clear answer. For "cannot answer": only if the tables truly cannot answer it.
