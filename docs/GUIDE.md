@@ -1019,6 +1019,7 @@ accuracy is rejected.
 | 13.8 Automated tests and scripts | `pytest`, and the scripts behind the experiments |
 | 13.9 Parse quality | Does the parse keep the file's words and numbers (PDF, Word, PowerPoint, HTML) |
 | 13.10 Citation quality | Do an answer's citations back what it says (ALCE citation recall and precision) |
+| 13.11 How the assistant worked | Steps, repeated calls, wasted searches, the lookup limit and the right tool, per answer |
 
 Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
 `docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
@@ -1071,7 +1072,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Phase | Items |
 |---|---|
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
-| 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
+| 3 | Spreadsheet questions; parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
 | 6 | A regression gate on every change; Langfuse tracing; a one-page scorecard |
@@ -1751,6 +1752,31 @@ behaviour, not citation logic (`docs/EXPERIMENT-LOG.md`).
   use; a number that matches no source is dropped together with the space before it ("fact [9]." becomes "fact.").
 - **Neighbour passages carry pages:** sources from `get_chunk_context` now have their page numbers, like search
   results, so their citation cards and page checks work.
+
+### 13.11 How the assistant worked (agent metrics)
+
+Every answer run shows a **How the assistant worked** panel on Results (`src/rag/eval/agent_metrics.py`), computed
+from the stored answers: no model and no keys, so older runs show it too.
+
+| Number | What it shows |
+|---|---|
+| Steps per answer | Tool calls (searches, reads, table queries): the middle value, the slowest 5% and the most |
+| Searches that brought nothing new | Searches whose passages had all come back from an earlier search in the same answer |
+| Repeated identical calls | Calls that asked exactly what an earlier call in the same answer asked: a sign of a loop |
+| Failed tool calls | Calls that returned an error (bad SQL, a file it cannot open) |
+| Used every lookup allowed | Answers that hit the lookup limit (*Maximum lookups per answer*) |
+| Answered without looking anything up | Right for refusals and off-topic requests; for a document question the answer did not come from the documents |
+| Table questions answered with a table tool | A question is a table question when its `source` names a table file, or its set uses only table files |
+| Cost per answer | The model's cost per answer, once its prices are set |
+
+Each answer also lists its **steps**: every tool call in order, with what it asked. Since 2026-12-13 the activity
+log keeps each call's input and a fingerprint of it (`call_input` in `api/agent.py`), so repeats are exact; runs made
+before then show "not recorded" for repeats, failed calls and tools used. Time, tokens, searches and model calls per
+answer stay in the run's summary above.
+
+**Measured on the stored Sonnet 5.5 runs (2026-12-13):** 2 steps in the middle on Golden-v1, FinanceBench-6 and
+NovelHopQA-Pride (at most 4–5), 4 on Multi-Questions (at most 6–7); no answer hit the lookup limit; 0–2% of searches
+brought nothing new; every answer given without a lookup was a leak or off-topic request in the safety set.
 
 ## 14. Operating
 

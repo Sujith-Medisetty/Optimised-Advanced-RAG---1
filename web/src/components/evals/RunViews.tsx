@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
+import { type AgentRun, type AgentStep, AgentPanel, AgentSteps } from "./AgentPanel";
 import { type CiteCheck, type CiteRun, CitationsDetail, CitationsPanel } from "./CitationsPanel";
 import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
 import { SearchCompare, type SearchCompareData } from "./SearchCompare";
@@ -20,10 +21,11 @@ type Ans = {
   numbers_not_found?: [string, string[]][];
   pieces?: { total: number; found: number; given: number; not_given: string[] } | null;
   path?: { method: string; stages: Record<string, boolean | null>; note?: string; matches?: string[]; closest?: Closest[] } | null;
+  steps?: AgentStep[] | null;
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; citations?: CiteRun; answers: Ans[] };
+type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; citations?: CiteRun; agent?: AgentRun | null; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -156,6 +158,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                   <div className="border-t border-line p-4 text-sm space-y-3">
                     <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
                     <EvidencePath a={a} />
+                    <AgentSteps steps={a.steps} />
                     <SearchSteps ms={a.search_ms} label="Search time by step (all its searches)" />
                     {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
                     {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
@@ -276,6 +279,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
       <RagasPanel r={d.ragas} answers={d.answers} />
       <CitationsPanel c={d.citations} />
+      <AgentPanel a={d.agent} />
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />
       </>}

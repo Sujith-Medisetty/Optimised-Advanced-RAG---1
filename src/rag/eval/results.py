@@ -98,6 +98,9 @@ class AnswerRecord:
     search: dict[str, Any] | None = None  # search-only runs: where the right passages ranked (eval/retrieval.py)
     citation_check: dict[str, Any] | None = None  # the answer's own citation check, before it took any out:
     # {removed, claims, citations, helpful} (None: the setting was off)
+    steps: list[dict[str, Any]] | None = None  # its tool calls in order: {tool, args, key, ok} (None: runs made
+    # before 2026-12-13, which kept only how many)
+    lookup_limit: bool = False  # it used every lookup it was allowed and was told to answer with what it had
 
 
 # every change to a custom question set reads and writes it under this lock (see AdminStore.edit_qset); the server is

@@ -82,10 +82,10 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | G1 | Searches and model calls per answer | Counted | Agent metrics | Built |
-| G2 | Stop behaviour: loops, hit the tool cap | Counted | Agent metrics | Partial |
+| G2 | Stop behaviour: loops, hit the tool cap | Counted: repeated identical calls (by each call's input), searches that brought nothing new, answers that used every lookup (GUIDE 13.11) | Agent metrics | Built (2026-12-13) |
 | G3 | First-search hit rate: first search already holds the page | R1 on the first search | Ours | Built (Step 0) |
 | G4 | Duplicate passage re-reads | Counted (skip-seen saves them) | Ours | Built |
-| G5 | Right tool for the question (search vs table query vs file read) | Compare with expected | Agent evals | To build |
+| G5 | Right tool for the question (search vs table query vs file read) | Table questions answered with a table tool; answers given without any lookup (GUIDE 13.11) | Agent evals | Built (2026-12-13); measured on a table set with to-do item 10 |
 | G6 | Follow-up questions and context carry-over | Multi-turn question set | Conversational RAG practice | To build |
 | G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
 | G8 | A changed file flags earlier answers as possibly stale instead of reusing them | Re-upload tests | Ours | Built (stale-chat protection) |

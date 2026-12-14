@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from rag.eval import citations, qsets, retrieval
+from rag.eval import agent_metrics, citations, qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, question_dict
@@ -104,6 +104,14 @@ def questions_of(store: AdminStore, set_name: str) -> dict[str, EvalQuestion]:
     return qsets.questions_by_id(store, set_name)
 
 
+def required_of(store: AdminStore, set_name: str) -> list[str]:
+    """The files a question set needs (none when the set was deleted since the run)."""
+    try:
+        return qsets.load(store, set_name)[1]
+    except ValueError:
+        return []
+
+
 # ------------------------------------------------------------------------------------------------ runs
 SUMMARY_KEYS = ("answers", "questions", "scored_questions", "accuracy", "unscored", "errors", "judge_failed",
                 "by_split", "cited_page_overlap", "citation_accuracy", "citation_questions", "seconds_median",
@@ -161,6 +169,7 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error, "search_ms": r.search_ms,
+            "steps": [{"tool": x["tool"], "args": x["args"], "ok": x["ok"]} for x in r.steps] if r.steps else None,
             # search-only runs: the first right rank in each list, and how the right passages were placed
             "search": ({"ranks": {k: v["first"] for k, v in r.search["ranks"].items()},
                         "pieces": {k: v["pieces"] for k, v in r.search["ranks"].items()},
@@ -200,6 +209,7 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
             "judge": judge_status(store, jid), "summary": summarize(records),
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
+            "agent": agent_metrics.summarize(records, qs, required_of(store, run["set"])),
             "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid)),
                          "ragas": rg.get((r.qid, r.repeat)), "citations": cites.get((r.qid, r.repeat))}
                         for r in records]}

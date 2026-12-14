@@ -339,6 +339,7 @@ def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     assert first["action"] == "tools" and first["tools"] == ["search_docs"] and last["action"] == "answer"
     assert (first["input_tokens"], first["output_tokens"]) == (100, 20) and last["cache_read_tokens"] == 90
     assert tool["ok"] is True and tool["ms"] == next(e for e in evs if e["type"] == "tool_result")["ms"]
+    assert tool["args"] == '{"query": "refund window for physical goods"}' and len(tool["key"]) == 12
     assert u["model_calls"] == 2 and u["model_ms"] == first["ms"] + last["ms"] and u["tool_ms"] == tool["ms"]
     assert u["total_ms"] >= u["model_ms"] + u["tool_ms"]  # the rest is our own overhead, never negative
     mc = [e for e in evs if e["type"] == "model_call"]  # also streamed live, before the answer is done

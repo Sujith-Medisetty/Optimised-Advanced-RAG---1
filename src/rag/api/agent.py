@@ -17,6 +17,7 @@ key, model id) is each person's own choice; without any model chat says so plain
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import inspect
 import json
 import logging
@@ -319,6 +320,13 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
+
+
+def call_input(call: ToolCall) -> tuple[str, str]:
+    """A tool call's input shortened for the activity log, and a fingerprint of the whole of it with the tool's name:
+    two calls with the same fingerprint asked exactly the same (eval/agent_metrics.py counts them as repeats)."""
+    full = json.dumps(call.input, sort_keys=True, ensure_ascii=False, default=str)
+    return full[:160], hashlib.sha1(f"{call.name}\n{full}".encode()).hexdigest()[:12]
 
 
 @dataclass
@@ -753,7 +761,9 @@ class Turn:
             result, payload = (result, "") if failed else self.agent._finish(call, result, self.refs,
                                                                                MAX_TURN_TOOL_CHARS - used)
             ok = "error" not in result
-            self.timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok})
+            asked_for, key = call_input(call)
+            self.timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok,
+                                  "args": asked_for, "key": key})
             event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
                      "summary": summarize_result(call.name, result)}
             if call.name == "search_docs" and ok and (shown := search_trace(trace)):
