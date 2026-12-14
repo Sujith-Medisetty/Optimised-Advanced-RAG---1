@@ -18,7 +18,6 @@ only, and must be kept as private as the data folder itself.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -28,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from rag.config import Settings
+from rag.discovery.scanner import sha256_file
 
 FORMAT = 3
 DATABASES = ("app.db", "store.sqlite", "eval/results.sqlite")
@@ -41,14 +41,6 @@ def _live(s: Settings, name: str) -> Path:
     if name == "store.sqlite" and s.store_path:
         return Path(s.store_path)
     return s.data_dir / name
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _copy_db(src: Path, dest: Path) -> None:
@@ -97,7 +89,7 @@ def backup(s: Settings, dest: Path) -> dict[str, Any]:
                      "from the manifest and the cache (no embedding cost), or use Qdrant snapshots")
     if s.manifest_backend == "postgres":
         notes.append("the manifest lives in Postgres: back it up with pg_dump (not included here)")
-    files: dict[str, dict[str, Any]] = {str(p.relative_to(dest)): {"size": p.stat().st_size, "sha256": _sha256(p)}
+    files: dict[str, dict[str, Any]] = {str(p.relative_to(dest)): {"size": p.stat().st_size, "sha256": sha256_file(p)}
                                          for p in _files_under(dest)}
     info = {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "format": FORMAT, "items": items, "files": files,
             "bytes": sum(int(f["size"]) for f in files.values()), "notes": notes}
@@ -117,7 +109,7 @@ def verify(src: Path) -> list[str]:
     problems += [f"not in the backup's list: {n}" for n in sorted(have - set(want))]
     for n in sorted(set(want) & have):
         p = src / n
-        if p.stat().st_size != want[n]["size"] or _sha256(p) != want[n]["sha256"]:
+        if p.stat().st_size != want[n]["size"] or sha256_file(p) != want[n]["sha256"]:
             problems.append(f"changed: {n}")
     return problems
 

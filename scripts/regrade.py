@@ -18,12 +18,11 @@ import argparse
 import sqlite3
 import time
 from dataclasses import replace
-from pathlib import Path
 
 from rag.config import Settings
 from rag.eval import qsets
 from rag.eval.questions import EvalQuestion
-from rag.eval.results import AdminStore, AnswerRecord
+from rag.eval.results import AdminStore, AnswerRecord, store_path
 from rag.eval.scoring import SCORER_VERSION, score_answer
 
 
@@ -46,7 +45,7 @@ def main() -> int:
     ap.add_argument("runs", nargs="+")
     args = ap.parse_args()
     s = Settings()
-    path = Path(s.data_dir) / "eval" / "results.sqlite"
+    path = store_path(s.data_dir)
     backup = path.with_name(f"results.before-regrade-{time.strftime('%Y%m%d-%H%M%S')}.sqlite")
     src = sqlite3.connect(path)
     try:

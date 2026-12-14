@@ -32,6 +32,7 @@ from rag.eval.results import (
     summarize,
     verdict,
 )
+from rag.eval.results import store_path as store_path  # also imported from here by the server and scripts
 from rag.eval.trace import (
     MIN_QUOTE,
     DocView,
@@ -41,10 +42,6 @@ from rag.eval.trace import (
     missing_quotes,
     scorecard,
 )
-
-
-def store_path(data_dir: Path) -> Path:
-    return Path(data_dir) / "eval" / "results.sqlite"
 
 
 def open_store(data_dir: Path) -> AdminStore:

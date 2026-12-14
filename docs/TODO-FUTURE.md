@@ -444,17 +444,23 @@ Open, tidying (no behaviour change):
   RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable;
   `ledger()` builds a week bucket nothing reads.
 - [ ] `server.py`: `Ctx.memory` / `evals` / `signup_limiter` are never None (dead 503 branches); several parameters
-  never passed; the busy statuses, the client address and the JobError mapping written out several times.
+  never passed.
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
   already disagree on an unreadable check reply); `ragas_draft` `cached()` / `where()` unused.
 - [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
   `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`, `ParsedDocument.meta`, `_Block.page`,
   `PipeTable.columns`, `ModelSetup.source`, `App.refresh(ephemeral=)`, `recall@all`.
 - [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", `setup_name` in the run request,
-  the `/api/source` fallback, the `indeterminate` checkbox styles, three identical openers and starters in `RunViews.tsx`.
-- [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`); "which parsers are paid" three times.
-- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `cli.py --prompt` example v12,
-  `draft.py` "checked by rules", `agent.py` "three nodes".
+  the `/api/source` fallback, the `indeterminate` checkbox styles.
+- [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`).
+- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `draft.py` "checked by rules", `agent.py`
+  "three nodes".
+- [x] Merged 2026-12-14 (fifth batch, one helper or constant in place of each set of copies): which parsers are
+  paid (`router.MANAGED`), the file hash (`scanner.sha256_file`), where the results database is
+  (`results.store_path`), job ids and judge tokens in `jobs.py` (`_job_id`, `_tokens`), the "still being processed"
+  statuses (`uploads.BUSY`), the caller's address and the refused-job reply in `server.py` (`client_of`,
+  `job_refused`); on the page, the three dialog openers and starters in `RunViews.tsx` (`withJudge`, `begin`) and
+  the four "again" actions in `SourcesPage.tsx` (`again`).
 
 Prompts (measured 2026-12-14): the answer instructions are 1,147 words (about 1,400 tokens), sent with every model
 call. Shortening them was tried as v13 (26% fewer words) and rejected: two new safety failures and about 4× the

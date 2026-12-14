@@ -33,7 +33,7 @@ from rag.api.overview import BLUEPRINT
 from rag.api.passage import readable
 from rag.api.prompts import safe_name
 from rag.api.settings import SettingsError, SettingsService
-from rag.api.uploads import UploadError, UploadManager
+from rag.api.uploads import BUSY, UploadError, UploadManager
 from rag.api.vault import load_box
 from rag.app import App, build_app, doc_id_for, embedding_identity, pipeline_versions
 from rag.config import Settings
@@ -360,7 +360,15 @@ def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
 
 ATTACHMENT_WAIT_S = 240.0  # how long a chat message waits for its attached files to be read
 OWN_FILES_WAIT_S = 30.0  # ... and for the person's other files that are still being added (no long stalls)
-BUSY = ("queued", "indexing")
+
+
+def client_of(request: Request) -> str:
+    """The caller's address, as the sign-in and sign-up limits count it."""
+    return request.client.host if request.client else "?"
+
+
+def job_refused(exc: JobError) -> HTTPException:
+    return HTTPException(409 if exc.code in ("busy", "permission") else 400, {"message": str(exc), "code": exc.code})
 
 
 def names(recs: list[dict[str, Any]], limit: int = 6) -> str:
@@ -566,7 +574,7 @@ def register(api: FastAPI) -> None:
     @api.post("/api/auth/login")
     def login(body: LoginBody, request: Request, response: Response, _: None = Depends(csrf)) -> dict[str, Any]:
         c = ctx_of(request)
-        key = f"{request.client.host if request.client else '?'}|{body.email.strip().lower()}"
+        key = f"{client_of(request)}|{body.email.strip().lower()}"
         if c.limiter.blocked(key):
             raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
         found = c.db.user_by_email(body.email)
@@ -598,7 +606,7 @@ def register(api: FastAPI) -> None:
         mode = c.prefs.workspace_value("signup_mode")
         if mode not in ("open", "approval"):
             raise HTTPException(403, "Accounts here are created by an admin. Ask them to add you.")
-        who = request.client.host if request.client else "?"
+        who = client_of(request)
         assert c.signup_limiter is not None
         if c.signup_limiter.blocked(who):
             raise HTTPException(429, "Too many sign-up attempts from here. Try again later.")
@@ -635,7 +643,7 @@ def register(api: FastAPI) -> None:
 
     def password_guard(c: Ctx, request: Request, user: User, given: str) -> None:
         """Checking a password for someone already signed in is a guessing target too: same limit as sign-in."""
-        key = f"{request.client.host if request.client else '?'}|pw|{user.id}"
+        key = f"{client_of(request)}|pw|{user.id}"
         if c.limiter.blocked(key):
             raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
         found = c.db.user_by_email(user.email)
@@ -665,7 +673,7 @@ def register(api: FastAPI) -> None:
         """There is no email here: this tells the admins, who give a temporary password. The answer is the same
         whether or not the address has an account, so it cannot be used to find out who does."""
         c = ctx_of(request)
-        who = request.client.host if request.client else "?"
+        who = client_of(request)
         assert c.signup_limiter is not None
         if c.signup_limiter.blocked(who):
             raise HTTPException(429, "Too many requests from here. Try again later.")
@@ -1432,8 +1440,7 @@ def register(api: FastAPI) -> None:
         try:
             return jobs_of(request).start(run_request(body), user.email, user.name)
         except JobError as exc:
-            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
-                                {"message": str(exc), "code": exc.code}) from exc
+            raise job_refused(exc) from exc
 
     @api.get("/api/evals/job")
     def evals_job(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
@@ -1830,8 +1837,7 @@ def register(api: FastAPI) -> None:
         try:
             return jobs_of(request).start_judging(run_id, body.judge, user.email, user.name)
         except JobError as exc:
-            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
-                                {"message": str(exc), "code": exc.code}) from exc
+            raise job_refused(exc) from exc
 
     @api.post("/api/evals/{run_id}/ragas")
     def evals_ragas(run_id: str, body: RagasBody, request: Request, user: User = Depends(admin_only),
@@ -1840,8 +1846,7 @@ def register(api: FastAPI) -> None:
             return jobs_of(request).start_ragas(run_id, {"metrics": body.metrics, "judge": body.judge},
                                                 user.email, user.name)
         except JobError as exc:
-            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
-                                {"message": str(exc), "code": exc.code}) from exc
+            raise job_refused(exc) from exc
 
     @api.post("/api/evals/{run_id}/citations")
     def evals_citations(run_id: str, body: RagasBody, request: Request, user: User = Depends(admin_only),
@@ -1850,8 +1855,7 @@ def register(api: FastAPI) -> None:
         try:
             return jobs_of(request).start_citations(run_id, body.judge, user.email, user.name)
         except JobError as exc:
-            raise HTTPException(409 if exc.code in ("busy", "permission") else 400,
-                                {"message": str(exc), "code": exc.code}) from exc
+            raise job_refused(exc) from exc
 
     @api.get("/api/evals/{run_id}/export")
     def evals_export(run_id: str, request: Request, format: str = "csv", _: User = Depends(admin_only)) -> Response:
@@ -2000,7 +2004,7 @@ def register(api: FastAPI) -> None:
         if person.id == admin.id:
             raise HTTPException(400, "You cannot delete your own account. Ask another admin.")
         keep_one_admin(c, person)
-        if any(r["owner_id"] == uid and r["status"] in ("queued", "indexing") for r in c.db.uploads()):
+        if any(r["owner_id"] == uid and r["status"] in BUSY for r in c.db.uploads()):
             raise HTTPException(409, "Their files are still being processed. Try again in a moment.")
         stats = c.db.person_stats(uid)
         for cid in c.runs.running(uid):  # an answer still being written for them stops

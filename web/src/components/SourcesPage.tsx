@@ -156,23 +156,17 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   useEffect(() => { void load(); }, [load]);
   usePoll(load, 1500, !!docs?.some((d) => d.status === "queued" || d.status === "indexing"));
   const failedCount = (docs ?? []).filter((d) => d.status === "failed" && (d.space === "personal" || isAdmin)).length;
-  async function retry(d: Doc) {
-    try { await api(`/api/documents/${d.id}/retry`, { method: "POST" }); toast("ok", `Trying ${d.filename} again`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
+  // the four "do it again" actions: one request, then its message and a fresh list
+  async function again<T = unknown>(url: string, done: (r: T) => string, failed: string) {
+    try { toast("ok", done(await api<T>(url, { method: "POST" }))); void load(); }
+    catch (e) { toast("bad", e instanceof Error ? e.message : failed); }
   }
-  async function reread(d: Doc) {
-    try { await api(`/api/documents/${d.id}/reread`, { method: "POST" }); toast("ok", `Reading ${d.filename} again. It stays searchable meanwhile.`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read it again"); }
-  }
+  const nFiles = (r: { started: number }) => `${r.started} file${r.started === 1 ? "" : "s"}`;
+  const retry = (d: Doc) => again(`/api/documents/${d.id}/retry`, () => `Trying ${d.filename} again`, "Could not retry");
+  const reread = (d: Doc) => again(`/api/documents/${d.id}/reread`, () => `Reading ${d.filename} again. It stays searchable meanwhile.`, "Could not read it again");
+  const rereadStale = () => again<{ started: number }>("/api/documents/reread-stale", (r) => `Reading ${nFiles(r)} again. They stay searchable meanwhile.`, "Could not read them again");
+  const retryAll = () => again<{ started: number }>("/api/documents/retry-failed", (r) => `Trying ${nFiles(r)} again`, "Could not retry");
   const staleCount = (docs ?? []).filter((d) => d.stale && (d.space === "personal" || isAdmin) && (d.status === "ready" || d.status === "skipped")).length;
-  async function rereadStale() {
-    try { const r = await api<{ started: number }>("/api/documents/reread-stale", { method: "POST" }); toast("ok", `Reading ${r.started} file${r.started === 1 ? "" : "s"} again. They stay searchable meanwhile.`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not read them again"); }
-  }
-  async function retryAll() {
-    try { const r = await api<{ started: number }>("/api/documents/retry-failed", { method: "POST" }); toast("ok", `Trying ${r.started} file${r.started === 1 ? "" : "s"} again`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
-  }
 
   // search inside files: wait for a pause in typing, ignore answers to older questions
   useEffect(() => {

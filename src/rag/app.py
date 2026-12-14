@@ -48,7 +48,7 @@ from rag.ingest.writer import IndexWriter
 from rag.interfaces import Embedder, EmbeddingError, ParsedDocument, ParserError
 from rag.parsing.cache import ParseCache, parse_with_cache
 from rag.parsing.factory import build_router
-from rag.parsing.router import ParserRouter
+from rag.parsing.router import MANAGED, ParserRouter
 from rag.search.rerank import CohereReranker, LexicalReranker, Reranker, VoyageReranker
 from rag.search.searcher import SearchConfig, Searcher
 from rag.security import secrets
@@ -420,7 +420,6 @@ class Failed:
 
 
 # ----------------------------------------------------------------------------------- prepare
-PAID_PARSERS = frozenset({"llamaparse", "azure"})
 
 
 def read_cost(doc: ParsedDocument, from_cache: bool, price_per_page: float | None) -> dict[str, Any]:
@@ -429,7 +428,7 @@ def read_cost(doc: ParsedDocument, from_cache: bool, price_per_page: float | Non
     out: dict[str, Any] = {"from_cache": from_cache}
     if doc.pages:
         out["pages"] = doc.pages
-    if doc.parser in PAID_PARSERS:
+    if doc.parser in MANAGED:
         paid = 0 if from_cache else (doc.pages or 0)
         out["paid_pages"] = paid
         if price_per_page is not None and (paid or from_cache):

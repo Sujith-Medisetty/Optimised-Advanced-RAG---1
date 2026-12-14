@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import SecretStr
 
-from rag.api.settings import ModelSetup
+from rag.api.settings import LEVELS, ModelSetup
 
 
 class LLMError(Exception):
@@ -31,14 +31,11 @@ def endpoint_host(provider: str, base_url: str = "") -> str:
     return _HOSTS.get(provider, "")
 
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
 def effort_body(setup: ModelSetup) -> dict[str, str] | None:
     """The thinking-depth field, only for MiniMax (other servers may refuse a field they do not know). The default
     sends nothing, so the model keeps its own (max). MiniMax-M3 ignores the field."""
     host = endpoint_host(setup.provider, setup.base_url)
-    if setup.thinking_effort in EFFORTS and "minimax" in host:
+    if setup.thinking_effort in LEVELS and "minimax" in host:
         return {"reasoning_effort": setup.thinking_effort}
     return None
 

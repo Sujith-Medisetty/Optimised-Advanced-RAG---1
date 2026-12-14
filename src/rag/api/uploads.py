@@ -48,6 +48,8 @@ def plan_for(filename: str) -> tuple[str, Plan]:
     table = filename.lower().endswith((".csv", ".tsv", ".xlsx"))
     return ("table", TABLE_PLAN) if table else ("document", DOC_PLAN)
 
+BUSY = ("queued", "indexing")  # a file the worker has not finished with
+
 
 class UploadError(Exception):
     """The upload was refused; the message is meant for the user. `status` is the HTTP code."""
@@ -98,7 +100,7 @@ class UploadManager:
             if r["status"] in ("queued", "running"):
                 self.db.update_run(r["id"], status="failed")  # the app stopped before it finished
         for u in self.db.uploads():
-            if u["status"] in ("queued", "indexing"):
+            if u["status"] in BUSY:
                 self._enqueue(u["id"], u["filename"], u["size"], user_id=self._payer(u))
         self._thread.start()
 
@@ -217,7 +219,7 @@ class UploadManager:
         if Path(incoming).suffix.lower() != Path(rec["filename"]).suffix.lower():
             raise UploadError(f"To replace {rec['filename']} the new file must also be a {Path(rec['filename']).suffix}"
                               " file. Add it as a new file instead.")
-        if rec["status"] in ("queued", "indexing"):
+        if rec["status"] in BUSY:
             raise UploadError("That file is still being processed. Try again in a moment.", 409)
         # the same storage limit as a new upload; the old content's size is given back
         personal = rec["space"] == "personal"
@@ -266,7 +268,7 @@ class UploadManager:
         rec = self.db.upload(upload_id)
         if rec is None:
             raise UploadError("no such file", 404)
-        if rec["status"] in ("queued", "indexing"):
+        if rec["status"] in BUSY:
             raise UploadError("This file is being processed right now.", 409)
         if not Path(rec["stored_path"]).exists():
             raise UploadError("The stored file is gone. Upload it again.", 410)
@@ -287,14 +289,14 @@ class UploadManager:
         return current is not None and state[0].pipeline_version != current
 
     def busy(self) -> int:
-        return sum(1 for r in self.db.uploads() if r["status"] in ("queued", "indexing"))
+        return sum(1 for r in self.db.uploads() if r["status"] in BUSY)
 
     def reindex_all(self) -> int:
         """Embed every file again (after the embedding setup changed). Parsed text is reused from the parse cache, so
         only the embedding step is repeated."""
         count = 0
         for rec in self.db.uploads():
-            if rec["status"] in ("queued", "indexing"):
+            if rec["status"] in BUSY:
                 continue
             self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))  # forget what the old setup indexed
             self.db.set_upload(rec["id"], "queued", "embedding again with the new setup")

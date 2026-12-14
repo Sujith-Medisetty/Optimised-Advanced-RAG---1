@@ -364,6 +364,15 @@ class Plan:
     digest: str = ""  # the set's content hash: tells an edited built-in set apart
 
 
+def _job_id() -> str:
+    return "j_" + str(int(time.time() * 1000))
+
+
+def _tokens(lj: Any) -> int:
+    """What a judge connection has used so far (a test's stand-in has no counter)."""
+    return int(getattr(lj, "tokens", 0) or 0)
+
+
 @dataclass
 class JobState:
     id: str
@@ -684,7 +693,7 @@ class EvalJobs:
                     if over(lim["confirm_over_usd"], usd) and not req.confirmed_high:
                         raise JobError(f"This may cost about ${usd:.2f}. Confirm once more to start.", "confirm")
                 names = [p.name for p in plans]
-                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="run",
+                state = JobState(id=_job_id(), kind="run",
                                  label=req.label.strip() or f"{', '.join(names)} {time.strftime('%d %b %H:%M')}",
                                  set_name=", ".join(names), check_permission=req.check_permission,
                                  total=len(questions) * req.repeats, workers=req.workers,
@@ -883,7 +892,7 @@ class EvalJobs:
             return
 
         def judge_tokens() -> int:
-            return int(getattr(lj, "tokens", 0) or 0)
+            return _tokens(lj)
 
         try:
             results = judge_run(todo, questions, lj.ask, repeats=judge_repeats(judge), workers=4,
@@ -915,7 +924,7 @@ class EvalJobs:
     def _book(state: JobState, store: AdminStore, run_id: str, lj: Any, kind: str,
               extra: dict[str, Any] | None = None) -> None:
         """Count what a judge spent in the job and in the run's spend ledger."""
-        spent = int(getattr(lj, "tokens", 0) or 0)
+        spent = _tokens(lj)
         state.tokens += spent
         if spent:
             store.add_spend(kind, run_id, spent, None, {**dict(getattr(lj, "used", {}) or {}), **(extra or {})})
@@ -963,7 +972,7 @@ class EvalJobs:
                     raise JobError("This would go over today's token limit "
                                    f"({int(lim['per_day_tokens']):,}). Ask for fewer questions or raise the limit.",
                                    "limit")
-                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="draft",
+                state = JobState(id=_job_id(), kind="draft",
                                  label=f"Drafting questions for {name}", set_name=name, total=calls, workers=3,
                                  target=int(opts.n),
                                  cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
@@ -1003,7 +1012,7 @@ class EvalJobs:
                     def step() -> None:
                         state.done = min(state.total, state.done + 1)
                         # shown live: drafting has no price
-                        state.tokens = int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
+                        state.tokens = _tokens(lj) + extra["ragas"]
 
                     def more_calls(n: int) -> None:  # a top-up round replaces drafts the checks left out
                         state.total += n
@@ -1039,7 +1048,7 @@ class EvalJobs:
                                                   more_calls=more_calls)
                     finally:
                         lj.close()
-                        spent = int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]
+                        spent = _tokens(lj) + extra["ragas"]
                         state.tokens = spent
                         if spent:  # drafting is paid for with the same key: the day's ledger counts it
                             st.add_spend("draft", "", spent, None, {"set": name, **(getattr(lj, "used", {}) or {})})
@@ -1232,7 +1241,7 @@ class EvalJobs:
                 day = ledger(store)["today"]
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
-                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="ragas", label=f"RAGAS {run['label']}",
+                state = JobState(id=_job_id(), kind="ragas", label=f"RAGAS {run['label']}",
                                  set_name=run["set"], run_id=run_id, run_ids=[run_id], total=n,
                                  check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
                                  day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),
@@ -1287,7 +1296,7 @@ class EvalJobs:
             return
 
         def used() -> int:
-            return int(getattr(lj, "tokens", 0) or 0)
+            return _tokens(lj)
 
         try:
             results = citations.check_run(todo, lambda prompt: lj.ask(citations.SYSTEM, prompt), workers=4,
@@ -1362,7 +1371,7 @@ class EvalJobs:
                 day = ledger(store)["today"]
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
-                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="citations",
+                state = JobState(id=_job_id(), kind="citations",
                                  label=f"Citations {run['label']}", set_name=run["set"], run_id=run_id,
                                  run_ids=[run_id], total=n, check_permission=check_permission,
                                  cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
@@ -1417,7 +1426,7 @@ class EvalJobs:
                 day = ledger(store)["today"]
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
-                state = JobState(id="j_" + str(int(time.time() * 1000)), kind="judge", label=f"Judge {run['label']}",
+                state = JobState(id=_job_id(), kind="judge", label=f"Judge {run['label']}",
                                  set_name=run["set"], run_id=run_id, run_ids=[run_id], total=len(todo),
                                  check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
                                  day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),

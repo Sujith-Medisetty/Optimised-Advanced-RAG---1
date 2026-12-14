@@ -211,34 +211,25 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
   // again when a job ends (a re-judge of this run changes its verdicts)
   useEffect(() => { load(); }, [id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const openJudge = async () => {
+  // each dialog (judge again, RAGAS, citation check) opens on the judge the Settings page holds
+  const withJudge = async (set: (f: (c: JudgeChoice) => JudgeChoice) => void) => {
     const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
-    if (o) { setInfo(o.judge); setChoice((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
-    setJudging(true);
+    if (o) { setInfo(o.judge); set((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
   };
+  const openJudge = async () => { await withJudge(setChoice); setJudging(true); };
+  const openRagas = async () => { await withJudge(setRJudge); setRMetrics(d?.ragas?.defaults ?? []); setGrading(true); };
+  const openCites = async () => { await withJudge(setCJudge); setCiting(true); };
+  // ... and each starts its job the same way
+  const begin = async (path: string, json: unknown, close: () => void, what: string) => {
+    try { await api(`/api/evals/${id}/${path}`, { method: "POST", json }); close(); toast("ok", `${what} started. Follow it at the top of the page.`); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+  };
+  const rejudge = () => begin("judge", { judge: choice }, () => setJudging(false), "Judging");
+  const startCites = () => begin("citations", { judge: cJudge }, () => setCiting(false), "Citation check");
+  const startRagas = () => begin("ragas", { metrics: rMetrics, judge: rJudge }, () => setGrading(false), "RAGAS scoring");
   const save = async (extra: Record<string, unknown> = {}) => {
     try { await api(`/api/evals/${id}`, { method: "PATCH", json: { label: name, note, tags: tags.split(",").map((t) => t.trim()).filter(Boolean), ...extra } }); setEdit(false); await load(); onChanged(); toast("ok", "Saved"); } catch (e) { toast("bad", (e as Error).message); }
   };
   const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", (e as Error).message); setDel(false); } };
-  const rejudge = async () => {
-    try { await api(`/api/evals/${id}/judge`, { method: "POST", json: { judge: choice } }); setJudging(false); toast("ok", "Judging started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
-  };
-  const openRagas = async () => {
-    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
-    if (o) { setInfo(o.judge); setRJudge((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
-    setRMetrics(d?.ragas?.defaults ?? []); setGrading(true);
-  };
-  const openCites = async () => {
-    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
-    if (o) { setInfo(o.judge); setCJudge((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
-    setCiting(true);
-  };
-  const startCites = async () => {
-    try { await api(`/api/evals/${id}/citations`, { method: "POST", json: { judge: cJudge } }); setCiting(false); toast("ok", "Citation check started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
-  };
-  const startRagas = async () => {
-    try { await api(`/api/evals/${id}/ragas`, { method: "POST", json: { metrics: rMetrics, judge: rJudge } }); setGrading(false); toast("ok", "RAGAS scoring started. Follow it at the top of the page."); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
-  };
   if (!d) return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>

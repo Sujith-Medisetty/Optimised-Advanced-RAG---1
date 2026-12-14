@@ -14,6 +14,8 @@ from typing import Any
 from rag import credentials
 from rag.config import load_settings
 from rag.discovery.scanner import Report, build_report, report_to_dict
+from rag.eval.results import store_path
+from rag.parsing.router import MANAGED
 
 
 def _gb(n: int) -> str:
@@ -144,7 +146,7 @@ def cmd_route(args: argparse.Namespace) -> int:
             continue  # code, config and excluded files are never indexed
         decision = router.decide(Path(rec.path))
         counts[decision.parser if decision.chain else "(none)"] += 1
-        if decision.parser in ("azure", "llamaparse"):
+        if decision.parser in MANAGED:
             from rag.discovery.scanner import probe_pdf
 
             probe = probe_pdf(Path(rec.path)) if rec.ext == ".pdf" else None
@@ -169,7 +171,7 @@ def cmd_parse_twice(args: argparse.Namespace) -> int:
     from rag.interfaces import ParserError
     from rag.parsing.cache import ParseCache
     from rag.parsing.factory import build_router
-    from rag.parsing.router import MANAGED, RouteDecision
+    from rag.parsing.router import RouteDecision
     from rag.store.manifest import SqliteStore
 
     s = workspace_settings()
@@ -523,10 +525,6 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
-def eval_store_path(s: Any) -> Path:
-    return Path(s.data_dir) / "eval" / "results.sqlite"
-
-
 def cmd_eval_allow(args: argparse.Namespace) -> int:
     """The owner's time-limited yes to spending the saved model and Voyage keys on evaluation runs."""
     from rag.eval import permission
@@ -569,7 +567,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
     if absent:
         print(f"not started: upload these files first (they must show as ready): {', '.join(absent)}", file=sys.stderr)
         return 4
-    store = ResultStore(eval_store_path(s))
+    store = ResultStore(store_path(s.data_dir))
     try:
         past = [r for r in store.runs() if r["status"] == "done"]
         avg = None
@@ -621,7 +619,7 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
     from rag.eval.report import format_compare, format_summary
     from rag.eval.results import AdminStore, apply_judgments, compare
 
-    store = AdminStore(eval_store_path(load_settings()))  # the Evals page's sets say which questions are tables
+    store = AdminStore(store_path(load_settings().data_dir))  # the Evals page's sets say which questions are tables
 
     def scored(run_id: str) -> tuple[list[Any], str | None]:
         """The run's answers, with judge-type answers scored by the judge when one has scored the run."""
@@ -669,7 +667,7 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
     from rag.eval.results import AdminStore
 
     s = load_settings()
-    store = AdminStore(eval_store_path(s))
+    store = AdminStore(store_path(s.data_dir))
     try:
         run = store.run(args.run)
         if run is None:

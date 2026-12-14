@@ -111,6 +111,11 @@ QSET_LOCK = threading.RLock()
 QsetChange = tuple[list[str], list[dict[str, Any]], dict[str, str] | None]  # (requires, questions, checked or None)
 
 
+def store_path(data_dir: str | Path) -> Path:
+    """Where the test results and the Evals page's own data are kept."""
+    return Path(data_dir) / "eval" / "results.sqlite"
+
+
 class ResultStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

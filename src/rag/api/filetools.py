@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from rag.api.db import AppDB, User
-from rag.api.uploads import UploadError, UploadManager
+from rag.api.uploads import BUSY, UploadError, UploadManager
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ class FileTools:
         source = self.db.upload(with_attachment_id)
         if source is None or source["owner_id"] != self.user.id:
             return {"error": "The attached file is not available."}
-        if source["status"] in ("queued", "indexing"):
+        if source["status"] in BUSY:
             return {"error": "The attached file is still being read. Try again in a moment."}
         if self.key_gap is not None and (gap := self.key_gap(str(target["filename"]))):
             return {"error": f"{gap} Nothing was changed."}

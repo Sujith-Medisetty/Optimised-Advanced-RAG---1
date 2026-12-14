@@ -28,7 +28,8 @@ from rag.parsing.plain import PlainTextParser
 PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
 STYLES = ["concise", "balanced", "detailed"]
-EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"]  # how hard the model thinks (MiniMax `reasoning_effort`)
+LEVELS = ("low", "medium", "high", "xhigh", "max")  # how hard the model thinks (MiniMax `reasoning_effort`)
+EFFORTS = ["default", *LEVELS]
 WORKSPACE = "workspace"
 
 
