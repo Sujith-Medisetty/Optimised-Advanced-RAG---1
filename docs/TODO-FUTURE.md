@@ -539,7 +539,7 @@ reviewer, P = plausible (not fully verified).
 - [x] A7 (fixed 2026-12-14) (C) "Add person" skips the e-mail format check and allows a blank name.
 - [ ] A8 (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
 - [ ] A9 (P) A queued "Read again" loses its force flag at a restart.
-- [ ] A10 (C) `_wipe` leaves an empty folder per deleted file.
+- [x] A10 (fixed 2026-12-14) (C) `_wipe` leaves an empty folder per deleted file.
 - [ ] A11 dead (C): `AppDB.settings(scope)`; `memory_events(message)`; never-passed `chat_limit_note(now)`,
   `names(limit)`, `bad(status)`, `apply_workspace` fallback; `create_app(llm="auto")`; `UploadManager(creds=None)`,
   `replace(size)`; `delete_user` return value and two no-op statements; `compare_runs` "blockers" / "notes";
@@ -628,8 +628,8 @@ reviewer, P = plausible (not fully verified).
 - [x] G8 (fixed 2026-12-14) (C) Update notice on screen always says "was" for several files.
 - [ ] G9 (C) Cost: summary-model tokens priced at the main model's price; the title call and a timed-out citation
   check are not counted.
-- [ ] G10 (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
-- [ ] G11 (P) `out_of_lookups` is false when the size budget (not the count) ended the lookups.
+- [x] G10 (fixed 2026-12-14) (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
+- [x] G11 (fixed 2026-12-14) (P) `out_of_lookups` is false when the size budget (not the count) ended the lookups.
 - [ ] G12 (C) Number masking and path hiding are not applied to MCP and `rag tool` callers.
 - [ ] G13 dead (C): `full` in `run_tools` and a condition at 809 can never be true; unreachable `else` in
   `title()`; `Turn(started=None)` and `final_event(started)`; `system_prompt(name)`; `first_chunk_ordinal` and

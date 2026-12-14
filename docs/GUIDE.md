@@ -1433,7 +1433,7 @@ Every quote must be reached for a stage to pass:
  cited     the right page was cited                        (questions with pages)
 
  a wrong answer is lost at the first of:  parse → no search → out of lookups
- (it used every lookup allowed, max_tool_calls, without reaching it) → retrieve
+ (it used every lookup allowed, by number or by the size of what they return, without reaching it) → retrieve
  (never a candidate) → rank (a candidate, cut before the model saw it) → answer
  (it had the evidence and still answered wrong);  a right answer citing the
  wrong page is a citation loss

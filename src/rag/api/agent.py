@@ -591,6 +591,7 @@ class Turn:
         self.agent, self.cfg, self.model, self.opts, self.host = agent, agent.cfg, model, opts, host
         self.started = time.monotonic() if started is None else started
         self.first_words_ms: int | None = None  # when the first words a reader sees appeared (not hidden thinking)
+        self.lookups_closed = False  # the model was told to answer with what it had (either limit was reached)
         self.question, self.history, self.tools, self.refs, self.files = question, history, tools, refs, files
         self.creds, self.memory = creds or {}, memory
         self.system_text, self.prompt_version = system_prompt(version=self.cfg.prompt_version)
@@ -689,6 +690,7 @@ class Turn:
         # no more lookups once either limit is reached: with the size budget spent every call would be refused, and
         # a model that kept asking would loop until the graph gave up without an answer
         allow = state["calls_made"] < self.opts.max_tool_calls and state["tool_chars"] < MAX_TURN_TOOL_CHARS
+        self.lookups_closed = self.lookups_closed or not allow
         extra = f"\n\n{self.memory}" if self.memory else ""  # the person's own notes: the same on every call
         extra += f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
         prompt = [self.system_message(extra), *state["messages"][state["keep_from"]:]]
@@ -882,8 +884,11 @@ class Turn:
         check_citations, each sentence first keeps only the citations that back it (checked_text)."""
         raw = self.checked_text() if self.cfg.check_citations else self.text
         text, cited, mapping = renumber(raw, self.refs.sources)
-        attach_evidence(text, cited,
-                        {new: self.refs.texts[old] for old, new in mapping.items() if old in self.refs.texts})
+        try:
+            attach_evidence(text, cited,
+                            {new: self.refs.texts[old] for old, new in mapping.items() if old in self.refs.texts})
+        except Exception:  # extras of the source cards only: a failure there must not lose an answer already written
+            log.exception("could not attach the evidence to the source cards")
         timeline = self.timeline
         total_ms = int((time.monotonic() - started) * 1000)
         usage: dict[str, Any] = {**self.totals, "tool_calls": sum(1 for e in timeline if e["kind"] == "tool"),
@@ -895,9 +900,9 @@ class Turn:
                                  "prompt": self.prompt_version}
         usage["cost_usd"] = cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
         usage["first_words_ms"] = self.first_words_ms
-        # it used every lookup it was allowed and was told to answer with what it had (the evaluation's evidence trace
-        # tells "ran out of lookups" apart from "found nothing")
-        usage["lookup_limit_reached"] = usage["tool_calls"] >= self.opts.max_tool_calls
+        # it used every lookup it was allowed (their number, or the space for what they return) and was told to answer
+        # with what it had (the evaluation's evidence trace tells "ran out of lookups" apart from "found nothing")
+        usage["lookup_limit_reached"] = self.lookups_closed or usage["tool_calls"] >= self.opts.max_tool_calls
         if self.citation_check:
             usage["citation_check"] = self.citation_check
         return {"type": "final", "text": text, "sources": cited, "usage": usage, "mode": "answer"}

@@ -11,6 +11,7 @@ instead of competing for memory.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import re
@@ -340,6 +341,10 @@ class UploadManager:
         if tables.supports(path):
             tables.forget(path, self.app.settings.data_dir / "tables")
         path.unlink(missing_ok=True)
+        folder = path.parent  # the file's own folder, when nothing else is in it (never a space's folder)
+        if folder not in (self.root, self.root / "company", self.root / "personal", self.root / ".incoming"):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
         return keys
 
     def _forget_parsed(self, old: DocMeta) -> None:
