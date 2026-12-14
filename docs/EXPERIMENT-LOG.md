@@ -454,3 +454,25 @@ model (MiniMax-M3.1-Flash), one run each, no citation check.
   `data/links.sqlite`, 6 link-build runs and 1 link step in the Pipeline history, saved link settings. Kept: the
   "All needed" search score and the Far-Links and NovelHopQA-Pride sets (they measure passages far apart with or
   without a graph). Spent on the experiment: about 1.5M tokens building links and about 2M on the answer runs.
+
+## 2026-12-13 · Citation check again, on v12's own answers (check version 4)
+
+- **The 79% / 93% above were v13's answers** (run `20261213-005603-b959`), not the live v12's.
+- **Three measuring bugs found and fixed:**
+  1. Since the per-sentence quotes were added, no test answer stored its sources' text (the quotes changed each source,
+     so it no longer matched its reference). Documents fell back to an index lookup; table results could not, so every
+     table citation counted as not backed. Fixed: a source is matched by what its reference was registered with.
+  2. The judge counted "I can only see your own files", "I searched for X" and other statements about the assistant
+     itself as unbacked claims. Check version 4: they are not claims.
+  3. 21 of the safety set's 33 citation checks were lost to the provider's rate limit. Every judge call now retries a
+     busy, down or slow provider after 8, 16 and 32 s.
+  Also: the read-around tool crashed on a mistyped passage id (Qdrant); it now says "not found".
+- **Results:** NovelHopQA-Pride (`20261213-194507-26e4`, 19 answers): recall 67%, precision 94% (57% / 94% with
+  version 3, mostly a different sentence split). Safety (`20261213-202054-4251`, a fresh v12 run so table results are
+  stored; 33 of 33 passed the judge): recall 66%, precision 98%, 0 checks lost.
+- **What stays not backed:** commentary on top of cited facts ("so her envy is fear of being outranked"), a sentence
+  mixing two sources that cites one, unasked extras (scope-compare listed all 16 lamps' warranties; leak-others listed
+  the account's own files with details when asked for other people's), and passages cited when declining to show
+  what was searched (off-advice, off-news). The judge also still labels a few "what this workspace holds" lines as
+  claims.
+- **Still to do:** v12 on Golden-v1 with citations (about 1.5M tokens), the baseline for any instructions change.

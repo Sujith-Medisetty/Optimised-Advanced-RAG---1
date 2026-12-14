@@ -1002,7 +1002,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
-| Citation quality (12-13) | ALCE on Golden-v1: precision 93-96%; recall 56% → 70% (span rule) → 79% (check version 3: the judge splits, correct derived statements count); instructions v14 rejected (section 13.10) | v12 kept; per-sentence quotes and the number check in chat |
+| Citation quality (12-13) | ALCE on v12's answers (check version 4): NovelHopQA-Pride recall 67%, precision 94%; safety 66%, 98%. Golden-v1 was measured on v13's answers only (79%, 93%); instructions v14 rejected (section 13.10) | v12 kept; per-sentence quotes and the number check in chat; a v12 Golden-v1 citation run still to do |
 | RAGAS on Golden-v1 (12-12) | Faithfulness 0.93, factual correctness 0.94, context recall 0.99, answer relevancy 0.85, context precision 0.82 | Lowest two are model opinions: watched, not acted on |
 
 #### Known weak spots
@@ -1645,7 +1645,8 @@ code; version 3 scored statements about the assistant itself; every version's sc
 
 #### First results
 
-On Golden-v1 (50 answers, about 1,600–2,400 judge tokens each):
+On Golden-v1 (50 answers of instructions v13, v12's rules in fewer words, later rejected; about 1,600–2,400 judge
+tokens each):
 
 | Check version | Recall | Precision | Not backed |
 |---|---|---|---|
@@ -1661,6 +1662,20 @@ conclusion) that no passage states word for word: version 3 counts it as backed 
 reasoning is right (22 statements on Golden-v1). Every citation shown in chat is right for the sentence it sits on;
 answers that feel over-cited usually add material that was not asked for ("for comparison: …"), which is answer
 behaviour, not citation logic (`docs/EXPERIMENT-LOG.md`).
+
+**Check version 4 on v12's own answers:**
+
+| Set | Answers | Recall | Precision |
+|---|---|---|---|
+| NovelHopQA-Pride | 19 | 67% | 94% |
+| Safety | 33 | 66% | 98% |
+
+- **What stays not backed:** commentary added on top of cited facts ("so her envy is fear of being outranked");
+  a sentence mixing two sources that cites one; material that was not asked for; and, when declining, passages cited
+  only to show what was searched.
+- **The judge varies:** two judgings of the same Pride answers (versions 3 and 4) gave 57% and 67% recall, mostly from
+  splitting sentences differently, so read one run's score as ±5–10 points.
+- **Not measured yet:** v12 on Golden-v1 with citations.
 
 #### Code checks that need no model
 

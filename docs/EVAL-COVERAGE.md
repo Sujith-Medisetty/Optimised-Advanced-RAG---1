@@ -123,8 +123,8 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | Q1 | Right file and page cited | Match against known page | Citation accuracy | Built (95 to 97%) |
-| Q2 | Citation recall: each claim is backed by the passages it cites | Judge per statement (ALCE) | ALCE citation recall | Built 2026-12-13 (GUIDE 13.10): 79% on Golden-v1 (check version 3, derived statements counted; 70% / 56% with code splitting) |
-| Q3 | Citation precision: each citation helps the claim it sits on | Judge per citation (ALCE) | ALCE citation precision | Built 2026-12-13 (GUIDE 13.10): 93% on Golden-v1 |
+| Q2 | Citation recall: each claim is backed by the passages it cites | Judge per statement (ALCE) | ALCE citation recall | Built 2026-12-13 (GUIDE 13.10): v12, check version 4: NovelHopQA-Pride 67%, safety 66%. Golden-v1 79% on v13's answers only (check version 3; 70% / 56% with code splitting); v12 on Golden-v1 still to measure |
+| Q3 | Citation precision: each citation helps the claim it sits on | Judge per citation (ALCE) | ALCE citation precision | Built 2026-12-13 (GUIDE 13.10): v12, check version 4: NovelHopQA-Pride 94%, safety 98%. Golden-v1 93% on v13's answers only |
 | Q4 | Uncited factual sentences | Counted in Q2 (an uncited claim is not supported) and shown per run | ALCE | Built 2026-12-13 |
 
 ## 10. Tables (CSV, Excel)
