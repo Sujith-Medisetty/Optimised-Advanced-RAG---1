@@ -208,7 +208,7 @@ class App:
     reindex_pending: bool = False  # the embedding setup changed: files must be embedded again before search works
     deferred: bool = False  # web app: service keys come from the person each call is for (see rag.credentials)
 
-    def refresh(self, s: Settings, *, ephemeral: bool = False) -> bool:
+    def refresh(self, s: Settings) -> bool:
         """Apply changed settings while running (an admin saved workspace settings). Everything is built first and only
         then swapped in, so a bad value raises and leaves the running app untouched. Returns True when the embedding
         setup changed: a new index is started, the old one is deleted and EVERY file must be embedded again."""
@@ -228,10 +228,9 @@ class App:
             self.writer.forget_all()
             self.index = self.writer.index = self.searcher._index = index
             self.identity, self.collection, self.reindex_pending = ident, collection, True
-            if not ephemeral:
-                _remember_embedding(s, ident, collection)
+            _remember_embedding(s, ident, collection)
             drop = getattr(old, "drop", None)  # the old collection holds a copy of every file: do not keep it
-            if callable(drop) and not ephemeral:
+            if callable(drop):
                 try:
                     drop()
                 except Exception:
@@ -247,7 +246,7 @@ class App:
         self.ingest = ingest_config(s)
         self.router = router
         self.settings = s
-        if switched and not ephemeral:
+        if switched:
             remember_dimension(s, embedder)
         return switched
 

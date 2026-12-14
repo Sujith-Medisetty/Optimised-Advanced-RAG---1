@@ -127,31 +127,26 @@ def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
 
 
 def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
-    """Spend today and over the last 7 days, from the stored answers and the recorded judge and drafting calls (never
-    an estimate)."""
+    """Spend today, from the stored answers and the recorded judge and drafting calls (never an estimate). Only
+    today's runs are read: this is asked before every job starts."""
     now = time.time() if now is None else now
     midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    out: dict[str, dict[str, Any]] = {"today": {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0},
-                                      "week": {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0}}
+    today: dict[str, Any] = {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0}
     for run in store.runs():
-        if run["created"] < now - 7 * 86400:
-            continue  # older than the week: its answers need not be read
+        if run["created"] < midnight:
+            continue
         spent = spend_of(store.answers(run["id"]))
-        for key, since in (("today", midnight), ("week", now - 7 * 86400)):
-            if run["created"] >= since:
-                out[key]["runs"] += 1
-                out[key]["tokens"] += spent["tokens"]
-                if spent["usd"] is None:
-                    out[key]["unpriced"] += 1
-                else:
-                    out[key]["usd"] += spent["usd"]
-    for row in store.spends(now - 7 * 86400):  # the judge and question drafting
-        for key, since in (("today", midnight), ("week", now - 7 * 86400)):
-            if row["at"] >= since:
-                out[key]["tokens"] += row["tokens"]
-                if row["usd"] is not None:
-                    out[key]["usd"] += row["usd"]
-    return out
+        today["runs"] += 1
+        today["tokens"] += spent["tokens"]
+        if spent["usd"] is None:
+            today["unpriced"] += 1
+        else:
+            today["usd"] += spent["usd"]
+    for row in store.spends(midnight):  # the judge and question drafting
+        today["tokens"] += row["tokens"]
+        if row["usd"] is not None:
+            today["usd"] += row["usd"]
+    return {"today": today}
 
 
 # ------------------------------------------------------------------------------------------------ estimate

@@ -29,7 +29,6 @@ _TABLE_START = re.compile(r"^\s*<(?:table|thead|tbody|tr)\b", re.IGNORECASE)
 class PipeTable:
     text: str
     header: tuple[str, ...] | None  # the merged header cells, kept so a continuation table can reuse them
-    columns: int  # width before empty columns were dropped: what a continuation table must match
 
 
 class _Cell:
@@ -224,4 +223,4 @@ def to_pipe_table(html: str, inherit: tuple[str, ...] | None = None) -> PipeTabl
     if header:
         lines += [_line(pick(list(header))), "| " + " | ".join("---" for _ in keep) + " |"]
     lines += [_line(pick(r)) for r in body]
-    return PipeTable("\n".join(lines), header, width)
+    return PipeTable("\n".join(lines), header)

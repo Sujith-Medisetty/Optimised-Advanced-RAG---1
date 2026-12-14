@@ -443,15 +443,16 @@ Open (bugs):
 Open, tidying (no behaviour change):
 
 - [ ] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two
-  RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable;
-  `ledger()` builds a week bucket nothing reads.
+  RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable.
 - [ ] `server.py`: `Ctx.memory` / `evals` / `signup_limiter` are never None (dead 503 branches); several parameters
   never passed.
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
   already disagree on an unreadable check reply). (`ragas_draft` `cached()` / `where()` are used: not dead.)
 - [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
   `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`, `ParsedDocument.meta`, `_Block.page`,
-  `PipeTable.columns`, `ModelSetup.source`, `App.refresh(ephemeral=)`, `recall@all`.
+  `ModelSetup.source` (a test reads it), `recall@all`.
+  (Removed 2026-12-14, seventh batch: `PipeTable.columns`, `App.refresh(ephemeral=)`, and the week bucket of
+  `ledger()`: only today's runs are read now, before every job.)
 - [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", the `/api/source` fallback.
   (Removed 2026-12-14: `setup_name` in the run request, the `indeterminate` checkbox styles.)
 - [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`).
