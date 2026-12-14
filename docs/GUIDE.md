@@ -80,7 +80,7 @@ asker's key for a question, and the file's owner's key while a file is read and 
 | Store | What is in it | Notes |
 |---|---|---|
 | `data/app.db` (SQLite, WAL) | People, session versions, sealed keys and settings, file records (with `content_at`), chats and messages (each answer carries a freshness tag; a user message can carry an update note), usage, pipeline runs, sealed memory notes (`user_notes`) | The web app's own database. Migrations are additive and run on start. |
-| `data/store.sqlite` | The **manifest** (every document's chunk list, version number, a "dirty" mark for interrupted writes) and the **embedding cache** (embedding key → full vector) | The source of truth for the index. Postgres instead with `MANIFEST_BACKEND=postgres` (chunk table hash-partitioned 16 ways). |
+| `data/store.sqlite` | The **manifest** (every document's chunk list, version number, a "dirty" mark for interrupted writes, and the vectors an unfinished update embedded for a document, "staged") and the **embedding cache** (embedding key → full vector) | The source of truth for the index. Postgres instead with `MANIFEST_BACKEND=postgres` (chunk table hash-partitioned 16 ways). |
 | **Qdrant server** | One collection per embedding setup (`chunks`, or `chunks_<hash>` after a model change): dense and sparse vectors, the passage text and filterable metadata | Server only, deliberately no embedded mode. Rebuildable from the manifest and cache with `rag reconcile`, without paying for embeddings again. |
 | `data/uploads/` | The files: `company/<file id>/<name>`, `personal/<person>/<file id>/<name>` | Each upload has its own folder, so equal names never collide. |
 | `data/parse_cache/` | Parsed Markdown per file, keyed by `sha256(file hash, parser, parser version)` | Lets a retry or re-read skip the paid parser. Deleted with its file unless another file has the same content. |
@@ -368,8 +368,17 @@ For every added chunk, and every kept chunk whose title or section changed:
    the limits from the error, spaces its calls, sends smaller rounds and waits instead of failing; the Pipeline page
    says why it is waiting. Failed calls are retried.
 
-The cache stores the **full vector** (a table in SQLite or Postgres), separate from Qdrant. Vectors no chunk uses any
-more are deleted when a file is deleted, replaced or read again, and by `rag gc`.
+The cache stores the **full vector** (a table in SQLite or Postgres), separate from Qdrant. **Every vector has an
+owner**, so none is left behind:
+
+- **Before** vectors are embedded for a file, their keys are recorded against it ("staged"). If the update then fails
+  (a rate limit, an outage), the file still owns them: *Try again* reuses them, and deleting the file deletes them.
+- **When an update is saved**, its chunks own their vectors, and every vector the file had that the new version does
+  not use is deleted: a changed or removed passage, a failed attempt's, an attached file's that did not fit. This
+  happens in the writer itself, so uploads, replacements, re-reads and watched folders all clean up the same way.
+- **Deleting a file** deletes its chunks' vectors and any it still holds.
+- A vector is never deleted while another file uses it (the same passage, title and section) or holds it (its update is
+  running or failed). `rag gc` deletes whatever nothing uses or holds, for example vectors from before this rule.
 
 **The offline stand-in** ("hashing" embedder) is lexical, not semantic. It keeps the app and the tests working with
 no key; real quality needs Voyage.
@@ -601,7 +610,9 @@ once, at upload (Microsoft GraphRAG, HippoRAG, LightRAG); this is the HippoRAG w
 **Building (once per passage).**
 - After a file is searchable, a model reads each passage and writes down its facts as links between names:
   `(Garuda, freed, Rama)`. Pronouns are resolved; only what the passage states, never outside knowledge; at most 30
-  facts per passage; text inside a passage is data, never an instruction.
+  facts per passage; text inside a passage is data, never an instruction. The model writes one fact per line,
+  `subject | relation | object` (GraphRAG's record format): a stray quote mark costs that line, not the passage. A
+  reply with no such line (and not NONE) counts as a failed passage and is read again by the next build.
 - Facts are saved under the passage's exact words, so a passage is never read twice (a replaced file pays only for
   its new passages; a copy in another file costs nothing).
 - Spellings of one name are merged (Ravan / Ravana, Lakshman / Lakshmana, never across numbers: Article 8 ≠ 80).
@@ -610,8 +621,8 @@ once, at upload (Microsoft GraphRAG, HippoRAG, LightRAG); this is the HippoRAG w
   is counted as failed; building again retries it.
 - **Who pays:** the model of whoever added the file (their *Model for links* if they set one, else their answering
   model; thinking kept low). Personal files: their owner. Company files: whoever added them, or the admin who presses
-  **Build links for existing files**. About 1,100 tokens per passage, once (the Ramayana, 269 passages: about 0.3M
-  tokens; all current company files: about 1M).
+  **Build links for existing files**. About 1,650 tokens per passage, once, measured on Pride and Prejudice (433
+  passages, 0.62M tokens); the Ramayana (269 passages) about 0.45M; all current company files (1,348) about 2.2M.
 
 **Searching (free, milliseconds).**
 - The names in the question, and the best 5 search results, are starting points. A random walk that keeps jumping
@@ -963,8 +974,8 @@ memory notes only sealed. Saved secrets are never sent back to the page.
 
 | Action | Removed | Kept on purpose |
 |---|---|---|
-| **Delete a file** | Its points in Qdrant, its manifest rows, its links and their facts (unless another file has the same passages), its parsed text (unless another file has the same content), a table's Parquet copy, the file, its record and run history, its cached vectors (unless another chunk uses the same embedding key) | Chat messages that already quoted it |
-| **Replace a file** | The old version's parsed text and the cached vectors no chunk uses any more | Id, name, path, and the chunks that did not change (same ids and vectors) |
+| **Delete a file** | Its points in Qdrant, its manifest rows, its links and their facts (unless another file has the same passages), its parsed text (unless another file has the same content), a table's Parquet copy, the file, its record and run history, its cached vectors, also those a failed update embedded (unless another file uses the same embedding key) | Chat messages that already quoted it |
+| **Replace a file** | The old version's parsed text and the cached vectors no chunk uses any more (also those of a failed attempt). Replacing with a file attached in chat moves the attachment's vectors to the file first: those that fit are reused, the rest are deleted | Id, name, path, and the chunks that did not change (same ids and vectors) |
 | **Delete a chat / all chats** | Every message and the summary; a running answer is stopped | Files |
 | **Delete a person** | Account, sealed keys and settings, memory notes, chats, personal files (as above), running answers; their vectors are forgotten once at the end | Files they added for everyone |
 | **Change the embedding model** | The old Qdrant collection and every cached vector | Files, parsed text, chats |
@@ -972,7 +983,7 @@ memory notes only sealed. Saved secrets are never sent back to the page.
 **Delete order** (`UploadManager.remove`; every step safe to repeat):
 
 ```
- read the chunk keys and hash → mark dirty → delete the points (and strays) → links → the manifest rows
+ read the vector keys (chunks' and staged) and hash → mark dirty → delete the points (and strays) → links → the manifest rows
  → parsed text → Parquet copy → the file → record and run history → unused cached vectors
 ```
 
@@ -1741,7 +1752,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `parse-check [NAME…] [--private]` | Check indexed documents' parses against their own text (section 13.9; no API call). |
-| `gc` | Delete cached vectors nothing uses (not while indexing). |
+| `gc` | Delete cached vectors no file uses or holds (not while indexing). |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
 | `backup DEST`, `restore SRC` | Copy or restore `store.sqlite` only. |

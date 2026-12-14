@@ -14,7 +14,7 @@ import json
 import sqlite3
 import threading
 from array import array
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -56,6 +56,19 @@ class Manifest(Protocol):
         ...
 
     def is_dirty(self, doc_id: str) -> bool: ...
+    def stage(self, doc_id: str, keys: Iterable[str]) -> None:
+        """Called BEFORE vectors are embedded for a document. They belong to it until an update saves them with its
+        chunks (then the writer unstages them), so a failed or interrupted update's vectors are kept for a retry and
+        deleted with the file, never left behind."""
+        ...
+
+    def staged(self, doc_id: str | None = None) -> set[str]:
+        """The keys staged for one document, or for every document (None)."""
+        ...
+
+    def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
+        """Drop these keys (None: all) of one document (None: of every document)."""
+        ...
 
 
 class InMemoryManifest:
@@ -63,6 +76,22 @@ class InMemoryManifest:
         self._docs: dict[str, tuple[DocMeta, int]] = {}
         self._chunks: dict[str, list[StoredChunk]] = {}
         self._dirty: set[str] = set()
+        self._staged: dict[str, set[str]] = {}
+
+    def stage(self, doc_id: str, keys: Iterable[str]) -> None:
+        self._staged.setdefault(doc_id, set()).update(keys)
+
+    def staged(self, doc_id: str | None = None) -> set[str]:
+        if doc_id is not None:
+            return set(self._staged.get(doc_id, ()))
+        return {k for ks in self._staged.values() for k in ks}
+
+    def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
+        for d in [doc_id] if doc_id is not None else list(self._staged):
+            if keys is None:
+                self._staged.pop(d, None)
+            elif d in self._staged:
+                self._staged[d] -= set(keys)
 
     def mark_dirty(self, doc_id: str) -> None:
         self._dirty.add(doc_id)
@@ -123,6 +152,7 @@ class SqliteStore:
                     PRIMARY KEY (doc_id, chunk_id));
                 CREATE INDEX IF NOT EXISTS chunks_doc_ord ON chunks (doc_id, ordinal);
                 CREATE TABLE IF NOT EXISTS dirty (doc_id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS staged (doc_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (doc_id, key));
                 CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, dim INTEGER NOT NULL, vec BLOB NOT NULL);
                 """
             )
@@ -191,6 +221,23 @@ class SqliteManifest:
 
     def is_dirty(self, doc_id: str) -> bool:
         return bool(self._s.run("SELECT 1 FROM dirty WHERE doc_id=?", (doc_id,)))
+
+    def stage(self, doc_id: str, keys: Iterable[str]) -> None:
+        self._s.transaction([("INSERT OR IGNORE INTO staged (doc_id, key) VALUES (?,?)", (doc_id, k)) for k in keys])
+
+    def staged(self, doc_id: str | None = None) -> set[str]:
+        rows = (self._s.run("SELECT key FROM staged WHERE doc_id=?", (doc_id,)) if doc_id is not None
+                else self._s.run("SELECT DISTINCT key FROM staged"))
+        return {str(r[0]) for r in rows}
+
+    def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
+        if keys is None:
+            self._s.run(*(("DELETE FROM staged WHERE doc_id=?", (doc_id,)) if doc_id is not None
+                          else ("DELETE FROM staged", ())))
+        elif doc_id is not None:
+            self._s.transaction([("DELETE FROM staged WHERE doc_id=? AND key=?", (doc_id, k)) for k in keys])
+        else:
+            self._s.transaction([("DELETE FROM staged WHERE key=?", (k,)) for k in keys])
 
     def doc_ids(self) -> list[str]:
         return [str(r[0]) for r in self._s.run("SELECT doc_id FROM docs ORDER BY doc_id")]

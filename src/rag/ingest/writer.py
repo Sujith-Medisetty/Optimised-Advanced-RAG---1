@@ -16,6 +16,7 @@ side, but never a chunk go missing.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -32,6 +33,8 @@ from rag.ingest.trace import StageTrace, span
 from rag.interfaces import Embedder
 from rag.store.locks import DocLocks, NoLocks
 from rag.store.manifest import DocMeta, Manifest
+
+log = logging.getLogger(__name__)
 
 _NAMESPACE = uuid.UUID("6f1c5f6e-2b0a-4a63-9a53-0d6f2f1e7d11")
 
@@ -137,6 +140,7 @@ class IndexWriter:
         state = self.manifest.get_doc(meta.doc_id)
         old_meta, old_version = state if state else (None, 0)
         old = self.manifest.chunks(meta.doc_id)
+        held = self.manifest.staged(meta.doc_id)  # from an update that failed, or handed over (replace_from)
         new_version = old_version + 1
         keys = [self._key(c, meta.title) for c in chunks]
 
@@ -182,6 +186,8 @@ class IndexWriter:
         in_place = [j for j, i in keep_map.items()
                     if refresh or old[i].embed_key != keys[j] or old[i].text != chunks[j].text]
         need = {keys[j]: embedding_text(chunks[j], meta.title) for j in [*added, *in_place]}
+        if need:  # recorded BEFORE they exist: whatever happens next, these vectors are never left unowned
+            self.manifest.stage(meta.doc_id, need)
         with span(trace, "embed") as step:
             with usage.collecting() as spent:  # this upload's own embedding tokens, as the provider reported them
                 embedded, hits = self._embed_missing(need)
@@ -220,15 +226,36 @@ class IndexWriter:
             self.manifest.commit(meta, stored)
             step.update(written=len(records), removed=len(removed_ids), metadata_updates=len(updates),
                         total_chunks=len(stored))
+        self._release(meta.doc_id, held | set(need), {c.embed_key for c in old} | held | set(need),
+                      {c.embed_key for c in stored})
         return UpdateReport(
             kept=len(keep_map), added=len(added), removed=len(removed_ids), embedded=embedded,
             cache_hits=hits, reembedded_in_place=len(in_place), full_reindex=full, reason=reason,
         )
 
+    def _release(self, doc_id: str, staged: set[str], had: set[str], kept: set[str]) -> None:
+        """After an update is saved: its vectors are owned by its chunks now (unstaged), and every vector it had that
+        the new version does not use (a changed or removed passage, a failed attempt's, a handed-over one that did not
+        fit) is deleted, unless another document uses it. Cleanup never fails an update that is saved."""
+        try:
+            self.manifest.unstage(doc_id, staged)
+            if had - kept:
+                self.forget_vectors(had - kept)
+        except Exception:
+            log.exception("could not forget the old vectors of %s; `rag gc` removes them", doc_id)
+
+    def _in_use(self) -> set[str]:
+        """Every vector a stored chunk uses, or that an update is holding (embedded, not saved yet). Staged keys are
+        read first: an update stages, embeds, saves its chunks and only then unstages, so a key moving from staged to
+        saved meanwhile is seen in one of the two."""
+        held = self.manifest.staged()
+        return held | {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
+
     def collect_garbage(self) -> int:
-        """Delete cached vectors that no stored chunk refers to. Run it when nothing else is indexing."""
-        used = {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
-        dead = [k for k in self.cache.all_keys() if k not in used]
+        """Delete cached vectors that no stored chunk uses and no update holds (see `Manifest.stage`)."""
+        cached = self.cache.all_keys()  # listed first: a vector saved after this is not a candidate
+        used = self._in_use()
+        dead = [k for k in cached if k not in used]
         self.cache.delete(dead)
         return len(dead)
 
@@ -272,31 +299,38 @@ class IndexWriter:
                                  self.manifest.chunks(meta.doc_id))
             return True
 
-    def remove(self, doc_id: str) -> int:
+    def remove(self, doc_id: str, *, forget: bool = True) -> int:
+        """Delete a document from the index and the manifest, and its vectors (those its chunks use and any an
+        unfinished update embedded for it) unless another document uses them. `forget=False` when removing many
+        files: take `vector_keys` first and forget them once at the end."""
         with self.locks.hold(doc_id):
-            return self._remove(doc_id)
+            keys = self.vector_keys(doc_id)
+            n = self._remove(doc_id)
+        if forget and keys:
+            self.forget_vectors(keys)
+        return n
 
-    def chunk_keys(self, doc_id: str) -> set[str]:
-        """The cache keys of a document's vectors (take them before removing it, to forget them afterwards)."""
-        return {c.embed_key for c in self.manifest.chunks(doc_id)}
+    def vector_keys(self, doc_id: str) -> set[str]:
+        """Every cached vector a document holds: its chunks' and any embedded for it but not saved yet."""
+        return {c.embed_key for c in self.manifest.chunks(doc_id)} | self.manifest.staged(doc_id)
 
     def forget_all(self) -> int:
         """Forget every document (manifest only) and the cached vectors they used: done when the embedding setup
         changes, because vectors of another model can never be used again and must not stay behind as copies of the
         content. Returns how many vectors were deleted."""
-        keys: set[str] = set()
+        keys = self.manifest.staged()
         for doc_id in self.manifest.doc_ids():
-            keys |= self.chunk_keys(doc_id)
+            keys |= self.vector_keys(doc_id)
             self.manifest.remove(doc_id)
+        self.manifest.unstage()
         return self.forget_vectors(keys)
 
     def forget_vectors(self, keys: set[str]) -> int:
-        """Delete these cached vectors unless a stored chunk still uses them (an identical passage in another file).
-        A removed file must not leave a numeric copy of its content behind."""
+        """Delete these cached vectors unless a stored chunk still uses them (an identical passage in another file) or
+        another update holds them. A removed file must not leave a numeric copy of its content behind."""
         if not keys:
             return 0
-        used = {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
-        dead = sorted(keys - used)
+        dead = sorted(keys - self._in_use())
         self.cache.delete(dead)
         return len(dead)
 
@@ -314,6 +348,7 @@ class IndexWriter:
         if stray:
             self.index.delete(sorted(stray))
         self.manifest.remove(doc_id)
+        self.manifest.unstage(doc_id)  # the caller forgets these (`vector_keys`, taken before)
         return len(ids)
 
     def repair(self, doc_id: str, deep: bool = False) -> tuple[int, int]:

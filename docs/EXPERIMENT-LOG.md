@@ -370,7 +370,7 @@ about 79,000 tokens per question for the Ramayana). **Chosen:** a HippoRAG-style
 Ramayana, EBA, budget), each needing 2-4 passages far apart, at least one sharing no words with the question; 46
 evidence quotes, each checked to sit in exactly one stored passage; three questions with a part the documents do not
 answer. New search score **All needed** (every needed passage given to the assistant). Plan: links off (search-only and
-one full run), build links (about 1M tokens once for company files), links on, then Golden-v1 and safety with links on.
+one full run), build links (about 1,650 tokens a passage once, measured on Pride and Prejudice), links on, then Golden-v1 and safety with links on.
 It stays on only if Far-Links improves and Golden-v1 and safety hold.
 
 **A bug found on the way:** the quote picker showed "No matching text" for a long sentence whose words sit in several
@@ -384,3 +384,15 @@ three- and four-step questions were located in the Gutenberg text, with paragrap
 (4-step) of the book apart. Set **NovelHopQA-Pride**: 12 four-step and 8 three-step questions whose paragraphs are at
 least 20% of the book apart, 72 quotes, each found exactly once in the novel. Caveat: some questions can be answered from
 their last paragraph alone, and a few answers are terse ("Marriage"), so the judge grades by meaning.
+
+**First real link build (2026-12-13, Pride and Prejudice, MiniMax-M3.1-Flash).** 433 passages in 10 min 21 s;
+0.62M tokens (369k in, 254k out: 1,644 a passage, so the estimate rose from 1,100 to 1,650). 379 passages gave 5,489
+facts (14.5 each); **54 (12%) failed** with unreadable replies: one JSON object per passage breaks on a single stray
+quote mark, common in dialogue. Fixed by GraphRAG's record format, one `subject | relation | object` per line (a bad
+line costs one fact); building again reads only the 54. Facts checked by sample are mostly right ("Miss Bingley | longs
+to see | Miss Darcy", "Wickham | owed a good deal in | Brighton"); a few are vague ("The advent of Mr. Collins | fits
+into | the story"). Of 4,417 names, 4,081 occur in one passage only (phrases such as "the business that had taken him
+away"); the 336 that recur (people, places) carry the links. **Weak spot:** one person under several names is not
+connected ("Darcy" in 34 passages, "Mr. Darcy" in 123; the same for Bingley and Wickham), because spellings are merged
+only by small letter differences. HippoRAG adds synonym edges between names whose embeddings are close; to be decided
+after the first measurement.

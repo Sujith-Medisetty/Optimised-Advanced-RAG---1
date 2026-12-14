@@ -27,7 +27,7 @@ def places(ctx: Any, rec: dict[str, Any]) -> dict[str, Any]:
     """Everything that currently holds this file's content."""
     path = Path(rec["stored_path"])
     doc_id = doc_id_for(path)
-    keys = ctx.rag.writer.chunk_keys(doc_id)
+    keys = ctx.rag.writer.vector_keys(doc_id)
     cached = set(ctx.rag.cache.all_keys())
     parsed = [m for m in (ctx.rag.settings.data_dir / "parse_cache").glob("*/*.json")
               if rec.get("hash") and json.loads(m.read_text()).get("file_hash") == rec["hash"]]  # this file's, not others'
@@ -249,3 +249,40 @@ def test_an_upload_stops_before_it_passes_the_quota(stack: Any) -> None:
     with pytest.raises(UploadError, match="does not fit"):  # a known size is refused before reading anything
         ctx.uploads.save("big.md", io.BytesIO(b""), space="personal", user_id=alice_id, size=len(big))
     assert not list((ctx.uploads.root / "personal").rglob("big.md"))
+
+
+def test_a_file_that_failed_after_embedding_keeps_its_vectors_until_it_is_deleted(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    real = ctx.rag.writer.index.upsert
+
+    def broken(records: Any) -> None:
+        raise RuntimeError("the index is down")
+
+    ctx.rag.writer.index.upsert = broken
+    try:
+        rec = upload(alice, ctx, "zebra.md", TEXT)
+    finally:
+        ctx.rag.writer.index.upsert = real
+    assert ctx.db.upload(rec["id"])["status"] == "failed"
+    held = ctx.rag.writer.vector_keys(doc_id_for(Path(rec["stored_path"])))
+    assert held and held <= set(ctx.rag.cache.all_keys()), "the retry would pay for these again"
+    assert alice.delete(f"/api/documents/{rec['id']}").status_code == 200
+    assert not held & set(ctx.rag.cache.all_keys()), "the deleted file left its vectors behind"
+
+
+def test_attaching_a_file_with_another_title_leaves_none_of_its_vectors_behind(stack: Any) -> None:
+    """Without a heading a file's title is its name, so the attachment's vectors cannot be reused by the target:
+    the target embeds its own and the attachment's are deleted."""
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    target = upload(alice, ctx, "target.md", "Old words only.")
+    source = upload(alice, ctx, "source.md", "Zebras live in herds and their stripes are unique.")
+    source_keys = places(ctx, source)["keys"]
+    ctx.uploads.replace_from(target["id"], source["id"])
+    ctx.uploads.wait_idle()
+    now = places(ctx, dict(ctx.db.upload(target["id"])))
+    assert now["vectors"] == now["keys"] and now["keys"]
+    assert source_keys - now["keys"], "the titles were the same: this test checks nothing"
+    assert not source_keys - now["keys"] & set(ctx.rag.cache.all_keys()), "the attachment's vectors were left behind"
+    assert not ctx.rag.manifest.staged()

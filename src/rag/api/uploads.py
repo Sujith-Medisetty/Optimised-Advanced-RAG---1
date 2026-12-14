@@ -231,9 +231,13 @@ class UploadManager:
         target, source = self.db.upload(target_id), self.db.upload(source_id)
         if target is None or source is None:
             raise UploadError("no such file", 404)
+        # its vectors move to the target before the target is read: those the new version uses are reused, the rest
+        # (a different title gives different vectors) are deleted when the target is saved
+        self.app.manifest.stage(doc_id_for(Path(target["stored_path"])),
+                                self.app.writer.vector_keys(doc_id_for(Path(source["stored_path"]))))
         with Path(source["stored_path"]).open("rb") as handle:
             rec = self.replace(target_id, source["filename"], handle, user_id)
-        # the replacement is about to read this very content: keep its parsed text and vectors (they were paid for)
+        # the replacement is about to read this very content: keep its parsed text (paid for); the vectors moved above
         self.remove(source_id, forget_vectors=False, keep_parsed=True)
         return rec
 
@@ -321,8 +325,8 @@ class UploadManager:
     def _wipe(self, path: Path, keep_parsed: bool = False) -> set[str]:
         doc_id = doc_id_for(path)
         state = self.app.manifest.get_doc(doc_id)
-        keys = self.app.writer.chunk_keys(doc_id)
-        self.app.writer.remove(doc_id)
+        keys = self.app.writer.vector_keys(doc_id)  # also those of an update that failed (kept for a retry)
+        self.app.writer.remove(doc_id, forget=False)
         if self.app.links is not None:  # its facts are a copy of its words
             self.app.links.forget(doc_id)
         if state is not None and not keep_parsed:
@@ -341,16 +345,12 @@ class UploadManager:
         if not shared:
             self.app.parse_cache.forget(old.file_hash, old.parser, old.parser_version)
 
-    def _forget_superseded(self, doc_id: str, before: DocMeta | None, old_keys: set[str]) -> None:
-        """After a file got new content (a replace) or was read again: the old version's parsed text and the cached
-        vectors no chunk uses any more are copies of content that is gone. Vectors still used by any document (an
-        unchanged passage, the same text in another file) are kept."""
+    def _forget_old_parse(self, doc_id: str, before: DocMeta | None) -> None:
+        """After a file got new content (a replace): the old version's parsed text is a copy of content that is gone.
+        (Vectors the new version does not use are deleted by the writer when it saves the update.)"""
         state = self.app.manifest.get_doc(doc_id)
         if before is not None and before.file_hash != (state[0].file_hash if state else None):
             self._forget_parsed(before)
-        gone = old_keys - self.app.writer.chunk_keys(doc_id)
-        if gone:
-            self.app.writer.forget_vectors(gone)
 
     def _check_parse(self, doc_id: str) -> None:
         """Check a document's new reading against the file's own text (shown on the Pipeline page). In the background,
@@ -414,7 +414,6 @@ class UploadManager:
         self._force.discard(upload_id)
         doc_id = doc_id_for(path)
         before = self.app.manifest.get_doc(doc_id)
-        old_keys = self.app.writer.chunk_keys(doc_id) if before else set()
         try:
             with credentials.using(self._creds(row.get("user_id", ""))), progress.using(self._watch(trace, upload_id)):
                 irun = index_one(self.app, path, owner_id=rec["owner_id"], trace=trace,
@@ -427,8 +426,8 @@ class UploadManager:
             return
         if not irun.failed:
             try:
-                self._forget_superseded(doc_id, before[0] if before else None, old_keys)
-            except Exception:  # cleanup must never fail a file that is indexed; `rag gc` catches what is left
+                self._forget_old_parse(doc_id, before[0] if before else None)
+            except Exception:  # cleanup must never fail a file that is indexed
                 log.exception("could not forget the old version of %s", upload_id)
         summary = {"kept": irun.kept, "added": irun.added, "removed": irun.removed, "embedded": irun.embedded,
                    "cache_hits": irun.cache_hits, "secrets_redacted": irun.secrets_redacted,

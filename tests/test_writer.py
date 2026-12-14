@@ -366,3 +366,64 @@ def test_keyword_rebuild_rewrites_only_non_ascii_documents_without_embedding(bac
     assert s.writer.rebuild_keywords("en") == 0  # ASCII: the tokens are the same in every version
     assert s.embedder.texts_embedded == before
     assert_consistent(s, "de")
+
+
+# ------------------------------------------------------------------- every vector has an owner (none left behind)
+@pytest.mark.parametrize("manifest", ["memory", "sqlite"])
+def test_a_failed_update_keeps_its_vectors_for_the_retry_and_the_retry_pays_nothing_again(
+        manifest: str, tmp_path: Path) -> None:
+    s = make_stack(manifest=manifest, tmp=tmp_path, flaky=True)
+    text = md([para(i) for i in range(10)])
+    s.index.fail_on = "upsert"
+    with pytest.raises(RuntimeError):
+        s.ingest(text)
+    held = s.manifest.staged("d1")
+    assert held and held <= set(s.cache.all_keys()), "the paid-for vectors of the failed update were not kept"
+    assert s.writer.collect_garbage() == 0, "`rag gc` deleted vectors a retry needs"
+    paid = s.embedder.texts_embedded
+    s.ingest(text)  # the retry
+    assert s.embedder.texts_embedded == paid, "the retry embedded again what was already paid for"
+    assert not s.manifest.staged("d1") and set(s.cache.all_keys()) == s.writer.vector_keys("d1")
+    assert_consistent(s)
+
+
+@pytest.mark.parametrize("manifest", ["memory", "sqlite"])
+def test_deleting_a_file_whose_update_failed_deletes_the_vectors_it_embedded(manifest: str, tmp_path: Path) -> None:
+    s = make_stack(manifest=manifest, tmp=tmp_path, flaky=True)
+    s.index.fail_on = "upsert"
+    with pytest.raises(RuntimeError):
+        s.ingest(md([para(i) for i in range(10)]))
+    assert s.cache.all_keys()
+    s.writer.remove("d1")
+    assert not s.cache.all_keys() and not s.manifest.staged(), "a deleted file left vectors behind"
+
+
+def test_every_sync_deletes_the_vectors_of_passages_that_changed_and_of_a_failed_attempt() -> None:
+    """Also when files are indexed from folders (no upload manager): the writer itself cleans up."""
+    s = make_stack(flaky=True)
+    base = [para(i) for i in range(30)]
+    s.ingest(md(base))
+    s.index.fail_on = "upsert"
+    with pytest.raises(RuntimeError):  # an attempt with other content fails after embedding
+        s.ingest(md([*base, "A paragraph that only the failed attempt had, about something else entirely."]))
+    edited = list(base)
+    edited[5] += " A sentence added later."
+    s.ingest(md(edited))
+    assert set(s.cache.all_keys()) == s.writer.vector_keys("d1"), "old or failed vectors were left behind"
+    assert not s.manifest.staged()
+    assert_consistent(s)
+
+
+def test_a_vector_another_document_uses_or_holds_is_never_deleted() -> None:
+    s = make_stack(flaky=True)
+    s.ingest(md([para(i) for i in range(6)]), "d2")
+    shared = s.writer.vector_keys("d2")
+    s.ingest(md([para(i) for i in range(6)]), "d1")  # the same passages and title: the same vectors
+    s.writer.remove("d1")
+    assert shared <= set(s.cache.all_keys())
+    s.index.fail_on = "upsert"
+    with pytest.raises(RuntimeError):  # d3 embedded these and has not saved them yet
+        s.ingest(md(["Words only d3 has, waiting for a retry."]), "d3")
+    held = s.manifest.staged("d3")
+    s.writer.remove("d2")
+    assert held <= set(s.cache.all_keys()) and not shared & set(s.cache.all_keys())

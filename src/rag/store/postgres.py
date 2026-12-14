@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import threading
 from array import array
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict
 from typing import Any
 
@@ -41,6 +41,7 @@ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS chunks_doc_ordinal ON chunks (doc_id, ordinal);
 CREATE TABLE IF NOT EXISTS dirty (doc_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS staged (doc_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (doc_id, key));
 CREATE TABLE IF NOT EXISTS embeddings (
     key TEXT PRIMARY KEY,
     dim INTEGER NOT NULL,
@@ -125,6 +126,24 @@ class PostgresManifest:
 
     def is_dirty(self, doc_id: str) -> bool:
         return bool(self._s.run("SELECT 1 FROM dirty WHERE doc_id=%s", (doc_id,)))
+
+    def stage(self, doc_id: str, keys: Iterable[str]) -> None:
+        self._s.transaction([("INSERT INTO staged (doc_id, key) VALUES (%s,%s) ON CONFLICT DO NOTHING", (doc_id, k))
+                             for k in keys])
+
+    def staged(self, doc_id: str | None = None) -> set[str]:
+        rows = (self._s.run("SELECT key FROM staged WHERE doc_id=%s", (doc_id,)) if doc_id is not None
+                else self._s.run("SELECT DISTINCT key FROM staged"))
+        return {str(r[0]) for r in rows}
+
+    def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
+        if keys is None:
+            self._s.run(*(("DELETE FROM staged WHERE doc_id=%s", (doc_id,)) if doc_id is not None
+                          else ("DELETE FROM staged", ())))
+        elif doc_id is not None:
+            self._s.transaction([("DELETE FROM staged WHERE doc_id=%s AND key=%s", (doc_id, k)) for k in keys])
+        else:
+            self._s.transaction([("DELETE FROM staged WHERE key=%s", (k,)) for k in keys])
 
 
 class PostgresEmbeddingCache:

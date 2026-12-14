@@ -215,13 +215,15 @@ def test_changing_keyword_settings_rewrites_vectors_without_new_ids(tmp_path: Pa
     assert run.embedded == 0 and app.index._records[chunk].sparse != old  # type: ignore[attr-defined]
 
 
-def test_unused_cached_vectors_can_be_removed(tmp_path: Path) -> None:
+def test_a_sync_deletes_the_old_vector_and_gc_removes_any_left_from_before(tmp_path: Path) -> None:
     f = tmp_path / "a.md"
     f.write_text("# T\n\nfirst\n")
     app = build_app(settings(tmp_path))
     index_paths(app, [f])
     f.write_text("# T\n\nsecond\n")
     index_paths(app, [f])
+    assert len(app.cache.all_keys()) == 1  # the sync itself deleted the old passage's vector
+    app.cache.put("left-from-before", [0.0] * app.embedder.dimension)  # stored before every vector had an owner
     assert app.writer.collect_garbage() == 1 and app.writer.collect_garbage() == 0
     assert app.searcher.search("second").results
 

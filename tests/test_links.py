@@ -4,7 +4,6 @@ table of passage words -> facts."""
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -53,18 +52,23 @@ class FakeModel:
         if self.fail_on and self.fail_on in user:
             raise TimeoutError("the model took too long")
         facts = [f for k, fs in FACTS.items() if k in user for f in fs]
-        return json.dumps({"links": facts}), 100, 20
+        return "\n".join(" | ".join(f) for f in facts) or "NONE", 100, 20
 
 
 # ------------------------------------------------------------------------------------------------ reading facts
-def test_facts_are_read_from_json_even_with_thinking_and_code_fences() -> None:
-    raw = '<think>names first</think>```json\n{"links": [["Rama", "married", "Sita"], ["Rama", "married", "Sita"], ' \
-          '["x"], ["", "is", "y"], ["Dasaratha", "was king of", "Ayodhya"]]}\n```'
-    assert links.parse_facts(raw) == [("Rama", "married", "Sita"), ("Dasaratha", "was king of", "Ayodhya")]
-    with pytest.raises(ValueError):  # a reply that is not the JSON asked for counts as a failed read, not "no facts"
-        links.parse_facts("not json at all")
+def test_facts_are_read_one_per_line_and_a_bad_line_costs_only_itself() -> None:
+    raw = ('<think>names first</think>```\nRama | married | Sita\n- Rama | married | Sita\n'
+           'Mr. Bennet | calls Lizzy "quicker" than | her sisters\n'  # a quote mark: broke a whole JSON reply
+           'just some words\n | is | y\n2. Dasaratha | was king of | Ayodhya\n| Lanka | is ruled by | Ravana |\n```')
+    assert links.parse_facts(raw) == [("Rama", "married", "Sita"), ("Mr. Bennet", 'calls Lizzy "quicker" than',
+                                                                     "her sisters"),
+                                      ("Dasaratha", "was king of", "Ayodhya"), ("Lanka", "is ruled by", "Ravana")]
+    assert links.parse_facts("NONE") == [] and links.parse_facts("None.") == []
+    for unreadable in ("sorry, I cannot help with that", "", "<think>cut off while thinking"):
+        with pytest.raises(ValueError):  # counts as a failed read (read again later), never as "no facts"
+            links.parse_facts(unreadable)
     assert links.read_passage(lambda s, u: ("sorry, no", 1, 1), "text").error
-    many = json.dumps({"links": [[f"A{i}", "met", f"B{i}"] for i in range(50)]})
+    many = "\n".join(f"A{i} | met | B{i}" for i in range(50))
     assert len(links.parse_facts(many)) == links.MAX_FACTS
 
 
