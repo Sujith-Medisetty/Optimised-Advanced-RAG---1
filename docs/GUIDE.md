@@ -1195,6 +1195,10 @@ false failure. What the question's author writes is what the judge checks agains
   Passes are not re-checked; RAGAS (13.6) is the second opinion. The cost estimate counts the re-checks (about a fifth
   of answers assumed to fail).
 - It thinks at its own effort (medium by default), never at the run's; its id is `model@effort`.
+- **A busy provider does not lose a grade.** Every judge call (answers, citations, re-judging) that hits a rate limit,
+  an outage or a time-out is asked again after 8, 16 and 32 seconds (`live_judge.invoke_patiently`); only a call
+  still failing after that leaves its answer "not graded". It asks at temperature 0 (the same grade for the same
+  input) and drops that only for a provider that refuses it, never because the provider was busy.
 - A judge that is the answering model is flagged "not independent"; any model can be made the judge in Settings
   (Summaries and tests) and a stored run judged again. There is no grading by hand: the checks on the judge are the
   fail re-judging and RAGAS.

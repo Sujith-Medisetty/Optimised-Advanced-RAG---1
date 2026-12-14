@@ -83,7 +83,7 @@ def top_key(index: VectorIndex, hits) -> list[str]:  # type: ignore[no-untyped-d
 def test_upsert_count_get_and_delete(index: VectorIndex) -> None:
     assert index.count() == len(CORPUS)
     recs = corpus_records()
-    got = index.get([recs[0].chunk_id, recs[1].chunk_id, "0" * 32])
+    got = index.get([recs[0].chunk_id, recs[1].chunk_id, "0" * 32, "not-a-chunk-id"])  # a mistyped id: not found
     assert {h.chunk_id for h in got} == {recs[0].chunk_id, recs[1].chunk_id}
     assert next(h for h in got if h.chunk_id == recs[0].chunk_id).text == recs[0].text
     index.delete([recs[0].chunk_id, "f" * 32])  # deleting an unknown id is harmless

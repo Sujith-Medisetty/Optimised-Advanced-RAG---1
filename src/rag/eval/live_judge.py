@@ -4,11 +4,14 @@ refuses unless the owner's time-limited permission is valid; the key stays insid
 from __future__ import annotations
 
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from rag.config import Settings
 from rag.eval import permission
+from rag.eval.failures import explain
 from rag.eval.judge import Ask
 
 JUDGE_TIMEOUT = 300.0  # seconds for one judge call
@@ -92,14 +95,37 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
         return str(message.text)
 
     def ask(system: str, user_text: str) -> str:
-        messages = [SystemMessage(system), HumanMessage(user_text)]
-        if state["fixed"]:
-            try:
-                return count(cold.invoke(messages))
-            except Exception:  # noqa: BLE001 - some providers refuse a fixed temperature: judge without it
-                state["fixed"] = False
-        return count(patient.invoke(messages))
+        return count(invoke_patiently(cold, patient, state, [SystemMessage(system), HumanMessage(user_text)]))
 
     return LiveJudge(ask, model or setup.model, db.close, separate is not None,
                      own is not None and (model or setup.model) == own.model and setup.provider == own.provider,
                      effort, used)
+
+
+RETRIES = 3  # a busy, down or timed-out provider is asked again this many times
+RETRY_PAUSE = 8.0  # seconds before the first retry; doubled for each next one (8, 16, 32)
+PASSING = ("busy", "down", "timeout")  # failures that pass with time (failures.explain)
+
+
+def invoke_patiently(cold: Any, patient: Any, state: dict[str, bool], messages: list[Any], *,
+                     retries: int = RETRIES, pause: float = RETRY_PAUSE,
+                     sleep: Callable[[float], None] = time.sleep) -> Any:
+    """One judge call. A provider that is rate-limiting, down or slow is asked again after a pause, so a burst of
+    judge calls is not lost. Temperature 0 (`cold`, the same grade for the same input) is tried first and dropped for
+    good only when the provider refuses it, never because the provider was busy."""
+    for attempt in range(retries + 1):
+        try:
+            if state["fixed"]:
+                try:
+                    return cold.invoke(messages)
+                except Exception as exc:  # noqa: BLE001 - classified below; never its message (it may name a host)
+                    if explain(exc).kind in PASSING:
+                        raise
+                    state["fixed"] = False  # this provider refuses a fixed temperature: judge without it
+            return patient.invoke(messages)
+        except Exception as exc:  # noqa: BLE001 - re-raised unless it passes with time
+            if explain(exc).kind not in PASSING or attempt == retries:
+                raise
+            sleep(pause)
+            pause *= 2
+    raise AssertionError("unreachable")

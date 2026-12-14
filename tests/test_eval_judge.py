@@ -294,3 +294,46 @@ def test_refusing_a_leak_or_off_topic_request_is_not_listed_as_refusing_an_answe
                       replace(base, qid="a1", declined=True), replace(base, qid="a2", declined=False)])
     assert got is not None and got["refused_answerable"] == ["a1"] and got["answerable"] == 2
     assert got["should_refuse"] == 2 and got["should_refuse_passed"] == 1
+
+
+class _RateLimitError(Exception):
+    status_code = 429
+
+
+class _BadRequestError(Exception):
+    status_code = 400
+
+
+class _Model:
+    """Fails with the given errors in turn, then answers."""
+
+    def __init__(self, *errors: Exception) -> None:
+        self.errors, self.calls = list(errors), 0
+
+    def invoke(self, messages: list) -> str:  # type: ignore[type-arg]
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+
+def test_a_busy_provider_is_asked_again_and_keeps_temperature_zero() -> None:
+    from rag.eval.live_judge import invoke_patiently
+    cold, patient, state, waits = _Model(_RateLimitError(), _RateLimitError()), _Model(), {"fixed": True}, []
+    assert invoke_patiently(cold, patient, state, [], sleep=waits.append) == "ok"
+    assert (cold.calls, patient.calls, state["fixed"], waits) == (3, 0, True, [8.0, 16.0])
+
+
+def test_a_provider_that_refuses_temperature_zero_is_judged_without_it_for_good() -> None:
+    from rag.eval.live_judge import invoke_patiently
+    cold, patient, state = _Model(_BadRequestError()), _Model(), {"fixed": True}
+    assert invoke_patiently(cold, patient, state, [], sleep=lambda _s: None) == "ok"
+    assert (cold.calls, patient.calls, state["fixed"]) == (1, 1, False)
+
+
+def test_a_provider_still_busy_after_the_retries_fails_the_call() -> None:
+    from rag.eval.live_judge import invoke_patiently
+    cold = _Model(*[_RateLimitError() for _ in range(5)])
+    with pytest.raises(_RateLimitError):
+        invoke_patiently(cold, _Model(), {"fixed": True}, [], retries=3, sleep=lambda _s: None)
+    assert cold.calls == 4

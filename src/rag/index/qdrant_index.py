@@ -171,9 +171,17 @@ class QdrantIndex:
         return [self._hit(p) for p in res.points if (p.score or 0) > 0]
 
     def get(self, chunk_ids: Sequence[str]) -> list[Hit]:
-        if not chunk_ids:
+        """The chunks with these ids; an id that is not a chunk id (the model may pass a mistyped one) is simply not
+        found, as in the in-memory index."""
+        ids = []
+        for c in chunk_ids:
+            try:
+                ids.append(_pid(c))
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if not ids:
             return []
-        pts = self._c.retrieve(self._collection, [_pid(c) for c in chunk_ids], with_payload=True)
+        pts = self._c.retrieve(self._collection, ids, with_payload=True)
         return [self._hit(p, 0.0) for p in pts]
 
     def _scroll(self, flt: m.Filter | None, with_payload: bool | list[str] = True) -> list[Any]:
