@@ -478,6 +478,105 @@ or the writer is sent (a version bump each): judge `SYSTEM` (~15 words), citatio
 question-writer `_RULES` (~30 words), tool descriptions (`query_table` repeats "describe first", ~14 words, sent
 with every call), `CONTENT_NOTICE` (21 words on every tool result, could be 11).
 
+## 4e. Second whole-code review (2026-12-14): seven reviewers, every line, every "unused" claim proven
+
+Findings as reported; each is checked again before it is fixed. `[x]` = fixed, with the date. C = confirmed by the
+reviewer, P = plausible (not fully verified).
+
+### Docs that do not match the code (reviewer 7)
+
+- [ ] D1 (C) GUIDE Appendix B says `POST /api/documents` and `.../{doc_id}/replace` are open to "anyone": both need
+  sign-in. Cause: `scripts/guide_appendix.py` PATTERN stops at the `)` of `File(...)`. `test_guide.py` locks it in.
+- [ ] D2 (C) `.env.example`: `SEARCH_DENSE_WEIGHT=1.0` (default is 2.0) and `SEARCH_MIN_RERANK_SCORE=0.000001`
+  (default is none). The quick start therefore runs with the rejected weight and an abstain threshold.
+- [ ] D3 (C) GUIDE 583, 983, 992: link-graph leftovers ("links" as a search step and in the delete order).
+- [ ] D4 (C) GUIDE Appendix B: `POST /api/evals/start` "Needs the owner's permission" (the page route never asks).
+- [ ] D5 (C) README 228-232: "safety 24" (33), "checked by exact phrases" (the judge grades by meaning), token
+  limits that are 0 by default, five built-in sets missing from the list.
+- [ ] D6 (C) GUIDE 2262, 1121 and EVAL-COVERAGE 135: "spreadsheet answers not graded yet" (they were: 20/20, 15/21).
+- [ ] D7 (C) GUIDE 1123, 1125: "still open" lists speed, load and go/no-go targets, all done elsewhere in the guide.
+- [ ] D8 (C) `.env.example` says "never put API keys here", but the command line reads the Voyage, LlamaParse,
+  Azure and Cohere keys only from the environment, and no doc names those variables.
+- [ ] D9 (C) `.env.example` lacks file-only settings the docs name: `COOKIE_SECURE`, `SESSION_HOURS`,
+  `SESSION_SECRET`, `UPLOAD_MAX_MB`, `SEARCH_FUSE_K`.
+- [ ] D10 (C) README / pyproject / `.env.example` leftovers: "code-aware search", "code lookups", "code folders",
+  "Web app (chat, library, search, insights)", "Load models", a tab called "Mine", prices "under Reranking",
+  a three-node graph, a duplicated install line.
+- [ ] D11 (C) `pyproject.toml` 83-84: lint exception for `src/rag/eval/labels.py`, which no longer exists.
+- [ ] D12 (C) EVAL-COVERAGE: refusal "phrasings" (326), a second judge "planned" (98, 294, 325, 339), E1 and P2-P4
+  "to build", code-search evals as a gap (337), "instructions v8" (106), "exact rules" (107, 275, 291), the date
+  line (3), and P: G9, 336, T7.
+- [ ] D13 GUIDE small labels: "The Docs page" (975), "the Search page" (2149), "the Sets page" (1685), two scripts
+  called test fixtures (1758); P: 1104 (v12), 1093, 699/2116 (`agent-eval SET` reads a file only).
+
+### Scripts and tests (reviewer 7)
+
+- [ ] S1 (C) `scripts/live_freshness_check.py` opens the saved chat-model key with no `permission.require`, and
+  imports a pytest helper that calls `pytest.skip` outside pytest.
+- [ ] S2 (P) `scripts/regression_gate.py --with-models` uses 8 workers (the docs' own numbers say 4).
+- [ ] S3 (C) `scripts/chunk_experiment.py clean` fails when a set's file was deleted (it loads the sets first).
+- [ ] S4 (C) Scripts import `store_path` from `rag.api.evals_view` (the re-export); move all users to
+  `rag.eval.results` and drop the re-export.
+- [ ] S5 (C) CI neither lints `scripts/` nor runs pytest in parallel.
+- [ ] S6 (C) Unused test helpers: `stack.zero_sparse`, `test_api.make_chat_stack`, `test_exactness._get`, the
+  `__all__` in `tests/stack.py`. Stale docstrings: `test_experiment2.py`, `qdrant_env.py`.
+- [ ] S7 (P) `test_guide.py`: two tests cannot fail while the appendix test passes; nothing checks the "Who" column.
+- [ ] S8 (P) Read-only tests rebuild a whole app each (`world` fixtures, `grid`, `files`): module scope would save
+  about 30 app builds.
+
+### Web API layer (reviewer 1)
+
+- [ ] A1 (C) `uploads._index`: an error after the file is marked "indexing" (manifest read, final writes) is only
+  logged: the file stays "indexing" until a restart and cannot be deleted or retried.
+- [ ] A2 (C) `memory._row`: a note that cannot be decrypted (settings key changed) gives a 500 on every chat open.
+- [ ] A3 (C) `uploads.stop()`: the stop marker goes to the end of the queue, so shutdown indexes the whole backlog.
+- [ ] A4 (C) `uploads.start()`: only the newest 500 runs are marked interrupted; older queued ones stay queued.
+- [ ] A5 (C) settings: `NaN` as a number gives a 500, not a 400.
+- [ ] A6 (C) settings: a value under 0.0001 is stored as "5e-05" and read back as 0.
+- [ ] A7 (C) "Add person" skips the e-mail format check and allows a blank name.
+- [ ] A8 (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
+- [ ] A9 (P) A queued "Read again" loses its force flag at a restart.
+- [ ] A10 (C) `_wipe` leaves an empty folder per deleted file.
+- [ ] A11 dead (C): `AppDB.settings(scope)`; `memory_events(message)`; never-passed `chat_limit_note(now)`,
+  `names(limit)`, `bad(status)`, `apply_workspace` fallback; `create_app(llm="auto")`; `UploadManager(creds=None)`,
+  `replace(size)`; `delete_user` return value and two no-op statements; `compare_runs` "blockers" / "notes";
+  `view["files"]` on every settings read; `questions[:500]`; a doubled `can_see`.
+- [ ] A12 waste (C): `list_runs` parses every answer of every run on each evals page load (and the scorecard
+  repeats it); settings read one query per setting (`user_model` twice per chat message); `/api/documents` polled
+  every 1.5 s runs `is_stale` per file; `/api/pipeline/runs` parses 500 runs to return 80; one manifest read per
+  document in three scans; `reindex_all` is files x all chunks; `judge_status` loads every judgment to count.
+- [ ] A13 repeat (C): `with_store` try/finally 25 times; a hand copy of `job_refused`; the key-gap message; retry /
+  re-read routes; table suffixes, stage labels and model defaults written twice; secret-file creation twice.
+- [ ] A14 comments (C): `server.py` 1-3 and 1276, `uploads.py` 98 and 191, `auth.py` 3-4, `settings.py` 114.
+
+### The page (reviewer 6)
+
+- [ ] W1 (C) "New chat" does nothing when the open chat has no id yet (a first message that failed).
+- [ ] W2 (C) `SetDetail` is not keyed by set: another set's questions stay on screen while actions hit the new one.
+- [ ] W3 (C) Parse "Compare a page": no stale-reply guard (page 2's text under "Page 3").
+- [ ] W4 (C) Draft estimate: no latest-request guard.
+- [ ] W5 (C) Add files: after a partly failed upload the dialog cannot finish (failed row cannot be removed, new
+  files are invisible).
+- [ ] W6 (C) Chat attachments: one failed upload loses the question and duplicates the others on retry.
+- [ ] W7 (C) A citation clicked while the answer streams opens an empty panel that stays empty.
+- [ ] W8 (C) "See its pipeline" finds nothing for a file whose runs are older than the newest 80.
+- [ ] W9 (C) "Judge each answer N times" box snaps back while typing (use `NumberBox`).
+- [ ] W10 (C) Tooltips on disabled buttons never show.
+- [ ] W11 (C) Settings: every save re-fetches both model lists and flickers the dropdowns; no stale guard.
+- [ ] W12 (C) Settings: the section being edited closes on Save.
+- [ ] W13 (C) "Sign out everywhere" hides a failed request.
+- [ ] W14 (P) "Copied" toast without a clipboard; 420/440 px source panel; `loadRuns` stale guard; double clicks
+  (memory note, save note, delete, add person); upload 422 message; focus-ring cascade.
+- [ ] W15 (C) Silent failures: first load of Sources and Pipeline, a failed chat delete, options in Sets.
+- [ ] W16 (C) Pipeline auto-open ignores the focused file; chat B shows A's messages if B fails to load.
+- [ ] W17 (C) No error boundary: one render error blanks the app.
+- [ ] W18 waste (C): `Message` memo never skips (every keystroke re-renders every message); polls never pause in a
+  hidden tab; `/api/evals/options` fetched 5 times for small parts; Guide scroll handler.
+- [ ] W19 dead (C): `Login.submit(creds)`; `QuestionForm` `needed` / `source`; Pipeline `first`; a no-op
+  `AnimatePresence`; 26 eslint comments with no ESLint; about 20 type fields never read; small leftovers.
+- [ ] W20 repeat (C): four request-toast-reload helpers and three error-text idioms; `pct` three times; `field` =
+  `inputCls`; repeated markup (error line, section labels, RAGAS blocks); sign-out statements twice.
+
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
 - After any code or web change, restart the :8000 server and say it is live.
