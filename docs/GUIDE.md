@@ -1213,8 +1213,9 @@ instructions) and stores every answer in `data/eval/results.sqlite`.
   messages that each ask 3 to 6 Golden-v1 questions at once, written as a person types them (not numbered or
   announced), about one document or several, to show whether one
   agent handles many parts within its lookup limit; Far-Links, 18 questions over five documents whose answers need
-  passages far apart, at least one sharing no words with the question, the test for the link graph 7.6): stored in
-  `data/eval/results.sqlite`.
+  passages far apart, at least one sharing no words with the question, the test for the link graph 7.6;
+  NovelHopQA-Pride, 20 questions from the published NovelHopQA benchmark over *Pride and Prejudice*, the outside
+  measure for the same): stored in `data/eval/results.sqlite`.
 - A set lists the files it needs, and the runner refuses to start without them.
 - **Dev and test split:** questions are split dev (about 70%, used while tuning) and test (about 30%, held back) by a
   hash of the question id, so the split never changes; results show both separately.

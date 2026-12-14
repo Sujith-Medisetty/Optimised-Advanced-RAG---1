@@ -376,3 +376,11 @@ It stays on only if Far-Links improves and Golden-v1 and safety hold.
 **A bug found on the way:** the quote picker showed "No matching text" for a long sentence whose words sit in several
 sentences of the passage (its best single place held 32% of the words, under the 34% bar; the two places shown together
 held over 50%). The bar now applies to the places shown together.
+
+**Outside measure chosen: NovelHopQA, not NovelQA.** NovelQA (Apache-2.0) keeps its test answers on its online grader,
+so runs here could not be scored. NovelHopQA (Gupta et al. 2025, human-checked, 1-4 steps over 83 Gutenberg novels)
+publishes its answers. Its contexts chain paragraphs found through shared keywords; in *Pride and Prejudice* all 65
+three- and four-step questions were located in the Gutenberg text, with paragraphs a median 31% (3-step) and 65%
+(4-step) of the book apart. Set **NovelHopQA-Pride**: 12 four-step and 8 three-step questions whose paragraphs are at
+least 20% of the book apart, 72 quotes, each found exactly once in the novel. Caveat: some questions can be answered from
+their last paragraph alone, and a few answers are terse ("Marriage"), so the judge grades by meaning.

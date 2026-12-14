@@ -19,8 +19,10 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 - [ ] **Measure it:** approve Far-Links (18 questions, five documents, pending), then (1) a search-only run and one
   full run with links off, (2) build links for company files (about 1M tokens, once), (3) the same runs with links
   on, (4) Golden-v1 and safety once with links on (their off baselines exist). Keep it on only if Far-Links improves
-  and Golden-v1 and safety hold. Then a NovelQA slice (one public-domain novel, about 20 questions) as an outside
-  measure.
+  and Golden-v1 and safety hold. Outside measure: **NovelHopQA-Pride** (pending), 20 questions from the published
+  NovelHopQA benchmark (3- and 4-step, human-checked) over *Pride and Prejudice* (Project Gutenberg text in
+  `~/Downloads/NovelHopQA-Pride/`, header removed); each question's paragraphs sit 20-99% of the book apart. NovelQA
+  was the first choice but keeps its answers hidden behind its online grader, so it cannot be scored here.
 
 - [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
 - [x] v7 and v13 uploaded and graded (see `eval/diff_test/UPLOAD-PLAN.md`, results table).
