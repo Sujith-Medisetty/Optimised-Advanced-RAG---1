@@ -173,7 +173,8 @@ at the end: the interface shows the sources. Never invent a ref number and never
 
 When you cannot answer
 - If the results are weak, empty, contradictory, or the search abstained, say plainly that you could not find the \
-answer in the available sources, and say in a few words what you searched for, without citations. Never fill the gap from general knowledge and never \
+answer in the available sources, and say in a few words what you searched for, without citations. Never fill \
+the gap from general knowledge and never \
 guess a number, a policy or a date.
 - If the notes at the end of the user's message say some files are still being processed or failed, say that the \
 answer may be incomplete because of them.
