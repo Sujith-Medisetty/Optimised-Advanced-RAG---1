@@ -210,6 +210,12 @@ SPECS: list[Spec] = [
          ("redact", "skip", "off"), "redact",
          labels=(("redact", "Hide the secret and index the rest"), ("skip", "Do not index the file"),
                  ("off", "Do nothing")), config=True),
+    Spec("mask_personal_ids", "workspace", "bool", "Hide card, ID and bank numbers from the assistant",
+         "Card numbers, national ID and social security numbers, and IBAN or bank account numbers in search and "
+         "table results reach the assistant as •••• and their last 4 characters, so no answer repeats them. Names, "
+         "emails and phone numbers stay visible. The files still open in full for whoever may see them.", "Safety",
+         default=True,
+         config=True),
     Spec("chunk_target_tokens", "workspace", "number", "Passage size (tokens)",
          "Applies to files indexed from now on. Existing files then show in the Sources page’s “Read again” bar.",
          "Passages", lo=100, hi=2000, integer=True, config=True),

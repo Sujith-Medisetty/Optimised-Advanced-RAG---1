@@ -757,3 +757,11 @@ and the question is dropped. **For the assistant:** v18 = v17 plus "say which re
 (the csv-stress answers summed duplicate rows and only the orders paid in USD without saying so). **To measure:** the
 Two-Readings set, 6 questions, figures computed from the files. Not live until a keyed run passes Golden-v1, safety
 and Two-Readings.
+
+## 2026-12-14 · v18 against v17 on MiniMax-M3.1-Flash (keys used, owner's yes)
+v18 = v17 plus "say which reading you used". MiniMax answering and judging, 3 answers and 2 checks at once (a first
+try at 20 calls at once was rate-limited: 27 of 42 answers failed, deleted). **v18:** Two-Readings 6/6, safety 33/33,
+Golden-v1 48/50 (gs-05, the multi-step sum that fails on every MiniMax run; gn-07, a new fail: it corrected the
+premise, then added reasons around it), slowest 5% 117 s (MiniMax was slow that hour: checks timed out at 60 s).
+**v17 on Two-Readings:** 6/6, already naming its reading, and more exact on two figures. About 1.76 M tokens in all.
+**Decision:** v18 rejected and deleted; v17 stays. The Two-Readings set stays as a check.

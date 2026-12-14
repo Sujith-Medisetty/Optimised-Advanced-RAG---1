@@ -25,6 +25,7 @@ import re
 import time
 import types
 import typing
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ from rag.api.sentences import SPACED_RUN as _SPACED_RUN
 from rag.api.sentences import place as place_citations
 from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
+from rag.security import personal
 from rag.thinking import shown_so_far, strip_thinking
 from rag.tools import Tools
 
@@ -347,6 +349,7 @@ class AgentConfig:
     prompt_version: str = ""  # empty = the current prompt; an evaluation can try another version
     first_search: bool = False  # the system makes the first search itself: one model round trip less
     check_citations: bool = False  # one more model call leaves out citations that back nothing (unbacked_citations)
+    mask_ids: bool = True  # card, national ID and bank numbers in lookups reach the model masked (security/personal.py)
 
 
 def tidy_title(raw: str) -> str:
@@ -452,7 +455,13 @@ class Agent:
         """Number the passages, mark what was shown and cut the text to `room`. Runs one call at a time, in the order
         the model asked, so citation numbers and the size limit come out the same however the lookups ran."""
         result = relativize(result, self.cfg.uploads_root) if self.cfg.uploads_root else result
+        found: Counter[str] = Counter()
+        if self.cfg.mask_ids:  # before the passages are numbered: the source cards show the masked text too
+            result = personal.mask(result, found)
         annotate(call.name, result, refs, self.cfg.skip_seen_passages, call.input)
+        if found:
+            result["masked"] = (f"{sum(found.values())} card, ID or bank number(s) are shown as •••• and their last 4 "
+                                "characters. The full numbers are hidden from you on purpose: never guess them.")
         text = json.dumps(result, default=str, ensure_ascii=False)
         limit = max(0, min(MAX_TOOL_RESULT_CHARS, room))
         if len(text) > limit:

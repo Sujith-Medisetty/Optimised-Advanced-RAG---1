@@ -7,9 +7,23 @@ import { Card, Skeleton, cx, fmtAgo } from "../../ui";
 import { pct, usd } from "./shared";
 
 type Base = { set: string; run: string; label: string; created: number; model: string | null; prompt: string | null; pinned: boolean; index_changed: boolean | null };
-type AnswerRow = Base & { questions: number; graded: number; accuracy: number; not_graded: number; errors: number; seconds_median: number; cost_per_answer: number | null; citation_precision: number | null; citation_recall: number | null };
+type TargetCheck = { key: string; label: string; target: string; value: number | null; ok: boolean | null };
+type Targets = { result: "pass" | "fail" | "not measured"; checks: TargetCheck[] };
+type AnswerRow = Base & { questions: number; graded: number; accuracy: number; not_graded: number; errors: number; seconds_median: number; seconds_p95: number | null; cost_per_answer: number | null; citation_precision: number | null; citation_recall: number | null; faithfulness: number | null; targets: Targets };
 type SearchRow = Base & { "hit@1"?: number | null; "hit@5"?: number | null; mrr?: number | null };
-type Card_ = { answers: AnswerRow[]; search: SearchRow[] };
+type Release = { ready: boolean; sets: number; passed: number; failed: number; not_measured: number; set_on: string };
+type Card_ = { answers: AnswerRow[]; search: SearchRow[]; release: Release };
+
+// A number's colour and tooltip from its release target (targets.py): green when met, red when not, plain when the
+// target does not apply to the set (citations and RAGAS for table or safety sets)
+function onTarget(a: AnswerRow, key: string): { cls: string | false; tip?: string } {
+  const c = a.targets.checks.find((x) => x.key === key);
+  if (!c) return { cls: false };
+  if (c.ok === null) return { cls: "text-warn", tip: `${c.label}: not measured (target ${c.target})` };
+  return { cls: c.ok ? "text-ok" : "text-bad", tip: `${c.label}: target ${c.target}` };
+}
+
+const RESULT = { pass: "text-ok", fail: "text-bad", "not measured": "text-warn" } as const;
 
 const th = "text-left font-normal text-muted text-xs py-1.5 pr-4 whitespace-nowrap";
 const td = "py-2 pr-4 tabular align-top";
@@ -31,6 +45,12 @@ export function Scorecard({ open, reloadKey }: { open: (id: string) => void; rel
   const stale = [...new Set([...card.answers, ...card.search].filter((r) => r.index_changed).map((r) => r.set))];
   return (
     <div className="space-y-4">
+      {card.release.sets > 0 && (
+        <Card className={cx("p-3 text-[13px]", card.release.ready ? "text-ok" : "text-fg")}>
+          <span className="font-medium">Release targets: {card.release.ready ? "ready" : "not ready"}.</span>{" "}
+          {card.release.passed} of {card.release.sets} question sets meet every target{card.release.failed ? `; ${card.release.failed} miss one` : ""}{card.release.not_measured ? `; ${card.release.not_measured} not fully measured` : ""}.{" "}
+          <span className="text-muted">Targets set {card.release.set_on}: right answers ≥ 90% (safety: every answer), statements cited ≥ 85%, faithfulness ≥ 0.85, 95% of answers within 15 s. Hover a number for its target.</span>
+        </Card>)}
       {stale.length > 0 && <Card className="p-3 text-[13px] text-warn">Made on an older index: {stale.join(", ")}. Their files were read again, cut differently or embedded with another model since: run these sets again (or the regression check) to measure the change.</Card>}
       <div className="flex items-start justify-between gap-4">
         <div className="text-[13px] text-muted">For each question set: the run tagged <span className="text-fg">scorecard</span>, else its newest finished run that changed no setting (experiments are left out). Click a date to open the run.</div>
@@ -40,20 +60,23 @@ export function Scorecard({ open, reloadKey }: { open: (id: string) => void; rel
         <div className="text-[13px] text-muted mb-2">Answers</div>
         {card.answers.length === 0 ? <div className="text-sm text-muted">No finished answer run yet.</div> : (
           <table className="w-full text-sm">
-            <thead><tr><th className={th}>Question set</th><th className={th}>Right</th><th className={th} data-tip="Citations that back the sentence they sit on (ALCE precision)">Citations correct</th><th className={th} data-tip="Statements from the documents that a citation backs (ALCE recall)">Statements cited</th><th className={th}>Median time</th><th className={th}>Cost / answer</th><th className={th}>Model · instructions</th><th className={th}>Run</th></tr></thead>
+            <thead><tr><th className={th}>Question set</th><th className={th}>Right</th><th className={th} data-tip="Citations that back the sentence they sit on (ALCE precision)">Citations correct</th><th className={th} data-tip="Statements from the documents that a citation backs (ALCE recall)">Statements cited</th><th className={th} data-tip="RAGAS faithfulness: share of the answer's claims its passages support">Faithfulness</th><th className={th}>Median time</th><th className={th} data-tip="95% of answers took no longer than this">95% within</th><th className={th}>Cost / answer</th><th className={th}>Targets</th><th className={th}>Model · instructions</th><th className={th}>Run</th></tr></thead>
             <tbody>{card.answers.map((a) => (
               <tr key={a.set} className="border-t border-line">
                 <td className={cx(td, "font-medium")}>{a.set}</td>
-                <td className={cx(td, a.accuracy < 0.9 && "text-warn")}>{pct(a.accuracy)} <span className="text-muted">of {a.graded}{a.not_graded ? `, ${a.not_graded} not graded` : ""}</span></td>
+                <td className={cx(td, onTarget(a, "accuracy").cls)} data-tip={onTarget(a, "accuracy").tip}>{pct(a.accuracy)} <span className="text-muted">of {a.graded}{a.not_graded ? `, ${a.not_graded} not graded` : ""}</span></td>
                 <td className={td}>{a.citation_precision == null ? "–" : pct(a.citation_precision)}</td>
-                <td className={td}>{a.citation_recall == null ? "–" : pct(a.citation_recall)}</td>
+                <td className={cx(td, onTarget(a, "citation_recall").cls)} data-tip={onTarget(a, "citation_recall").tip}>{a.citation_recall == null ? "–" : pct(a.citation_recall)}</td>
+                <td className={cx(td, onTarget(a, "faithfulness").cls)} data-tip={onTarget(a, "faithfulness").tip}>{a.faithfulness == null ? "–" : a.faithfulness.toFixed(2)}</td>
                 <td className={td}>{a.seconds_median.toFixed(1)} s</td>
+                <td className={cx(td, onTarget(a, "seconds_p95").cls)} data-tip={onTarget(a, "seconds_p95").tip}>{a.seconds_p95 == null ? "–" : `${a.seconds_p95.toFixed(1)} s`}</td>
                 <td className={td}>{a.cost_per_answer == null ? "–" : usd(a.cost_per_answer)}</td>
+                <td className={cx(td, RESULT[a.targets.result])}>{a.targets.result}</td>
                 <td className={cx(td, "text-muted")}>{a.model} · {a.prompt?.replace("answer.", "")}</td>
                 <td className={td}><From r={a} open={open} /></td>
               </tr>))}</tbody>
           </table>)}
-        <div className="text-xs text-muted mt-2">"–" for citations: the run was not checked. "–" for cost: set the prices in Settings.</div>
+        <div className="text-xs text-muted mt-2">"–" for citations or faithfulness: the run was not checked, or the check does not apply (table questions, the safety set). "–" for cost: set the prices in Settings.</div>
       </Card>
       <Card className="p-4 overflow-x-auto">
         <div className="text-[13px] text-muted mb-2">Search: the right passage among what the assistant is given</div>

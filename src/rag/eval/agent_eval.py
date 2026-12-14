@@ -434,7 +434,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                                     skip_seen_passages=effective.agent_skip_seen_passages,
                                     first_search=effective.agent_first_search,
                                     check_citations=effective.agent_check_citations,
-                                    prompt_version=prompt_version))
+                                    mask_ids=effective.mask_personal_ids, prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 
     recording = recording_tools(Tools)

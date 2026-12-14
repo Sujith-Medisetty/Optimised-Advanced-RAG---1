@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from rag.config import Settings
-from rag.eval import agent_metrics, citations, qsets, retrieval
+from rag.eval import agent_metrics, citations, qsets, ragas_eval, retrieval, targets
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, question_dict
@@ -213,13 +213,19 @@ def score_row(store: AdminStore, row: dict[str, Any], index_now: IndexNow | None
     if row["search"]:
         return {**base, "kind": "search", **row["search"]}
     s = row["summary"]
-    _, (_, cites) = document_checks(store, row["id"])
+    (_, scored), (_, cites) = document_checks(store, row["id"])
     c = citations.summarize(cites) if cites else None
+    faithful = ((ragas_eval.summarize(scored) or {}).get("metrics", {}).get("faithfulness") or {}).get("mean")
+    qids = {r.qid for r in store.answers(row["id"])}
     priced = [v for v in (s.get("cost_usd_mean"), s.get("voyage_cost_usd_mean")) if v is not None]
-    return {**base, "kind": "answers", "questions": s["questions"], "graded": s["scored_questions"],
-            "accuracy": s["accuracy"], "not_graded": s["unscored"], "errors": s["errors"],
-            "seconds_median": s["seconds_median"], "cost_per_answer": round(sum(priced), 5) if priced else None,
-            "citation_precision": c["precision"] if c else None, "citation_recall": c["recall"] if c else None}
+    out = {**base, "kind": "answers", "questions": s["questions"], "graded": s["scored_questions"],
+           "accuracy": s["accuracy"], "not_graded": s["unscored"], "errors": s["errors"],
+           "seconds_median": s["seconds_median"], "seconds_p95": s.get("seconds_p95"),
+           "cost_per_answer": round(sum(priced), 5) if priced else None,
+           "citation_precision": c["precision"] if c else None, "citation_recall": c["recall"] if c else None,
+           "faithfulness": faithful,
+           "tables_only": bool(qids) and qids <= qsets.table_question_ids(store, row["set"])}
+    return {**out, "targets": targets.check(out)}
 
 
 def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = frozenset(),
@@ -235,8 +241,19 @@ def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = f
         key = (row["set"], "search" if row["search"] else "answers")
         if key not in picked:
             picked[key] = score_row(store, row, index_now)
-    return {kind: [picked[k] for k in sorted(picked) if k[1] == want]
+    card = {kind: [picked[k] for k in sorted(picked) if k[1] == want]
             for kind, want in (("answers", "answers"), ("search", "search"))}
+    return {**card, "release": targets.release(card["answers"])}
+
+
+def _shown(c: dict[str, Any]) -> str:
+    """A target check's value as people read it."""
+    v = c["value"]
+    if v is None:
+        return "not measured"
+    if c["key"] == "seconds_p95":
+        return f"{v:.1f} s"
+    return f"{v:.2f}" if c["key"] == "faithfulness" else f"{v * 100:.0f}%"
 
 
 def scores_markdown(card: dict[str, Any]) -> str:
@@ -267,6 +284,19 @@ def scores_markdown(card: dict[str, Any]) -> str:
     if stale:
         lines += ["", f"**Made on an older index:** {', '.join(sorted(set(stale)))}. Their files were read again, cut "
                   "differently or embedded with another model since: run the regression check to measure the change."]
+    rel = card.get("release")
+    if rel:
+        verdict = "ready" if rel["ready"] else "not ready"
+        lines += ["", f"## Release targets (set {rel['set_on']}): {verdict}", "",
+                  f"{rel['passed']} of {rel['sets']} question sets meet every target"
+                  + (f"; {rel['failed']} miss one" if rel["failed"] else "")
+                  + (f"; {rel['not_measured']} not fully measured" if rel["not_measured"] else "") + ".", "",
+                  "| Question set | Result | Below target or not measured |", "|---|---|---|"]
+        for a in card["answers"]:
+            t = a.get("targets") or {}
+            short = [f"{c['label']}: {_shown(c)} (target {c['target']})" for c in t.get("checks", [])
+                     if c["ok"] is not True]
+            lines.append(f"| {a['set']} | {t.get('result', '–')} | {'; '.join(short) or '–'} |")
     lines += ["", "Also proven on every code change, without a model: the permission matrix (nobody reaches another "
               "person's private files), the failure drills, backup and restore, and the dependency scan."]
     return "\n".join(lines) + "\n"

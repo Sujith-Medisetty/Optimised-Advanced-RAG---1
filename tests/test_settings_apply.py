@@ -44,6 +44,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "agent_skip_seen_passages": (True, lambda c: c.agent.cfg.skip_seen_passages is True),
     "agent_first_search": (True, lambda c: c.agent.cfg.first_search is True),
     "agent_check_citations": (True, lambda c: c.agent.cfg.check_citations is True),
+    "mask_personal_ids": (False, lambda c: c.agent.cfg.mask_ids is False),  # on by default: turning it off is the change
     "voyage_rerank_price_per_mtok": (0.05, lambda c: c.rag.settings.voyage_rerank_price_per_mtok == 0.05),
     "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06
                                     and c.rag.writer.embed_price_per_mtok == 0.06),  # uploads show their cost too

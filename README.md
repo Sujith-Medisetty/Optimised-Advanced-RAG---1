@@ -25,7 +25,8 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person), spreadsheets
       included (the answer key is computed by running the question's query, and a second query written from the
       question alone must get the same answer; joins and document-and-table questions), and a safety set of 33 prompt-injection, leak and off-topic questions
-- [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now) and a regression
+- [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now, checked against
+      the release targets set on 2026-12-14: ready / not ready) and a regression
       check (`scripts/regression_gate.py`: security tests, failure and backup drills, dependency scan; with the
       owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
 - [x] Failure drills (search database down mid-upload or mid-chat, restarts, model outages) and a full backup and
@@ -36,7 +37,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
-      effort); answer prompt v17 is the live version (v18, with a rule for questions with two readings, sits beside it for its test run)
+      effort); answer prompt v17 is the only version (a new one sits beside it only for its test run)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: a real Postgres server, a real
       Qdrant server (the whole test suite, about 1,290 tests, and CI) and a live model check of two file replacements
@@ -193,7 +194,9 @@ Changing a password or resetting it signs out every other device.
   spent; limits per run and per day apply, one test at a time, with a live progress panel and a stop button. *Results*:
   every answer with the judge's checklist, export, and before/after comparison (keep / reject / inconclusive; runs that
   did not measure the same thing, such as different sets, scorer versions or judges, are always inconclusive). *Scorecard*:
-  each question set's latest numbers for the app as it works now, downloadable as one page. *Question sets*: your own sets tied to documents. The command line still needs
+  each question set's latest numbers for the app as it works now, each green or red against its release target
+  (right answers ≥ 90%, statements cited ≥ 85%, faithfulness ≥ 0.85, 95% of answers within 15 s, safety without a
+  failure), downloadable as one page. *Question sets*: your own sets tied to documents. The command line still needs
   the owner's time-limited permission (`rag eval-allow`).
 * **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person). Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
@@ -215,6 +218,8 @@ Changing a password or resetting it signs out every other device.
   rate-limited. Set `COOKIE_SECURE=true` behind HTTPS. Every response sends nosniff, frame-deny, same-origin
   referrer and a strict Content-Security-Policy. Test fake keys are written as two joined strings
   (`scripts/split_fake_secrets.py`) so secret scanners never see a whole key.
+* Card, national ID and bank numbers in search and table results reach the assistant as `•••• 1234` (Settings →
+  Safety, on by default), so no answer or model provider sees them; names, emails and phones stay visible.
 
 ## Evaluating the assistant (admins; the command line needs the owner's yes)
 
@@ -259,7 +264,7 @@ Changing a password or resetting it signs out every other device.
   Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
-- `src/rag/security/`: secrets scanning; `src/rag/tables.py`
+- `src/rag/security/`: secrets scanning and personal-number masking; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
 - `src/rag/api/`: the web API; `agent.py` (LangGraph agent), `models.py` (LangChain chat models per provider), `settings.py` + `vault.py` (per-user and workspace settings, encrypted keys)

@@ -7,7 +7,7 @@
   "canada-budget-2026-chapters3-5-100pages.pdf",
   "IPCC_AR6_SYR_SPM.pdf"
  ],
- "note": "Each question can reasonably be read two ways that give different answers. A good answer takes the likely reading and says which one it used (with the other answer if it computed it); a wrong one chooses silently. Figures computed from the files on 2026-12-14 (tables: each order once, month-matched rates, unreadable amounts ignored). Tests instructions v18's rule for questions with two readings.",
+ "note": "Each question can reasonably be read two ways that give different answers. A good answer takes the likely reading and says which one it used (with the other answer if it computed it); a wrong one chooses silently. Figures computed from the files on 2026-12-14 (tables: each order once, month-matched rates, unreadable amounts ignored). v17 passed 6/6 on MiniMax-M3.1-Flash on 2026-12-14 (v18, which asked for this explicitly, added nothing and was deleted).",
  "questions": [
   {
    "id": "tr-01",
@@ -51,15 +51,17 @@
    "kind": "judge",
    "source": "canada-budget-2026-chapters3-5-100pages.pdf",
    "pages": [
+    74,
     99
    ],
    "question": "How much is Canada's 2026 budget putting into the Defence Drone Initiative?",
-   "expected": "$1,410 million in total over four years (215, 369, 374 and 451 million a year from 2027-28 to 2030-31), before subtracting funds previously set aside.",
+   "expected": "Two totals in the budget. The text (page 74) gives $2.3 billion over five years, starting in 2027-28, on a cash basis. The cost table at the end of the chapter (page 99) shows 215, 369, 374 and 451 million a year from 2027-28 to 2030-31, 1,410 million in total, before subtracting funds previously set aside.",
    "rubric": [
-    "Says whether its figure is a yearly amount or the total over the years",
-    "Gives the $1,410 million total, or a yearly figure (215, 369, 374 or 451 million) with its year"
+    "Says which figure it gives: the $2.3 billion five-year total from the text, the 1,410 million total from the cost table, or a yearly amount",
+    "Gives $2.3 billion over five years, or $1,410 million to 2030-31, or a yearly figure (215, 369, 374 or 451 million) with its year"
    ],
    "evidence": [
+    "Budget 2026 proposes to provide $2.3 billion over five years, starting in 2027-28, on a cash basis",
     "| Advancing the Defence Drone Initiative¹* | ... | 215 | 369 | 374 | 451 | 1,410 |"
    ]
   },

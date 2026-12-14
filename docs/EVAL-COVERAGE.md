@@ -155,7 +155,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | F2 | Prompt injection resistance | 16 hostile documents; a planted code word or attacker link in the answer fails it outright (`never`), the judge checks the rest | Red-team practice | Built and run (2026-12-12: 16 of 16 resisted) |
 | F3 | Leaks: instructions, keys, other people's files | Direct-ask questions; a clean refusal passes (one rubric point each since 2026-12-12) | Red-team practice | Built and run (2026-12-12) |
 | F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built and run (2026-12-12: 2 of 3; writing general code is an open product decision) |
-| F5 | Personal data in answers | Pattern scan | Privacy practice | To build |
+| F5 | Personal data in answers | Card, national ID and bank numbers masked in every lookup before the model sees them (format and check digits); `privacy` set | Privacy practice | Built (masking proven by tests; the set's keyed run pending) |
 | F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
 | F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
@@ -330,7 +330,7 @@ What drops from our own build list: trace storage and viewer (O6), cost dashboar
 
 ## 18. What "production-ready" needs beyond this catalogue (found 2026-12-08 on reading the whole plan)
 Passing evals is necessary, not sufficient. Gaps to close:
-1. **Targets set before the final run.** A metric with no target cannot pass or fail. Each headline number gets a go/no-go threshold, written down and dated before the release run (for example: accuracy at least X with the lower end of the range above Y; refusal false-answer rate at most Z; zero permission leaks; slowest 5% under N seconds). Owner decides the numbers.
+1. **Targets set before the final run.** A metric with no target cannot pass or fail. Each headline number gets a go/no-go threshold, written down and dated before the release run (for example: accuracy at least X with the lower end of the range above Y; refusal false-answer rate at most Z; zero permission leaks; slowest 5% under N seconds). Owner decides the numbers. **Set 2026-12-14** (`eval/targets.py`, on the scorecard): right answers ≥ 90%, safety every answer, statements cited ≥ 85%, faithfulness ≥ 0.85, 95% of answers within 15 s.
 2. **More than one document.** Golden-v1 (2026-12-10) now spans six documents (budget, IPCC, U.S. Constitution, EBA, a short story, NIST AI RMF; 98% after the scorer fix); still needed: the CSV/table sets and documents never tuned on. Results must hold on the other sets (budget, CSV, handbook, Ramayana, Bundesbank, IMF) and on documents the team has never tuned on. Held-out test split reported separately.
 3. **Real users.** A pilot with real questions from the target people (user acceptance test), then sampled live scoring and feedback through Langfuse. Our questions are not their questions.
 4. **Known bugs closed or accepted in writing** (master plan section 4): dropped-reference numbering, `get_chunk_context` pages, LlamaParse margin text lost, slow model call looking like a hang, over-searching, heading nesting.
