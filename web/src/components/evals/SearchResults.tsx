@@ -4,7 +4,7 @@ import { Badge, Card, Segmented, cx } from "../../ui";
 import { pct, rankText } from "./shared";
 
 /** Search-only runs (eval/retrieval.py): did the search find the passage holding the answer, and how high? */
-type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: number; "hit@10"?: number; "recall@5"?: number; "recall@10"?: number; mrr?: number; "ndcg@10"?: number; "precision@5"?: number; not_found?: number };
+type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: number; "hit@10"?: number; "recall@5"?: number; "recall@10"?: number; mrr?: number; "ndcg@10"?: number; "precision@5"?: number; "recall@all"?: number; complete?: number; not_found?: number };
 export type SearchSummary = {
   questions: number; scored: number; abstain: number; unplaced: { qid: string; why: string }[]; not_parsed: string[];
   lists: Record<string, ListMetrics>; labels: Record<string, string>; order: string[];
@@ -28,6 +28,7 @@ const COLS: [keyof ListMetrics, string, string][] = [
   ["mrr", "MRR", "Average of 1/rank of the first right passage: 1.0 = always first, 0.5 = second on average"],
   ["ndcg@10", "nDCG@10", "Rank quality of the top 10: 1.0 = every needed passage at the very top"],
   ["precision@5", "Precision@5", "Share of the top 5 that are right passages (low by nature when one passage is needed)"],
+  ["complete", "All needed", "Questions with every passage they need somewhere in this list (for questions whose pieces sit far apart)"],
 ];
 const f2 = (v?: number | null) => (v == null ? "–" : v.toFixed(2));
 const cell = (k: keyof ListMetrics, v?: number) => (k === "mrr" || k === "ndcg@10" ? f2(v) : pct(v));
@@ -39,9 +40,9 @@ export function SearchResults({ s, answers }: { s: SearchSummary; answers: Searc
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Big label="Found in what the assistant gets" value={pct(main["hit@10"] ?? main["hit@5"])} note={`a right passage among the results given (${main.n} questions)`} />
+        <Big label="Found in what the assistant gets" value={main.n ? pct(1 - (main.not_found ?? 0) / main.n) : "–"} note={`a right passage among the results given (${main.n} questions)`} />
         <Big label="Ranked first" value={pct(main["hit@1"])} note="the top result holds the answer" />
-        <Big label="MRR" value={f2(main.mrr)} note="1.0 = always first" />
+        <Big label="Every needed passage given" value={pct(main.complete)} note="all the passages a question needs reached the assistant" />
         <Big label="Reranking adds" value={lift ? `${lift["hit@1"] >= 0 ? "+" : ""}${(lift["hit@1"] * 100).toFixed(1)} pts` : "–"} note={lift ? `to Hit@1 · MRR ${lift.mrr >= 0 ? "+" : ""}${lift.mrr.toFixed(2)}` : "no reranker in this run"} />
       </div>
 
@@ -59,7 +60,7 @@ export function SearchResults({ s, answers }: { s: SearchSummary; answers: Searc
               </tr>);
           })}</tbody>
         </table>
-        <div className="text-xs text-muted mt-2">“Given to the assistant” is cut at the workspace's number of results, so its Hit@10 is not shown. “Missed” = no right passage in that whole list. Compare “Meaning only” and “Keywords only” with “Hybrid” to see what combining them buys, and “Hybrid” with “Hybrid + rerank” to see what the reranker buys.</div>
+        <div className="text-xs text-muted mt-2">“Given to the assistant” is cut at the workspace's number of results (plus the passages links add, when links are on), so its Hit@10 is not shown. “Missed” = no right passage in that whole list. Compare “Meaning only” and “Keywords only” with “Hybrid” to see what combining them buys, and “Hybrid” with “Hybrid + rerank” to see what the reranker buys.</div>
       </Card>
 
       {Object.keys(s.by_group).length > 1 && (

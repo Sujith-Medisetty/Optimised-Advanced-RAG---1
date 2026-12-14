@@ -67,6 +67,9 @@ SPECS: list[Spec] = [
     Spec("compaction_model", "user", "text", "Model for summaries",
          "Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes "
          "each chat's name. Empty = the model above.", "Your model"),
+    Spec("link_model", "user", "text", "Model for links",
+         "Optional, usually a smaller and cheaper model. When the workspace builds links, it reads each passage of the "
+         "files you add once and writes down who did what to whom. Empty = the model above.", "Your model"),
     # ---- personal: behaviour
     Spec("answer_style", "user", "choice", "Answer style", "How long answers should be.", "Preferences",
          tuple(STYLES), "balanced"),
@@ -195,6 +198,21 @@ SPECS: list[Spec] = [
          "The system makes the first search itself, so the assistant answers one step sooner. Only the first message "
          "of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows "
          "accuracy holds.", "Search tuning", default=False, config=True),
+    # ---- workspace: the link graph (rag.links)
+    Spec("links_build", "workspace", "choice", "Build links when files are added",
+         "A model reads each passage once and writes down its facts as links between names (who did what to whom), "
+         "so search can also find passages connected to a question, wherever they are. It runs after a file is "
+         "searchable, with the model of whoever adds the file (their key, their cost: about 1,100 tokens per "
+         "passage, once; unchanged passages are never read again). Turning it off keeps links already built.",
+         "Link graph", ("off", "company", "all"), "off",
+         labels=(("off", "Off"), ("company", "Company files"), ("all", "Company and personal files")), config=True),
+    Spec("links_use", "workspace", "bool", "Use links in search",
+         "Each search also adds passages connected to the question and its results through the links. Normal search "
+         "runs exactly as before; files without links behave as they do today. Off = links are ignored, even when "
+         "they exist.", "Link graph", default=False, config=True),
+    Spec("links_per_search", "workspace", "number", "Linked passages per search",
+         "The most passages one search adds through links, after its normal results. Each one the assistant reads "
+         "costs input tokens.", "Link graph", lo=1, hi=10, integer=True, config=True),
     # ---- workspace: indexing and safety
     Spec("secrets_action", "workspace", "choice", "When a file contains a password or key",
          "The assistant must never see credentials that were left in a document.", "Safety",
@@ -237,6 +255,7 @@ class ModelSetup:
     base_url: str
     source: str = "you"
     compaction_model: str = ""
+    link_model: str = ""
     max_tool_calls: int = 12
     max_output_tokens: int = 4096
     context_budget: int = 24000
@@ -390,6 +409,7 @@ class SettingsService:
         """The model that answers this person's questions: always their own key, never anyone else's."""
         prefs: dict[str, Any] = {
             "compaction_model": self._saved(user.id, "compaction_model"),
+            "link_model": self._saved(user.id, "link_model"),
             "max_tool_calls": int(self._saved(user.id, "max_tool_calls") or self.env.llm_max_tool_calls),
             "max_output_tokens": int(self._saved(user.id, "max_output_tokens") or self.env.llm_max_tokens),
             "context_budget": int(self._saved(user.id, "context_budget") or 24000),

@@ -227,7 +227,8 @@ def test_unknown_tool_name_is_reported_by_the_cli(tmp_path: Path, monkeypatch: p
 
 
 def test_the_tools_object_has_no_hidden_surface() -> None:
-    public = {n for n in dir(Tools) if not n.startswith("_")}
+    public = {n for n in dir(Tools) if not n.startswith("_")} - {"last_search"}  # a read-only property, not a tool
+    assert isinstance(Tools.last_search, property)
     assert public == {"search_docs", "get_document_outline", "read_section",
                      "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table", "query_tables"}
     assert isinstance(App, type)

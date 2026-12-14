@@ -17,7 +17,7 @@ export type Stage = { key: string; label: string; status: StageStatus; ms: numbe
 export type Run = {
   id: string; upload_id: string; filename: string; kind: "document" | "table";
   status: "queued" | "running" | "success" | "failed" | "skipped"; stages: Stage[];
-  summary: { outcome?: string; kept?: number; added?: number; removed?: number; embedded?: number; cache_hits?: number; chunks?: number; seconds?: number; error?: string; reason?: string; secrets_redacted?: number };
+  summary: { outcome?: string; kept?: number; added?: number; removed?: number; embedded?: number; cache_hits?: number; chunks?: number; seconds?: number; error?: string; reason?: string; secrets_redacted?: number; links?: number; passages?: number; read?: number; from_saved?: number; names?: number };
   created: number; started: number | null; finished: number | null; space: "company" | "personal";
 };
 export type ParseCheckSummary = {
@@ -47,7 +47,7 @@ export type Source = {
 /** How one search found its passages: what each of the two searches returned, and where each passage ranked. */
 export type SearchTrace = {
   keyword: number; meaning: number; merged: number; reranked: boolean; notes?: string[];
-  rows: { page?: number | null; section: string; keyword?: number | null; meaning?: number | null; rerank?: number | null }[];
+  rows: { page?: number | null; section: string; keyword?: number | null; meaning?: number | null; rerank?: number | null; linked?: string[] }[];
 };
 export type Step = { id: string; name: string; input: Record<string, unknown>; ok?: boolean; ms?: number; summary?: string; trace?: SearchTrace };
 /** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
@@ -97,4 +97,4 @@ export type SettingItem = {
   default: unknown; lo: number | null; hi: number | null;
   set: boolean; hint?: string; source?: "saved" | "none"; value?: unknown; needed_for?: string | null;
 };
-export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null; reindex_pending?: boolean; files?: number };
+export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null; reindex_pending?: boolean; files?: number; links?: { built: number; files: number } };

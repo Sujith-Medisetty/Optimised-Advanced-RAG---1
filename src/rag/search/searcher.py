@@ -1,11 +1,12 @@
-"""The search pipeline: query -> hybrid retrieve -> fuse -> rerank -> group duplicates -> expand -> cite.
+"""The search pipeline: query -> hybrid retrieve -> fuse -> rerank -> group duplicates -> expand -> links -> cite.
 
 Who does what: the AGENT writes the query and filters (it knows the conversation); this class embeds the query,
 asks the index for dense and keyword candidates (filters are applied INSIDE the index, before ranking), fuses
 the two ranked lists with RRF, reranks the best candidates with a cross-encoder, collapses identical chunks into
 one result that lists every place it was found, attaches neighbouring chunks for context, and abstains when the
-evidence is weak. Every stage's outcome is recorded in `debug` so a human can see why a chunk was or was not
-returned.
+evidence is weak. When the link graph is on (rag.links), passages CONNECTED to the question and to those results are
+added after them, marked `linked`: they only ever add to what search found, never replace or reorder it. Every
+stage's outcome is recorded in `debug` so a human can see why a chunk was or was not returned.
 """
 
 from __future__ import annotations
@@ -15,14 +16,17 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rag import usage
-from rag.index.base import Hit, SearchFilter, VectorIndex
+from rag.index.base import Hit, SearchFilter, VectorIndex, matches
 from rag.index.text import SparseEncoder
 from rag.interfaces import Embedder
 from rag.search.fusion import Fused, rrf
 from rag.search.rerank import Reranker
+
+if TYPE_CHECKING:
+    from rag.links import Linker
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +45,7 @@ class SearchConfig:
     # golden set. None = never abstain on score (only when nothing at all was found).
     min_rerank_score: float | None = None
     max_context_chars: int = 1200  # per side
+    links: int = 0  # passages added through the link graph after the results (0 = off; see rag.links)
 
 
 @dataclass(frozen=True)
@@ -115,8 +120,10 @@ class Searcher:
         reranker: Reranker | None = None,
         config: SearchConfig | None = None,
         tracer: Callable[[dict[str, Any]], None] | None = None,
+        linker: Linker | None = None,
     ) -> None:
         self._tracer = tracer
+        self.linker = linker
         self._index, self._embedder = index, embedder
         self._encoder = encoder or SparseEncoder()
         self._reranker = reranker
@@ -199,8 +206,43 @@ class Searcher:
 
         with clock("assemble"):
             results = self._assemble(ordered, top_k)
+        if cfg.links > 0 and self.linker is not None and results:
+            with clock("links"):
+                linked = self._linked(query, results, flt, cfg.links, debug)
+            results += linked
+            debug["linked"] = [r.chunk_id for r in linked]
         debug["returned"] = [r.chunk_id for r in results]
         return SearchResponse(query, tuple(results), False, "", debug)
+
+    def _linked(self, query: str, results: Sequence[SearchResult], flt: SearchFilter | None, k: int,
+                debug: dict[str, Any]) -> list[SearchResult]:
+        """Passages connected to the question and the results through the link graph, best first. A failure only
+        costs the extra passages: the search itself is already complete."""
+        if self.linker is None:
+            return []
+        found = [r.chunk_id for r in results] + [c.chunk_id for r in results for c in r.also_found_in]
+        try:
+            picked = self.linker(query, found, flt, k)
+            hits = {h.chunk_id: h for h in self._index.get([c for c, _, _ in picked])} if picked else {}
+        except Exception as exc:
+            log.warning("link search failed; the search results stand on their own: %s", exc)
+            debug["links_error"] = f"{type(exc).__name__}: {exc}"
+            return []
+        seen = {r.citation.chunk_id for r in results}
+        texts = {r.text for r in results}
+        out: list[SearchResult] = []
+        for chunk_id, score, via in picked:
+            h = hits.get(chunk_id)
+            # the index checks the same filter again (a document's access may have changed since its links were built)
+            if h is None or chunk_id in seen or not matches(h.payload, h.doc_id, flt):
+                continue
+            if h.text in texts:
+                continue  # the same words as a result already given
+            out.append(SearchResult(
+                chunk_id=h.chunk_id, text=h.text, score=score, citation=Citation.from_hit(h),
+                signals={"linked": True, "via": list(via), "link_score": score}))
+            seen.add(chunk_id)
+        return out
 
     @staticmethod
     def _rerank_text(h: Hit) -> str:

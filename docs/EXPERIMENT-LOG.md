@@ -349,3 +349,30 @@ budget Chart 3.1 ("~602,000 lower than 2023 (62% reduction)", "~104,000 lower th
 the chart's data became a correct table. Headings not in the text layer were read from images (budget page 6, the map
 labels on page 76). Verdict: LlamaParse kept; tables cell by cell and scans remain (to-do 1b.2b). The check now runs
 after every PDF upload and shows on the Pipeline page (Parse quality); the budget flags only page 31.
+
+## 2026-12-13 · Far-apart passages: the Ramayana mix-up, and the link graph (built, not yet measured)
+
+**What happened.** A chat question about the Ramayana (Dutt's verse translation, 269 passages) got an answer that joined
+two different events: the serpent-noose fall (page 129, where Garuda frees the princes) and a later fall (page 137-138,
+where Hanuman's herbs revive them). Every citation was real; the join was wrong. The answer's three searches never
+returned passage 202, which holds the Garuda line: it shares no words with the question, and the assistant is sent
+search results without their neighbours. So it is a retrieval gap first (the right passage never reached the model),
+then a model join.
+
+**Options weighed.** Stricter instructions (rejected: they cannot make the model see a passage it never got; v14 showed
+rule changes alone do not move behaviour much). Section expansion, "small to big" (rejected by the owner: fails when the
+linked facts are pages apart). A planning step before searching (rejected: the agent already plans after seeing
+passages, and a plan made before reading cannot name what it does not know). The whole document in context (rejected:
+about 79,000 tokens per question for the Ramayana). **Chosen:** a HippoRAG-style link graph built once at upload
+(GUIDE 7.6), because it finds connected passages at search time for free and costs once per passage.
+
+**How it will be measured.** A new set, **Far-Links**: 18 questions over five documents (Constitution, Speckled Band,
+Ramayana, EBA, budget), each needing 2-4 passages far apart, at least one sharing no words with the question; 46
+evidence quotes, each checked to sit in exactly one stored passage; three questions with a part the documents do not
+answer. New search score **All needed** (every needed passage given to the assistant). Plan: links off (search-only and
+one full run), build links (about 1M tokens once for company files), links on, then Golden-v1 and safety with links on.
+It stays on only if Far-Links improves and Golden-v1 and safety hold.
+
+**A bug found on the way:** the quote picker showed "No matching text" for a long sentence whose words sit in several
+sentences of the passage (its best single place held 32% of the words, under the 34% bar; the two places shown together
+held over 50%). The bar now applies to the places shown together.

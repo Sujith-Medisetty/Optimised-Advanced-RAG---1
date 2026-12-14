@@ -15,7 +15,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Phase 2c: embeddings (Voyage + offline), Qdrant hybrid index (+ in-memory reference), manifest (SQLite),
       crash-safe index writer, hybrid search with RRF fusion, reranking (Voyage/Cohere/offline), abstention
 - [x] Phase 3: evaluation harness + 60 golden questions (retrieval metrics, abstain-threshold sweep)
-- [x] Phase 4: live code navigation (glob / grep / read; code is not indexed), table data,
+- [x] Phase 4: table data (live code navigation was removed 2026-12-12; the last commit with it is tagged `code-search-last`),
       secrets scanning, agent tools + MCP server, watch mode, parallel indexing, backups, tracing, Postgres manifest
 - [x] Web app: accounts, chat with a cited agent, shared and personal files, settings with keys sealed in the app,
       live progress, stale-answer protection, per-person memory notes
@@ -27,9 +27,9 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
-      effort); prompts v5, v6 and v7 exist for evaluation only, v4 is live
+      effort); answer prompt v12 is the only version (a new one sits beside it only for its test run)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
-- [x] Checked against real software: Docling 2.156 (small digital PDF, Word, HTML), a real Postgres server, a real
+- [x] Checked against real software: a real Postgres server, a real
       Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
       in one chat (`scripts/live_freshness_check.py`)
 - [ ] Not verified: Azure and Cohere adapters (mocked HTTP only), OCR of scanned pages. Voyage and LlamaParse (the v2
@@ -148,8 +148,12 @@ Changing a password or resetting it signs out every other device.
   names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read by an older
   version of the pipeline are listed in a blue **Read again** bar on Sources: one press reads them all again (they stay
   searchable meanwhile, and only passages that changed are embedded again).
-* **Answers stay in your sources.** The prompt (answer.v4) answers only from documents, tables and code, leads with the
+* **Answers stay in your sources.** The prompt (answer.v12) answers only from documents and tables, leads with the
   direct answer, and does not retell whole documents or walk through chapters unless asked.
+* **Connected passages far apart (link graph, off by default).** When an admin turns it on (Settings → Link graph), a
+  model reads each passage of a file once and writes its facts as links between names; a search then also adds up to 3
+  passages connected to the question through those names, even pages away and sharing no words with it. The Pipeline
+  page shows how many files have links and builds them for existing files after showing an estimate. Guide 7.6.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
   slows it. The Pipeline page and the file's row on Sources update by themselves, with no refresh. Vectors are saved
@@ -240,9 +244,11 @@ Changing a password or resetting it signs out every other device.
 - `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
   `scoring.py`, `judge.py`, `live_judge.py`, `results.py`, `report.py`, `permission.py`), RAGAS scoring and drafting (`ragas_eval.py`, `ragas_draft.py`), runs from the
   Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
+- `src/rag/links.py`: the link graph (facts read once per passage, the walk that adds connected passages to a search);
+  `src/rag/api/linkbuild.py`: building links after an upload or for existing files (Guide 7.6)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
-- `src/rag/code/`: live code navigation (glob, sandboxed grep, bounded read); `src/rag/security/`: secrets scanning; `src/rag/tables.py`
+- `src/rag/security/`: secrets scanning; `src/rag/tables.py`
 - `src/rag/tools.py` + `src/rag/mcp_server.py`: the agent toolbox and its MCP server
 - `src/rag/app.py`: builds the whole stack from `.env` and runs indexing/watching
 - `src/rag/api/`: the web API; `agent.py` (LangGraph agent), `models.py` (LangChain chat models per provider), `settings.py` + `vault.py` (per-user and workspace settings, encrypted keys)

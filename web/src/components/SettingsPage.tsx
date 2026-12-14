@@ -12,7 +12,7 @@ const field = `${fieldCls} h-9`;
 type Conn = "answer" | "judge";
 type ModelList = { list: string[]; loading: boolean; error: string };
 const EMPTY_LIST: ModelList = { list: [], loading: false, error: "" };
-const MODEL_KEYS = new Set(["model_name", "compaction_model", "judge_model_name"]);
+const MODEL_KEYS = new Set(["model_name", "compaction_model", "link_model", "judge_model_name"]);
 const OTHER = "__other__";
 
 export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
@@ -43,13 +43,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const sections = useMemo(() => {
     type Sec = { id: string; title: string; hint: string; scope: Scope; open: boolean; rows: SettingItem[] };
     const defs: { id: string; title: string; hint: string; scope: Scope; open: boolean; has: (i: SettingItem) => boolean }[] = [
-      { id: "model", title: "Your model", hint: "The model that answers your questions, and what it costs per million tokens.", scope: "user", open: true, has: (i) => ["Your model", "Cost display"].includes(i.group) && i.key !== "compaction_model" },
+      { id: "model", title: "Your model", hint: "The model that answers your questions, and what it costs per million tokens.", scope: "user", open: true, has: (i) => ["Your model", "Cost display"].includes(i.group) && i.key !== "compaction_model" && i.key !== "link_model" },
       { id: "answers", title: "Answers", hint: "How the assistant answers.", scope: "user", open: true, has: (i) => i.group === "Preferences" },
       { id: "keys", title: "Your service keys", hint: "Voyage and LlamaParse keys, used only for your own files and questions.", scope: "user", open: true, has: (i) => i.group === "Your service keys" },
-      { id: "more", title: "Summaries and tests", hint: "A cheaper model for summarising long chats, and the judge model that grades evaluations.", scope: "user", open: false, has: () => true },
+      { id: "more", title: "Summaries, links and tests", hint: "Cheaper models for summarising long chats and for reading passages into links, and the judge model that grades evaluations.", scope: "user", open: false, has: () => true },
       { id: "reading", title: "Reading files (LlamaParse)", hint: "How PDF, Word, PowerPoint and HTML files are read, and the largest PDF allowed.", scope: "workspace", open: false, has: (i) => i.group === "Reading files" },
       { id: "embed", title: "Embeddings", hint: "The model that turns passages and questions into vectors for meaning search.", scope: "workspace", open: false, has: (i) => i.group === "Embeddings" },
       { id: "search", title: "Search", hint: "The reranker, and how passages are found, combined and handed to the assistant.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
+      { id: "links", title: "Link graph", hint: view?.links ? `Facts written down once per passage, so search also finds passages connected to a question, wherever they are. ${view.links.built} of ${view.links.files} file${view.links.files === 1 ? "" : "s"} have links.` : "Facts written down once per passage, so search also finds passages connected to a question, wherever they are.", scope: "workspace", open: false, has: (i) => i.group === "Link graph" },
       { id: "passages", title: "Passages and safety", hint: "How files are cut into passages, and what happens to passwords found in them.", scope: "workspace", open: false, has: (i) => ["Passages", "Safety"].includes(i.group) },
       { id: "prices", title: "Prices (for cost display)", hint: "Voyage and LlamaParse prices, so answers and file uploads show what they cost. Empty = tokens only, never a guessed price.", scope: "workspace", open: false, has: (i) => i.group === "Prices" },
       { id: "people", title: "People and storage", hint: "Who can sign up, and how much each member may store.", scope: "workspace", open: false, has: () => true },

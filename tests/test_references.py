@@ -85,7 +85,7 @@ def test_per_page_markdown_gives_every_passage_its_page() -> None:
 def test_references_are_numbered_in_the_order_they_are_used_without_gaps_or_repeats() -> None:
     known = {n: {"n": n, "path": f"p{n}", "snippet": f"s{n}"} for n in (1, 2, 3, 6, 11)}
     text, cited, mapping = renumber("Rama did it. [11][6] Then he left. [3][3] Nothing backs this. [99] Again. [11]", known)
-    assert text == "Rama did it. [1][2] Then he left. [3] Nothing backs this.  Again. [1]"
+    assert text == "Rama did it. [1][2] Then he left. [3] Nothing backs this. Again. [1]"  # no gap where [99] was
     assert [(s["n"], s["path"]) for s in cited] == [(1, "p11"), (2, "p6"), (3, "p3")]
     assert renumber("No references here.", known) == ("No references here.", [], {})
     assert mapping == {11: 1, 6: 2, 3: 3}
@@ -109,11 +109,11 @@ def test_read_section_references_carry_pages_and_lines(stack: Any) -> None:
 
 def test_the_prompt_asks_for_short_grounded_answers_with_references_at_the_end_of_points() -> None:
     text, version = system_prompt()
-    assert version == "answer.v4"
+    assert version == "answer.v12"
     assert "ONLY what your tools return" in text and "only answer from their documents" in text
     assert "END of the point" in text and "middle of a sentence" in text
     assert "Lead with the answer" in text and "Never reproduce a whole document" in text
-    assert "SAME step" in text and "only for questions about source code" in text  # fewer, parallel rounds
+    assert "SAME step" in text  # fewer, parallel rounds
     assert "do not call list_documents" in text.lower() or "Do not call list_documents" in text
 
 
@@ -220,6 +220,9 @@ def test_a_long_claim_is_quoted_with_the_sentences_that_back_it() -> None:
     sources = [{"n": 1}, {"n": 2}]
     attach(answer, sources, passages)
     assert "stay back in the palace" in sources[0]["evidence"] and "line" in sources[1]["evidence"]
+    # the bullet's words sit in several sentences of passage 1: both places are shown, judged together
+    places = sources[0]["quotes"][0]["places"]
+    assert len(places) == 2 and any("thorny" in p or "beasts" in p for p in places)
 
 
 def test_a_search_shows_how_each_passage_ranked_and_the_model_never_sees_that(stack: Any) -> None:

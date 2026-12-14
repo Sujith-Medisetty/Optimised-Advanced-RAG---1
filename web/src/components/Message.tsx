@@ -56,14 +56,18 @@ function SearchTraceView({ t }: { t: SearchTrace }) {
             {t.rows.map((r, i) => (
               <tr key={i} className="border-t border-line align-top">
                 <td className="py-1 pr-3 max-w-[300px] truncate" title={r.section}>{r.page ? `p.${r.page} · ` : ""}{r.section || "(no section)"}</td>
-                <td className="py-1 pr-3">{rank(r.keyword)}</td><td className="py-1 pr-3">{rank(r.meaning)}</td>
-                <td className="py-1">{r.rerank != null ? r.rerank.toFixed(2) : "–"}</td>
+                {r.linked ? (
+                  <td colSpan={3} className="py-1 text-accent" data-tip="Added through the link graph: it did not match the question's words, but it shares names with the question and the passages above.">Linked through {r.linked.join(", ") || "shared names"}</td>
+                ) : (<>
+                  <td className="py-1 pr-3">{rank(r.keyword)}</td><td className="py-1 pr-3">{rank(r.meaning)}</td>
+                  <td className="py-1">{r.rerank != null ? r.rerank.toFixed(2) : "–"}</td>
+                </>)}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="mt-1.5 text-muted">#1 is the best match in that search; “–” means the passage was not among its top candidates. The reranker score (0 to 1) decides the final order.</div>
+      <div className="mt-1.5 text-muted">#1 is the best match in that search; “–” means the passage was not among its top candidates. The reranker score (0 to 1) decides the final order.{t.rows.some((r) => r.linked) && " Linked passages come last: the link graph added them because they share names with the question and the results."}</div>
     </div>
   );
 }

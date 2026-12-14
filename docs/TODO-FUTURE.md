@@ -9,6 +9,19 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 
 ## 0. Right now (in progress)
 
+- [x] **Link graph built (2026-12-13, HippoRAG style, GUIDE 7.6):** a model reads each passage once at upload and
+  writes its facts as links between names; search adds up to 3 connected passages after its results (Personalized
+  PageRank over names and passages). Off by default: Settings → Link graph (build: off / company / all; use; per
+  search), personal *Model for links*, Pipeline page bar and **Build links for existing files** (estimate first),
+  per-run options in Run a test, the "All needed" search score. Why: the Ramayana answer that merged two events
+  (the Garuda passage was found by no search). Rejected: a planning step (the agent already plans after seeing
+  passages), whole-document mode (about 79,000 tokens per question), section expansion (fails for page 2 ↔ page 5).
+- [ ] **Measure it:** approve Far-Links (18 questions, five documents, pending), then (1) a search-only run and one
+  full run with links off, (2) build links for company files (about 1M tokens, once), (3) the same runs with links
+  on, (4) Golden-v1 and safety once with links on (their off baselines exist). Keep it on only if Far-Links improves
+  and Golden-v1 and safety hold. Then a NovelQA slice (one public-domain novel, about 20 questions) as an outside
+  measure.
+
 - [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
 - [x] v7 and v13 uploaded and graded (see `eval/diff_test/UPLOAD-PLAN.md`, results table).
 - [ ] Upload `injection-test-memo.pdf` (one page, new file) and run the four chat questions in the plan.
@@ -73,6 +86,8 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [x] 1b.3 (done 2026-12-12 by the owner's decision: the size test settled 500; evidence kept whole is shown per answer by the evidence trace; the token-overlap score adds nothing) (2026-12-12: real distribution measured, median 245 tokens; size ablation run, 500 kept, see EXPERIMENT-LOG) Chunk: size distribution (C1, built in unit tests), evidence intact (C2), token-level precision/recall/IoU (C3), size and overlap ablation (C4, with item 3).
 - [ ] 1b.4 Embeddings and index: model comparison (E1, item 4: dropped 2026-12-12), cost and time (E2), approximate-search recall (E4); update correctness, freshness and index health are built (E5-E7).
 - [x] 1b.5 (done 2026-12-09: every search-only run shows the lift, e.g. NIST-Plain-Words Hit@1 9% before rerank, 77% after) Rerank: lift before/after (K1); candidates vs cost (K3, done for 40/25/15/10 in the experiment log).
+- [ ] 1b.7 **Connected passages far apart (link graph):** built 2026-12-13 (GUIDE 7.6); measured on Far-Links with
+  "All needed" (every needed passage given) and the judge, links off vs on; then Golden-v1 and safety (see section 0).
 - [x] 1b.6 (done 2026-12-12: every upload's steps were already timed on the Pipeline page, and the embed step now shows the tokens the provider reported and their cost; every search times its steps, embed the question, meaning search, keyword search, combine, rerank, assemble, shown per answer and as a per-run average in Results. Only embedding, reranking, the chat model and an optional paid parser cost money; the other steps cost time only) Per-stage time, tokens and cost (S2, S9).
 
 ### Phase 2: Answers

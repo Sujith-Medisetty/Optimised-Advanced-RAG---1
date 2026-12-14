@@ -88,10 +88,12 @@ def numbers(text: str) -> set[str]:
 
 def _places(sentence: str, passage: str) -> list[str]:
     """Up to MAX_PLACES quotes of the passage for one sentence: the best, then one more from elsewhere in the passage
-    when it holds at least two of the sentence's words (or numbers) the first does not. Empty when nothing matches."""
+    when it holds at least two of the sentence's words (or numbers) the first does not. Empty when the places together
+    hold less than MIN_SHARE of the sentence's content words: a long sentence backed by two parts of a passage is
+    judged by both, as the card shows both."""
     first = _best(sentence, passage)
     nums = numbers(sentence)
-    if first is None or first[1] < MIN_SHARE:
+    if first is None or first[2] < 2:
         return []
     out = [first[0]]
     missing = (_words(sentence) - _words(first[0])) | {f"#{n}" for n in nums - numbers(first[0])}
@@ -100,7 +102,9 @@ def _places(sentence: str, passage: str) -> list[str]:
         second = _best(" ".join(w.lstrip("#") for w in missing), rest)
         if second and second[2] >= 2 and second[0] not in first[0]:
             out.append(second[0])
-    return out[:MAX_PLACES]
+    wanted = _words(sentence)
+    held = wanted & set().union(*(_words(q) for q in out))
+    return out[:MAX_PLACES] if wanted and len(held) / len(wanted) >= MIN_SHARE else []
 
 
 def best_quote(claim: str, passage: str) -> tuple[str, float] | None:

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { AS_IS, CHECKED, NothingToCheck, ParseQuality } from "./ParseQuality";
 import type { Lane, Run, RunsResponse, Stage } from "../types";
-import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
+import { Badge, Button, Card, Dialog, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
 
 const KIND: Record<Run["kind"], { label: string; icon: typeof FileText }> = {
   document: { label: "Document", icon: FileText }, table: { label: "Table", icon: FileSpreadsheet },
@@ -29,6 +29,7 @@ function outcome(run: Run): string {
     return live ? `${live.label}…` : "In progress";
   }
   if (s.outcome === "unchanged") return "Nothing changed, so nothing was re-processed";
+  if (s.outcome === "links") return `${fmtNum(s.links ?? 0)} links from ${fmtNum(s.passages ?? 0)} passages · ${fmtNum(s.read ?? 0)} read by the model, ${fmtNum(s.from_saved ?? 0)} already known`;
   const total = s.chunks ?? 0;
   if ((s.kept ?? 0) > 0 || (s.removed ?? 0) > 0) return `${fmtNum(s.kept ?? 0)} of ${fmtNum(total)} passages reused · ${fmtNum(s.embedded ?? 0)} re-embedded${s.removed ? ` · ${s.removed} removed` : ""}`;
   return `${fmtNum(total)} passages created and embedded`;
@@ -155,6 +156,16 @@ const FIELD_HELP: Record<string, Help> = {
   found: { icon: ShieldCheck, tip: "How many passwords or keys were found in the text." },
   action: { icon: ShieldCheck, tip: "What the workspace rule did about them: redact (hide them), skip (refuse the file) or off." },
   error: { icon: AlertTriangle, tip: "Why this step failed." },
+  "link.passages": { icon: Layers, tip: "Passages in this file. Each one is read once; its facts become links." },
+  "link.read": { icon: Sparkles, tip: "Passages the model read in this run. This is the part that costs tokens." },
+  "link.from_saved": { icon: Zap, tip: "Passages whose facts were already saved (the same words, in this or another file), so nothing was paid for." },
+  "link.links": { icon: Link2, tip: "Facts written down as links between names (who did what to whom). Search follows them to reach connected passages anywhere in the file." },
+  "link.names": { icon: Hash, tip: "Different names (people, places, laws, amounts…) the links connect." },
+  "link.failed": { icon: AlertTriangle, tip: "Passages the model could not read (for example a timeout). The file stays searchable; build links again to retry them." },
+  "link.tokens_in": { icon: Hash, tip: "Tokens sent to the model to read the passages." },
+  "link.tokens_out": { icon: Hash, tip: "Tokens the model wrote (the facts)." },
+  "link.model": { icon: Cpu, tip: "The model that read the passages: the 'model for links' of whoever added the file, else their answering model." },
+  "link.cost_usd": { icon: Sparkles, tip: "What reading the passages cost, at that person's model prices set in Settings. Hidden when no price is set." },
 };
 const helpFor = (stage: string, key: string): Help | undefined => FIELD_HELP[`${stage}.${key}`] ?? FIELD_HELP[key];
 
@@ -273,7 +284,51 @@ function Blueprint({ lanes }: { lanes: Lane[] }) {
   );
 }
 
-export function PipelinePage({ focus, clearFocus }: { focus: string | null; clearFocus: () => void }) {
+type LinksView = { available: boolean; files: number; built: number; stale?: number; failed?: number; building?: number; build?: string; use?: boolean;
+  estimate?: { files: number; passages: number; new_passages: number; tokens: number; scope: string } };
+
+/** The link graph: how many files have links, and building them for files that have none (admins). */
+function LinksBar({ live }: { live: boolean }) {
+  const [v, setV] = useState<LinksView | null>(null);
+  const [scope, setScope] = useState<"company" | "all">("company");
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const load = useCallback((sc?: string) => api<LinksView>(`/api/links${sc ? `?scope=${sc}` : ""}`).then((r) => { setV(r); if (!sc && r.estimate) setScope(r.estimate.scope as "company" | "all"); }).catch(() => setV(null)), []);
+  useEffect(() => { void load(); }, [load]);
+  usePoll(() => void load(scope), live ? 3000 : 15000, true);
+  if (!v?.available) return null;
+  const e = v.estimate;
+  async function build() {
+    setBusy(true);
+    try { const r = await api<{ files: number }>("/api/links/build", { method: "POST", json: { scope } }); toast("ok", `Building links for ${r.files} file${r.files === 1 ? "" : "s"}`); setAsk(false); void load(scope); }
+    catch (err) { toast("bad", err instanceof Error ? err.message : "Could not start"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Card className="mt-5 px-4 py-3 flex flex-wrap items-center gap-3 text-sm">
+      <Link2 className="size-4 text-accent shrink-0" />
+      <div className="flex-1 min-w-60">
+        <div className="font-medium">Link graph: {v.built} of {v.files} file{v.files === 1 ? "" : "s"} have links{v.building ? ` · ${v.building} being built` : ""}</div>
+        <div className="text-xs text-muted mt-0.5">{v.use ? "Search uses them" : "Search ignores them (Settings → Link graph)"} · built on upload: {v.build === "all" ? "company and personal files" : v.build === "company" ? "company files" : "off"}{v.stale ? ` · ${v.stale} out of date` : ""}{v.failed ? ` · ${v.failed} failed` : ""}</div>
+      </div>
+      <Button size="sm" onClick={() => { setAsk(true); void load(scope); }} disabled={!e || e.files === 0} data-tip={e && e.files === 0 ? "Every file in scope already has up-to-date links" : "Read the passages of files without links, once"}>Build links for existing files</Button>
+      <Dialog open={ask} onClose={() => setAsk(false)} title="Build links for existing files">
+        <div className="space-y-3 text-sm">
+          <Segmented label="Files" value={scope} onChange={(x) => { setScope(x); void load(x); }} items={[{ id: "company", label: "Company files" }, { id: "all", label: "Company and personal" }]} />
+          {e && <div className="rounded-lg border border-line bg-surface2/50 p-3 tabular space-y-1">
+            <div>{fmtNum(e.files)} file{e.files === 1 ? "" : "s"} · {fmtNum(e.passages)} passages</div>
+            <div>{fmtNum(e.new_passages)} passages to read (the rest are already known) · about <span className="font-medium">{fmtNum(e.tokens)} tokens</span></div>
+          </div>}
+          <div className="text-xs text-muted leading-relaxed">Company files are read with your model (your “model for links” in Settings, if you set one) and billed to your key. A member's personal files are read with their own model and key. Each passage is read once; files stay searchable the whole time, and a failure never affects them.</div>
+          <div className="flex justify-end gap-2"><Button onClick={() => setAsk(false)}>Cancel</Button><Button variant="primary" disabled={busy || !e || e.files === 0} onClick={() => void build()}>{busy ? <Loader2 className="size-3.5 spin" /> : <Link2 className="size-3.5" />} Build</Button></div>
+        </div>
+      </Dialog>
+    </Card>
+  );
+}
+
+export function PipelinePage({ focus, clearFocus, isAdmin }: { focus: string | null; clearFocus: () => void; isAdmin: boolean }) {
   const [data, setData] = useState<RunsResponse | null>(null);
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [tab, setTab] = useState<"runs" | "how">("runs");
@@ -318,6 +373,7 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {stats.map((s) => <Card key={s.label} className="px-4 py-3"><div className="text-xs text-muted">{s.label}</div><div className={cx("text-2xl font-semibold tabular mt-0.5", s.tone)}>{s.value}</div></Card>)}
               </div>
+              {isAdmin && <LinksBar live={live} />}
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Segmented label="Kind" value={filter} onChange={setFilter} items={[{ id: "all", label: "All" }, { id: "document", label: "Documents" }, { id: "table", label: "Tables" }]} />
                 {focus && <button onClick={clearFocus} className="inline-flex items-center gap-1.5 text-xs rounded-full bg-accentsoft text-accent px-2.5 h-7 cursor-pointer">One file only <X className="size-3" /></button>}

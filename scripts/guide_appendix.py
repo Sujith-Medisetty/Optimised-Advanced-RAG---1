@@ -38,6 +38,8 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/overview": "Everything you can ask about, by kind, with counts and readiness.",
     "GET /api/pipeline/blueprint": "The lanes and steps the Pipeline page draws.",
     "GET /api/pipeline/runs": "Recent and live processing runs, with per-step timings.",
+    "GET /api/links": "Admin: how many files have links (link graph), and what building the missing ones would read.",
+    "POST /api/links/build": "Admin: build links for files without them (company, or company and personal).",
     "GET /api/pipeline/parse-check/{upload_id}":
         "A document's parse checked against its own text (made when first asked).",
     "POST /api/pipeline/parse-check/{upload_id}": "Check a document's parse again.",

@@ -49,6 +49,9 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "voyage_batch_size": (32, lambda c: c.rag.settings.voyage_batch_size == 32),  # used when the embedder is Voyage
     "member_storage_mb": (7, lambda c: c.uploads.quota_mb == 7),
     "signup_mode": ("open", lambda c: c.prefs.workspace_value("signup_mode") == "open"),
+    "links_build": ("company", lambda c: c.links is not None and c.links._policy().links_build == "company"),
+    "links_use": (True, lambda c: c.rag.searcher.config.links == c.rag.settings.links_per_search > 0),
+    "links_per_search": (6, lambda c: c.rag.settings.links_per_search == 6),
 }
 # changing these re-embeds every file: asked first, so tested apart (see test_the_embedding_settings_...)
 REINDEX = {"embedder", "voyage_embed_model", "voyage_output_dimension", "hashing_dimension"}
@@ -177,6 +180,7 @@ USER = {
     "model_provider": ("openai", lambda s: s.provider == "openai"),
     "model_name": ("my-model", lambda s: s.model == "my-model"),
     "compaction_model": ("small-model", lambda s: s.compaction_model == "small-model"),
+    "link_model": ("cheap-model", lambda s: s.link_model == "cheap-model"),
     "answer_style": ("detailed", lambda s: s.answer_style == "detailed"),
     "thinking_effort": ("low", lambda s: s.thinking_effort == "low"),
     "max_tool_calls": (5, lambda s: s.max_tool_calls == 5),

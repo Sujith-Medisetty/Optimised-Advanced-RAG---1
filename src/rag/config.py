@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     # Abstain when the best rerank score is below this. Scores are model-specific: tune on the golden set.
     search_min_rerank_score: float | None = None
 
+    # --- link graph (rag.links): facts per passage, so search also reaches connected passages ---------
+    links_build: str = "off"  # off | company | all: which files get links when they are added (each owner's model)
+    links_use: bool = False  # searches add passages connected through the link graph (files without links: no change)
+    links_per_search: int = 3  # how many linked passages one search adds at most
+
     # --- indexing behaviour ------------------------------------------------------------------
     index_workers: int = 1  # parallel preparation (hash/parse/chunk); writes stay serialized
     embed_max_rpm: int = 0  # cap on embedding API requests per minute (0 = unlimited)
