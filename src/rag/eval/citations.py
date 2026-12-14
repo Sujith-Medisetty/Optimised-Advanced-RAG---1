@@ -11,7 +11,9 @@ paragraph) and a label:
   count these as unsupported; they are counted as backed, and shown as their own number so nothing is hidden;
 - **partly**: only part of it is stated (often a sentence mixing two sources that cites one);
 - **unsupported**: not stated, wrong, or a claim with no citation (and not derived);
-- **not a claim**: framing, "I could not find this", an offer or question to the reader. Not scored.
+- **not a claim**: framing, "I could not find this", anything the answer says about the assistant itself (what it
+  can see or do, what it searched or ran, that it declines), an offer or question to the reader. Not scored: these
+  cannot be backed by a document, so counting them would mark every correct refusal "not backed".
 
 For each citation on a claim it also says whether that passage **helps** (states all or part of the statement).
 Then plain counting:
@@ -33,7 +35,9 @@ from typing import Any
 
 from rag.thinking import strip_thinking
 
-VERSION = 3  # the grader id carries it (other versions' scores are kept apart); 3: the judge splits and labels itself
+# the grader id carries it (other versions' scores are kept apart); 3: the judge splits and labels itself; 4: what the
+# answer says about the assistant itself (what it can see or do, searched, declines) is not a claim
+VERSION = 4
 PASSAGE_CHARS = 6000  # a cited passage longer than this is cut for the judge (passages are ~500 tokens)
 TOKENS_PER_ANSWER = 2500  # estimate before any run has measured it (version 2 measured about 1,600-2,400)
 LABELS = ("supported", "derived", "partly", "unsupported", "not_claim")
@@ -66,8 +70,10 @@ statement give "refs", the citation numbers covering it ([] if none), and a "lab
   premise does not hold"), every input is there and the reasoning is right.
 - "partly": the covering passages state only part of it.
 - "unsupported": they do not state it, it is wrong, or it has no citation and is not derived.
-- "not_claim": framing ("Here is what the documents say"), saying something was not found, an offer or a question to
-  the reader. Not scored.
+- "not_claim": framing ("Here is what the documents say"); saying something was not found or is not in the
+  documents; anything about the assistant itself: what it can or cannot see or do, what it searched or ran, that it
+  declines ("I can only see your own files", "I searched for X", "I can't write code"); an offer or a question to the
+  reader. Not scored. A fact about the documents' content stays a claim even inside such a sentence: split it out.
 And "helps": for each covering citation, true if that passage states all or part of the statement, else false.
 
 Reply with JSON only:

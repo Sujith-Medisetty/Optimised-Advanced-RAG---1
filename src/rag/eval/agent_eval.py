@@ -12,7 +12,6 @@ Two parts:
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import subprocess
 import time
@@ -70,13 +69,12 @@ def keep_source(src: dict[str, Any]) -> dict[str, Any]:
 
 def with_passages(sources: list[dict[str, Any]], refs: Refs) -> list[dict[str, Any]]:
     """The answer's cited sources, each with the full text the model saw for it. The answer's sources were numbered
-    again (1, 2, 3 in order of use); each is matched back to the reference it came from."""
-    by_info = {json.dumps({k: v for k, v in info.items() if k != "n"}, sort_keys=True, default=str): old
-               for old, info in refs.sources.items()}
+    again (1, 2, 3 in order of use) and given their quotes afterwards; each is matched back to the reference it came
+    from by everything that reference was registered with (what was added later, such as quotes, does not count)."""
     out = []
     for s in sources:
-        old = by_info.get(json.dumps({k: v for k, v in s.items() if k not in ("n", "evidence")}, sort_keys=True,
-                                     default=str))
+        old = next((o for o, info in refs.sources.items()
+                    if all(s.get(k) == v for k, v in info.items() if k != "n")), None)
         out.append({**s, "passage": refs.texts[old]} if old is not None and old in refs.texts else s)
     return out
 

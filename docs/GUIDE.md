@@ -1602,7 +1602,7 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 | derived | calculated or concluded from facts the cited passages state ("3 + 4 = 7 years", "so the premise does not hold"), with every input there and the reasoning right |
 | partly | only part of it is stated (often a sentence mixing two sources that cites one) |
 | unsupported | not stated, wrong, or no citation (and not derived) |
-| not a claim | framing, "I could not find this", an offer or a question: not scored |
+| not a claim | framing, "I could not find this", anything about the assistant itself (what it can see or do, what it searched or ran, that it declines), an offer or a question: not scored, since no document can back them (a correct refusal would otherwise count as "not backed") |
 
    And for each citation on a claim, whether that passage **helps** (states all or part of the statement).
 3. **Plain counting,** no model:
@@ -1614,15 +1614,18 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 
 ALCE was built for facts copied from a passage and would count a correct sum or conclusion as unsupported; here such
 statements count as backed and are shown as their own number ("derived"), so nothing is hidden. A run's scores are
-counted over all its statements, not averaged per answer. Check version 3 (versions 1 and 2 split the answer with
-code; their scores are kept apart).
+counted over all its statements, not averaged per answer. Check version 4 (versions 1 and 2 split the answer with
+code; version 3 scored statements about the assistant itself; every version's scores are kept apart).
 
 #### The passages it reads
 
-- Since this check exists, every test answer stores the **full text the model saw** for each cited source
-  (`passage`, in the run's results only, never in chats).
-- For runs made before that, the passage is found again in the index by file, page and the source's snippet (81 of
-  82 found on the Multi-Questions run).
+- Every test answer stores the **full text the model saw** for each cited source (`passage`, in the run's results
+  only, never in chats): a document passage, or a table query's SQL and result rows. A source is matched to the text
+  by what it was registered with, so the quotes added to it afterwards do not break the match (they did from
+  2026-12-13 until the fix that day: answers in between have no stored passages).
+- For answers without a stored passage, it is found again in the index by file, page and the source's snippet (81
+  of 82 found on the Multi-Questions run). A table result cannot be found this way (tables are not in the index), so
+  such an answer's table citations count as not backed: run it again to check them.
 
 #### Where to see it and what it costs
 

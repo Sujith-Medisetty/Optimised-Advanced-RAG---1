@@ -72,6 +72,20 @@ def test_test_answers_keep_the_full_passage_of_each_cited_source() -> None:
     assert text == "Fact [1]." and kept[0]["n"] == 1 and kept[0]["passage"] == "full B"
 
 
+def test_sources_keep_their_passage_after_quotes_are_added_documents_and_tables_alike() -> None:
+    from rag.api.evidence import attach
+    refs = Refs(next_n=1)
+    refs.ref(("c", "x"), kind="doc", path="a.pdf", section="S", page_start=3, page_end=3, snippet="s",
+             text="The warranty lasts 15 months from the date of purchase.")
+    refs.ref(("t", "query_table", "orders.csv", "SELECT 1", "", 1), kind="table", path="orders.csv", title=None,
+             section=None, snippet="[[15027, 30054]]", text="SQL: SELECT 1\n\n| dupes | rows |\n| 15027 | 30054 |")
+    text, cited, mapping = renumber("The warranty lasts 15 months [1]. There are 15027 duplicates [2].", refs.sources)
+    attach(text, cited, {new: refs.texts[old] for old, new in mapping.items()})  # what every answer goes through
+    assert any("quotes" in s or "evidence" in s for s in cited)
+    kept = {s["n"]: keep_source(s) for s in with_passages(cited, refs)}
+    assert kept[1]["passage"].startswith("The warranty") and "15027" in kept[2]["passage"]
+
+
 def test_older_answers_find_their_passage_by_file_page_and_snippet() -> None:
     chunks = [(1, 1, "Intro text about other things"), (4, 5, "The President shall hold his Office during the Term "
                                                              "of four Years and be elected as follows")]
