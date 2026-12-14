@@ -150,10 +150,6 @@ Changing a password or resetting it signs out every other device.
   searchable meanwhile, and only passages that changed are embedded again).
 * **Answers stay in your sources.** The prompt (answer.v12) answers only from documents and tables, leads with the
   direct answer, and does not retell whole documents or walk through chapters unless asked.
-* **Connected passages far apart (link graph, off by default).** When an admin turns it on (Settings → Link graph), a
-  model reads each passage of a file once and writes its facts as links between names; a search then also adds up to 3
-  passages connected to the question through those names, even pages away and sharing no words with it. The Pipeline
-  page shows how many files have links and builds them for existing files after showing an estimate. Guide 7.6.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
   slows it. The Pipeline page and the file's row on Sources update by themselves, with no refresh. Vectors are saved
@@ -244,8 +240,6 @@ Changing a password or resetting it signs out every other device.
 - `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
   `scoring.py`, `judge.py`, `live_judge.py`, `results.py`, `report.py`, `permission.py`), RAGAS scoring and drafting (`ragas_eval.py`, `ragas_draft.py`), runs from the
   Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
-- `src/rag/links.py`: the link graph (facts read once per passage, the walk that adds connected passages to a search);
-  `src/rag/api/linkbuild.py`: building links after an upload or for existing files (Guide 7.6)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
 - `src/rag/security/`: secrets scanning; `src/rag/tables.py`

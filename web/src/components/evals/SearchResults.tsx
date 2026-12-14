@@ -60,7 +60,7 @@ export function SearchResults({ s, answers }: { s: SearchSummary; answers: Searc
               </tr>);
           })}</tbody>
         </table>
-        <div className="text-xs text-muted mt-2">“Given to the assistant” is cut at the workspace's number of results (plus the passages links add, when links are on), so its Hit@10 is not shown. “Missed” = no right passage in that whole list. Compare “Meaning only” and “Keywords only” with “Hybrid” to see what combining them buys, and “Hybrid” with “Hybrid + rerank” to see what the reranker buys.</div>
+        <div className="text-xs text-muted mt-2">“Given to the assistant” is cut at the workspace's number of results, so its Hit@10 is not shown. “Missed” = no right passage in that whole list. Compare “Meaning only” and “Keywords only” with “Hybrid” to see what combining them buys, and “Hybrid” with “Hybrid + rerank” to see what the reranker buys.</div>
       </Card>
 
       {Object.keys(s.by_group).length > 1 && (

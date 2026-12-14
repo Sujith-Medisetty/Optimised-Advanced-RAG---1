@@ -69,7 +69,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | R9 | Voyage tokens per search | Counted | Operational | Built |
 | R10 | The assistant's OWN queries scored, not the raw question | Log and score what it searches | Ours | To build |
 | R11 | Permission leaks in results: must be zero | Matrix test | Security practice | Built |
-| R12 | **All needed passages reached the assistant** (questions whose pieces sit far apart, one sharing no words with the question) | `complete` in every search-only run; Far-Links set (18 questions, five documents); link graph off vs on | [HippoRAG](https://arxiv.org/abs/2405.14831), [MuSiQue](https://arxiv.org/abs/2108.00573), [NovelQA](https://arxiv.org/abs/2403.12766) | Partial (metric, Far-Links and NovelHopQA-Pride sets and link graph built 2026-12-13; search-only runs off vs on done, full runs not yet) |
+| R12 | **All needed passages reached the assistant** (questions whose pieces sit far apart, one sharing no words with the question) | `complete` in every search-only run; Far-Links set (18 questions, five documents); search only and full runs | [HippoRAG](https://arxiv.org/abs/2405.14831), [MuSiQue](https://arxiv.org/abs/2108.00573), [NovelQA](https://arxiv.org/abs/2403.12766) | Built (metric, Far-Links and NovelHopQA-Pride sets, 2026-12-13; a link graph was measured on them and removed: more passages found, no gain in right answers) |
 
 ## 6. Reranking
 | ID | Metric | How | Standard | Status |

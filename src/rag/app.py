@@ -46,7 +46,6 @@ from rag.ingest.sync import UpdateReport
 from rag.ingest.trace import StageTrace, span
 from rag.ingest.writer import IndexWriter
 from rag.interfaces import Embedder, EmbeddingError, ParsedDocument, ParserError
-from rag.links import Linker, LinkStore
 from rag.parsing.cache import ParseCache, parse_with_cache
 from rag.parsing.factory import build_router
 from rag.parsing.router import ParserRouter
@@ -186,7 +185,6 @@ def search_config(s: Settings) -> SearchConfig:
         candidates=s.search_candidates, fuse_k=s.search_fuse_k, dense_weight=s.search_dense_weight,
         sparse_weight=s.search_sparse_weight, rerank_candidates=s.search_rerank_candidates, top_k=s.search_top_k,
         expand=s.search_expand, group_duplicates=s.search_group_duplicates, min_rerank_score=s.search_min_rerank_score,
-        links=s.links_per_search if s.links_use else 0,
     )
 
 
@@ -209,7 +207,6 @@ class App:
     collection: str = ""
     reindex_pending: bool = False  # the embedding setup changed: files must be embedded again before search works
     deferred: bool = False  # web app: service keys come from the person each call is for (see rag.credentials)
-    links: LinkStore | None = None  # the link graph's facts (rag.links); None for an in-memory app
 
     def refresh(self, s: Settings, *, ephemeral: bool = False) -> bool:
         """Apply changed settings while running (an admin saved workspace settings). Everything is built first and only
@@ -260,8 +257,6 @@ class App:
             close()
         stop_qdrant(self.qdrant_proc)
         self.store.close()
-        if self.links is not None:
-            self.links.close()
         if self.pg is not None:
             self.pg.close()
 
@@ -311,13 +306,11 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     if not ephemeral:
         _remember_embedding(s, identity, collection)
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
-    links = None if ephemeral else LinkStore(s.data_dir / "links.sqlite")
-    searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer,
-                        Linker(links, manifest) if links is not None else None)
+    searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer)
     parse_dir = s.data_dir / "parse_cache"
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s, deferred), ingest_config(s),
                ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, pg, qdrant_proc,
-               identity, collection, pending, deferred, links)
+               identity, collection, pending, deferred)
 
 
 # ---------------------------------------------------------------------------------- helpers

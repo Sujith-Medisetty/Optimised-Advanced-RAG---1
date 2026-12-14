@@ -26,7 +26,6 @@ from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.freshness import answer_tag, build_notice, stale_answers
-from rag.api.linkbuild import LinkBuilder, LinkBuildError
 from rag.api.live import LiveRuns
 from rag.api.memory import MemoryError_, MemoryService, extract_markers, honour_saves, style_suggestions
 from rag.api.models import LLMError, list_models
@@ -88,7 +87,6 @@ class Ctx:
     signup_limiter: auth.LoginLimiter | None = None
     memory: MemoryService | None = None
     evals: EvalJobs | None = None
-    links: LinkBuilder | None = None
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
 
 
@@ -241,10 +239,6 @@ class ResetBody(BaseModel):
     password: str | None = Field(default=None, max_length=auth.MAX_PASSWORD)  # empty: made up for them
 
 
-class LinksBody(BaseModel):
-    scope: str = Field("company", pattern="^(company|all)$")
-
-
 class PersonBody(BaseModel):
     role: str | None = None
     disabled: bool | None = None
@@ -284,16 +278,10 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0))
         app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
         app.state.ctx.evals = EvalJobs(settings, evals_view.store_path(settings.data_dir))
-        linker = LinkBuilder(built, db, lambda uid: prefs.user_model(u) if (u := db.user_by_id(uid)) else None,
-                             lambda: prefs.policy)
-        mgr.on_ready = linker.after_index
-        app.state.ctx.links = linker
         mgr.start()
-        linker.start()
         try:
             yield
         finally:
-            linker.stop()
             mgr.stop()
             db.close()
             if rag is None:
@@ -819,35 +807,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     def blueprint(_: User = Depends(current_user)) -> dict[str, Any]:
         return {"lanes": BLUEPRINT}
 
-    # ------------------------------------------------------------------------------------- link graph
-    def link_builder(c: Ctx) -> LinkBuilder:
-        if c.links is None or c.rag.links is None:
-            raise HTTPException(404, "Links are not available in this setup.")
-        return c.links
-
-    @api.get("/api/links")
-    def links_overview(request: Request, scope: str = "", _: User = Depends(admin_only)) -> dict[str, Any]:
-        """How many files have links, and what building the missing ones would read (files, passages, tokens)."""
-        lb = link_builder(ctx_of(request))
-        view = lb.overview()
-        chosen = scope if scope in ("company", "all") else ("all" if view.get("build") == "all" else "company")
-        view["estimate"] = lb.estimate(chosen)
-        return view
-
-    @api.post("/api/links/build")
-    def links_build(body: LinksBody, request: Request, user: User = Depends(admin_only),
-                    _: None = Depends(csrf)) -> dict[str, Any]:
-        """Build links for every file in the scope that has none, or out-of-date ones. Company files are read with your
-        own model; a member's personal files with theirs."""
-        c = ctx_of(request)
-        lb = link_builder(c)
-        if c.prefs.user_model(user) is None:
-            raise HTTPException(400, "Add your API key and model in Settings first: links are read with your model.")
-        try:
-            return lb.build_missing(user.id, body.scope)
-        except LinkBuildError as exc:
-            raise HTTPException(400, str(exc)) from exc
-
     @api.get("/api/pipeline/runs")
     def pipeline_runs(request: Request, limit: int = 60, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
@@ -1160,8 +1119,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         view = c.prefs.view(user)
         view["reindex_pending"] = c.rag.reindex_pending and user.is_admin
         view["files"] = len(c.db.uploads())
-        if user.is_admin and c.links is not None:
-            view["links"] = c.links.overview()
         return view
 
     @api.put("/api/settings/{scope}")

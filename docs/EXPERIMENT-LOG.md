@@ -433,3 +433,24 @@ the earlier name handling ("v1") at 3, 5 and 8 linked passages; links off: Far-L
   since it also started from "reason", "evening" and "he".
 - The number of linked passages matters most: 8 reaches passages the walk ranks 4th-8th. Each extra passage is more
   text for the assistant to read (about 500 tokens each), so whether 8 pays off needs full answer runs.
+
+**Full answer runs, links off vs on (8 linked passages), and the decision (2026-12-13).** Judged by the saved judge
+model (MiniMax-M3.1-Flash), one run each, no citation check.
+
+| Set | Right answers off → on | Gained | Lost | Tokens off → on |
+|---|---|---|---|---|
+| Far-Links | 12 → 13 of 18 | fl-10, fl-12, fl-14 | fl-11, fl-15 | 0.55M → 0.48M |
+| NovelHopQA-Pride | 14 of 19 → 15 of 20 | nh-4-02 (nh-3-08 had failed to reach the model with links off) | nh-4-05 | 0.43M → 0.46M |
+
+- Search found many more of the needed passages, but the answers did not get more correct: each set gained and lost
+  a few questions, which is the normal run-to-run wobble of one run. The assistant already crosses most "bridges"
+  itself: it reads a passage, learns the name that leads on, and searches again.
+- The losses fit the weak point of name links: a passage that shares a name with the question is not necessarily
+  about it. Graph systems that do well (HippoRAG 2) check each fact's relevance with a model at question time, one
+  extra call per search; published comparisons find graphs help multi-step questions and plain RAG wins on single
+  facts and details ([Han et al. 2025](https://arxiv.org/abs/2502.11371)).
+- **Decision (owner): removed.** Code (`links.py`, `api/linkbuild.py`, the searcher step, tool and activity fields),
+  settings (*Build links*, *Use links in search*, *Linked passages per search*, *Model for links*), the Pipeline bar,
+  `data/links.sqlite`, 6 link-build runs and 1 link step in the Pipeline history, saved link settings. Kept: the
+  "All needed" search score and the Far-Links and NovelHopQA-Pride sets (they measure passages far apart with or
+  without a graph). Spent on the experiment: about 1.5M tokens building links and about 2M on the answer runs.

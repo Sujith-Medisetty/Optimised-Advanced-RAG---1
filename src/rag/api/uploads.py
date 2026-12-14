@@ -76,8 +76,6 @@ class UploadManager:
         self.app, self.db = app, db
         self._creds = creds or (lambda _uid: {})
         self._force: set[str] = set()  # files being read again even though they look unchanged
-        # called with (upload record, run id, whose keys processed it) once a file is ready: builds its links
-        self.on_ready: Callable[[dict[str, Any], str, str], None] | None = None
         self.quota_mb = 0
         self.root = root.resolve()
         self.max_bytes = max_mb * 1024 * 1024
@@ -327,8 +325,6 @@ class UploadManager:
         state = self.app.manifest.get_doc(doc_id)
         keys = self.app.writer.vector_keys(doc_id)  # also those of an update that failed (kept for a retry)
         self.app.writer.remove(doc_id, forget=False)
-        if self.app.links is not None:  # its facts are a copy of its words
-            self.app.links.forget(doc_id)
         if state is not None and not keep_parsed:
             self._forget_parsed(state[0])
         if tables.supports(path):
@@ -453,8 +449,3 @@ class UploadManager:
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),
                                summary={**summary, "outcome": outcome, "chunks": chunks})
             self._check_parse(doc_id)
-            if self.on_ready is not None:
-                try:
-                    self.on_ready(self.db.upload(upload_id) or rec, run_id, str(row.get("user_id") or ""))
-                except Exception:  # links are extra: they must never fail a file that is indexed
-                    log.exception("could not queue the links of %s", upload_id)

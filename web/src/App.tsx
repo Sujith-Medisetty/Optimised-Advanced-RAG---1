@@ -201,7 +201,7 @@ export default function App() {
                 <Suspense fallback={<div className="h-full grid place-items-center appear-late"><Spinner /></div>}>
                 {route.view === "chat" && <Chat me={me} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} onNaming={startNaming} onTitle={gotTitle} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
-                {route.view === "pipeline" && <PipelinePage focus={route.arg} clearFocus={() => go("pipeline")} isAdmin={isAdmin} />}
+                {route.view === "pipeline" && <PipelinePage focus={route.arg} clearFocus={() => go("pipeline")} />}
                 {route.view === "memory" && <MemoryPage />}
                 {route.view === "evals" && isAdmin && <EvalsPage />}
                 {route.view === "guide" && <GuidePage />}

@@ -27,7 +27,6 @@ dependencies = [
     "langchain-openai>=1.0",
     "langchain-google-genai>=4.0",
     "cryptography>=43",
-    "numpy>=1.26",  # the link graph's walk (also needed by qdrant-client)
 ]
 
 [project.optional-dependencies]

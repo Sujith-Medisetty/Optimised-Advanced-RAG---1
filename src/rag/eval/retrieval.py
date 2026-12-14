@@ -7,8 +7,7 @@ calls first), and the ranked lists every search already keeps are scored:
   dense     meaning only (vectors)
   fused     the two combined (reciprocal rank fusion), before reranking
   reranked  the combined list after the reranker (its whole pool)
-  returned  what the assistant is given (the first `top_k` after reranking, duplicates merged, then any passages the
-            link graph added when links are on: see rag.links)
+  returned  what the assistant is given (the first `top_k` after reranking, duplicates merged)
 
 So one search per question measures hybrid vs dense-only vs keyword-only and the lift from reranking, with no extra
 calls. Which passages count as right comes from the evidence trace (`trace.locate`): the passages that hold a

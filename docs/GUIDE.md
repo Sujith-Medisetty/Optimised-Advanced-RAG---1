@@ -87,7 +87,6 @@ asker's key for a question, and the file's owner's key while a file is read and 
 | `data/tables/` | Parquet copies of tables, plus a small JSON note each | Disposable: rebuilt on the next query if deleted. |
 | `data/.embedding.json` | Which embedding setup the index was built with, and its collection | Read at start-up to notice a model change. |
 | `data/locks/` | One OS lock file per document being written | Keeps two writers off the same document. |
-| `data/links.sqlite` | The link graph (7.6): facts read once per passage (keyed by the passage's exact words, so a copy in another file costs nothing), each file's passages, and each file's link status | Deleting a file deletes its facts unless another file has the same passages. Rebuildable by building links again (costs model tokens). |
 | `data/eval/results.sqlite` | Evaluation runs and answers, judge verdicts, RAGAS scores, custom question sets, limits, the spend ledger, an audit log | Written by `rag eval-*` and by the Evals page. |
 | `data/eval-permission.json` | The owner's time-limited yes for command-line evaluations to open saved keys | Not needed for runs started on the Evals page. |
 | `data/.session_secret`, `data/.settings_key` | The cookie-signing key; the key that seals saved API keys and memory notes | Owner-only files. Back up apart from the database. |
@@ -112,7 +111,6 @@ src/rag/
   credentials.py    whose key a call runs with (a per-request context)
   thinking.py       removes a reasoning model's <think> text from a reply (every reader of model replies)
   usage.py          counts what one answer spends: Voyage tokens and search time per step
-  links.py          the link graph: reading facts per passage, the store, the walk that finds connected passages
   progress.py       live progress from a long step to whoever is watching (Pipeline page, Sources row)
   mcp_server.py     the toolbox over MCP        cli.py  the `rag` command
   discovery/        walk folders, classify by extension (only documents and tables are indexed), fingerprint files
@@ -127,7 +125,6 @@ src/rag/
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
-                      linkbuild.py (building links after an upload, or for existing files)
                       agent.py (the loop)   prompts.py   live.py (answers that outlive the tab)
                       filetools.py (find / replace uploaded files)   evidence.py   passage.py
                       freshness.py (stale answers)   memory.py   models.py (chat models per provider)
@@ -531,10 +528,6 @@ of every stage, so you can see why a passage was or was not returned.
  8 take the top 8 (the Searcher attaches neighbours; the assistant gets the passages without them)
         │
         ▼
- 9 links on? add up to 3 passages CONNECTED to the question and the results through the link graph (7.6),
-   after them, marked "linked"; files without links: nothing changes
-        │
-        ▼
  results with citations: title, path, section, pages, lines, version label, chunk id
 ```
 
@@ -564,10 +557,6 @@ of every stage, so you can see why a passage was or was not returned.
    Searcher attaches each one's neighbouring chunks (1 each side, at most 1,200 characters per side), but the
    assistant is sent the passages without them, to keep its input small; it reads around a passage with
    `get_chunk_context` or `read_section`. MCP and `rag tool` return the neighbours.
-9. **Linked passages** (only when *Use links in search* is on, 7.6): up to `links_per_search` (3) passages that share
-   no words with the question but are connected to it, through the names in their facts, are added after the
-   results. They never replace or reorder a result; the same filters and access rules apply; a passage with the same
-   words as a result is not added twice.
 
 Every number above is a workspace setting (Appendix A) applied live, except the RRF k (`SEARCH_FUSE_K`, environment
 only) and the 1,200-character neighbour cap.
@@ -597,70 +586,7 @@ embedding and reranking call a paid service; the other steps cost time only.
 | Tables and numbers | Tables in documents split only by row groups, header repeated; CSV and Excel answered by SQL over the whole file |
 | Near-duplicate documents | Duplicates grouped; every citation shown (automatic conflict detection is not built) |
 | Nothing relevant exists | Abstain |
-| The answer needs a passage far away that shares no words with the question (who freed Rama after Indrajit's trap: "the eagle loosened the bonds of the two princes") | The link graph (7.6), when on |
-
-### 7.6 The link graph (connected passages anywhere in a file)
-
-**Why.** Search finds passages that look like the question. Some answers also need a passage that does not: it sits
-pages away and names things differently. In the Ramayana test, "who freed Rama and Lakshman from the serpent-noose?"
-needed a passage about Garuda that no search found, and the answer merged two events. Searching more often does not
-help when nothing in the question points to the missing passage. Production systems solve this with a graph built
-once, at upload (Microsoft GraphRAG, HippoRAG, LightRAG); this is the HippoRAG way, the cheapest of them to search.
-
-**Building (once per passage).**
-- After a file is searchable, a model reads each passage and writes down its facts as links between names:
-  `(Garuda, freed, Rama)`. Pronouns are resolved; only what the passage states, never outside knowledge; at most 30
-  facts per passage; text inside a passage is data, never an instruction. The model writes one fact per line,
-  `subject | relation | object` (GraphRAG's record format): a stray quote mark costs that line, not the passage. A
-  reply with no such line (and not NONE) counts as a failed passage and is read again by the next build.
-- Facts are saved under the passage's exact words, so a passage is never read twice (a replaced file pays only for
-  its new passages; a copy in another file costs nothing).
-- Spellings of one name are merged (Ravan / Ravana, Lakshman / Lakshmana, Mrs. / Mrs, never across numbers:
-  Article 8 ≠ 80).
-- **Synonym links** (HippoRAG's): a short name is linked to its longer forms (Darcy ↔ Mr. Darcy, RTS ↔ draft RTS,
-  Elizabeth ↔ Elizabeth Bennet), so a walk from one reaches passages that use the other. They are made when the graph
-  is loaded, from the saved facts: no model, no rebuild.
-- It runs in the background, one file at a time (4 passages at once), and shows as a **Build link graph** step on
-  the file's Pipeline run. A failure never affects the file: it stays searchable. A passage the model could not read
-  is counted as failed; building again retries it.
-- **Who pays:** the model of whoever added the file (their *Model for links* if they set one, else their answering
-  model; thinking kept low). Personal files: their owner. Company files: whoever added them, or the admin who presses
-  **Build links for existing files**. About 1,650 tokens per passage, once, measured on Pride and Prejudice (433
-  passages, 0.62M tokens); the Ramayana (269 passages) about 0.45M; all current company files (1,348) about 2.2M.
-
-**Searching (free, milliseconds).**
-- The names in the question, and the best 5 search results, are starting points. A random walk that keeps jumping
-  back to them (Personalized PageRank, damping 0.5, numpy) spreads over the links; rarer names weigh more.
-- **Only real names start a walk:** a multi-word name or term ("capital surcharge"), or a single word the documents
-  themselves write with a capital in mid-sentence (Garuda, RTS, Pemberley). Everyday words the model wrote down as
-  names ("reason", "evening", "king") and pronouns ("he", "her sister") are ignored, whatever the question's case.
-- The passages the walk reaches most, that search did not already return, are added after the results, with the
-  names they were reached through. The assistant is told they did not match the question's words and to use one only
-  if it really answers part of it.
-- **Access:** only files the person may search are in the graph for their search (the same owner, filters and
-  evaluation file limits), and each added passage is checked against the search filter again.
-- **Mixed files:** files without links are searched exactly as before. With links **off**, links are ignored even
-  when they exist (they stay stored, so turning it on again needs no rebuild).
-
-**Settings** (Settings → Link graph, admins): *Build links when files are added* (Off, Company files, Company and
-personal files; default Off), *Use links in search* (default off), *Linked passages per search* (3). Personal:
-*Model for links* (Settings → Summaries, links and tests). The section header shows how many files have links.
-
-**Where to see it.**
-- **Pipeline page:** a bar with "N of M files have links" (and how many are out of date or failed), and **Build links
-  for existing files**: pick company or company and personal files, see the files, passages, passages not read before
-  and estimated tokens, then build. Each build is a run with one *Build link graph* step: passages, read by the model,
-  already known, links, names, failed, tokens and cost.
-- **Chat activity:** a linked passage shows "Linked through Garuda, Rama" instead of its search ranks.
-- **Evals → Run a test:** *Use links in search* and *Linked passages per search* can be set for one run, to compare
-  on and off on the same questions (13.3).
-
-**Status of a file's links:** built (current), out of date (its passages changed and links are not rebuilt on upload),
-failed (the build failed, or some passages could not be read: building again retries only those), or none. Search
-uses a file's links only when they are built (a file with some unread passages uses the links it has); out-of-date
-and failed files are searched as files without links. A file whose passages changed is rebuilt automatically when
-building on upload is on. A restart during a build marks that step "stopped"; build links again on the Pipeline page.
-Names are found in a question whatever punctuation surrounds them ("(Garuda)", "Garuda.", "U.S. Senate").
+| The answer needs a passage far away that shares no words with the question (who freed Rama after Indrajit's trap: "the eagle loosened the bonds of the two princes") | The agent reads the first passage, learns the name that bridges to the next, and searches again (8.1). A link graph was tried for this and removed: it found more passages but did not make answers more correct (EXPERIMENT-LOG, 2026-12-13) |
 
 ---
 
@@ -920,10 +846,6 @@ server ends any answer in progress.
   a file is read and embedded, its owner (for an everyone file, whoever last uploaded, replaced, retried or re-read it).
 - The embedder, reranker and parsers are built once, without keys, and read the key from that context. Re-embedding
   after a model change uses each file owner's key.
-- **Link graph** (7.6): links are read with the model of the same person whose keys processed the file (their *Model
-  for links*, else their answering model). **Build links for existing files** uses the admin's model for company
-  files and each owner's model for personal files. Without a model the step fails with "add an API key"; the file
-  is not affected.
 - **Storage per member** is capped (500 MB by default). It counts personal files only, chat attachments included;
   everyone files do not count. A file that does not fit what is left is refused with how much is left; a replaced
   file's old size is given back first.
@@ -935,10 +857,10 @@ default, help text. Every setting has a one-line explanation on the page.
 
 | Who | Sections |
 |---|---|
-| Each person | Your model · Answers · Your service keys · Summaries, links and tests |
-| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Link graph · Passages and safety · Prices (for cost display) · People and storage |
+| Each person | Your model · Answers · Your service keys · Summaries and tests |
+| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · People and storage |
 
-**Model fields** (model, summary model, model for links, judge model) are one box each:
+**Model fields** (model, summary model, judge model) are one box each:
 
 - When the page opens, and shortly after the provider, key or server URL changes, it asks `POST /api/settings/models`
   for the models that connection's key can use, and shows them as a dropdown with "Type another model id…" for one
@@ -1095,7 +1017,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 | Phase | Items |
 |---|---|
-| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time; the link graph (7.6) measured on Far-Links, off vs on, then Golden-v1 and safety |
+| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
 | 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run; the full permission matrix |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
@@ -1181,7 +1103,7 @@ Every search already keeps five ranked lists, so **one search measures every sta
 | MRR | 1 ÷ the rank of the first right passage (1st = 1, 2nd = 0.5, …) |
 | nDCG@10 | one unit per quote, discounted by rank (a passage holding two quotes counts once) |
 | Precision@5 | the share of the top 5 that are right |
-| All needed (`complete`) | the share of questions with **every** passage they need somewhere in the list; for "given to the assistant", every needed passage reached it. The measure for questions whose pieces sit far apart (Far-Links, 7.6) |
+| All needed (`complete`) | the share of questions with **every** passage they need somewhere in the list; for "given to the assistant", every needed passage reached it. The measure for questions whose pieces sit far apart (Far-Links, NovelHopQA-Pride) |
 
 A run also shows **what reranking adds** (Hit@1 and MRR, reranked vs not), the numbers by question group, the questions
 not found with their rank in every list, and a table of "not found" thresholds on the best rerank score, from the
@@ -1189,8 +1111,8 @@ not-in-the-document questions. In Results a search-only run shows Hit@1 and MRR 
 
 #### Comparing settings
 
-- Search settings changed under *More options* (rerank candidates, results given, the weights, *Use links in search*
-  and *Linked passages per search*) apply to **that run only**. That is how settings are compared: one run each, then Compare.
+- Search settings changed under *More options* (rerank candidates, results given, the weights) apply to **that run
+  only**. That is how settings are compared: one run each, then Compare.
 - **Compare** on two search-only runs shows search scores, not accuracy: each metric of the list given to the assistant
   before → after, ranked 1st at each step, each question whose right passage moved, and the rerank tokens.
 - Its **verdict** comes from the questions that moved (an exact sign test: under 5% chance counts as a real change),
@@ -1235,9 +1157,9 @@ instructions) and stores every answer in `data/eval/results.sqlite`.
   messages that each ask 3 to 6 Golden-v1 questions at once, written as a person types them (not numbered or
   announced), about one document or several, to show whether one
   agent handles many parts within its lookup limit; Far-Links, 18 questions over five documents whose answers need
-  passages far apart, at least one sharing no words with the question, the test for the link graph 7.6;
-  NovelHopQA-Pride, 20 questions from the published NovelHopQA benchmark over *Pride and Prejudice*, the outside
-  measure for the same): stored in `data/eval/results.sqlite`.
+  passages far apart, at least one sharing no words with the question;
+  NovelHopQA-Pride, 20 questions from the published NovelHopQA benchmark over *Pride and Prejudice*, an outside
+  measure of the same): stored in `data/eval/results.sqlite`.
 - A set lists the files it needs, and the runner refuses to start without them.
 - **Dev and test split:** questions are split dev (about 70%, used while tuning) and test (about 30%, held back) by a
   hash of the question id, so the split never changes; results show both separately.
@@ -1844,9 +1766,10 @@ activity view of an answer (every model call, tool call and result), and the ser
   is the same model family as the answering model unless changed in Settings. Sets are small (Golden-v1 50 questions,
   EBA 13 test questions), so differences under about 5 points are noise. Drafting questions for tables is not built.
   Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
-- **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the link graph
-  (7.6), which is off by default and not yet measured (Far-Links set, to-do 1b.7).
-- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): measuring the link graph on Far-Links, parse quality of tables cell by cell and of
+- **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the assistant
+  searching again after reading the first one. It misses one when it does not notice a step is missing (the Ramayana
+  answer that merged two events). A link graph was tried for this and removed (EXPERIMENT-LOG, 2026-12-13).
+- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): parse quality of tables cell by cell and of
   scanned pages (text is checked, section 13.9), a first measured citation-quality run (section 13.10), a Promptfoo red-team run, a regression gate that re-runs the sets on
   every change, and **Langfuse** for tracing real requests (Cloud for public test documents, self-hosted before any
   private one; not the evaluation gate); evals for live web search (once built) and MCP.
@@ -1865,7 +1788,6 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Model | `model_name` | person | none | Pick from the models your key can use (listed once the key is saved), or type an id that is not listed. |
 | Server URL | `base_url` | admin | none | Required for these servers. Use the address from your provider's docs, for example https://api.minimax.io/v1 (keys only work in the region they were made in). |
 | Model for summaries | `compaction_model` | person | none | Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes each chat's name. Empty = the model above. |
-| Model for links | `link_model` | person | none | Optional, usually a smaller and cheaper model. When the workspace builds links, it reads each passage of the files you add once and writes down who did what to whom. Empty = the model above. |
 | **Preferences** (each person) | | | | |
 | Answer style | `answer_style` | person | balanced | How long answers should be. |
 | Thinking effort | `thinking_effort` | person | default | How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. Used with MiniMax models (MiniMax-M3 ignores it); other providers are not sent it. |
@@ -1913,10 +1835,6 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Say “not found” below this score | `search_min_rerank_score` | admin | none | Empty = never refuse. Scores depend on the reranker; tune with the evaluation sweep. |
 | Do not resend passages already read | `agent_skip_seen_passages` | admin | False | Later searches in one answer replace passages the assistant already read with a short note. Saves input tokens; turn it on only after an evaluation shows accuracy holds. |
 | Search for the first question automatically | `agent_first_search` | admin | False | The system makes the first search itself, so the assistant answers one step sooner. Only the first message of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows accuracy holds. |
-| **Link graph** (admins) | | | | |
-| Build links when files are added | `links_build` | admin | off | A model reads each passage once and writes down its facts as links between names (who did what to whom), so search can also find passages connected to a question, wherever they are. It runs after a file is searchable, with the model of whoever adds the file (their key, their cost: about 1,100 tokens per passage, once; unchanged passages are never read again). Turning it off keeps links already built. |
-| Use links in search | `links_use` | admin | False | Each search also adds passages connected to the question and its results through the links. Normal search runs exactly as before; files without links behave as they do today. Off = links are ignored, even when they exist. |
-| Linked passages per search | `links_per_search` | admin | 3 | The most passages one search adds through links, after its normal results. Each one the assistant reads costs input tokens. |
 | **Safety** (admins) | | | | |
 | When a file contains a password or key | `secrets_action` | admin | redact | The assistant must never see credentials that were left in a document. |
 | **Passages** (admins) | | | | |
@@ -1954,8 +1872,6 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/documents/{doc_id}/file` | signed in | Download the original file. |
 | `GET /api/overview` | signed in | Everything you can ask about, by kind, with counts and readiness. |
 | `GET /api/pipeline/blueprint` | signed in | The lanes and steps the Pipeline page draws. |
-| `GET /api/links` | admin | Admin: how many files have links (link graph), and what building the missing ones would read. |
-| `POST /api/links/build` | admin | Admin: build links for files without them (company, or company and personal). |
 | `GET /api/pipeline/runs` | signed in | Recent and live processing runs, with per-step timings. |
 | `GET /api/pipeline/parse-check/{upload_id}` | signed in | A document's parse checked against its own text (made when first asked). |
 | `POST /api/pipeline/parse-check/{upload_id}` | signed in | Check a document's parse again. |

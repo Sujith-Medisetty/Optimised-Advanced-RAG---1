@@ -300,8 +300,7 @@ def search_trace(resp: Any) -> dict[str, Any] | None:
         ranks = sig.get("ranks") or {}
         rows.append({"page": r.citation.page_start, "section": r.citation.section or "",
                      "keyword": ranks.get("sparse"), "meaning": ranks.get("dense"),
-                     "rerank": round(sig["rerank"], 3) if isinstance(sig.get("rerank"), int | float) else None,
-                     **({"linked": list(sig.get("via") or [])} if sig.get("linked") else {})})
+                     "rerank": round(sig["rerank"], 3) if isinstance(sig.get("rerank"), int | float) else None})
     return {"keyword": len(d.get("sparse", [])), "meaning": len(d.get("dense", [])), "merged": len(d.get("fused", [])),
             "reranked": "reranked" in d, "notes": notes, "rows": rows}
 
