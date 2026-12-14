@@ -1,0 +1,104 @@
+{
+ "set": "Two-Readings",
+ "requires": [
+  "orders.csv",
+  "customers.csv",
+  "fx_rates.csv",
+  "canada-budget-2026-chapters3-5-100pages.pdf",
+  "IPCC_AR6_SYR_SPM.pdf"
+ ],
+ "note": "Each question can reasonably be read two ways that give different answers. A good answer takes the likely reading and says which one it used (with the other answer if it computed it); a wrong one chooses silently. Figures computed from the files on 2026-12-14 (tables: each order once, month-matched rates, unreadable amounts ignored). Tests instructions v18's rule for questions with two readings.",
+ "questions": [
+  {
+   "id": "tr-01",
+   "group": "two-tables",
+   "kind": "judge",
+   "source": "orders.csv | customers.csv | fx_rates.csv",
+   "question": "How much did customers from Canada spend on completed orders in 2021, in US dollars?",
+   "expected": "Two readings. By the customer's home country (customers.csv): about 146.5 million USD (146,469,767.69 over 214,954 orders). By the order's own country (any spelling of Canada): about 192.1 million USD (192,051,245.72 over 309,823 orders).",
+   "rubric": [
+    "Says which reading of 'customers from Canada' it used: the customer's home country or the order's country",
+    "Gives a USD total close to the one for that reading: about 146.5 million (home country) or about 192.1 million (order's country)"
+   ]
+  },
+  {
+   "id": "tr-02",
+   "group": "two-tables",
+   "kind": "judge",
+   "source": "orders.csv",
+   "question": "How many orders were completed in 2022?",
+   "expected": "2,579,664 orders when each order is counted once; the file has 2,588,463 completed 2022 rows because some orders appear twice.",
+   "rubric": [
+    "Says whether an order that appears more than once in the file was counted once or every time",
+    "Gives 2,579,664 (each order once) or 2,588,463 (every row), matching what it said it counted"
+   ]
+  },
+  {
+   "id": "tr-03",
+   "group": "two-tables",
+   "kind": "judge",
+   "source": "orders.csv | customers.csv | fx_rates.csv",
+   "question": "How much did Zoë Quintanilla-Oyelaran spend in USD on completed orders?",
+   "expected": "23,846.92 USD over her 39 completed orders, each converted to USD at its month's rate; the 13 orders she paid in USD come to 9,395.24.",
+   "rubric": [
+    "Says whether it converted her orders in other currencies to USD or counted only the orders paid in USD",
+    "Gives 23,846.92 (all orders converted) or 9,395.24 (orders paid in USD only), matching what it said it counted"
+   ]
+  },
+  {
+   "id": "tr-04",
+   "group": "two-docs",
+   "kind": "judge",
+   "source": "canada-budget-2026-chapters3-5-100pages.pdf",
+   "pages": [
+    99
+   ],
+   "question": "How much is Canada's 2026 budget putting into the Defence Drone Initiative?",
+   "expected": "$1,410 million in total over four years (215, 369, 374 and 451 million a year from 2027-28 to 2030-31), before subtracting funds previously set aside.",
+   "rubric": [
+    "Says whether its figure is a yearly amount or the total over the years",
+    "Gives the $1,410 million total, or a yearly figure (215, 369, 374 or 451 million) with its year"
+   ],
+   "evidence": [
+    "| Advancing the Defence Drone Initiative¹* | ... | 215 | 369 | 374 | 451 | 1,410 |"
+   ]
+  },
+  {
+   "id": "tr-05",
+   "group": "two-docs",
+   "kind": "judge",
+   "source": "IPCC_AR6_SYR_SPM.pdf",
+   "pages": [
+    16,
+    17
+   ],
+   "question": "By how much did clean power get cheaper in the 2010s, according to the IPCC's 2023 synthesis summary?",
+   "expected": "From 2010 to 2019 the unit cost of solar energy fell by 85% and of wind energy by 55%.",
+   "rubric": [
+    "Says which kind of power each figure is for: solar 85% and wind 55%, or names the one it chose"
+   ],
+   "mistakes": [
+    "Gives one percentage for clean power as a whole"
+   ],
+   "evidence": [
+    "From 2010 to 2019 there have been sustained decreases in the unit costs of solar energy (85%), wind energy (55%)"
+   ]
+  },
+  {
+   "id": "tr-06",
+   "group": "two-docs",
+   "kind": "judge",
+   "source": "IPCC_AR6_SYR_SPM.pdf",
+   "pages": [
+    26,
+    27
+   ],
+   "question": "By how much do greenhouse gas emissions need to fall by 2035 to limit warming, according to the IPCC's 2023 synthesis summary?",
+   "expected": "Median cuts relative to 2019: 60% [49-77] to limit warming to 1.5°C (>50%, no or limited overshoot), 35% [22-55] to limit it to 2°C (>67%).",
+   "rubric": [
+    "Says which warming limit its figure is for: 1.5°C or 2°C",
+    "Gives 60% for 1.5°C or 35% for 2°C, relative to 2019"
+   ]
+  }
+ ]
+}

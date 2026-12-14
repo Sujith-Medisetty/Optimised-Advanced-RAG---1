@@ -382,7 +382,9 @@ def _user(job: Job, taken: Sequence[str]) -> str:
 
 
 _CHECK = """Answer each question using ONLY the text. If the text does not contain the answer, answer exactly
-NOT STATED.
+NOT STATED. If a question can reasonably be read in more than one way and the text gives a different answer for each
+reading (which year, which figure, which part of a rule, whether to count something once), do not choose: answer
+exactly UNCLEAR: followed by the two readings.
 Return a JSON array and nothing else: [{"n": 1, "answer": "..."}, ...]"""
 
 # The answer-back: an independent answer (written from the text without the key) must agree with the key. Compared
@@ -403,6 +405,14 @@ Return a JSON array and nothing else: [{"n": 1, "agrees": true or false}, ...]""
 def _not_stated(answer: str) -> bool:
     """The answer-back's fixed reply for "the text does not say" (its prompt asks for exactly this)."""
     return norm(answer).startswith("not stated")
+
+
+UNCLEAR = "the question can be read in more than one way, with a different answer for each"
+
+
+def _unclear(answer: str) -> bool:
+    """The answer-back's fixed reply for a question with two readings (its prompt asks for exactly this)."""
+    return norm(answer).startswith("unclear")
 
 
 def agreement(ask: Ask, kind: str, items: Sequence[tuple[int, dict[str, Any], str]]) -> dict[int, bool] | None:
@@ -572,6 +582,8 @@ def survives(kind: str, n: int, answers: dict[int, str], agrees: dict[int, bool]
     the agreement could not be read (`agrees` None) an answered item is kept, unchecked."""
     if n not in answers:
         return "answer key did not survive the answer-back check"
+    if _unclear(answers[n]):  # a test question must have one right answer: a reader could not know which is meant
+        return UNCLEAR
     if kind == "abstain":
         return "" if _not_stated(answers[n]) else "a 'not in the document' question the files do answer"
     if _not_stated(answers[n]):
@@ -630,7 +642,7 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
         agrees: dict[int, bool] | None = {}
         if answers and job.kind != "abstain":
             to_compare = [(n, it, answers[n]) for n, it in enumerate(kept, 1)
-                          if n in answers and not _not_stated(answers[n])]
+                          if n in answers and not _not_stated(answers[n]) and not _unclear(answers[n])]
             agrees = agreement(ask, job.kind, to_compare)
             if agrees is None and to_compare:
                 out.notes.append("The answer-back comparison could not be read for one batch: those questions are "
@@ -901,8 +913,8 @@ def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tu
                 ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n1. {question}")) if isinstance(a, dict) and "n" in a}
         except (ValueError, TypeError):
             answers = {}
-        agrees = agreement(ask, kind, [(1, item, answers[1])]) if answers.get(1) and not _not_stated(answers[1]) \
-            else {}
+        agrees = agreement(ask, kind, [(1, item, answers[1])]) \
+            if answers.get(1) and not _not_stated(answers[1]) and not _unclear(answers[1]) else {}
         if why := survives(kind, 1, answers, agrees):
             return None, why
     return {"raw": item, "kind": kind}, ""

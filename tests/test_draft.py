@@ -378,7 +378,7 @@ def test_ragas_questions_failing_the_answer_back_or_over_the_count_are_left_out(
 def test_the_answer_back_compares_by_meaning_so_other_words_survive_and_a_wrong_key_does_not() -> None:
     """Until 2026-12-12 the key's facts had to appear word for word in the answer-back: "credit-insurance" against a
     key of "credit insurance" dropped a good question. Now one call compares them by meaning."""
-    from rag.eval.draft import _AGREE, agreement, survives
+    from rag.eval.draft import _AGREE, _CHECK, UNCLEAR, agreement, survives
 
     item = {"question": "What does the budget ban?", "expected": "Credit insurance charges on payday loans.",
             "must_include": [["credit insurance"]]}
@@ -399,3 +399,7 @@ def test_the_answer_back_compares_by_meaning_so_other_words_survive_and_a_wrong_
     assert survives("facts", 1, answers, None) == "", "an unreadable comparison keeps the question, unchecked"
     assert survives("abstain", 3, answers, {}) == "" and survives("abstain", 1, answers, {}) != ""
     assert agreement(lambda s, p: "no json here", "facts", [(1, item, "x")]) is None
+    # a question with two readings has no single right answer: dropped, whatever its kind, and never compared
+    two = {5: "UNCLEAR: the 2023 figure or the 2024 figure"}
+    assert survives("facts", 5, two, {5: True}) == UNCLEAR and survives("abstain", 5, two, {}) == UNCLEAR
+    assert "UNCLEAR" in _CHECK and "more than one way" in _CHECK

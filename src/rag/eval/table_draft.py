@@ -213,7 +213,11 @@ For each question write ONE read-only DuckDB SELECT over the tables as named tha
 every condition it states and none it does not, counting every value a careful reader would count (the data notes say
 which values need cleaning or are missing), using the passage's value when the question needs it. Return just the
 answer: at most 3 rows and 4 columns, ties broken in ORDER BY. When these tables cannot answer a question, say so.
-Return a JSON array and nothing else: [{"n": 1, "sql": "SELECT ..."}, {"n": 2, "cannot": "what is missing"}, ...]"""
+When a question can reasonably be read in more than one way and the readings give different answers (whether repeated
+rows count once, which date, country or amount column it means, whether amounts are converted to one currency), do not
+choose: say so with the two readings.
+Return a JSON array and nothing else: [{"n": 1, "sql": "SELECT ..."}, {"n": 2, "cannot": "what is missing"},
+{"n": 3, "unclear": "reading one / reading two"}, ...]"""
 
 
 def _decimals(x: float) -> int:
@@ -406,6 +410,8 @@ class TableDrafter:
     def _agrees(self, job: TableJob, it: dict[str, Any], second: dict[str, Any] | None) -> str:
         """Why the second query does not confirm a draft, or "" when it does."""
         sql = str((second or {}).get("sql", "")).strip()
+        if str((second or {}).get("unclear", "")).strip():  # one right answer only: a reader could not know which
+            return draft.UNCLEAR
         if job.kind == "abstain":
             return "the tables can answer it" if sql else ""
         if not sql:

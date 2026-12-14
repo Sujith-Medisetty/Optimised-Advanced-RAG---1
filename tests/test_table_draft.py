@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from rag import tables
+from rag.eval import draft, table_draft
 from rag.eval.draft import Options, Piece, build_units, draft_set
 from rag.eval.table_draft import Table, TableDrafter, drafter_for, fmt, join_pairs, same_result, same_value
 
@@ -162,6 +163,11 @@ def test_a_second_query_that_finds_the_question_unanswerable_or_does_not_run_dro
     assert d._agrees(job, it, {"n": 1, "cannot": "x"}) == "a second query found the tables cannot answer it"  # noqa: SLF001
     assert d._agrees(job, it, {"n": 1, "sql": "SELEC 1"}) == "the second query did not run"  # noqa: SLF001
     assert d._agrees(job, it, {"n": 1, "sql": "SELECT COUNT(*) AS orders FROM orders"}) == ""  # noqa: SLF001
+    # csv-stress, 2026-12-14: "customers from Canada" was keyed on the orders' country. Two readings, two answers: the
+    # check says so instead of writing one query that may or may not match the key
+    both = {"n": 1, "sql": "SELECT COUNT(*) FROM orders", "unclear": "customer's country / order's country"}
+    assert d._agrees(job, it, both) == draft.UNCLEAR  # noqa: SLF001
+    assert "more than one way" in table_draft._SECOND and '"unclear"' in table_draft._SECOND  # noqa: SLF001
 
 
 @pytest.mark.parametrize(("key", "other", "same"), [

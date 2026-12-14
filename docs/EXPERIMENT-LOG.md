@@ -747,3 +747,13 @@ one search 417 and 587 ms.
 
 **Found:** a test answer keeps its query text cut short and not the error of a failed query, so failures cannot be
 replayed (to-do 10b).
+
+## 2026-12-14 · Questions with two readings (no keys yet)
+**Why:** csv-stress's two badly worded questions (csv-10, csv-21) were written by hand before the AI writer existed
+and never checked. The writer's own check, an independent answer that must agree with the key, would have caught
+both, but only if the independent answer happened to take a different reading. **Changed:** the independent answer
+now says UNCLEAR (documents) or "unclear" (tables) when a question has two reasonable readings with different answers,
+and the question is dropped. **For the assistant:** v18 = v17 plus "say which reading you used, never choose silently"
+(the csv-stress answers summed duplicate rows and only the orders paid in USD without saying so). **To measure:** the
+Two-Readings set, 6 questions, figures computed from the files. Not live until a keyed run passes Golden-v1, safety
+and Two-Readings.
