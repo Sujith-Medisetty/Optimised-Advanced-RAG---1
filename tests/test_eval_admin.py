@@ -510,6 +510,41 @@ def test_answers_are_judged_and_checked_while_the_next_answers_are_written(
     assert all(a["verdict"] == "pass" for a in run["answers"])
 
 
+def test_after_the_last_answer_the_bar_counts_checks_two_per_answer_not_answers(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    from rag.eval import live_judge
+
+    _, ctx = stack
+    release = threading.Event()
+
+    class Slow(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            release.wait(20)  # the checks are still going when the last answer is saved
+            if "Passages the answer cites" in prompt:
+                return json.dumps({"sentences": [{"s": 1, "label": "supported", "helps": {"1": True}}]})
+            return super().ask(system, prompt)
+
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Slow())
+    fake_live(monkeypatch, lambda q: Answer(text="It is 42 [1].", usage={"input_tokens": 1000},
+                                           sources=[{"n": 1, "path": "a.md", "passage": "It is 42.", "snippet": "x"}]))
+    c = admin(stack)
+    make_set(c, questions=[{**FACT, "id": f"q{i}"} for i in range(4)])
+    assert start(c, judge={"mode": "saved"}, citations=True).status_code == 200
+    seen: dict[str, Any] = {}
+    for _ in range(200):
+        seen = c.get("/api/evals/job").json()["job"] or {}
+        if seen.get("status") == "checking":
+            break
+        time.sleep(0.05)
+    release.set()
+    assert seen.get("status") == "checking" and seen["total"] == 8 and seen["active"], \
+        "4 answers, each judged and citation-checked: 8 checks, shown as checks"
+    assert wait_job(ctx)["status"] == "done"
+
+
 def test_stop_during_the_citation_check_ends_the_job_stopped_not_failed() -> None:
     from rag.eval import citations, permission
 

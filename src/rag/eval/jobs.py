@@ -395,7 +395,7 @@ class JobState:
                 "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
-                "active": self.status in ("starting", "running", "judging", "grading", "citing")}
+                "active": self.status in ("starting", "running", "judging", "grading", "citing", "checking")}
 
 
 def select_questions(questions: list[EvalQuestion], req: RunRequest) -> list[EvalQuestion]:
@@ -483,7 +483,9 @@ class Alongside:
         try:
             pending = [f for f in self.futures if not f.done()]
             if pending:
-                state.status = "judging" if self.lj is not None else "citing"
+                # both checks on: the count is checks (each answer judged AND its citations checked), not answers
+                state.status = ("checking" if self.lc is not None else "judging") if self.lj is not None \
+                    else "citing"
                 saved = (state.total, state.done)
                 state.total, state.done = len(self.futures), len(self.futures) - len(pending)
                 for _ in as_completed(pending):
@@ -824,7 +826,7 @@ class EvalJobs:
         finally:
             live.close()
             state.finished = time.time()
-            if state.status in ("running", "judging", "grading", "citing"):
+            if state.status in ("running", "judging", "grading", "citing", "checking"):
                 state.status = "done"
             try:
                 store.add_audit(who, f"run {state.status}", {"run": state.run_id, "answers": state.done,

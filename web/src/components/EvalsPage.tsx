@@ -14,14 +14,14 @@ const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, 
 
 function JobPanel({ job, stop, open }: { job: Job; stop: () => void; open: (id: string) => void }) {
   const failed = job.status === "failed" || job.status === "aborted";
-  const label = { starting: "Starting", running: "Running", judging: "Judging", grading: "Scoring with RAGAS", citing: "Checking citations", done: "Finished", stopped: "Stopped", aborted: "Stopped", failed: "Failed" }[job.status] ?? job.status;
+  const label = { starting: "Starting", running: "Running", judging: "Judging", grading: "Scoring with RAGAS", citing: "Checking citations", checking: "Checking answers", done: "Finished", stopped: "Stopped", aborted: "Stopped", failed: "Failed" }[job.status] ?? job.status;
   return (
     <Card className="p-4 mb-5 border-l-4 border-l-accent">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1"><div className="font-medium">{job.label} <Badge tone={job.active ? "accent" : failed ? "bad" : job.status === "stopped" ? "warn" : "ok"} className="ml-1">{label}</Badge></div>
           <div className="text-xs text-muted mt-0.5">{job.kind === "draft"
             ? <>{job.drafted ?? 0} of {job.target || job.total} questions ready{job.active ? " · they appear in the set as they pass the checks" : ""} · {fmtTok(job.tokens)} tokens used</>
-            : <>{job.done} of {job.total} {job.status === "judging" ? "judged" : job.status === "grading" ? "scored by RAGAS" : job.status === "citing" ? "citations checked" : "answers"} · {tokenLine({ input: job.input_tokens, cached: job.cache_read_tokens, output: job.output_tokens })}{job.cap_tokens ? ` (cap ${fmtTok(job.cap_tokens)} in + out)` : ""} · {job.usd == null ? "cost unknown" : `${usd(job.usd)}${job.cap_usd ? ` of ${usd(job.cap_usd)}` : ""}`}</>}{job.errors ? ` · ${job.errors} error(s)` : ""}{job.eta_seconds != null ? ` · about ${hms(job.eta_seconds)} left` : ""}</div></div>
+            : <>{job.done} of {job.total} {job.status === "judging" ? "judged" : job.status === "grading" ? "scored by RAGAS" : job.status === "citing" ? "citations checked" : job.status === "checking" ? "checks done (each answer is judged and its citations checked: 2 checks an answer)" : "answers"} · {tokenLine({ input: job.input_tokens, cached: job.cache_read_tokens, output: job.output_tokens })}{job.cap_tokens ? ` (cap ${fmtTok(job.cap_tokens)} in + out)` : ""} · {job.usd == null ? "cost unknown" : `${usd(job.usd)}${job.cap_usd ? ` of ${usd(job.cap_usd)}` : ""}`}</>}{job.errors ? ` · ${job.errors} error(s)` : ""}{job.eta_seconds != null ? ` · about ${hms(job.eta_seconds)} left` : ""}</div></div>
         {job.active ? <Button size="sm" variant="danger" onClick={stop}><Square className="size-3.5" /> Stop</Button> : job.run_ids?.length === 1 ? <Button size="sm" onClick={() => open(job.run_ids[0])}>Open the result</Button> : job.run_ids?.length > 1 ? <Button size="sm" onClick={() => open("results")}>See the results</Button> : null}
       </div>
       {/* drafting fills by questions ready (what was asked for), not by model calls */}

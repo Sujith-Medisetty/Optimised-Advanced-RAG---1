@@ -1110,7 +1110,9 @@ the same. Sets still run one after another, and "answers at once"
 (2 by default, up to 8) is the other speed setting: the model provider's rate limit is what caps both (4 judge
 calls at once had 21 of 33 rate-limited on 2026-12-13; every judge call now waits and retries, section 13.4).
 Answers already paid for are judged and checked even when a run is stopped or hits a limit; Stop also ends the
-checks that have not started.
+checks that have not started. After the last answer the bar shows the checks still running: with both on it counts
+checks, two per answer ("14 of 20 checks done" for 10 answers), and an answer the judge fails is judged twice more
+(section 13.4), so a run with many fails spends its last minutes here.
 
 **Working on the page:**
 
