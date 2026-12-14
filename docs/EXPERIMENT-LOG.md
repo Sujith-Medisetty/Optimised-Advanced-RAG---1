@@ -415,3 +415,21 @@ Why so little (checked offline, seeding the walk with the question's names and t
   weighs more than a main character (weight 1/mentions), so the walk often starts in the wrong place. HippoRAG finds
   the question's names with a model (named entities); here a rule is needed (proper nouns and multi-word terms).
 - **Names not joined:** Darcy / Mr. Darcy, RTS / draft RTS (HippoRAG's synonym edges).
+
+**Names that start a walk, synonym links, and how many linked passages (2026-12-13, search only).** After the first
+measurement, only real names start a walk (multi-word terms, or single words the documents capitalise mid-sentence;
+never pronouns or everyday words) and a short name is linked to its longer forms (Darcy ↔ Mr. Darcy). Compared with
+the earlier name handling ("v1") at 3, 5 and 8 linked passages; links off: Far-Links 56% all needed, Pride 5%.
+
+| Linked passages | Far-Links all needed (v1 → v2) | Pride all needed (v1 → v2) | Pride needed passages found (v1 → v2) |
+|---|---|---|---|
+| 3 | 61% → 61% | 5% → 5% | 51% → 49% |
+| 5 | 61% → 67% | 5% → 10% | 50% → 51% |
+| 8 | 78% → **83%** | 5% → **10%** | 53% → 51% |
+
+- No run lost a passage search had found (links are only added after the top 8).
+- v2 is kept: better or equal on "all needed" everywhere. Its cost: Pride questions whose only useful starting point
+  was a lower-case word that is rare in the book ("entail", "jealousy") are no longer helped; v1 helped them by luck,
+  since it also started from "reason", "evening" and "he".
+- The number of linked passages matters most: 8 reaches passages the walk ranks 4th-8th. Each extra passage is more
+  text for the assistant to read (about 500 tokens each), so whether 8 pays off needs full answer runs.
