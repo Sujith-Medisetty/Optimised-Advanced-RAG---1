@@ -44,6 +44,8 @@ OPTIONS: tuple[Option, ...] = (
            "Saves input tokens inside one answer.", workspace=True),
     Option("agent_first_search", "Search for the first question automatically", "bool",
            "The system makes the first search itself: one model round trip less.", workspace=True),
+    Option("agent_check_citations", "Check citations before showing an answer", "bool",
+           "One more model call per answer leaves out citations that back nothing.", workspace=True),
     Option("model_name", "Answering model", "text", "A model name from the same provider and key as your own setup."),
     Option("max_tool_calls", "Most lookups per question", "int", "", 1, 30),
     Option("answer_style", "Answer style", "choice", "", choices=("concise", "balanced", "detailed")),

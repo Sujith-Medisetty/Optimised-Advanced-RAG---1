@@ -53,6 +53,7 @@ MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
 SNIPPET_CHARS = 320
+CITATION_CHECK_SECONDS = 60  # a citation check still running after this keeps every citation (the answer is not held)
 
 KEEP_RECENT = 4  # messages kept word for word when a long chat is summarised
 LIMIT_NUDGE = ("You have used all the lookups you are allowed for this question. Do not call any more tools: answer "
@@ -177,6 +178,52 @@ def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dic
 
     text = "".join(part if code else _SPACED_RUN.sub(fix, part) for code, part in parts)
     return text, [{**known[old], "n": new} for old, new in mapping.items()], mapping
+
+
+def _words(text: str) -> str:
+    """Text compared by its words only: no citations, Markdown or punctuation, lower case."""
+    return " ".join(re.sub(r"[^\w]+", " ", _CITE.sub(" ", text)).lower().split())
+
+
+def keep_backing_citations(text: str, statements: list[dict[str, Any]], checked: set[int]) -> tuple[str, int]:
+    """The answer with each citation group keeping only the numbers whose passage backs the text it ends, as the
+    citation check judged it (statements: {text, refs, label, helps}). A number that backs nothing there is taken out
+    of that group only, so a passage cited rightly elsewhere keeps those citations; a sentence whose every citation
+    goes stays, without one. A group is tied to the checked statements whose words overlap the text it covers (since
+    the previous group, on the same line) and that list one of its numbers; when none can be tied, a number stays if
+    it backs any statement. Numbers that were not checked (no passage text) and code are left as written. Returns the
+    text and how many citations were taken out."""
+    claims = [s for s in statements if s.get("label") != "not_claim"]
+    backs_any = {int(n) for s in claims for n, ok in (s.get("helps") or {}).items() if ok and str(n).isdigit()}
+    said = [(_words(str(s.get("text", ""))), s) for s in statements]
+    removed = 0
+
+    def tied(covered: str, nums: list[int]) -> list[dict[str, Any]]:
+        if not covered:
+            return []
+        return [s for w, s in said if w and set(nums) & set(s.get("refs") or [])
+                and (w in covered or (len(covered) >= 12 and covered in w))]
+
+    def prune(part: str) -> str:
+        nonlocal removed
+        out, pos, last = [], 0, ""
+        for run in _SPACED_RUN.finditer(part):
+            covered = _words(part[pos:run.start()].rsplit("\n", 1)[-1])
+            if not covered and "\n" not in part[pos:run.start()]:
+                covered = last  # "fact [1] [2]": the second group covers the same text as the first
+            last = covered
+            nums = [int(m.group(1)) for m in _CITE.finditer(run.group(2))]
+            on = tied(covered, nums)
+            keep = [n for n in nums if n not in checked
+                    or (any(s.get("label") != "not_claim" and (s.get("helps") or {}).get(str(n)) for s in on)
+                        if on else n in backs_any)]
+            removed += len(nums) - len(keep)
+            out.append(part[pos:run.start()] + (run.group(1) + "".join(f"[{n}]" for n in keep) if keep else ""))
+            pos = run.end()
+        return "".join(out) + part[pos:]
+
+    text = "".join(part if code else prune(part) for code, part in _prose_parts(text))
+    return text, removed
 
 
 def _snip(text: str | None) -> str:
@@ -345,6 +392,7 @@ class AgentConfig:
     skip_seen_passages: bool = False  # a passage already shown in this answer is not sent again (see annotate)
     prompt_version: str = ""  # empty = the current prompt; an evaluation can try another version
     first_search: bool = False  # the system makes the first search itself: one model round trip less
+    check_citations: bool = False  # one more model call leaves out citations that back nothing (unbacked_citations)
 
 
 def tidy_title(raw: str) -> str:
@@ -591,6 +639,7 @@ class Turn:
         self.timeline: list[dict[str, Any]] = []
         self.totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
         self.text = ""
+        self.citation_check: dict[str, Any] = {}
 
     # ------------------------------------------------------------------------------ helpers
     def record(self, step: dict[str, Any]) -> dict[str, Any]:
@@ -794,9 +843,51 @@ class Turn:
         graph.add_edge("tools", "model")
         return graph.compile()
 
+    def checked_text(self) -> str:
+        """The answer with every citation that does not back its own sentence taken out (keep_backing_citations), from
+        one call to the chat model that reads the answer with the passages it cites: the ALCE check of
+        eval/citations.py, the same one that scores test runs. The sentences stay as written. A check that fails or
+        takes longer than CITATION_CHECK_SECONDS changes nothing."""
+        from concurrent.futures import TimeoutError as Late
+
+        from rag.eval import citations
+
+        used = set(renumber(self.text, self.refs.sources)[2]) & set(self.refs.texts)
+        if not used:
+            return self.text
+        replies: list[Any] = []
+
+        def ask(prompt: str) -> str:
+            out = self.model.invoke([SystemMessage(citations.SYSTEM), HumanMessage(prompt)])
+            replies.append(out)
+            return str(out.text)
+
+        t0 = time.monotonic()
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            check = pool.submit(citations.check_answer, ask, self.question, self.text,
+                                {n: self.refs.texts[n] for n in used}).result(timeout=CITATION_CHECK_SECONDS)
+        except Late:
+            check = citations.CitationCheck(error=f"no reply within {CITATION_CHECK_SECONDS} s")
+        finally:
+            pool.shutdown(wait=False)  # a late reply is not waited for
+        for out in replies:
+            self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(out),
+                         "action": "citation check", "tools": []})
+        if check.error:
+            log.warning("the citation check failed (%s): every citation is kept", check.error)
+            self.citation_check = {"removed": 0, "error": check.error}
+            return self.text
+        text, removed = keep_backing_citations(self.text, check.statements, used)
+        self.citation_check = {"removed": removed, **{k: v for k, v in check.scores().items()
+                                                      if k in ("claims", "citations", "helpful")}}
+        return text
+
     def final_event(self, started: float) -> dict[str, Any]:
-        """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost."""
-        text, cited, mapping = renumber(self.text, self.refs.sources)
+        """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost. With
+        check_citations, a citation that backs none of its sentences is left out first (the sentence stays)."""
+        raw = self.checked_text() if self.cfg.check_citations else self.text
+        text, cited, mapping = renumber(raw, self.refs.sources)
         attach_evidence(text, cited,
                         {new: self.refs.texts[old] for old, new in mapping.items() if old in self.refs.texts})
         timeline = self.timeline
@@ -812,4 +903,6 @@ class Turn:
         # it used every lookup it was allowed and was told to answer with what it had (the evaluation's evidence trace
         # tells "ran out of lookups" apart from "found nothing")
         usage["lookup_limit_reached"] = usage["tool_calls"] >= self.opts.max_tool_calls
+        if self.citation_check:
+            usage["citation_check"] = self.citation_check
         return {"type": "final", "text": text, "sources": cited, "usage": usage, "mode": "answer"}

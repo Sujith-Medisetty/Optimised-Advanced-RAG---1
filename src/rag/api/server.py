@@ -271,7 +271,8 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/",
                           skip_seen_passages=settings.agent_skip_seen_passages,
-                          first_search=settings.agent_first_search)
+                          first_search=settings.agent_first_search,
+                          check_citations=settings.agent_check_citations)
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
@@ -1111,6 +1112,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         c.prefs.set_policy(effective)
         c.agent.cfg.skip_seen_passages = effective.agent_skip_seen_passages
         c.agent.cfg.first_search = effective.agent_first_search
+        c.agent.cfg.check_citations = effective.agent_check_citations
         return switched
 
     @api.get("/api/settings")

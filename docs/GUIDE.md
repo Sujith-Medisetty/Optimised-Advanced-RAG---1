@@ -605,7 +605,7 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
             │                                     (results annotated, refs numbered)
             no
             ▼
-           END  (answer: renumber refs, pick evidence sentences, stream "final", then save)
+           END  (answer: [check citations], renumber refs, pick evidence sentences, stream "final", then save)
 ```
 
 - **compact:** if the conversation is over the person's context budget (*Shorten the chat after*, 24,000 tokens by
@@ -694,7 +694,9 @@ answers it in 19 seconds. Instruction rules have not removed the commentary (v14
 ```
  tool result ─► annotate: every citable item gets a ref number and a source record
                 (file, page, section, lines, snippet; for tables the SQL and sample rows)
- answer text ─► renumber: keep only refs the answer cites, number them 1, 2, 3 in reading order,
+ answer text ─► [citation check, if AGENT_CHECK_CITATIONS: one model call; a citation that does not
+                back the sentence it ends is taken out of that sentence]
+             ─► renumber: keep only refs the answer cites, number them 1, 2, 3 in reading order,
                 drop numbers that match no source, merge repeats, never touch [..] in code or links
              ─► evidence.py: a citation covers its span (the text since the previous citation on its line);
                 for every sentence of the span and every source it cites, the place(s) in the passage
@@ -709,6 +711,26 @@ says "No matching text in this source" instead of showing a weak quote; a long s
 passage is judged by both together. A number written in none of the passages a sentence
 cites is flagged "Not found as written in the cited text" (it may be spelled out, as "thirty five", calculated, or not
 from the documents). Test answers keep the same quotes, and Results lists the flagged numbers per answer.
+
+**Citation check before showing an answer** (*Check citations before showing an answer*, off by default). After
+the model has written the answer, one more call to the **chat model** reads it with the full text of every passage
+it cites. This is the same ALCE check that scores test runs (13.10): it splits the answer into statements, and for
+each citation says whether that passage states all or part of the statement. `keep_backing_citations` then takes out
+of each citation group the numbers that back nothing there, and keeps the sentence:
+
+- a decline's "here is what I searched" citations go, because such sentences are not claims;
+- a passage cited rightly in one sentence and wrongly in another keeps only the right citation;
+- commentary the passages do not state loses its citation, so it reads as uncited;
+- a sentence combining two passages keeps both when both help.
+
+A group is tied to the judged statements whose words overlap the text it covers and that list one of its numbers.
+When the judge reworded a statement so that it cannot be tied, a number stays if it backs anything in the answer.
+Numbers with no passage text and code are left as written. The check never adds or rewrites text. If it fails or
+takes longer than 60 seconds, the answer is shown unchanged. The activity panel shows the call ("checked the
+citations: took out N…"). Test answers store what the check saw before it took any out (`citation_check`:
+claims, citations, helpful, removed), so one test run shows citation precision before the check (from these numbers)
+and after it (the run's own citation check of the answer as shown). Cost: one model call per answer that cites
+something, roughly 1,000–6,000 tokens (the passages it cites plus the answer).
 
 The Sources panel groups cited passages per file. `passage.py` makes a cited passage readable (line numbers removed,
 tables rendered); inside code blocks the line numbers stay.
@@ -1877,6 +1899,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Say “not found” below this score | `search_min_rerank_score` | admin | none | Empty = never refuse. Scores depend on the reranker; tune with the evaluation sweep. |
 | Do not resend passages already read | `agent_skip_seen_passages` | admin | False | Later searches in one answer replace passages the assistant already read with a short note. Saves input tokens; turn it on only after an evaluation shows accuracy holds. |
 | Search for the first question automatically | `agent_first_search` | admin | False | The system makes the first search itself, so the assistant answers one step sooner. Only the first message of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows accuracy holds. |
+| Check citations before showing an answer | `agent_check_citations` | admin | False | One more call to the chat model reads each answer with the passages it cites and leaves out any citation that does not back its sentence (the sentence stays, without it). About 1,000 to 6,000 tokens and a few seconds per answer. |
 | **Safety** (admins) | | | | |
 | When a file contains a password or key | `secrets_action` | admin | redact | The assistant must never see credentials that were left in a document. |
 | **Passages** (admins) | | | | |

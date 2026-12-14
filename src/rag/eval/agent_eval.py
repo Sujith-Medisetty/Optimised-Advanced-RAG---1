@@ -112,6 +112,7 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
         search_ms=search_ms(u),
         voyage_cost_usd=u.get("voyage_cost_usd"), trace=traced,
+        citation_check=u.get("citation_check"),
         retrieval=ans.retrieval.to_json() if ans.retrieval is not None else None)
 
 
@@ -250,6 +251,7 @@ def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit
         "embedder": settings.embedder, "embed_model": settings.voyage_embed_model, "reranker": settings.reranker,
         "rerank_model": settings.voyage_rerank_model, "rerank_candidates": settings.search_rerank_candidates,
         "search_candidates": settings.search_candidates, "skip_seen": settings.agent_skip_seen_passages,
+        "check_citations": settings.agent_check_citations,
         "first_search": settings.agent_first_search, "scorer": SCORER_VERSION,
         "price_in": getattr(setup, "price_in", None), "price_out": getattr(setup, "price_out", None),
         "voyage_rerank_price": settings.voyage_rerank_price_per_mtok,
@@ -409,6 +411,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                                     settings.llm_price_out_per_mtok, uploads_root,
                                     skip_seen_passages=effective.agent_skip_seen_passages,
                                     first_search=effective.agent_first_search,
+                                    check_citations=effective.agent_check_citations,
                                     prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 

@@ -507,3 +507,12 @@ seconds once and failed twice ("could not reach the model provider" after the ca
 same moment: v12 answered it in 19 seconds; v16 took 458 and 463 seconds (one failed, one cited a passage to show what
 it found). The added rules make the model stall on this decline, so step 2 (the whole set) was not run. Instruction
 rules have now failed to remove the commentary three times (v14, v15, v16).
+
+## 2026-12-13 · Citation check in code: built, not measured yet
+
+After v14, v15 and v16 failed to fix citations through instructions, the fix moved to code: *Check citations before
+showing an answer* (off by default, GUIDE 8.4). One more chat-model call per answer runs the ALCE check of the test
+runs; each citation that does not back the sentence it ends is taken out of that sentence, and the sentence stays.
+Tested with fake models only (declines, a wrong extra citation, commentary, two-source sentences, lists, code, a
+failed and a slow check). The measurement is one run with the check on: precision before (the check's own numbers,
+stored per answer) and after (the run's citation check of the answer as shown), on the same answers.

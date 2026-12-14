@@ -53,7 +53,7 @@ export type Step = { id: string; name: string; input: Record<string, unknown>; o
 /** One model call of a turn. `input_tokens` excludes cached tokens, which are reported separately. */
 export type ModelCall = {
   kind: "model"; n: number; ms: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
-  action: "tools" | "answer" | "summary"; tools: string[];
+  action: "tools" | "answer" | "summary" | "citation check"; tools: string[];
 };
 export type ToolCallRow = { kind: "tool"; id: string; name: string; ms?: number; ok?: boolean };
 export type TimelineItem = ModelCall | ToolCallRow;
@@ -62,6 +62,8 @@ export type Usage = {
   total_ms?: number; model_ms?: number; tool_ms?: number; model_calls?: number; timeline?: TimelineItem[];
   model: string | null; prompt: string | null; cost_usd: number | null;
   rerank_tokens?: number; embed_tokens?: number; voyage_cost_usd?: number | null;
+  /** the answer's own citation check (Settings: Check citations before showing an answer) */
+  citation_check?: { removed: number; error?: string };
 };
 export type ChatMsg = {
   id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; notice_ui?: string; note?: string; sources?: Source[]; changed_files?: string[]; suggested_notes?: { text: string; saved: boolean }[]; saved_notes?: string[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;

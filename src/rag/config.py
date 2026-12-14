@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     llm_max_tool_calls: int = 12  # the agent must answer after this many tool calls
     agent_skip_seen_passages: bool = False  # later searches do not resend passages the model already read
     agent_first_search: bool = False  # the system makes the first search itself instead of waiting for the model to ask
+    agent_check_citations: bool = False  # one more model call per answer leaves out citations that back nothing
     llm_price_in_per_mtok: float | None = None  # USD per million input tokens (cost shown only if both are set)
     llm_price_out_per_mtok: float | None = None
     # --- web app / API ------------------------------------------------------------------------

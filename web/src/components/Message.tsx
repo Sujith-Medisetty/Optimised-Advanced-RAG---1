@@ -4,7 +4,7 @@ import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "../api";
-import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem } from "../types";
+import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem, Usage } from "../types";
 import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum, useToast } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
@@ -92,6 +92,11 @@ function ToolRow({ info, ms, ok, meta }: { info?: Step; ms?: number; ok?: boolea
 }
 
 /** The turn laid out in the order it happened: each model call and each tool call, with its time and tokens. */
+function checkedCitations(c: Usage["citation_check"]): string {
+  if (!c || c.error) return "checked the citations (no change)";
+  return c.removed ? `checked the citations: took out ${c.removed} that did not back their sentence` : "checked the citations: all back their sentence";
+}
+
 function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean }) {
   const items: TimelineItem[] = m.usage?.timeline ?? m.timeline ?? (m.tools ?? []).map((t) => ({ kind: "tool" as const, id: t.id, name: t.name, ms: t.ms, ok: t.ok }));
   const tools = new Map((m.tools ?? []).map((t) => [t.id, t]));
@@ -119,7 +124,7 @@ function Timeline({ m, open, live }: { m: ChatMsg; open: boolean; live: boolean 
                       <div className="flex items-start gap-2.5">
                         <span className="size-5 rounded-md bg-accentsoft text-accent grid place-items-center shrink-0 mt-px"><Sparkles className="size-3" /></span>
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : t.action === "summary" ? "summarised the earlier chat" : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
+                          <div className="flex flex-wrap items-center gap-x-2"><span className="font-medium">Model call {t.n}</span><span className="text-muted">{t.action === "answer" ? "wrote the answer" : t.action === "summary" ? "summarised the earlier chat" : t.action === "citation check" ? checkedCitations(m.usage?.citation_check) : `chose ${t.tools.length > 1 ? `${t.tools.length} tools` : "a tool"}`}</span><span className="tabular text-muted ml-auto">{fmtMs(t.ms)}</span></div>
                           <div className="text-xs text-muted tabular mt-0.5">
                             in view {tok(promptTokens(t))}{t.cache_read_tokens ? ` (${tok(t.cache_read_tokens)} cached)` : ""} · new {tok(t.input_tokens + (t.cache_write_tokens ?? 0))} · wrote {tok(t.output_tokens)}
                           </div>

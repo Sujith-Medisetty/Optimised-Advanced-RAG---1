@@ -96,6 +96,8 @@ class AnswerRecord:
     trace: dict[str, Any] | None = None  # where the evidence went (eval/trace.py); None in runs made before traces
     retrieval: dict[str, Any] | None = None  # what the lookups returned (chunk ids), so a trace can be recomputed
     search: dict[str, Any] | None = None  # search-only runs: where the right passages ranked (eval/retrieval.py)
+    citation_check: dict[str, Any] | None = None  # the answer's own citation check, before it took any out:
+    # {removed, claims, citations, helpful} (None: the setting was off)
 
 
 # every change to a custom question set reads and writes it under this lock (see AdminStore.edit_qset); the server is

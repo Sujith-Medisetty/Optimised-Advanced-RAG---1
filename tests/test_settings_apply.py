@@ -43,6 +43,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "embed_max_rpm": (90, lambda c: type(c.rag.embedder).__name__ == "RateLimitedEmbedder"),
     "agent_skip_seen_passages": (True, lambda c: c.agent.cfg.skip_seen_passages is True),
     "agent_first_search": (True, lambda c: c.agent.cfg.first_search is True),
+    "agent_check_citations": (True, lambda c: c.agent.cfg.check_citations is True),
     "voyage_rerank_price_per_mtok": (0.05, lambda c: c.rag.settings.voyage_rerank_price_per_mtok == 0.05),
     "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06
                                     and c.rag.writer.embed_price_per_mtok == 0.06),  # uploads show their cost too

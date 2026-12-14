@@ -195,6 +195,10 @@ SPECS: list[Spec] = [
          "The system makes the first search itself, so the assistant answers one step sooner. Only the first message "
          "of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows "
          "accuracy holds.", "Search tuning", default=False, config=True),
+    Spec("agent_check_citations", "workspace", "bool", "Check citations before showing an answer",
+         "One more call to the chat model reads each answer with the passages it cites and leaves out any citation "
+         "that does not back its sentence (the sentence stays, without it). About 1,000 to 6,000 tokens and a few "
+         "seconds per answer.", "Search tuning", default=False, config=True),
     # ---- workspace: indexing and safety
     Spec("secrets_action", "workspace", "choice", "When a file contains a password or key",
          "The assistant must never see credentials that were left in a document.", "Safety",
