@@ -511,14 +511,16 @@ reviewer, P = plausible (not fully verified).
 
 ### Scripts and tests (reviewer 7)
 
-- [ ] S1 (C) `scripts/live_freshness_check.py` opens the saved chat-model key with no `permission.require`, and
+- [x] S1 (fixed 2026-12-14) (C) `scripts/live_freshness_check.py` opens the saved chat-model key with no `permission.require`, and
   imports a pytest helper that calls `pytest.skip` outside pytest.
 - [ ] S2 (P) `scripts/regression_gate.py --with-models` uses 8 workers (the docs' own numbers say 4).
-- [ ] S3 (C) `scripts/chunk_experiment.py clean` fails when a set's file was deleted (it loads the sets first).
-- [ ] S4 (C) Scripts import `store_path` from `rag.api.evals_view` (the re-export); move all users to
+- [x] S3 (fixed 2026-12-14) (C) `scripts/chunk_experiment.py clean` fails when a set's file was deleted (it loads the sets first).
+- [x] S4 (fixed 2026-12-14) (C) Scripts import `store_path` from `rag.api.evals_view` (the re-export); move all users to
   `rag.eval.results` and drop the re-export.
-- [ ] S5 (C) CI neither lints `scripts/` nor runs pytest in parallel.
-- [ ] S6 (C) Unused test helpers: `stack.zero_sparse`, `test_api.make_chat_stack`, `test_exactness._get`, the
+- [x] S5 (2026-12-14) CI now lints `scripts/`. Pytest stays serial there on purpose: a parallel run of all files
+  hung twice on this machine.
+- [x] S6 (2026-12-14: the three helpers removed, `test_experiment2.py` docstring fixed; `__all__` in
+  `tests/stack.py` kept, other tests import through it) Unused test helpers: `stack.zero_sparse`, `test_api.make_chat_stack`, `test_exactness._get`, the
   `__all__` in `tests/stack.py`. Stale docstrings: `test_experiment2.py`, `qdrant_env.py`.
 - [x] S7 (2026-12-14) `test_guide.py` now checks the "Who" column from the syntax tree. (Two older tests
   still cannot fail while the appendix test passes.)

@@ -54,8 +54,8 @@ def live_settings() -> Any:
 def run_sets(sets: list[str], judge_model: str, email: str) -> list[str]:
     """Answer, judge and citation-check every question of each set; returns the new run ids."""
     from rag.api.db import AppDB
-    from rag.api.evals_view import store_path
     from rag.eval.jobs import EvalJobs, RunRequest
+    from rag.eval.results import store_path
 
     s = live_settings()
     if not email:
@@ -77,11 +77,11 @@ def run_sets(sets: list[str], judge_model: str, email: str) -> list[str]:
 
 
 def compare(run_ids: list[str]) -> bool:
-    from rag.api.evals_view import latest_scores, list_runs, score_row, store_path
+    from rag.api.evals_view import latest_scores, list_runs, score_row
     from rag.app import embedding_identity
     from rag.eval.agent_eval import index_state
     from rag.eval.gate import check_answers, check_search, passed, table
-    from rag.eval.results import AdminStore
+    from rag.eval.results import AdminStore, store_path
     from rag.store.manifest import SqliteStore
 
     s = live_settings()

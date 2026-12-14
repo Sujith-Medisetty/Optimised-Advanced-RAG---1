@@ -29,10 +29,10 @@ from rag.eval.results import (
     compare,
     comparison_warnings,
     pass_rates,
+    store_path,
     summarize,
     verdict,
 )
-from rag.eval.results import store_path as store_path  # also imported from here by the server and scripts
 from rag.eval.trace import (
     MIN_QUOTE,
     DocView,

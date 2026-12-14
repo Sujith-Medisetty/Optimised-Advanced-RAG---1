@@ -13,7 +13,7 @@ from rag.embedding.hashing import HashingEmbedder
 from rag.index.base import ChunkRecord, Hit, SearchFilter, VectorIndex
 from rag.index.memory import InMemoryIndex
 from rag.index.qdrant_index import QdrantIndex
-from rag.index.text import SparseEncoder, SparseVector
+from rag.index.text import SparseEncoder
 from rag.ingest.chunker import ChunkerConfig
 from rag.ingest.pipeline import IngestConfig, chunk_markdown
 from rag.ingest.sync import EmbeddingCache
@@ -135,10 +135,6 @@ def assert_consistent(stack: Stack, doc_id: str = "d1") -> None:
             assert hit.payload.get(k) == v, f"payload {k!r} is stale for chunk ordinal {c.ordinal}"
         top = stack.raw_index.search_dense(stack.cache.get(c.embed_key) or [], None, 1)[0]
         assert top.score == __import__("pytest").approx(1.0, abs=1e-6), "stored vector does not match the cache"
-
-
-def zero_sparse() -> SparseVector:
-    return SparseVector((), ())
 
 
 __all__ = ["CFG", "DIM", "Stack", "make_stack", "observable", "assert_consistent", "CountingEmbedder",

@@ -347,12 +347,11 @@ def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]
 def run(args: dict[str, Any]) -> int:
     """Score one stored run. `args`: run_id, data_dir, email, judge {mode, effort}, metrics, workers,
     check_permission. Writes progress lines; returns the exit code."""
-    from rag.api.evals_view import store_path
     from rag.config import Settings
     from rag.eval import qsets
     from rag.eval.failures import explain
     from rag.eval.live_judge import open_judge
-    from rag.eval.results import AdminStore
+    from rag.eval.results import AdminStore, store_path
     from rag.store.manifest import SqliteManifest, SqliteStore
 
     data_dir = Path(args["data_dir"])

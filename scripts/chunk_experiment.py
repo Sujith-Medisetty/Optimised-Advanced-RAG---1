@@ -16,11 +16,10 @@ import sys
 import time
 from pathlib import Path
 
-from rag.api.evals_view import store_path
 from rag.config import Settings
 from rag.eval import chunk_exp, qsets
 from rag.eval.agent_eval import open_search, run_eval
-from rag.eval.results import AdminStore
+from rag.eval.results import AdminStore, store_path
 from rag.store.manifest import SqliteManifest, SqliteStore
 
 
@@ -44,6 +43,11 @@ def main() -> int:
     settings = Settings()
     store = AdminStore(store_path(settings.data_dir))
     try:
+        if args.action == "clean":  # needs no question set: a set whose file was deleted must not block the clean-up
+            for size in args.sizes:
+                chunk_exp.clean(settings, size)
+                print(f"deleted copy {size}")
+            return 0
         sets = {name: qsets.load(store, name) for name in args.sets}
         names = {f.lower() for _, requires, _ in sets.values() for f in requires}
         files = uploads(settings, names)
@@ -51,11 +55,6 @@ def main() -> int:
         if missing:
             print("not indexed in the live app:", ", ".join(sorted(missing)))
             return 1
-        if args.action == "clean":
-            for size in args.sizes:
-                chunk_exp.clean(settings, size)
-                print(f"deleted copy {size}")
-            return 0
         if args.action == "build":
             for size in args.sizes:
                 b = chunk_exp.build(settings, size, sorted(files.values()))

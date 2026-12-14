@@ -1,4 +1,5 @@
-"""Experiment 2 pieces: prompt v5, and the system making the first search itself (off unless switched on)."""
+"""Experiment 2 pieces: the answer instructions, and the system making the first search itself (off unless switched
+on)."""
 
 from __future__ import annotations
 

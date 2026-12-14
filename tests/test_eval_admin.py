@@ -14,7 +14,7 @@ from rag.api import evals_view
 from rag.eval import jobs as jobs_mod
 from rag.eval import permission
 from rag.eval.agent_eval import Answer, LiveAgent
-from rag.eval.results import AdminStore
+from rag.eval.results import AdminStore, store_path
 from test_api import H, as_user
 
 FACT = {"id": "q1", "group": "g", "question": "What is the limit?", "kind": "facts", "must_include": [["42"]]}
@@ -238,7 +238,7 @@ def test_an_estimate_says_when_it_is_only_an_assumption_and_hides_dollars_withou
 
 def test_an_estimate_learns_from_earlier_runs_of_the_same_set(stack: Any) -> None:
     _, ctx = stack
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     from rag.eval.results import AnswerRecord
 
     run = store.create_run("old", "mine", 1, {})
@@ -697,7 +697,7 @@ def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
     assert seen.get("effort") is None, "the run's effort is never handed to the judge (none chosen: its own)"
     run = c.get(f"/api/evals/{job['run_id']}").json()
     assert run["judge"]["id"].startswith("judge-model@high|") and run["judge"]["effort"] == "high"
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     try:
         assert jobs_mod.ledger(store)["today"]["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
     finally:
@@ -751,7 +751,7 @@ def test_a_run_can_be_renamed_tagged_archived_and_deleted(stack: Any, monkeypatc
 
 def test_several_runs_are_deleted_together_all_or_nothing_and_each_is_audited(stack: Any) -> None:
     _, ctx = stack
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     ids = [store.create_run(f"r{i}", "mine", 1, {}) for i in range(3)]
     store.close()
     c = admin(stack)
@@ -762,7 +762,7 @@ def test_several_runs_are_deleted_together_all_or_nothing_and_each_is_audited(st
     r = c.post("/api/evals/delete", json={"ids": ids[:2] + [ids[0]]}, headers=H)
     assert r.status_code == 200 and r.json()["deleted"] == 2
     assert [c.get(f"/api/evals/{i}").status_code for i in ids] == [404, 404, 200]
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     assert sum(a["action"] == "run deleted" for a in store.audits()) == 2
     store.close()
 
@@ -789,7 +789,7 @@ def test_the_options_list_gives_the_wizard_everything_it_offers(stack: Any) -> N
 
 def test_the_compare_view_warns_when_the_two_runs_are_not_alike(stack: Any) -> None:
     _, ctx = stack
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     from rag.eval.results import AnswerRecord
 
     def mk(label: str, workers: int, version: int) -> str:
@@ -935,7 +935,7 @@ def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
     _, ctx = stack
     run_id = finished_run(stack, monkeypatch)
     seen: list[dict[str, Any]] = []
-    path = evals_view.store_path(ctx.settings.data_dir)
+    path = store_path(ctx.settings.data_dir)
 
     def spawn(self: Any, args: dict[str, Any]) -> FakeRagasProcess:
         seen.append(args)
@@ -987,7 +987,7 @@ def test_compare_shows_ragas_changes_over_the_questions_both_runs_have(
     c = admin(stack)
     start(c)
     second = str(wait_job(ctx)["run_id"])
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     try:
         assert evals_view.compare_ragas(store, first, second) is None, "nothing to compare without RAGAS scores"
         qids = [r.qid for r in store.answers(first)]
@@ -1067,7 +1067,7 @@ def test_drafting_with_ragas_runs_our_checks_on_its_questions_and_counts_its_tok
     assert spawned[0][1] == "rag.eval.ragas_draft" and spawned[0][0]["n"] == 1
     q = c.get("/api/evals/sets/mine").json()["items"][0]
     assert q["status"] == "pending" and q["group"] == "ragas-single-hop" and q["must_include"] == [["45 days"]]
-    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    store = AdminStore(store_path(ctx.settings.data_dir))
     try:
         assert sum(t for t, _ in store.spend_rows("draft")) >= 50_000, "RAGAS's own tokens count in the day's spend"
     finally:

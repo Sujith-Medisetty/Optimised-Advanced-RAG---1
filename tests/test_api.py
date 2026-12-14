@@ -307,13 +307,6 @@ def test_tables_can_be_uploaded_and_joined_through_the_agent_tools(stack: Any) -
 
 
 # --------------------------------------------------------------------------------------------- chat
-def make_chat_stack(stack: Any, steps: list[Any]) -> tuple[Scripted, TestClient, Any]:
-    _, ctx = stack
-    fake = Scripted(steps)
-    ctx.agent.llm = fake
-    return fake, as_user(stack, "alice"), ctx
-
-
 def test_chat_streams_tool_steps_text_and_numbered_sources(stack: Any) -> None:
     _, ctx = stack
     fake = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund window for physical goods"})),

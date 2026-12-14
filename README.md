@@ -247,7 +247,8 @@ Changing a password or resetting it signs out every other device.
   time, tokens or cost fell at least 5% AND none of them rose more than 5%; else *inconclusive*. Accuracy is the gate;
   speed and cost are optimised inside it. Runs scored by an older scorer are re-marked with
   `scripts/regrade.py`.
-* **Scripts:** `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model;
+* **Scripts:** `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model
+  (it uses the owner's saved model key, so it needs the owner's permission first: `rag eval-allow`);
   `scripts/chunk_experiment.py` compares passage sizes on copies of the index. They spend the owner's keys and need their yes. Results and
   decisions are in `docs/EXPERIMENT-LOG.md`; the rest of the plan is in `docs/TODO-FUTURE.md`.
 

@@ -119,11 +119,6 @@ def _all_blocks(doc: Doc) -> list[tuple[int, int]]:
     return out
 
 
-def _get(doc: Doc, loc: tuple[int, int]) -> Block:
-    si, bi = loc
-    return doc.preamble[bi] if si < 0 else doc.sections[si].blocks[bi]
-
-
 def _with_blocks(doc: Doc, si: int, blocks: tuple[Block, ...]) -> Doc:
     if si < 0:
         return replace(doc, preamble=blocks)

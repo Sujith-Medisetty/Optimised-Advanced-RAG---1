@@ -32,6 +32,7 @@ from rag.api.settings import SettingsService
 from rag.api.vault import load_box
 from rag.app import build_app
 from rag.config import Settings
+from rag.eval import permission
 
 H = {"X-Requested-With": "rag-ui"}
 
@@ -129,6 +130,11 @@ def main() -> int:
     p.add_argument("--out", default="")
     a = p.parse_args()
     real = Settings()  # type: ignore[call-arg]
+    try:
+        permission.require(real.data_dir)  # this opens the owner's saved model key: only with the owner's yes
+    except permission.EvalPermissionError as exc:
+        print(exc)
+        return 1
     db = AppDB(real.data_dir / "app.db")
     prefs = SettingsService(db, load_box(real.settings_key, real.data_dir), real)
     owner = next((u for u in db.users() if u.is_admin and not u.disabled), None)
@@ -140,7 +146,11 @@ def main() -> int:
     setup = replace(setup, thinking_effort=a.effort)
     from qdrant_env import require_server  # the test Qdrant, never the production collections
 
-    url = require_server()
+    try:
+        url = require_server()
+    except BaseException as exc:  # the helper is written for pytest: with no server it "skips", which here is a crash
+        print(f"no test Qdrant server to run against ({exc})")
+        return 1
     results: dict[str, list[list[dict[str, Any]]]] = {}
     for prompt in a.prompts:
         for i in range(a.repeats):

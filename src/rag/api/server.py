@@ -55,6 +55,7 @@ from rag.eval.jobs import (
 )
 from rag.eval.jobs import estimate as estimate_run
 from rag.eval.questions import parse_question, question_dict
+from rag.eval.results import store_path as eval_store_path
 from rag.interfaces import EmbeddingError
 from rag.store.manifest import DocMeta
 from rag.tools import Tools
@@ -284,7 +285,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0),
                             MemoryService(db, load_box(settings.settings_key, settings.data_dir)),
-                            EvalJobs(settings, evals_view.store_path(settings.data_dir)))
+                            EvalJobs(settings, eval_store_path(settings.data_dir)))
         mgr.start()
         try:
             yield
