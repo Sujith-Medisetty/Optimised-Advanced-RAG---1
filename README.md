@@ -27,7 +27,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
-      effort); answer prompt v12 is the only version (a new one sits beside it only for its test run)
+      effort); answer prompt v12 is live; v15 sits beside it only for its test run (a new version never stays beside it)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: a real Postgres server, a real
       Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
