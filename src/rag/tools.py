@@ -282,8 +282,10 @@ class Tools:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
     def describe_table(self, path: str, sheet: str | None = None) -> dict[str, Any]:
-        """Columns (name and type), row count and the first rows of an indexed CSV/TSV/XLSX file. Call this before
-        writing a query_table query. For a workbook, `sheet` picks the worksheet (default: the first)."""
+        """Columns (name and type), row count, the first rows and data notes of an indexed CSV/TSV/XLSX file. Call
+        this before writing a query_table query. The data notes are measured over every row: numbers or dates stored
+        as text that need cleaning (thousands separators, other formats, "N/A"), repeated ids, and the values of
+        short columns; handle them in the query. For a workbook, `sheet` picks the worksheet (default: the first)."""
         found = self._doc_by_path(path)
         if not found or found[0].source_kind != "data":
             return {"error": f"{path!r} is not an indexed data file you can access"}

@@ -678,3 +678,22 @@ holds (the stored answers are shorter wordings of the same values). Each questio
 tokens to draft) with "Check citations" off, judged by meaning. The app holds no workbook yet: the SEC's
 `Financial_Report.xlsx` for the PepsiCo 2022 10-K (one sheet per statement, the same numbers as the PDF in the app)
 refused an automated download without a contact email, so it is downloaded in a browser.
+
+## 2026-12-14 · First graded table questions: most "fails" were wrong answer keys
+**Run:** the "test table" set (10 questions drafted from orders, customers and exchange rates), answered by
+MiniMax-M3.1-Flash, judged by the saved judge: 4 passed, 6 failed. Every failure was re-run both ways in DuckDB, no
+keys used.
+
+| Question | Finding |
+|---|---|
+| draft-3, draft-9, draft-10 | The assistant's numbers are right to the cent; the keys' plain `TRY_CAST(amount AS DOUBLE)` dropped the 9,996 amounts written "4,618.44" |
+| draft-3, draft-4 | The keys added amounts in 9 currencies together (70% of 2024's orders are not in dollars); in dollars the top category is Movies, not Beauty |
+| draft-7, draft-8 | The assistant used all 12 lookups learning the data (repeated customers, amounts as text) and gave no number; the questions were unclear too: 15,027 customers are listed twice with different tiers |
+
+Real score 8 of 10. **Cause:** the writer saw 5 rows and its check saw the same 5. **Changes:** data notes measured
+over every row in `describe_table` and on the writer's cards (`tables_profile.py`); writing rules for separators,
+currencies and repeated ids; the check is now a second query written from the question alone whose result must
+agree; table-only answers are no longer citation-checked sentence by sentence or RAGAS-scored; stored answers keep
+each source's kind (they did not, so "cited the right file" could not count real runs). The set's keys were corrected
+(draft-3 and draft-4 reworded to convert to dollars) and draft-7 and draft-8 removed. Not yet measured: whether the
+notes cut the assistant's lookups, and how many drafts the second query rejects.

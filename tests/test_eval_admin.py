@@ -177,8 +177,9 @@ def test_drafting_from_a_spreadsheet_and_a_document_computes_each_tables_answer(
 
     class Writer(FakeJudge):
         def ask(self, system: str, prompt: str) -> str:
-            if system.startswith("You check test questions about spreadsheets"):
-                return json.dumps([{"n": i, "right": True} for i in range(1, prompt.count("QUESTION:") + 1)])
+            if system.startswith("You answer test questions about spreadsheets with SQL"):  # the second query
+                asked = prompt.split("Questions:\n\n")[1].splitlines()
+                return json.dumps([{"n": i, "sql": "SELECT COUNT(*) AS n FROM orders"} for i in range(1, len(asked) + 1)])
             if "SQL name" in system:  # the table drafter
                 assert "order_id" in prompt and "Table `" in prompt, "the model saw the table's columns"
                 return json.dumps([{"question": "How many orders are in the shop's order list?",
@@ -204,6 +205,7 @@ def test_drafting_from_a_spreadsheet_and_a_document_computes_each_tables_answer(
     items = c.get("/api/evals/sets/mine").json()["items"]
     tabled = [q for q in items if q["group"] in ("drafted-table", "drafted-doc-and-table")]
     assert tabled and all(q["expected"] == "7" and "orders.csv" in q["source"] for q in tabled)
+    assert "kept unchecked" not in (job.get("message") or ""), "every table question was confirmed by a second query"
     assert any(q["group"] == "drafted-facts" for q in items), "the document's questions are drafted in the same run"
     ragas = c.post("/api/evals/sets/mine/draft/estimate", json={**body, "file_ids": [sheet["id"]], "source": "ragas"},
                    headers=H)
@@ -543,6 +545,46 @@ def test_after_the_last_answer_the_bar_counts_checks_two_per_answer_not_answers(
     assert seen.get("status") == "checking" and seen["total"] == 8 and seen["active"], \
         "4 answers, each judged and citation-checked: 8 checks, shown as checks"
     assert wait_job(ctx)["status"] == "done"
+
+
+def test_answers_drawn_only_from_tables_are_judged_but_not_citation_checked_or_ragas_scored(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import jobs, live_judge
+
+    _, ctx = stack
+    prompts: list[str] = []
+
+    class Seeing(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            prompts.append(prompt)
+            if "Passages the answer cites" in prompt:
+                return json.dumps({"sentences": [{"s": 1, "label": "supported", "helps": {"1": True}}]})
+            return super().ask(system, prompt)
+
+    def answer(q: str) -> Answer:  # q0 from a table query, q1 from a document
+        table = q.endswith("0")
+        src = ({"n": 1, "kind": "table", "path": "orders.csv", "passage": "SELECT 42\n| 42 |", "snippet": "x"}
+               if table else {"n": 1, "path": "a.md", "passage": "It is 42.", "snippet": "x"})
+        return Answer(text="It is 42 [1].", usage={"input_tokens": 1000}, sources=[src])
+
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Seeing())
+    fake_live(monkeypatch, answer)
+    c = admin(stack)
+    make_set(c, questions=[{**FACT, "id": "q0", "question": "Question 0"}, {**FACT, "id": "q1", "question": "Question 1"}])
+    assert start(c, judge={"mode": "saved"}, citations=True).status_code == 200
+    job = wait_job(ctx)
+    run = c.get(f"/api/evals/{job['run_id']}").json()
+    assert run["judge"]["answers_judged"] == 2, "both answers are judged against their expected answer"
+    assert sum("Passages the answer cites" in p for p in prompts) == 1, "only the document answer is citation-checked"
+    assert "1 answers drawn only from tables were not citation-checked" in job["message"]
+    store = ctx.evals.store()
+    try:
+        kept = {r.qid: r.sources[0] for r in store.answers(job["run_id"])}
+        assert kept["q0"].get("kind") == "table" and kept["q1"].get("kind") != "table", \
+            "a stored answer keeps which of its sources are table query results"
+        assert jobs.ragas_count(store, job["run_id"]) == 1, "RAGAS reads passages: the table answer is left out"
+    finally:
+        store.close()
 
 
 def test_stop_during_the_citation_check_ends_the_job_stopped_not_failed() -> None:

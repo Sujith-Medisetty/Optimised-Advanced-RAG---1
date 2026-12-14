@@ -107,7 +107,7 @@ src/rag/
   interfaces.py     Parser and Embedder contracts (VectorIndex in index/base.py, Reranker in search/rerank.py)
   tools.py          the toolbox the assistant, MCP and `rag tool` call
   tables.py         CSV/Excel → Parquet → DuckDB; tables_build.py converts, tables_worker.py runs one query
-                    (each in its own process)
+                    and tables_profile.py measures the data notes (each in its own process)
   credentials.py    whose key a call runs with (a per-request context)
   thinking.py       removes a reasoning model's <think> text from a reply (every reader of model replies)
   usage.py          counts what one answer spends: Voyage tokens and search time per step
@@ -473,8 +473,16 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
 ```
 
 - **Index:** one summary per file (per sheet for Excel). Search finds the right table through it.
-- **Answer:** `describe_table` (columns, types, samples) → `query_table` (read-only SQL over the whole file) or
-  `query_tables` (joins several files, each its own table). SELECT only.
+- **Answer:** `describe_table` (columns, types, samples and data notes) → `query_table` (read-only SQL over the whole
+  file) or `query_tables` (joins several files, each its own table). SELECT only.
+- **Data notes** (`tables_profile.py`, its own process like a query: 600 MB DuckDB limit, killed past 1.5 GB). The first
+  rows hide most of what makes a table hard, so every row is read once and what a correct query must handle is kept
+  beside the Parquet copy: numbers stored as text and how many are written with separators ("4,618.44") or are not
+  numbers ("N/A"); dates as text and every format used ("2019-01-02", "31/12/2025", "Sep 30, 2025"); empty cells;
+  ids in the first column that repeat; the values of columns with at most 30 of them (statuses, currencies, with a
+  warning that different currencies cannot be added). Worked out at upload, or on the first `describe_table` for a
+  file uploaded before 2026-12-14; 21M rows took 20 s and 0.9 GB, a 1.5M-row file 1 s. A file that cannot be
+  profiled is still described, without notes. The question writer's table cards show the same notes (section 13.7).
 - **The file is the source of truth.** The Parquet copy is named after the file's size and modified time; edit the
   file and the next query rebuilds it.
 - **Two conversion paths.** Small files and all Excel files are streamed through the secret redactor **cell by
@@ -1421,7 +1429,8 @@ with the PDF's own text layer page by page.
 ### 13.6 RAGAS: a second opinion
 
 RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own grades; it never
-replaces them.
+replaces them. Answers drawn only from spreadsheet queries are not scored: RAGAS's metrics read passages, and a table
+answer's numbers are checked against its question's computed answer (the judge) instead.
 
 #### Install and isolation
 
@@ -1538,9 +1547,14 @@ The same model writes and checks, so a blind spot can pass both layers: **skim d
 `eval/table_draft.py`, in the same job as the documents (one progress bar, the same retries, top-up rounds and
 limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through `FilesDrafter`).
 
-- **What the model sees:** each table's columns and types, row count and first 5 rows: what the assistant's
-  `describe_table` shows, credentials masked the same way, never the whole table. A workbook is one table per
-  worksheet with rows.
+- **What the model sees:** each table's columns and types, row count, first 5 rows and **data notes** (measured over
+  every row, section 5): what the assistant's `describe_table` shows, credentials masked the same way, never the
+  whole table. A workbook is one table per worksheet with rows.
+- **Rules it is given:** count every value a careful reader would count (remove separators before converting, read
+  every date format, treat what the notes call missing as missing); never add amounts in different currencies (keep
+  to one, or convert with an exchange-rate table and say which); write into the question every choice its answer
+  depends on (which rate or date, whether a repeated id counts once), and ask something else when repeated or
+  conflicting rows would need a long explanation.
 - **What it writes:** the question and the **one read-only SQL query** that answers it.
 - **The key is computed:** the query runs in the assistant's own table engine (`tables.query_many`: read-only,
   10-second limit). Its result becomes the expected answer and the key facts (each value written as an answer would:
@@ -1562,9 +1576,20 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 - **The dialog's settings:** how many, difficulty, "Exact facts" (every answered table question), "Not in the
   document" (here: the tables cannot answer it), double-check and your own instructions all apply. "Explanations"
   and RAGAS are for documents only: RAGAS writes from text and cannot write or run a query.
-- **Check** (when double-checking is on): one call reads each question with the columns, the query and its result,
-  and keeps it only if the query computes exactly what the question asks: the same rows, measure, period and grouping,
-  one clear answer. For "cannot answer": only if the tables truly cannot answer it.
+- **Check: a second query must get the same answer** (when double-checking is on; self-consistency, the way
+  text-to-SQL test sets are checked). One call gets the tables, the data notes and the questions alone, **never the
+  first query**, and writes its own query for each; the code runs it and keeps the question only when both results
+  agree: the key's rows, in order, each value found in the second query's row (numbers equal up to the rounding of
+  the less precise one, so 705.55 and 705.5523 agree; text ignoring case; extra columns allowed; a share as 14.54
+  and as 0.1454 does not agree). Left out: "a second query, written separately, got a different answer" (an unclear
+  question, or a wrong query), "a second query found the tables cannot answer it", "the second query did not run".
+  For "cannot answer" questions: kept only when the second call also finds the tables cannot answer it. Same cost
+  as before: one write call and one check call per batch.
+- **Why** (2026-12-14, the first graded run of drafted table questions, 10 answers by MiniMax-M3.1-Flash): 6 failed,
+  but re-running both queries showed the assistant right in 4. Two keys dropped the 9,996 amounts written
+  "4,618.44" (a plain cast reads them as nothing), two added amounts in 9 currencies together (converted to dollars,
+  the top category was Movies, not Beauty), and two asked "which tier" when 15,027 customers are listed twice with
+  two tiers. The first writer saw 5 rows and its check saw the same 5, so neither could notice.
 - **Documents and spreadsheets together:** the questions are shared out by number of files, and what the documents'
   text cannot support goes to the tables. Explanation questions are written from documents only. RAGAS writes from
   documents only.
@@ -1709,6 +1734,10 @@ into a table.
 
 ### 13.10 Citation quality
 
+Answers drawn only from spreadsheet queries are not checked here (`citations.table_only`): their sentences cite query
+results, whose numbers the judge checks against the question's computed answer, and whether they cite the right
+files is counted for free (section 13.11). The run's message says how many were left out.
+
 Checks that an answer's citations back what it says (`src/rag/eval/citations.py`), with the industry standard:
 **ALCE citation recall and precision** (Gao et al., 2023, "Enabling Large Language Models to Generate Text with
 Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: RAGAS faithfulness checks claims against
@@ -1826,7 +1855,7 @@ from the stored answers: no model and no keys, so older runs show it too.
 | Used every lookup allowed | Answers that hit the lookup limit (*Maximum lookups per answer*) |
 | Answered without looking anything up | Right for refusals and off-topic requests; for a document question the answer did not come from the documents |
 | Table questions answered with a table tool | A question is a table question when its `source` names a table file, or its set uses only table files |
-| Table answers citing the right file | The answer's sources include every spreadsheet its question names (a worksheet counts as its workbook); counted for questions that name their files and expect an answer |
+| Table answers citing the right file | The answer's table query results include every spreadsheet its question names (a worksheet counts as its workbook); counted for questions that name their files and expect an answer. Stored answers keep each source's kind since 2026-12-14; older runs' table sources are known by their file name |
 | Cost per answer | The model's cost per answer, once its prices are set |
 
 Each answer also lists its **steps**: every tool call in order, with what it asked. Since 2026-12-13 the activity

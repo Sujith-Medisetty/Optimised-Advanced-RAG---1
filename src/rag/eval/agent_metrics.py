@@ -13,11 +13,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from rag.eval.citations import TABLE_FILES, is_table_source
 from rag.eval.questions import EvalQuestion
 from rag.eval.results import AnswerRecord, percentile
 
 TABLE_TOOLS = ("query_table", "query_tables", "describe_table")
-TABLE_FILES = (".csv", ".tsv", ".xlsx")
 
 
 def is_table_question(q: EvalQuestion | None, required: list[str]) -> bool | None:
@@ -40,7 +40,7 @@ def cited_right_files(r: AnswerRecord, q: EvalQuestion | None) -> bool | None:
     wanted = {s.split("#")[0].strip().lower() for s in q.sources() if s.lower().split("#")[0].endswith(TABLE_FILES)}
     if not wanted:
         return None
-    cited = {Path(str(p)).name.lower() for s in r.sources if s.get("kind") == "table"
+    cited = {Path(str(p)).name.lower() for s in r.sources if is_table_source(s)
              for p in [s.get("path"), *(s.get("paths") or [])] if p}
     return wanted <= cited
 

@@ -23,8 +23,8 @@ diagrams, the design decisions, and every setting and web route in the appendice
       (each fail re-judged, RAGAS as a second opinion), Evals page where admins start, watch, judge and compare runs
       (results and decisions in `docs/EXPERIMENT-LOG.md`, the plan in `docs/TODO-FUTURE.md`)
 - [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person), spreadsheets
-      included (the answer key is computed by running the question's query; joins and document-and-table questions),
-      and a safety set of 33 prompt-injection, leak and off-topic questions
+      included (the answer key is computed by running the question's query, and a second query written from the
+      question alone must get the same answer; joins and document-and-table questions), and a safety set of 33 prompt-injection, leak and off-topic questions
 - [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now) and a regression
       check (`scripts/regression_gate.py`: security tests, failure and backup drills, dependency scan; with the
       owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
@@ -201,7 +201,8 @@ Changing a password or resetting it signs out every other device.
   replacement must be the same file type; it keeps the file's name, re-embeds only the passages that changed, and
   keeps only the new version (old text and vectors no passage uses any more are deleted).
 * **What can be added.** PDF, Word (.docx), PowerPoint (.pptx), HTML, Markdown, reStructuredText and text are read
-  as documents; CSV, TSV and Excel (.xlsx) as tables (answered with exact SQL). Email (.eml) and old Excel (.xls) are
+  as documents; CSV, TSV and Excel (.xlsx) as tables (answered with exact SQL; each table's data notes, measured
+  over every row at upload, tell the assistant which values need cleaning, such as "4,618.44" or "N/A"). Email (.eml) and old Excel (.xls) are
   refused at upload, before any key check: save them as PDF, text or .xlsx.
 * **Attach files in chat** with the paperclip (or drop or paste them; up to 5 per message). They are added to your own
   files, and the question waits (up to 4 minutes) until they have been read.

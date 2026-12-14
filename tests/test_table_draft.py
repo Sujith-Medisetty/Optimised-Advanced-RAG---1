@@ -1,6 +1,7 @@
 """Questions drafted for spreadsheets (to-do Tb4): the model writes the question and its SQL, the answer key is
-computed by running that SQL read-only, and drafts that cannot be checked are left out with their reason. Real
-tables (CSV and a two-sheet workbook) through the real table engine; the model is scripted."""
+computed by running that SQL read-only, a second query written from the question alone must get the same answer, and
+drafts that cannot be checked are left out with their reason. Real tables (CSV and a two-sheet workbook) through the
+real table engine; the model is scripted."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import pytest
 
 from rag import tables
 from rag.eval.draft import Options, Piece, build_units, draft_set
-from rag.eval.table_draft import Table, TableDrafter, drafter_for, fmt, join_pairs
+from rag.eval.table_draft import Table, TableDrafter, drafter_for, fmt, join_pairs, same_result, same_value
 
 POLICY = ("# Refund policy\n\n## Large orders\n\nOrders over 300 EUR need a manager's approval before they ship. "
           "Customers in the gold tier get free shipping on every order. " * 3)
@@ -42,7 +43,8 @@ def make_tables(tmp: Path) -> list[Table]:
             found.append((name, path, sheet, info))
     names = tables.table_names([tables.TableRef(p, s) for _, p, s, _ in found])
     return [Table(n, str(p), s, sql, tuple((c["name"], c["type"]) for c in i["columns"]), i["rows"],
-                  tuple(tuple(r) for r in i["sample"])) for (n, p, s, i), sql in zip(found, names, strict=True)]
+                  tuple(tuple(r) for r in i["sample"]), tuple(i.get("data_notes") or ()))
+            for (n, p, s, i), sql in zip(found, names, strict=True)]
 
 
 def runner(tmp: Path) -> Any:
@@ -57,16 +59,29 @@ def by_name(tabs: list[Table], name: str) -> Table:
 
 
 class Writer:
-    """Writes the given items for every table job; the query check answers `right` for every item unless told."""
+    """Writes the given items for every table job. The second query (the check) writes each question's own query
+    again, unless the question's number is in `wrong`: then a query with another answer, or for a "cannot answer"
+    question a query that answers it. A question without a query is one the second call says it cannot answer."""
 
     def __init__(self, items: list[dict[str, Any]], wrong: frozenset[int] = frozenset()) -> None:
-        self.items, self.wrong, self.prompts = items, wrong, []
+        self.items, self.wrong, self.prompts, self.seconds = items, wrong, [], []
 
     def __call__(self, system: str, prompt: str) -> str:
         self.prompts.append(prompt)
-        if system.startswith("You check test questions about spreadsheets"):
-            n = prompt.count("QUESTION:")
-            return json.dumps([{"n": i, "right": i not in self.wrong} for i in range(1, n + 1)])
+        if system.startswith("You answer test questions about spreadsheets with SQL"):
+            self.seconds.append(prompt)
+            assert "SELECT" not in prompt.split("Questions:")[1], "the second call never sees the first query"
+            asked = [line.split(". ", 1)[1] for line in prompt.split("Questions:\n\n")[1].splitlines() if ". " in line]
+            out = []
+            for n, question in enumerate(asked, 1):
+                it = next(i for i in self.items if i["question"] == question)
+                if n in self.wrong:
+                    out.append({"n": n, "sql": "SELECT 123456"})
+                elif it.get("sql"):
+                    out.append({"n": n, "sql": it["sql"]})
+                else:
+                    out.append({"n": n, "cannot": "missing"})
+            return json.dumps(out)
         return json.dumps(self.items)
 
 
@@ -82,6 +97,16 @@ def test_the_answer_key_is_computed_by_running_the_query_not_written_by_the_mode
     assert q["group"] == "drafted-table" and q["source"] == "orders.csv" and q["status"] == "pending"
     assert "SELECT SUM(amount) FROM orders" in q["notes"] and "computed by running" in q["notes"]
     assert "orders" in write.prompts[0] and "order_id" in write.prompts[0], "the model saw the table's columns"
+
+
+def test_the_writer_and_the_second_query_see_the_data_notes_measured_over_every_row(tmp_path: Path) -> None:
+    tabs = make_tables(tmp_path)
+    orders = by_name(tabs, "orders")
+    assert any("currencies cannot be added" in n for n in orders.notes)
+    write = Writer([{"question": "What is the largest single order amount?", "sql": "SELECT MAX(amount) FROM orders"}])
+    draft_set(write, [], Options(n=1, kinds=("facts",)), [], drafter=TableDrafter([orders], runner(tmp_path)),
+              workers=1)
+    assert all("Data notes (measured over every row):" in p for p in write.prompts)
 
 
 def test_difficulty_is_described_for_tables_not_for_reading_text(tmp_path: Path) -> None:
@@ -112,15 +137,45 @@ def test_queries_that_fail_change_data_find_nothing_or_list_too_much_are_left_ou
     assert len(tables.query(tmp_path / "orders.csv", "SELECT * FROM t", cache_dir=tmp_path / "cache")["rows"]) == 12
 
 
-def test_the_check_drops_a_query_that_does_not_answer_its_question(tmp_path: Path) -> None:
+def test_a_question_is_kept_only_when_a_second_query_written_from_the_question_alone_gets_its_answer(
+        tmp_path: Path) -> None:
     tabs = make_tables(tmp_path)
     write = Writer([{"question": "What is the largest single order amount?", "sql": "SELECT MAX(amount) FROM orders"},
-                    {"question": "What is the smallest single order amount?", "sql": "SELECT MAX(amount) FROM orders"}],
+                    {"question": "What is the smallest single order amount?", "sql": "SELECT MAX(amount) FROM orders"},
+                    {"question": "What is the average order amount in euros?",
+                     "sql": "SELECT AVG(amount) FROM orders WHERE currency = 'EUR'"}],
                    wrong=frozenset({2}))
     d = TableDrafter([by_name(tabs, "orders")], runner(tmp_path))
-    res = draft_set(write, [], Options(n=2, kinds=("facts",)), [], drafter=d, workers=1)
-    assert [q["question"] for q in res.drafted] == ["What is the largest single order amount?"]
-    assert res.dropped["the query does not answer the question as asked"] >= 1
+    res = draft_set(write, [], Options(n=3, kinds=("facts",)), [], drafter=d, workers=1)
+    assert [q["question"] for q in res.drafted] == ["What is the largest single order amount?",
+                                                    "What is the average order amount in euros?"]
+    assert res.dropped["a second query, written separately, got a different answer (the question is unclear or a "
+                       "query is wrong)"] >= 1
+    assert write.seconds, "the check is a second call"
+
+
+def test_a_second_query_that_finds_the_question_unanswerable_or_does_not_run_drops_it(tmp_path: Path) -> None:
+    tabs = make_tables(tmp_path)
+    d = TableDrafter([by_name(tabs, "orders")], runner(tmp_path))
+    job = d.plan(Options(n=1, kinds=("facts",)))[0][0]
+    it = {"question": "How many orders?", "_rows": [[12]]}
+    assert d._agrees(job, it, {"n": 1, "cannot": "x"}) == "a second query found the tables cannot answer it"  # noqa: SLF001
+    assert d._agrees(job, it, {"n": 1, "sql": "SELEC 1"}) == "the second query did not run"  # noqa: SLF001
+    assert d._agrees(job, it, {"n": 1, "sql": "SELECT COUNT(*) AS orders FROM orders"}) == ""  # noqa: SLF001
+
+
+@pytest.mark.parametrize(("key", "other", "same"), [
+    ([[705.55]], [[705.5523]], True),  # rounded by one query, not by the other
+    ([[1251313902.2]], [[1252294815.78]], False),  # the "4,618.44" amounts dropped by one query
+    ([["Beauty", 1251313902]], [["beauty", 1251313902.2, 108238]], True),  # case, rounding, an extra column
+    ([["paypal", 705.55], ["card", 702.77]], [["paypal", 705.55], ["cod", 702.62]], False),  # another order
+    ([["paypal", 705.55]], [["paypal", 705.55], ["card", 702.77]], True),  # the key's rows come first
+    ([[14.54]], [[0.1454]], False),  # a share as a percentage and as a fraction is not the same answer
+])
+def test_two_results_are_the_same_answer_up_to_rounding_case_and_extra_columns(key: Any, other: Any,
+                                                                                 same: bool) -> None:
+    assert same_result(key, other) is same
+    assert same_value("1,859", 1859)
 
 
 def test_the_plan_covers_every_table_joins_tables_that_share_a_column_and_mixes_in_documents(tmp_path: Path) -> None:

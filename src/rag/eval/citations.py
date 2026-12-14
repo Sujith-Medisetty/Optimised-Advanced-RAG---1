@@ -189,6 +189,24 @@ def _norm(text: str) -> str:
     return " ".join(_MARK.sub(" ", text).split()).lower()
 
 
+TABLE_FILES = (".csv", ".tsv", ".xlsx")
+
+
+def is_table_source(s: dict[str, Any]) -> bool:
+    """A cited query result over spreadsheets (not a search hit on a spreadsheet's indexed summary). Runs stored before
+    2026-12-14 kept no "kind": their table sources are known by the file they name."""
+    if s.get("kind") is not None:
+        return s.get("kind") == "table"
+    return bool(s.get("paths")) or str(s.get("path") or "").lower().split("#")[0].endswith(TABLE_FILES)
+
+
+def table_only(sources: Sequence[dict[str, Any]]) -> bool:
+    """An answer drawn only from spreadsheet queries. Its sentences cite query results, not passages: whether its
+    numbers are right is checked against the question's computed answer (the judge), whether it cites the right files
+    by code (agent_metrics); the sentence-by-sentence citation check and RAGAS's passage metrics are for text."""
+    return bool(sources) and all(is_table_source(s) for s in sources)
+
+
 def passages_of(sources: Sequence[dict[str, Any]], find: Callable[[str], list[tuple[int, int, str]]]) -> dict[int, str]:
     """Each cited source's full passage. Stored with the answer since citation version 1 ("passage"); for older runs,
     `find(path)` gives the indexed passages of that file as (first page, last page, text), and the one holding the

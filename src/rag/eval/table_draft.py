@@ -67,6 +67,7 @@ class Table:
     columns: tuple[tuple[str, str], ...]  # (name, type)
     rows: int
     sample: tuple[tuple[Any, ...], ...]
+    notes: tuple[str, ...] = ()  # tables.data_notes: what a correct query must handle, measured over every row
 
     @property
     def label(self) -> str:
@@ -80,6 +81,8 @@ class Table:
                  "| " + " | ".join(n for n, _ in cols) + " |"]
         for row in self.sample:
             lines.append("| " + " | ".join(_cell(v) for v in list(row)[: len(cols)]) + " |")
+        if self.notes:
+            lines += ["Data notes (measured over every row):", *(f"- {n}" for n in self.notes)]
         return "\n".join(lines)
 
 
@@ -156,7 +159,8 @@ def join_pairs(tables: Sequence[Table]) -> list[tuple[Table, Table]]:
 
 # ------------------------------------------------------------------------------------------------ prompts
 _RULES = """You write test questions about spreadsheets for a question-answering system that can run SQL over them.
-You see each table's SQL name, columns with types, row count and first rows: never the whole table.
+You see each table's SQL name, columns with types, row count, first rows and data notes: never the whole table.
+The data notes are measured over every row; the first rows alone hide most of what makes a table hard.
 Return a JSON array and nothing else. Each item has:
 - "question": what a real person would type into a chat box, in everyday words, naming the file or its subject (not
   the SQL name unless it reads naturally), with ONE clear answer;
@@ -164,6 +168,14 @@ Return a JSON array and nothing else. Each item has:
   rows and 4 columns: aggregate (COUNT, SUM, AVG, MIN, MAX, GROUP BY with ORDER BY and LIMIT) instead of listing.
   Text columns (VARCHAR) may hold numbers or dates as text: TRY_CAST them before computing. Break ties in ORDER BY so
   exactly one answer is right.
+- The query counts every value a careful reader would count: where the notes say numbers are written with
+  separators or signs, remove them before converting; read dates in every format the notes list; treat what the
+  notes call missing as missing.
+- Never add or average amounts in different currencies: keep to one currency, or convert with an exchange-rate
+  table, and say which in the question.
+- Put into the question every rule its answer depends on that a reader could choose differently: which exchange
+  rate or date, whether a repeated id counts once. When repeated or conflicting rows make the answer depend on a
+  choice the question would have to explain at length, ask something else.
 Ask about what the rows hold: totals, counts, averages, the largest or smallest, a value for a given row or group,
 a share or a difference; vary the kinds across the list. Never ask about column names, types or row order, and
 never put the SQL or the answer in the question."""
@@ -194,15 +206,48 @@ _LEVEL = {  # what difficulty means for a table (the document drafter's wording 
             "(blanks, numbers written as text). Never a question answered by reading one cell.",
 }
 
-_REVIEW = """You check test questions about spreadsheets before they are used. You get the tables' columns, then
-items. An item has a QUESTION, the SQL query that computes its answer and the query's RESULT; some also have
-DOCUMENT WORDS the query must use.
-"right" is true only when the SQL computes exactly what the QUESTION asks: the same rows (no condition missing, and
-none added that the question does not imply), the same measure, period and grouping, using the DOCUMENT WORDS' value
-when given, and the question has one clear answer that a careful person would also get from these tables. A
-question with two reasonable readings that give different answers is not right.
-An item marked CANNOT ANSWER is "right" only when these tables truly cannot answer it.
-Return a JSON array and nothing else: [{"n": 1, "right": true or false}, ...]"""
+_SECOND = """You answer test questions about spreadsheets with SQL, to check them before they are used. You get the
+tables (SQL name, columns, row count, first rows and data notes measured over every row), for some questions a document
+passage, then numbered questions.
+For each question write ONE read-only DuckDB SELECT over the tables as named that computes exactly what it asks:
+every condition it states and none it does not, counting every value a careful reader would count (the data notes say
+which values need cleaning or are missing), using the passage's value when the question needs it. Return just the
+answer: at most 3 rows and 4 columns, ties broken in ORDER BY. When these tables cannot answer a question, say so.
+Return a JSON array and nothing else: [{"n": 1, "sql": "SELECT ..."}, {"n": 2, "cannot": "what is missing"}, ...]"""
+
+
+def _decimals(x: float) -> int:
+    text = f"{x:.10f}".rstrip("0")
+    return len(text.split(".")[1]) if "." in text else 0
+
+
+def _number(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int | float):
+        return float(v)
+    try:
+        return float(str(v).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def same_value(a: Any, b: Any) -> bool:
+    """Two cells are the same answer: numbers equal up to the rounding of the less precise one (705.55 and 705.5523),
+    text equal ignoring case and spaces."""
+    x, y = _number(a), _number(b)
+    if x is not None and y is not None:
+        return bool(abs(x - y) <= 0.5 * 10 ** -min(_decimals(x), _decimals(y)) + 1e-9 * max(abs(x), abs(y)))
+    return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
+
+
+def same_result(key: Sequence[Sequence[Any]], other: Sequence[Sequence[Any]]) -> bool:
+    """A second query got the same answer as the key: its first rows, in order, hold every value of the key's rows
+    (column names, column order and extra columns do not matter)."""
+    if len(other) < len(key):
+        return False
+    return all(all(any(same_value(k, o) for o in orow) for k in krow if k is not None)
+               for krow, orow in zip(key, other, strict=False))
 
 
 # ------------------------------------------------------------------------------------------------ the drafter
@@ -255,7 +300,7 @@ class TableDrafter:
         return jobs, notes
 
     def calls(self, job: TableJob, check: bool) -> int:
-        return 2 if check else 1  # write; check the queries
+        return 2 if check else 1  # write; answer again with a second query written separately
 
     def process(self, ask: Ask, job: TableJob, opts: Options, taken: Sequence[str],
                 step: Callable[[], None]) -> Result:
@@ -283,19 +328,19 @@ class TableDrafter:
                 kept.append(it)
         kept = kept[: job.k]
         if opts.check and kept:
-            verdicts = self._review(ask, job, kept)
+            seconds = self._second(ask, job, kept)
             step()
-            if verdicts is None:
-                out.notes.append("The query check could not be read for one batch: those questions are kept "
+            if seconds is None:
+                out.notes.append("The second query could not be read for one batch: those questions are kept "
                                  "unchecked.")
             else:
                 good = []
                 for n, it in enumerate(kept, 1):
-                    if verdicts.get(n) is True:
-                        good.append(it)
+                    why = self._agrees(job, it, seconds.get(n))
+                    if why:
+                        out.dropped[why] += 1
                     else:
-                        out.dropped["the tables can answer it" if job.kind == "abstain"
-                                    else "the query does not answer the question as asked"] += 1
+                        good.append(it)
                 kept = good
         elif opts.check:
             step()
@@ -344,25 +389,35 @@ class TableDrafter:
         doc = f"\n\nDocument passage ({job.unit.file}, {job.unit.label}):\n\n{job.unit.text}" if job.unit else ""
         return (f"Write {job.k} questions.{avoid}\n\nTables:\n\n" + "\n\n".join(t.card() for t in job.tables) + doc)
 
-    def _review(self, ask: Ask, job: TableJob, kept: Sequence[dict[str, Any]]) -> dict[int, bool] | None:
-        blocks = []
-        for n, it in enumerate(kept, 1):
-            lines = [f"{n}. QUESTION: {str(it['question']).strip()}"]
-            if job.kind == "abstain":
-                lines.append(f"CANNOT ANSWER (missing: {str(it.get('missing', '')).strip()[:200]})")
-            else:
-                lines += [f"SQL: {it['_sql']}", f"RESULT: {answer_text(it['_cols'], it['_rows'])}"]
-                if job.kind == "mixed":
-                    lines.append("DOCUMENT WORDS: " + " / ".join(draft._quotes(it)))  # noqa: SLF001
-            blocks.append("\n".join(lines))
+    def _second(self, ask: Ask, job: TableJob, kept: Sequence[dict[str, Any]]) -> dict[int, dict[str, Any]] | None:
+        """Self-consistency, as text-to-SQL test sets are checked: the questions alone (never the first query) go to a
+        second call that writes its own query for each; `_agrees` then runs it and compares the results."""
+        doc = f"\n\nDocument passage ({job.unit.file}, {job.unit.label}):\n\n{job.unit.text}" if job.unit else ""
+        listed = "\n".join(f"{n}. {' '.join(str(it['question']).split())}" for n, it in enumerate(kept, 1))
         cards = "\n\n".join(t.card() for t in job.tables)
         try:
-            got = {int(a["n"]): a.get("right") is True
-                   for a in parse_json_list(ask(_REVIEW, f"Tables:\n\n{cards}\n\nItems:\n\n" + "\n\n".join(blocks)))
+            got = {int(a["n"]): a for a in parse_json_list(ask(_SECOND, f"Tables:\n\n{cards}{doc}\n\nQuestions:\n\n"
+                                                                         + listed))
                    if isinstance(a, dict) and "n" in a}
         except (ValueError, TypeError):
             return None
         return got or None
+
+    def _agrees(self, job: TableJob, it: dict[str, Any], second: dict[str, Any] | None) -> str:
+        """Why the second query does not confirm a draft, or "" when it does."""
+        sql = str((second or {}).get("sql", "")).strip()
+        if job.kind == "abstain":
+            return "the tables can answer it" if sql else ""
+        if not sql:
+            return "a second query found the tables cannot answer it"
+        try:
+            rows = [list(r) for r in self.run_sql(job.tables, sql).get("rows") or []]
+        except Exception:  # noqa: BLE001 - bad SQL or a timeout in the check: the draft is not confirmed
+            return "the second query did not run"
+        if not same_result(it["_rows"], rows):
+            return "a second query, written separately, got a different answer (the question is unclear or a query " \
+                   "is wrong)"
+        return ""
 
     def finalize(self, raw: dict[str, Any], kind: str, job: TableJob, qid: str,
                  opts: Options) -> dict[str, Any] | None:

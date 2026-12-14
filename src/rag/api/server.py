@@ -1670,7 +1670,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         units = build_units(files)
         names = tables.table_names([tables.TableRef(p, s) for _, p, s, _ in found])
         tabs = [Table(n, str(p), s, sql_name, tuple((str(col["name"]), str(col["type"])) for col in info["columns"]),
-                      int(info["rows"]), tuple(tuple(r) for r in info.get("sample") or []))
+                      int(info["rows"]), tuple(tuple(r) for r in info.get("sample") or []),
+                      tuple(info.get("data_notes") or ()))
                 for (n, p, s, info), sql_name in zip(found, names, strict=True)]
         if not units and not tabs:
             raise HTTPException(400, " ".join(["None of the chosen files has readable text or rows yet.", *notes]))

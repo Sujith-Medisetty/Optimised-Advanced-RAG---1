@@ -66,6 +66,8 @@ def test_a_table_answer_must_cite_every_spreadsheet_its_question_names() -> None
     assert cited_right_files(rec("q", sources=both), q) is True
     assert cited_right_files(rec("q", sources=both[:1]), q) is False  # the rate table is missing
     assert cited_right_files(rec("q", sources=[{"kind": "doc", "path": up + "orders.csv"}]), q) is False
+    old = [{"path": up + "orders.csv"}, {"path": up + "fx_rates.csv"}]  # stored before sources kept their kind
+    assert cited_right_files(rec("q", sources=old), q) is True
     sheet = EvalQuestion(id="s", group="g", question="?", source="report.xlsx#Sales", must_include=(("1",),))
     assert cited_right_files(rec("s", sources=[{"kind": "table", "path": up + "report.xlsx"}]), sheet) is True
     refuse = EvalQuestion(id="r", group="g", question="?", source="orders.csv", kind="abstain")

@@ -494,7 +494,11 @@ def prepare(app: App, rec: FileRecord, versions: dict[str, str], owner_id: str =
             with span(trace, "parse") as step:
                 text = tables.summarize(path, scrub=s.secrets_action != "off", found=table_secrets,
                                         cache_dir=s.data_dir / "tables")
-                step.update(engine=("DuckDB + Parquet" if tables.is_big(path) else
+                try:  # the query copy and its data profile now, so the first question does not wait for them
+                    profiled = tables.prepare(path, s.secrets_action != "off", s.data_dir / "tables")
+                except Exception:  # noqa: BLE001 - a help for queries, never a reason to fail the upload
+                    profiled = 0
+                step.update(profiled=profiled, engine=("DuckDB + Parquet" if tables.is_big(path) else
                                     "openpyxl, one summary per sheet" if path.suffix.lower() == ".xlsx" else
                                     "streaming read"),
                             rows_indexed=False, secrets_masked=len(table_secrets))

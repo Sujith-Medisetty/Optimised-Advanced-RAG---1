@@ -237,9 +237,14 @@ def ragas_answers(questions: list[EvalQuestion], repeats: int) -> int:
     return sum(q.kind != "abstain" for q in questions) * repeats
 
 
+TABLES_NOT_CITED = ("{n} answers drawn only from tables were not citation-checked: their numbers are checked against "
+                    "the computed answer instead.")
+
+
 def ragas_count(store: AdminStore, run_id: str) -> int:
     """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question)."""
-    return sum(1 for r in store.answers(run_id) if r.verdict != "error" and r.answer.strip() and r.kind != "abstain")
+    return sum(1 for r in store.answers(run_id) if r.verdict != "error" and r.answer.strip() and r.kind != "abstain"
+               and not citations.table_only(r.sources))
 
 
 def ragas_tokens_per_answer(store: AdminStore) -> int:
@@ -432,6 +437,7 @@ class Alongside:
         self.checked: dict[tuple[str, int], citations.CitationCheck] = {}
         self.futures: list[Future[None]] = []
         self.asked_judge = 0
+        self.tables_only = 0  # answers drawn only from tables: no sentence-by-sentence citation check (table_only)
         self.stopped = ""
         self._lock = threading.Lock()
 
@@ -446,7 +452,9 @@ class Alongside:
         if self.lj is not None and to_judge([rec], self.questions):
             self.asked_judge += 1
             self.futures.append(self.pool.submit(self._judge_one, rec))
-        if self.lc is not None and self.find is not None and rec.answer.strip() and rec.verdict != "error":
+        if self.lc is not None and citations.table_only(rec.sources):
+            self.tables_only += 1
+        elif self.lc is not None and self.find is not None and rec.answer.strip() and rec.verdict != "error":
             item = (rec.qid, rec.repeat, rec.question, rec.answer, citations.passages_of(rec.sources, self.find))
             self.futures.append(self.pool.submit(self._check_one, item))
 
@@ -503,6 +511,8 @@ class Alongside:
             jobs._book(state, store, run_id, self.lc, "citations", {"answers": len(self.checked)})
             if self.checked:
                 notes.append(jobs._keep_citations(store, run_id, self.lc, self.checked))
+            if self.tables_only:
+                notes.append(TABLES_NOT_CITED.format(n=self.tables_only))
         if self.stopped:
             notes.append(f"Checks stopped: {self.stopped}")
         if notes:
@@ -1238,7 +1248,10 @@ class EvalJobs:
     def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                    check_permission: bool = False) -> None:
         """ALCE citation recall and precision of each answer (eval/citations.py), one judge call per answer."""
-        records = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
+        answered = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
+        records = [r for r in answered if not citations.table_only(r.sources)]
+        if len(records) < len(answered):
+            state.message = f"{state.message} {TABLES_NOT_CITED.format(n=len(answered) - len(records))}".strip()
         if not records:
             return
         find, close_find = self._passage_finder()

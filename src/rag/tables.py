@@ -68,6 +68,10 @@ CACHE_VERSION = "2"
 SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?key|credential|ssn|cvv|iban|"
                            r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
+PROFILER = Path(__file__).with_name("tables_profile.py")
+PROFILE_VERSION = 1  # bump when tables_profile.py measures something new: profiles are then worked out again
+PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked at 0.9 GB with this limit
+PROFILE_TIMEOUT_SECONDS = 1800.0
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
 
 
@@ -290,6 +294,103 @@ def cache_info(cache: Path) -> dict[str, Any]:
         return info
     except (OSError, ValueError):
         return {"mode": "cells", "masked_columns": [], "secret_kinds": []}
+
+
+def _ensure_profile(cache: Path, folder: Path) -> dict[str, Any]:
+    """What a correct query must handle in this table, measured over every row (tables_profile.py), worked out once
+    per cache and kept in its info file. A profile that failed is kept too (with its reason), so a table that cannot
+    be profiled is not read again on every call; it shows no notes."""
+    info = cache_info(cache)
+    found = info.get("profile")
+    if isinstance(found, dict) and found.get("v") == PROFILE_VERSION:
+        return found
+    with _heavy_slot(folder):
+        info = cache_info(cache)
+        found = info.get("profile")
+        if isinstance(found, dict) and found.get("v") == PROFILE_VERSION:  # another process made it while we waited
+            return found
+        scratch = Path(tempfile.mkdtemp(dir=folder, prefix=".profile-"))
+        try:
+            prof: dict[str, Any] = {"v": PROFILE_VERSION, **_run_watched(
+                [sys.executable, "-I", str(PROFILER)],
+                {"file": str(cache), "memory_limit": PROFILE_MEMORY, "threads": BUILD_THREADS,
+                 "temp_dir": str(scratch)},
+                timeout=PROFILE_TIMEOUT_SECONDS, max_rss_mb=MAX_BUILD_RSS_MB, what="the data profile")}
+        except QueryError as exc:
+            prof = {"v": PROFILE_VERSION, "error": str(exc)[:300]}
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        meta = _meta_file(cache)
+        if meta.exists():  # the cache may have been deleted meanwhile (the file was replaced or removed)
+            tmp = meta.with_name(f".{meta.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({**info, "profile": prof}))
+            os.replace(tmp, meta)
+        return prof
+
+
+def _n(v: Any) -> str:
+    return f"{v:,}" if isinstance(v, int) else str(v)
+
+
+def data_notes(prof: dict[str, Any]) -> list[str]:
+    """The profile as short notes a person or a model reads before writing a query: values written as text that need
+    cleaning, dates in several formats, missing values, repeated keys, and the values of short columns."""
+    rows = int(prof.get("rows") or 0)
+    out: list[str] = []
+    for c in prof.get("columns") or []:
+        name, filled = c["name"], int(c.get("filled") or 0)
+        bits: list[str] = []
+        if c.get("kind") == "number":
+            bits.append("numbers stored as text")
+            sep = int(c.get("numbers") or 0) - int(c.get("plain_numbers") or 0)
+            if sep:
+                ex = ", ".join(f'"{v}"' for v, _ in (c.get("written_with_separators") or [])[:2])
+                bits.append(f"{_n(sep)} are written with thousands separators or currency signs (e.g. {ex}): remove "
+                            "them before converting, or those values are lost")
+            bad = filled - int(c.get("empty") or 0) - int(c.get("numbers") or 0)
+            if bad > 0:
+                ex = ", ".join(f'"{v}" x{_n(k)}' for v, k in (c.get("unreadable") or [])[:3])
+                bits.append(f"{_n(bad)} are not numbers ({ex}): treat them as missing")
+        elif c.get("kind") == "date":
+            forms = c.get("formats") or []
+            if len(forms) > 1:
+                bits.append(f"dates as text in {len(forms)} formats: "
+                            + "; ".join(f'{_n(k)} like "{v}"' for v, k in forms)
+                            + ": read each format (e.g. strptime) before comparing or grouping dates")
+            elif c.get("min") is not None:
+                bits.append(f'dates as text, from {c["min"]} to {c["max"]}')
+        if c.get("values"):
+            vals = c["values"]
+            more = " and more" if len(vals) > 30 else ""
+            bits.append(f"{len(vals[:30])} values{more}: "
+                        + "; ".join(f"{' '.join(str(v).split())[:40]} {_n(k)}" for v, k in vals[:30]))
+            if re.search(r"curr|ccy", name, re.I) and len(vals) > 1:
+                bits.append("amounts in different currencies cannot be added together without converting them")
+        elif c.get("kind") is None and c.get("min") is not None:
+            bits.append(f"from {_n(c['min'])} to {_n(c['max'])}")
+        if c.get("repeated") and c["repeated"][0]:
+            bits.append(f"{_n(c['repeated'][0])} values appear on more than one row ({_n(c['repeated'][1])} rows): "
+                        "repeats may be duplicates; say whether each counts once")
+        missing = rows - filled + int(c.get("empty") or 0)
+        if missing > 0 and bits:
+            bits.append(f"empty in {_n(missing)} rows")
+        elif missing > 0:
+            bits.append(f"empty in {_n(missing)} of {_n(rows)} rows")
+        if bits:
+            out.append(f"{name}: " + "; ".join(bits))
+    return out
+
+
+def prepare(path: Path, scrub: bool, cache_dir: Path) -> int:
+    """Build a table's query copy and its data profile now (at upload), so the first question about it does not wait
+    for them. Returns how many tables (sheets) were prepared."""
+    sheets: list[str | None] = [*sheet_names(path)] or [None]
+    done = 0
+    for sheet in sheets:
+        if _has_rows(path, sheet):
+            _ensure_profile(_ensure_cache(path, sheet, scrub, cache_dir), cache_dir)
+            done += 1
+    return done
 
 
 def _duck(scratch: Path) -> duckdb.DuckDBPyConnection:
@@ -728,4 +829,8 @@ def describe(
             "sheets": sheets, "sheet": sheet or (sheets[0] if sheets else None), "columns": cols,
             "rows": int(count[0]) if count else 0, "sample": [[_plain(v) for v in r] for r in sample],
             "secret_scan": info["mode"], "masked_columns": info["masked_columns"]}
+        con.close()
+        notes = data_notes(_ensure_profile(cache, folder))
+        if notes:
+            out["data_notes"] = notes  # measured over every row: what a correct query must handle
         return out

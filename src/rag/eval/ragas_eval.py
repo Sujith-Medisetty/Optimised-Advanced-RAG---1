@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rag.eval import citations
 from rag.thinking import strip_thinking
 
 METRICS = ("faithfulness", "answer_relevancy", "factual_correctness", "context_recall", "context_precision")
@@ -365,7 +366,8 @@ def run(args: dict[str, Any]) -> int:
         return 2
     questions = qsets.questions_by_id(store, meta["set"])
     todo = [r for r in store.answers(run_id)
-            if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS]
+            if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS
+            and not citations.table_only(r.sources)]  # RAGAS's metrics read passages; table answers read query rows
     man_store = SqliteStore(settings.store_path or data_dir / "store.sqlite")
     manifest = SqliteManifest(man_store)
     text_of: dict[str, str] = {}

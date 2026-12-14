@@ -64,7 +64,8 @@ def count_searches(usage: dict[str, Any]) -> int:
 def keep_source(src: dict[str, Any]) -> dict[str, Any]:
     """What a test answer keeps of each cited source; "passage" (the full text the model was shown) lets the citation
     check (citations.py) judge the citation later."""
-    return {k: src.get(k) for k in ("n", "path", "section", "page_start", "page_end", "passage", "quotes")
+    return {k: src.get(k) for k in ("n", "kind", "path", "paths", "section", "page_start", "page_end", "passage",
+                                    "quotes")
             if src.get(k) is not None} | {"snippet": str(src.get("snippet", ""))[:300]}
 
 
