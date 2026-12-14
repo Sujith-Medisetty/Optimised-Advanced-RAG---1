@@ -60,8 +60,12 @@ function SideBySide({ uploadId, page, marks, pages, unit, onPage }: { uploadId: 
   const [data, setData] = useState<ParsePage | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
+    let live = true;  // a slow reply for an earlier page must not land under the page shown now
     setData(null); setError("");
-    api<ParsePage>(`/api/pipeline/parse-check/${uploadId}/page/${page}`).then(setData).catch((e) => setError(e instanceof Error ? e.message : "Could not load the page"));
+    api<ParsePage>(`/api/pipeline/parse-check/${uploadId}/page/${page}`)
+      .then((d) => { if (live) setData(d); })
+      .catch((e) => { if (live) setError(e instanceof Error ? e.message : "Could not load the page"); });
+    return () => { live = false; };
   }, [uploadId, page]);
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={ease} className="mt-3">

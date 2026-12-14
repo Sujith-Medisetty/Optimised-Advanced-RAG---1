@@ -193,7 +193,7 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   useEffect(() => { if (startNew) { setOpen(null); begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
-  if (open) return <SetDetail name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} onDrafting={onDrafting} jobKey={jobKey} />;
+  if (open) return <SetDetail key={open} name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} onDrafting={onDrafting} jobKey={jobKey} />;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted max-w-xl">A question set is a list of questions with the answers to look for, made for certain documents. Make one for your documents, add questions (or let the AI draft them), then run it.</p><Button variant="primary" size="sm" onClick={() => begin([])}><Plus className="size-4" /> New set</Button></div>

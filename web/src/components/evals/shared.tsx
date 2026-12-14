@@ -106,7 +106,7 @@ export function JudgePicker({ value, onChange, info, allowNone }: { value: Judge
         <label className="flex items-center gap-2 text-sm">Thinking effort of the judge <select aria-label="Thinking effort of the judge" value={value.effort || info.effort || "medium"} onChange={(e) => onChange({ ...value, effort: e.target.value })} className="h-8 rounded-lg border border-line bg-surface px-2">{[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       )}
       {value.mode !== "none" && (
-        <label className="flex items-center gap-2 text-sm">Judge each answer <input type="number" min={1} max={5} value={value.repeats} onChange={(e) => onChange({ ...value, repeats: Math.max(1, Math.min(5, Number(e.target.value) || 1)) })} className="h-8 w-14 rounded-lg border border-line bg-surface px-2 text-sm" /> time(s) <span className="text-xs text-muted">· more is steadier and costs more</span></label>
+        <label className="flex items-center gap-2 text-sm">Judge each answer <NumberBox min={1} max={5} value={value.repeats} onChange={(n) => onChange({ ...value, repeats: n })} className="h-8 w-14 rounded-lg border border-line bg-surface px-2 text-sm" /> time(s) <span className="text-xs text-muted">· more is steadier and costs more</span></label>
       )}
     </div>
   );

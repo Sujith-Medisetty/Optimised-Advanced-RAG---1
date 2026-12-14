@@ -553,19 +553,19 @@ reviewer, P = plausible (not fully verified).
 ### The page (reviewer 6)
 
 - [ ] W1 (C) "New chat" does nothing when the open chat has no id yet (a first message that failed).
-- [ ] W2 (C) `SetDetail` is not keyed by set: another set's questions stay on screen while actions hit the new one.
-- [ ] W3 (C) Parse "Compare a page": no stale-reply guard (page 2's text under "Page 3").
+- [x] W2 (fixed 2026-12-14) (C) `SetDetail` is not keyed by set: another set's questions stay on screen while actions hit the new one.
+- [x] W3 (fixed 2026-12-14) (C) Parse "Compare a page": no stale-reply guard (page 2's text under "Page 3").
 - [ ] W4 (C) Draft estimate: no latest-request guard.
 - [ ] W5 (C) Add files: after a partly failed upload the dialog cannot finish (failed row cannot be removed, new
   files are invisible).
 - [ ] W6 (C) Chat attachments: one failed upload loses the question and duplicates the others on retry.
 - [ ] W7 (C) A citation clicked while the answer streams opens an empty panel that stays empty.
 - [ ] W8 (C) "See its pipeline" finds nothing for a file whose runs are older than the newest 80.
-- [ ] W9 (C) "Judge each answer N times" box snaps back while typing (use `NumberBox`).
+- [x] W9 (fixed 2026-12-14) (C) "Judge each answer N times" box snaps back while typing (use `NumberBox`).
 - [ ] W10 (C) Tooltips on disabled buttons never show.
 - [ ] W11 (C) Settings: every save re-fetches both model lists and flickers the dropdowns; no stale guard.
 - [ ] W12 (C) Settings: the section being edited closes on Save.
-- [ ] W13 (C) "Sign out everywhere" hides a failed request.
+- [x] W13 (fixed 2026-12-14) (C) "Sign out everywhere" hides a failed request.
 - [ ] W14 (P) "Copied" toast without a clipboard; 420/440 px source panel; `loadRuns` stale guard; double clicks
   (memory note, save note, delete, add person); upload 422 message; focus-ring cascade.
 - [ ] W15 (C) Silent failures: first load of Sources and Pipeline, a failed chat delete, options in Sets.

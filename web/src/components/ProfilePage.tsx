@@ -78,7 +78,12 @@ export function ProfilePage({ me, onChanged, onSignedOut }: { me: Me; onChanged:
     finally { setSaving(false); }
   }
   async function signOutEverywhere() {
-    try { await api("/api/auth/logout-all", { method: "POST" }); } catch { /* the cookie is cleared either way */ }
+    try { await api("/api/auth/logout-all", { method: "POST" }); }
+    catch (err) {  // not signed out anywhere: say so and stay here, instead of showing the sign-in page as if it worked
+      setLeaving(false);
+      setError(err instanceof Error ? err.message : "Could not sign out everywhere. Try again.");
+      return;
+    }
     setLeaving(false);
     onSignedOut();
   }
