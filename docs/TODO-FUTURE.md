@@ -485,28 +485,28 @@ reviewer, P = plausible (not fully verified).
 
 ### Docs that do not match the code (reviewer 7)
 
-- [ ] D1 (C) GUIDE Appendix B says `POST /api/documents` and `.../{doc_id}/replace` are open to "anyone": both need
+- [x] D1 (fixed 2026-12-14) (C) GUIDE Appendix B says `POST /api/documents` and `.../{doc_id}/replace` are open to "anyone": both need
   sign-in. Cause: `scripts/guide_appendix.py` PATTERN stops at the `)` of `File(...)`. `test_guide.py` locks it in.
-- [ ] D2 (C) `.env.example`: `SEARCH_DENSE_WEIGHT=1.0` (default is 2.0) and `SEARCH_MIN_RERANK_SCORE=0.000001`
+- [x] D2 (fixed 2026-12-14) (C) `.env.example`: `SEARCH_DENSE_WEIGHT=1.0` (default is 2.0) and `SEARCH_MIN_RERANK_SCORE=0.000001`
   (default is none). The quick start therefore runs with the rejected weight and an abstain threshold.
-- [ ] D3 (C) GUIDE 583, 983, 992: link-graph leftovers ("links" as a search step and in the delete order).
-- [ ] D4 (C) GUIDE Appendix B: `POST /api/evals/start` "Needs the owner's permission" (the page route never asks).
-- [ ] D5 (C) README 228-232: "safety 24" (33), "checked by exact phrases" (the judge grades by meaning), token
+- [x] D3 (fixed 2026-12-14) (C) GUIDE 583, 983, 992: link-graph leftovers ("links" as a search step and in the delete order).
+- [x] D4 (fixed 2026-12-14) (C) GUIDE Appendix B: `POST /api/evals/start` "Needs the owner's permission" (the page route never asks).
+- [x] D5 (fixed 2026-12-14) (C) README 228-232: "safety 24" (33), "checked by exact phrases" (the judge grades by meaning), token
   limits that are 0 by default, five built-in sets missing from the list.
-- [ ] D6 (C) GUIDE 2262, 1121 and EVAL-COVERAGE 135: "spreadsheet answers not graded yet" (they were: 20/20, 15/21).
-- [ ] D7 (C) GUIDE 1123, 1125: "still open" lists speed, load and go/no-go targets, all done elsewhere in the guide.
-- [ ] D8 (C) `.env.example` says "never put API keys here", but the command line reads the Voyage, LlamaParse,
+- [x] D6 (fixed 2026-12-14) (C) GUIDE 2262, 1121 and EVAL-COVERAGE 135: "spreadsheet answers not graded yet" (they were: 20/20, 15/21).
+- [x] D7 (fixed 2026-12-14) (C) GUIDE 1123, 1125: "still open" lists speed, load and go/no-go targets, all done elsewhere in the guide.
+- [x] D8 (fixed 2026-12-14) (C) `.env.example` says "never put API keys here", but the command line reads the Voyage, LlamaParse,
   Azure and Cohere keys only from the environment, and no doc names those variables.
-- [ ] D9 (C) `.env.example` lacks file-only settings the docs name: `COOKIE_SECURE`, `SESSION_HOURS`,
+- [x] D9 (fixed 2026-12-14) (C) `.env.example` lacks file-only settings the docs name: `COOKIE_SECURE`, `SESSION_HOURS`,
   `SESSION_SECRET`, `UPLOAD_MAX_MB`, `SEARCH_FUSE_K`.
-- [ ] D10 (C) README / pyproject / `.env.example` leftovers: "code-aware search", "code lookups", "code folders",
+- [x] D10 (fixed 2026-12-14) (C) README / pyproject / `.env.example` leftovers: "code-aware search", "code lookups", "code folders",
   "Web app (chat, library, search, insights)", "Load models", a tab called "Mine", prices "under Reranking",
   a three-node graph, a duplicated install line.
-- [ ] D11 (C) `pyproject.toml` 83-84: lint exception for `src/rag/eval/labels.py`, which no longer exists.
-- [ ] D12 (C) EVAL-COVERAGE: refusal "phrasings" (326), a second judge "planned" (98, 294, 325, 339), E1 and P2-P4
+- [x] D11 (fixed 2026-12-14) (C) `pyproject.toml` 83-84: lint exception for `src/rag/eval/labels.py`, which no longer exists.
+- [x] D12 (fixed 2026-12-14, except the three P items: G9, 336, T7) EVAL-COVERAGE: refusal "phrasings" (326), a second judge "planned" (98, 294, 325, 339), E1 and P2-P4
   "to build", code-search evals as a gap (337), "instructions v8" (106), "exact rules" (107, 275, 291), the date
   line (3), and P: G9, 336, T7.
-- [ ] D13 GUIDE small labels: "The Docs page" (975), "the Search page" (2149), "the Sets page" (1685), two scripts
+- [x] D13 (fixed 2026-12-14 (the three P items are still to check)) GUIDE small labels: "The Docs page" (975), "the Search page" (2149), "the Sets page" (1685), two scripts
   called test fixtures (1758); P: 1104 (v12), 1093, 699/2116 (`agent-eval SET` reads a file only).
 
 ### Scripts and tests (reviewer 7)
@@ -520,7 +520,8 @@ reviewer, P = plausible (not fully verified).
 - [ ] S5 (C) CI neither lints `scripts/` nor runs pytest in parallel.
 - [ ] S6 (C) Unused test helpers: `stack.zero_sparse`, `test_api.make_chat_stack`, `test_exactness._get`, the
   `__all__` in `tests/stack.py`. Stale docstrings: `test_experiment2.py`, `qdrant_env.py`.
-- [ ] S7 (P) `test_guide.py`: two tests cannot fail while the appendix test passes; nothing checks the "Who" column.
+- [x] S7 (2026-12-14) `test_guide.py` now checks the "Who" column from the syntax tree. (Two older tests
+  still cannot fail while the appendix test passes.)
 - [ ] S8 (P) Read-only tests rebuild a whole app each (`world` fixtures, `grid`, `files`): module scope would save
   about 30 app builds.
 
@@ -576,6 +577,109 @@ reviewer, P = plausible (not fully verified).
   `AnimatePresence`; 26 eslint comments with no ESLint; about 20 type fields never read; small leftovers.
 - [ ] W20 repeat (C): four request-toast-reload helpers and three error-text idioms; `pct` three times; `field` =
   `inputCls`; repeated markup (error line, section labels, RAGAS blocks); sign-out statements twice.
+
+### Pipeline: parsing, indexing, search, tables, command line (reviewer 5)
+
+- [ ] P1 (C) Tables: a text column of codes such as `2024_01` or `12E3` is typed as a number and altered
+  (`2024_01` becomes 202401): DuckDB and Python both accept `_` and exponents. Same family as "12,50".
+- [ ] P2 (C) `pipeline_versions()` omits `secrets_action`: after an admin switches to "Hide the secret", files
+  already indexed count as unchanged and keep their plain credentials searchable.
+- [ ] P3 (C) Command line: `rag index` / `rag watch` removing a deleted file leave its parsed text and Parquet copy
+  on disk (the web path deletes both).
+- [ ] P4 (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
+- [ ] P5 (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
+- [ ] P6 (C) An .xlsx first sheet is cached under two keys: the upload-time copy is never used by the default path.
+- [ ] P7 (C) `rag route` lists data files and uses the file settings, not the workspace's (as do `parse`, `chunks`,
+  `diff`): the dry run names parsers `rag index` will not use.
+- [ ] P8 (C) `VOYAGE_BASE_URL` reaches the embedder but not the reranker.
+- [ ] P9 (C) `voyage_batch_size` above 32 changes nothing when indexing; GUIDE 367 says rounds of 128 / 64.
+- [ ] P10 (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
+- [ ] P11 (P) Search neighbours are not filtered by `saved()`; `_split_code` assumes a closing fence; `parse-check`
+  and `parse-twice` ignore a Postgres manifest.
+- [ ] P12 waste (C): `_in_use()` decodes every chunk of the library per removed file (prune of M files = M scans);
+  `in_place` list membership is quadratic; `_describe` keeps every numeric cell in memory; small tables read twice
+  at upload; every table query reopens the workbook; two reads per cached vector; `touch` rewrites every chunk row.
+- [ ] P13 test-only code in `src` (C): `ingest/sync.py` reference implementation (about 120 lines),
+  `InMemoryManifest`, `sync(force_full=)`, `IndexWriter.repair()`, three `UpdateReport` fields.
+- [ ] P14 dead (C): `AnalyzerConfig` and its never-passed plumbing; `judge_line(store)`; `on_file`'s second
+  argument; `FileRecord.status`; three `TOKENS_PER_BYTE` entries; a `_delimiter` branch; P: `language` on chunks.
+- [ ] P15 repeat (C): CLI roots block 4 times; the manifest path rule 6 times; `ParseCache(...)` 5 times; "every
+  document's meta" loops (a `Manifest.docs()` would be one query); `legacy_tokenize` = `_word_tokens`.
+- [ ] P16 comments (C): `sync.py` 46, `cli.py` 47 and 962, `chunker.py` 35, `classify.py` 1, `app.py` 264,
+  `index/base.py` 64, `tables.py` 731.
+
+### Chat agent, tools and security (reviewer 2)
+
+- [ ] G1 (C) Update notices: a second notice lists only the newly stale answer but still says "every other earlier
+  answer is still valid", so an answer made stale by the first change is called valid.
+- [ ] G2 (C) A tool result cut at the size cap loses its `ref` number and its "quoted content" notice (both are
+  the last JSON keys): text the model cannot cite, and the notice missing on exactly the longest results. A
+  default 8-passage search is about 16,000 characters, over the 14,000 cap.
+- [ ] G3 (C) `path_prefix` can never match in chat (the model sees relative paths, the index stores absolute).
+- [ ] G4 (C) The instructions say "ask for 5 or 6 results"; the tool description says "leave it out to use the
+  workspace's setting": the admin's "Passages given to the assistant" applies only to the first search.
+- [ ] G5 (C) Source cards split sentences their own way ("Dr." and "Fig." break a sentence; `rows[1]` in code is
+  read as a citation). `sentences.units` does it right.
+- [ ] G6 (C) Masking also changes `name` and `section` values the model must send back (same class as the fixed
+  path bug).
+- [ ] G7 (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
+- [ ] G8 (C) Update notice on screen always says "was" for several files.
+- [ ] G9 (C) Cost: summary-model tokens priced at the main model's price; the title call and a timed-out citation
+  check are not counted.
+- [ ] G10 (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
+- [ ] G11 (P) `out_of_lookups` is false when the size budget (not the count) ended the lookups.
+- [ ] G12 (C) Number masking and path hiding are not applied to MCP and `rag tool` callers.
+- [ ] G13 dead (C): `full` in `run_tools` and a condition at 809 can never be true; unreachable `else` in
+  `title()`; `Turn(started=None)` and `final_event(started)`; `system_prompt(name)`; `first_chunk_ordinal` and
+  `untrusted_content` sent to the model and read by nothing; `evidence` on source cards (old answers only);
+  `Finding.line` / `preview` (tests only); four `AgentConfig` fields production never reads.
+- [ ] G14 repeat (C): the table tools' file lookup three times; the citation regex three times; `mcp_server`
+  lists the nine `READ_TOOLS` by hand (the earlier note "its own, smaller choice" was wrong).
+- [ ] G15 waste (C): `_doc_by_path` reads every document's metadata on each path-taking tool call; source cards
+  re-split each passage for every sentence.
+
+### Prompts (reviewer 2; anything the answering model sees needs a paid test before it changes)
+
+- [ ] PR1 Search-result wrapper: each passage carries `chunk_id` twice, `doc_id`, `ordinal`, `doc_version: null`,
+  `also_found_in: []`, plus the echoed query and `untrusted_content`: about 1,200 characters per 8-passage search,
+  re-read on every later call of the answer. More than every wording saving combined.
+- [ ] PR2 Tool descriptions (278 words, every call): pure repeats in `query_table` (13 words) and
+  `replace_uploaded_file` (7); `search_docs` carries three undocumented parameters.
+- [ ] PR3 `CONTENT_NOTICE` 21 words on every result: could be 11 (rewording: needs the safety set).
+- [ ] PR4 Answer instructions v17 (1,147 words): only 16-19 words are literal repeats. Not worth a version alone.
+- [ ] PR5 Style notes: "concise" adds nothing over the default; "detailed" contradicts the instructions.
+- [ ] PR6 Update notice: 17 words sent even when they do not apply. Refusal strings: 6 words each repeat the nudge.
+- [ ] PR7 Judge prompt (304 words, version p4): about 27 words; a change invalidates comparisons until baselines
+  are re-judged. Citation check: 11 words (also used by live chat). RAGAS grader: 5 words.
+
+### Test runner and scoring (reviewer 3)
+
+- [ ] E1 (C) `estimate()` averages over the last 12 runs without skipping search-only runs (0 tokens): after a
+  search-only run, an answers run is estimated at about 0 tokens and the limit checks pass on that.
+- [ ] E2 (C) Spend of failed answers is dropped (their model and Voyage tokens count as 0 in limits and ledger).
+- [ ] E3 (C) Deleting a run made today removes its spend from today's total: run $18, delete, run $18 again
+  under a $20 daily limit.
+- [ ] E4 (C) A stopped citation check books all planned answers, so later estimates are far too low.
+- [ ] E5 (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.
+- [ ] E6 (C) A judge choice of mode "model" is dropped for RAGAS (it grades with the chat model).
+- [ ] E7 (C) A RAGAS process that dies outside its two try blocks ends "done: scored 0 of N" with no reason.
+- [ ] E8 (P) A judge that cannot start alongside a run leaves it "done", unjudged, unexplained; temperature 0 is
+  turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
+  back to the first admin in two openers; a decimal for a whole-number option is cut silently.
+- [ ] E9 (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
+- [ ] E10 (C, map ready) `jobs.py`: the sequential judge and citation steps in `_work` are unreachable (`start()`
+  resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;
+  `check_permission` of the three starters is never passed; five copies each of the busy check, the launch tail
+  and the token checks.
+- [ ] E11 dead (C): `ledger()` keys `runs` / `unpriced`, its wrapper and `now`; `recall@all`; `check_run`'s
+  "returns a reason"; never-passed `compare(seed, resamples)` and `verdict(tolerance, min_gain_pct)`; fields the
+  RAGAS parent never reads; small leftovers.
+- [ ] E12 repeat (C): `page_matches` / `page_exact`; four copies of "open the database and the account to run as";
+  the "answered, no error" predicate six times; the judge-id and keep-earlier-verdict code in CLI and jobs.
+- [ ] E13 waste (C): whole answer records of 12 runs decoded per estimate request (on every form change);
+  `run(id)` and `qset(name)` decode every row to find one; RAGAS loads every passage of every file.
+- [ ] E14 comments (C): `jobs.py` 177, 374, 401, 770; `agent_eval.py` 7-10 ("the ONLY place that opens the key");
+  `setups.py` 2; `citations.py` 149; `retrieval.py` 23, 52.
 
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.

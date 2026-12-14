@@ -73,7 +73,7 @@ ROUTES = {  # "METHOD path": what it does
                               "tunable options, uploaded files, prices, limits and the judge choices.",
     "POST /api/evals/estimate": "What a run would roughly use (tokens, minutes, dollars when prices are known) and "
                                 "whether it would break a limit or lacks files. Spends nothing.",
-    "POST /api/evals/start": "Start a run in the background (one at a time). Needs the owner's permission, a ticked "
+    "POST /api/evals/start": "Start a run in the background (one at a time). Needs a ticked "
                              "cost acknowledgement, the files uploaded, and to be within the limits.",
     "GET /api/evals/job": "The running (or last) job: progress, tokens and cost so far.",
     "POST /api/evals/job/stop": "Stop the running job; answers already started finish and are kept.",
@@ -117,7 +117,8 @@ ROUTES = {  # "METHOD path": what it does
     "POST /api/requests/{rid}/reject": "Reject a sign-up request.",
     "DELETE /api/requests/{rid}": "Remove a request.",
 }
-PATTERN = re.compile(r'    @api\.(get|post|put|patch|delete)\("([^"]+)"[^\n]*\)\n    def (\w+)\((.*?)\)', re.S)
+# the whole signature, up to its return arrow: a default such as File(...) has a ")" of its own
+PATTERN = re.compile(r'    @api\.(get|post|put|patch|delete)\("([^"]+)"[^\n]*\)\n    def (\w+)\((.*?)\) ->', re.S)
 
 
 def settings_table() -> str:

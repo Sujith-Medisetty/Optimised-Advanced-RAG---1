@@ -1,7 +1,7 @@
 # Optimised Advanced RAG
 
 Local-first, production-standard RAG: git-style incremental sync, hybrid retrieval,
-code-aware search, agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
+agent tools. Sources are read from `SOURCE_PATHS` in `.env`.
 
 **New here? Read the [Guide](docs/GUIDE.md)** (also the *Guide* page inside the app): the technical reference for developers, covering
 ingestion, parsing, chunking, the diff, retrieval, the agent, freshness, the server, security and evaluation, with flow
@@ -85,10 +85,10 @@ docker compose up -d                       # Postgres + Qdrant on localhost only
 # or without Docker: Postgres via `brew install postgresql@16`; Qdrant from its official release. Set QDRANT_URL,
 # QDRANT_BIN and QDRANT_CONFIG in .env: the app then starts that local Qdrant when it launches (if none answers)
 # and stops it on exit if it started it. There is no embedded mode: tests that need Qdrant use a running server.
-uv pip install -e ".[dev]"                 # the web app reads PDF/Word/PowerPoint/HTML with LlamaParse (your own key)
+# the web app reads PDF/Word/PowerPoint/HTML with LlamaParse (your own key, saved in Settings)
 ```
 
-## Web app (chat, library, search, insights)
+## Web app (chat, sources, pipeline, memory, evals, people, settings, guide)
 
 ```bash
 # once: build the UI (Node 20+)
@@ -107,10 +107,10 @@ profile page (name, email, password, "sign out everywhere"). There is no email s
 the admins, who give a temporary password from the People page; the person must choose their own at next sign-in.
 Changing a password or resetting it signs out every other device.
 
-* **Chat** streams the answer token by token, with the agent's steps (searches, table queries, code lookups) and
+* **Chat** streams the answer token by token, with the agent's steps (searches, table queries) and
   numbered citations; click a number to see the exact lines. A check before the answer is shown (*Check citations
   before showing an answer*) keeps on each sentence only the citations that back it; no word changes. The agent is a LangGraph graph over LangChain chat
-  models (`src/rag/api/agent.py`): `compact -> model <-> tools`. Every message goes to the model, which decides what to
+  models (`src/rag/api/agent.py`): `compact -> (seed ->) model <-> tools`. Every message goes to the model, which decides what to
   search, read or query; the loop is bounded (a limit on lookups per question, then it must answer). Long chats are
   compacted: older messages are folded into a running summary (by a smaller model if you pick one), so context and
   cost stay small. Tokens and time are shown per model call and per tool.
@@ -118,8 +118,8 @@ Changing a password or resetting it signs out every other device.
   app locally: defaults work (offline embeddings and reranking, no model until someone adds a key), as long as a
   Qdrant server is running (see below).
   * **Nobody shares keys.** Members and admins alike bring their own, so on a public deployment no one pays for
-    anyone else. **Mine** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
-    server), your own API key, model ("Load models" lists what the key can use), a cheaper model for summaries, thinking
+    anyone else. **Your own settings** (everyone): provider (Anthropic, OpenAI, Google; admins can also use any OpenAI-compatible
+    server), your own API key, model (the page lists the models your key can use), a cheaper model for summaries, thinking
     effort (MiniMax models only), answer style, lookup limit, answer length, the judge model for evaluations (admins), when to summarise a long chat, optional prices for cost display, and **your
     service keys** (Voyage and LlamaParse; the page marks the ones this workspace needs). Keys are encrypted in the database, shown only as the last four characters, and revealed only by their
     owner (eye icon). The embedder, reranker and parsers hold no key; each call uses the key of the person it is for
@@ -187,7 +187,7 @@ Changing a password or resetting it signs out every other device.
   notes are sealed in the app database, visible only to their owner (not to admins), and removed with the account.
   Documents always win over a note.
 * **Cost of an answer** = the model's price (your own, in Settings) plus Voyage search (rerank and question embedding,
-  prices set by an admin under Reranking). A part is shown only when its price is known.
+  prices set by an admin under Prices). A part is shown only when its price is known.
 * **Evals** (admins): tests of the assistant, started from the page in four tabs. *Run a test*: tick the documents, pick
   from the question sets made for them (built in or your own, with AI-drafted questions a person approves), choose the
   model, its thinking effort and the judge, then see an estimate in tokens, minutes and dollars and a clear cost warning before anything is
@@ -225,10 +225,11 @@ Changing a password or resetting it signs out every other device.
 
 `rag agent-eval` asks real questions through the real assistant and stores every answer in `data/eval/results.sqlite`:
 
-* **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15, safety 24); each question is checked by exact
-  phrases (`facts`), by "the document does not say" (`abstain`) or by a rubric (`judge`). A set lists the files it needs
+* **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15, two readings 6, privacy 6,
+  multi-turn 6, versions 6, poisoned document 4, safety 33); each answer is graded by the judge model, by meaning,
+  against the points written with its question (a "the document does not say" question must be declined). A set lists the files it needs
   and the runner refuses to start without them. A stable dev / test split (from the question id) keeps tuning honest. Tests from the Evals page are capped (by
-  default $5 and 5M tokens per run, $20 and 15M tokens per day, a second confirmation above $1), checked before the run
+  default $5 per run and $20 per day, no token limit unless one is set, a second confirmation above $1), checked before the run
   and before every answer.
 * **Your keys are used only after your fresh yes:** `rag eval-allow --hours 6` (24 at most) writes
   `data/eval-permission.json`; without a valid one every command that would open a saved key refuses. The command shows

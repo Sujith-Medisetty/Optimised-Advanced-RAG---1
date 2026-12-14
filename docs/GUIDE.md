@@ -580,7 +580,7 @@ only) and the 1,200-character neighbour cap.
 
 ### 7.3 Time per step
 
-Each search times embed, meaning, keyword, combine, rerank, assemble and, when on, links (`debug["ms"]`) and adds
+Each search times embed, meaning, keyword, combine, rerank and assemble (`debug["ms"]`) and adds
 them to the open usage collector as `search_<step>_ms`, so an answer knows what its searches spent per step. Only
 embedding and reranking call a paid service; the other steps cost time only.
 
@@ -972,7 +972,7 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   switches (`class "switch"`). Motion is off when the system asks for reduced motion.
 - **Row and toolbar actions** are icon-only buttons. A global `TooltipLayer` (`web/src/ui.tsx`) shows any `title`,
   `data-tip` or icon button's `aria-label` at once on hover or focus.
-- **The Docs page** lists each part and section in its sidebar. A section with subsections has an arrow that opens or
+- **The Guide page** lists each part and section in its sidebar. A section with subsections has an arrow that opens or
   closes them; the section being read opens by itself. A click jumps straight to the heading (no scrolling through the
   sections in between), and the highlight holds still while it lands.
 
@@ -980,7 +980,7 @@ memory notes only sealed. Saved secrets are never sent back to the page.
 
 | Action | Removed | Kept on purpose |
 |---|---|---|
-| **Delete a file** | Its points in Qdrant, its manifest rows, its links and their facts (unless another file has the same passages), its parsed text (unless another file has the same content), a table's Parquet copy, the file, its record and run history, its cached vectors, also those a failed update embedded (unless another file uses the same embedding key) | Chat messages that already quoted it |
+| **Delete a file** | Its points in Qdrant, its manifest rows, its parsed text (unless another file has the same content), a table's Parquet copy, the file, its record and run history, its cached vectors, also those a failed update embedded (unless another file uses the same embedding key) | Chat messages that already quoted it |
 | **Replace a file** | The old version's parsed text and the cached vectors no chunk uses any more (also those of a failed attempt). Replacing with a file attached in chat moves the attachment's vectors to the file first: those that fit are reused, the rest are deleted | Id, name, path, and the chunks that did not change (same ids and vectors) |
 | **Delete a chat / all chats** | Every message and the summary; a running answer is stopped | Files |
 | **Delete a person** | Account, sealed keys and settings, memory notes, chats, personal files (as above), running answers; their vectors are forgotten once at the end | Files they added for everyone |
@@ -989,7 +989,7 @@ memory notes only sealed. Saved secrets are never sent back to the page.
 **Delete order** (`UploadManager.remove`; every step safe to repeat):
 
 ```
- read the vector keys (chunks' and staged) and hash → mark dirty → delete the points (and strays) → links → the manifest rows
+ read the vector keys (chunks' and staged) and hash → mark dirty → delete the points (and strays) → the manifest rows
  → parsed text → Parquet copy → the file → record and run history → unused cached vectors
 ```
 
@@ -1118,11 +1118,11 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Phase | Items |
 |---|---|
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations |
-| 3 | Spreadsheet answers graded (csv-stress, drafted table sets and a workbook: ready, need the next keyed run); parser consistency; messy PDFs |
+| 3 | The hard table questions csv-stress still gets wrong (15 of 21 right on 2026-12-14); parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run; a poisoned-document test (needs answers: the next keyed run) |
-| 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load |
+| 5 | Re-uploads; mid-chat replace |
 | 6 | Langfuse tracing |
-| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, web search and MCP evals, memory, go/no-go targets, a pilot |
+| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, web search and MCP evals, memory, a pilot |
 
 ### 13.2 Running a test
 
@@ -1682,7 +1682,7 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 - **Measured without a model (2026-12-14):** 20 questions over the app's three CSVs plan as 14 on one table, 4 joins
   (orders with customers, orders with exchange rates) and 2 "cannot answer"; about 30k tokens with the check.
 
-- **On the Sets page:** a set of table questions only is marked "tables: answers computed by a query"; each table
+- **On the Question sets tab:** a set of table questions only is marked "tables: answers computed by a query"; each table
   question shows a "table" badge and the query that computed its answer (from its notes), and its edit form has no
   evidence quotes (they are for documents).
 - **First graded run of the new writer (2026-12-14, "table Test", MiniMax-M3.1-Flash):** 31 drafted, 11 left out (5
@@ -1755,7 +1755,7 @@ runs lint, types and tests against real Postgres and Qdrant.
 | `regression_gate.py` | the regression check (section 13.12) |
 | `dependency_scan.py` | known security holes in the installed libraries (section 12) |
 | `load_test.py` | people chatting at once with the real server, no keys (section 14) |
-| `split_fake_secrets.py`, `make_sample_corpus.py` | test fixtures |
+| `split_fake_secrets.py`, `make_sample_corpus.py` | sample data for the README quick start |
 
 All that call a model or Voyage spend the owner's keys and need their yes. Results and decisions are recorded in
 `docs/EXPERIMENT-LOG.md`.
@@ -2146,7 +2146,7 @@ verified in 3 s, restored in 36 s; every count identical (people, chats, files, 
 | What fails | What happens |
 |---|---|
 | The search database stops mid-upload | The file is marked failed with "The search database could not be reached…"; nothing half-saved appears in search (search shows only passages the manifest holds, `saved`); *Retry* finishes it |
-| The search database is down during a chat | The search tool returns that message instead of "nothing found", so the assistant says so; the Search page answers 503 |
+| The search database is down during a chat | The search tool returns that message instead of "nothing found", so the assistant says so; the search box on the Sources page answers 503 |
 | The server restarts mid-upload | Uploads still queued or reading are queued again on start |
 | The server restarts or crashes mid-answer | The question gets the reply "The answer was interrupted… Ask again." instead of none; the next question works |
 | The model times out, is unreachable or answers 5xx | A plain message ("took too long", "could not reach", "is busy … try again") |
@@ -2259,8 +2259,8 @@ activity view of an answer (every model call, tool call and result), and the ser
 - **Memory** is capped by size, has no admin view, and is not shared between people.
 - **Evaluations:** the judge is checked by re-judging every fail and by RAGAS, not against a person's grades, and it
   is the same model family as the answering model unless changed in Settings. Sets are small (Golden-v1 50 questions,
-  EBA 13 test questions), so differences under about 5 points are noise. Answers on spreadsheets have not been
-  graded yet (the sets and the drafter are ready; the next keyed run).
+  EBA 13 test questions), so differences under about 5 points are noise. Answers on spreadsheets were first
+  graded on 2026-12-14 (a drafted table set: 20 of 20; csv-stress: 15 of 21; see "First graded run" above).
   Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
 - **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the assistant
   searching again after reading the first one. It misses one when it does not notice a step is missing (the Ramayana
@@ -2365,9 +2365,9 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/me` | signed in | Who you are, your role, whether a model is set up, pending requests (admins). |
 | `PATCH /api/me` | signed in | Change your name or email (a new email needs your current password). |
 | `GET /api/documents` | signed in | The files you may see. |
-| `POST /api/documents` | anyone | Add a new file (personal, or for everyone if you are an admin). Queued for reading. |
+| `POST /api/documents` | signed in | Add a new file (personal, or for everyone if you are an admin). Queued for reading. |
 | `DELETE /api/documents/{doc_id}` | signed in | Delete a file completely. Refused while it is being processed. |
-| `POST /api/documents/{doc_id}/replace` | anyone | Put new content into an existing file (same type). |
+| `POST /api/documents/{doc_id}/replace` | signed in | Put new content into an existing file (same type). |
 | `POST /api/documents/retry-failed` | signed in | Process every failed file you may change, again. |
 | `POST /api/documents/reread-stale` | signed in | Read again every file of yours made by an older pipeline (the Read again bar on Sources). |
 | `POST /api/documents/{doc_id}/reread` | signed in | Read one file again with the current pipeline. |
@@ -2403,7 +2403,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/evals` | admin | Every stored evaluation run with its accuracy, time, tokens, cost, tags and settings used (archived ones only on request). |
 | `GET /api/evals/options` | admin | Everything the New run wizard offers: question sets with their files, presets, tunable options, uploaded files, prices, limits and the judge choices. |
 | `POST /api/evals/estimate` | admin | What a run would roughly use (tokens, minutes, dollars when prices are known) and whether it would break a limit or lacks files. Spends nothing. |
-| `POST /api/evals/start` | admin | Start a run in the background (one at a time). Needs the owner's permission, a ticked cost acknowledgement, the files uploaded, and to be within the limits. |
+| `POST /api/evals/start` | admin | Start a run in the background (one at a time). Needs a ticked cost acknowledgement, the files uploaded, and to be within the limits. |
 | `GET /api/evals/job` | admin | The running (or last) job: progress, tokens and cost so far. |
 | `POST /api/evals/job/stop` | admin | Stop the running job; answers already started finish and are kept. |
 | `GET /api/evals/limits` | admin | The spend limits (per run and per day, in dollars and tokens). |

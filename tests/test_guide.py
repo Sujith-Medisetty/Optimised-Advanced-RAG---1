@@ -64,3 +64,26 @@ def test_the_guide_page_gets_the_guide_and_only_when_signed_in(stack: Any) -> No
     r = as_user(stack, "alice").get("/api/guide")
     assert r.status_code == 200 and r.json()["markdown"] == GUIDE
     assert r.json()["markdown"].startswith("# Guide")
+
+
+def test_the_route_table_says_who_may_call_each_route() -> None:
+    """Read from the code a second way (the syntax tree, not the script's pattern): a route that needs sign-in was
+    once listed as open to "anyone" because the pattern stopped at the ")" of a File(...) default."""
+    import ast
+
+    tree = ast.parse((ROOT / "src/rag/api/server.py").read_text(encoding="utf-8"))
+    seen = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for dec in node.decorator_list:
+            if (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.args
+                    and isinstance(dec.func.value, ast.Name) and dec.func.value.id == "api"
+                    and dec.func.attr in ("get", "post", "put", "patch", "delete")):
+                needs = ast.dump(node.args)
+                who = "admin" if "admin_only" in needs else ("signed in" if "current_user" in needs else "anyone")
+                path = dec.args[0].value  # type: ignore[attr-defined]
+                assert f"| `{dec.func.attr.upper()} {path}` | {who} |" in GUIDE, f"{dec.func.attr.upper()} {path}: {who}"
+                seen += 1
+    assert seen >= 80
+
