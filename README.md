@@ -85,8 +85,7 @@ docker compose up -d                       # Postgres + Qdrant on localhost only
 # or without Docker: Postgres via `brew install postgresql@16`; Qdrant from its official release. Set QDRANT_URL,
 # QDRANT_BIN and QDRANT_CONFIG in .env: the app then starts that local Qdrant when it launches (if none answers)
 # and stops it on exit if it started it. There is no embedded mode: tests that need Qdrant use a running server.
-uv pip install -e ".[dev]"                 # the web app reads PDF/Word/PowerPoint/HTML with LlamaParse (your own key);
-                                           # add ,docling for the free local reader used by command-line tools
+uv pip install -e ".[dev]"                 # the web app reads PDF/Word/PowerPoint/HTML with LlamaParse (your own key)
 ```
 
 ## Web app (chat, library, search, insights)

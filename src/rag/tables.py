@@ -64,7 +64,7 @@ SAMPLE_SCAN_ROWS = 20_000  # rows of the random sample that are scanned for cred
 TYPE_SAMPLE_ROWS = 100_000  # rows of the random sample used to choose column types (big files)
 BUILD_MEMORY = "1GB"
 BUILD_THREADS = 2
-CACHE_VERSION = "2"
+CACHE_VERSION = "3"
 SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?key|credential|ssn|cvv|iban|"
                            r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
@@ -192,11 +192,21 @@ def _clean_columns(header: list[str]) -> list[str]:
     return out
 
 
+# commas that group digits (1,234 / 1,234.5 / 1,00,000): only these are removed before a number is read. A decimal
+# comma ("12,50") is left alone, so that column stays text instead of silently becoming 1250
+GROUPED = r"^\s*[+-]?\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?\s*$"
+
+
+def _ungrouped(q: str) -> str:
+    """SQL for column `q` with its digit-grouping commas removed."""
+    return f"CASE WHEN regexp_matches({q}, '{GROUPED}') THEN replace({q}, ',', '') ELSE {q} END"
+
+
 def _number(v: str) -> float | None:
     if re.match(r"^\s*[+-]?0\d", v):  # "00501" is a code (zip, account), not a quantity
         return None
     try:
-        n = float(v.replace(",", ""))
+        n = float(v.replace(",", "") if re.match(GROUPED, v) else v)
     except ValueError:
         return None
     return n if math.isfinite(n) else None
@@ -417,7 +427,7 @@ def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str], table: str = 
         parts = []
         for c in live:
             q = f'"{c}"'
-            num = f"TRY_CAST(replace({q}, ',', '') AS DOUBLE)"
+            num = f"TRY_CAST({_ungrouped(q)} AS DOUBLE)"
             ok = f"{num} IS NOT NULL AND isfinite({num}) AND NOT regexp_matches({q}, '^\\s*[+-]?0\\d')"
             parts.append(f"count({q}), count(CASE WHEN {ok} THEN 1 END), "
                          f"count(CASE WHEN {ok} AND {num} = floor({num}) AND abs({num}) < 9e15 THEN 1 END)")
@@ -432,7 +442,7 @@ def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str], table: str = 
         n, numeric, whole = stats.get(c, (0, 0, 0))
         if n and numeric == n:
             kind = "BIGINT" if whole == n else "DOUBLE"
-            select.append(f"CAST(replace({q}, ',', '') AS {kind}) AS {q}")
+            select.append(f"CAST({_ungrouped(q)} AS {kind}) AS {q}")
         else:
             select.append(q)
     return ", ".join(select)

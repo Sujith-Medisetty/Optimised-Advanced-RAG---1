@@ -74,9 +74,10 @@ def mask_text(text: str, found: Counter[str] | None = None) -> str:
     return _ACCOUNT.sub(sub("bank account", lambda s: 6 <= len(re.sub(r"\D", "", s)) <= 17, group=1), text)
 
 
-def mask(value: Any, found: Counter[str] | None = None) -> Any:
+def mask(value: Any, found: Counter[str] | None = None, keep: frozenset[str] = frozenset()) -> Any:
     """A lookup's result with every string masked (keys kept). A whole number of 13 to 19 digits that passes the
-    card check (a card number a table stored as a number) is masked too."""
+    card check (a card number a table stored as a number) is masked too. Values under a key in `keep` are left as
+    they are: the names a later lookup is addressed by."""
     if isinstance(value, str):
         return mask_text(value, found)
     if isinstance(value, bool):
@@ -84,7 +85,7 @@ def mask(value: Any, found: Counter[str] | None = None) -> Any:
     if isinstance(value, int) and 13 <= len(str(abs(value))) <= 19:
         return mask_text(str(value), found) if _luhn(str(abs(value))) and str(abs(value))[0] in "23456" else value
     if isinstance(value, dict):
-        return {k: mask(v, found) for k, v in value.items()}
+        return {k: v if k in keep else mask(v, found, keep) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [mask(v, found) for v in value]
+        return [mask(v, found, keep) for v in value]
     return value

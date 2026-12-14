@@ -1029,7 +1029,7 @@ class EvalJobs:
                                 state.status = "stopped" if state.cancel.is_set() else "failed"
                                 state.message = why or "RAGAS wrote no questions from this text."
                                 return
-                            state.total, state.done = len(samples) * (2 if opts.check else 1), 0
+                            state.total, state.done = len(samples), 0  # one step per question, checks included
                             state.message = f"RAGAS wrote {len(samples)}; turning them into our format and checking."
                             res = draft.from_ragas(lj.ask, samples, units, opts, existing, workers=3, step=step,
                                                    on_batch=on_batch, cancelled=stop_now)

@@ -179,7 +179,7 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
     cap = capacity(units)
     n = max(0, min(opts.n, MAX_QUESTIONS))
     if n > cap:
-        notes.append(f"The chosen text is short: it supports about {cap} questions, so {cap} are drafted, not {n}.")
+        notes.append(f"{SHORT_TEXT}: it supports about {cap} questions, so {cap} are drafted, not {n}.")
         n = cap
     if not units or n == 0:
         return [], notes
@@ -486,6 +486,9 @@ def _salvage(reply: str) -> list[Any]:
             out.append(obj)
 
 
+SHORT_TEXT = "The chosen text is short"  # how that note starts (the files drafter drops it when tables fill in)
+
+
 def _as_list(value: Any) -> list[Any]:
     """What the model gave where a list was asked for: a lone value counts as a one-item list, nothing as empty."""
     return value if isinstance(value, list) else [] if value is None else [value]
@@ -554,9 +557,16 @@ def _grounded(item: dict[str, Any], kind: str, text_n: str) -> bool:
     return bool(quotes) and all(contains(text_n, q) for q in quotes) and bool(item.get("rubric"))
 
 
+def _phrases(item: dict[str, Any], job: Job) -> list[str]:
+    """What the pages are looked up by: the quotes that really are in the text, else the required facts. A facts
+    draft's quote is not checked when it is written, and a reworded one would find no page at all."""
+    quotes = [q for q in _quotes(item) if any(contains(p.text, q) for u in job.units for p in u.pieces)]
+    return quotes or [g[0] for g in _groups(item) if g]
+
+
 def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
     """The file and the pages the evidence sits on (for the citation check): the first passage holding a quote."""
-    phrases = _quotes(item) or [a for g in _groups(item) for a in g[:1]]
+    phrases = _phrases(item, job)
     for u in job.units:
         for p in u.pieces:
             if p.page_start and any(contains(p.text, q) for q in phrases):
@@ -568,7 +578,7 @@ def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
 def _refs(item: dict[str, Any], job: Job) -> list[tuple[str, list[int]]]:
     """Each file the evidence comes from, with the pages it sits on (the first passage holding each quote, or each
     required fact): one entry for a one-document answer, several when the answer needs more than one document."""
-    phrases = _quotes(item) or [g[0] for g in _groups(item) if g]
+    phrases = _phrases(item, job)
     refs: dict[str, set[int]] = {}
     for phrase in phrases:
         for u in job.units:

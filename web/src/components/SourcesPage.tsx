@@ -137,6 +137,10 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   const toast = useToast();
   const isAdmin = me.user.role === "admin";
   const [docs, setDocs] = useState<Doc[] | null>(null);
+  // the "not searchable" banner and the sidebar badge count failed and skipped files, which change while this page
+  // polls (a file fails later, a retry succeeds): fetch them again whenever that count changes
+  const troubled = (docs ?? []).filter((d) => d.status === "failed" || d.status === "skipped").length;
+  useEffect(() => { if (docs) reloadOverview(); }, [troubled]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tab, setTab] = useState<Tab>("all");
   const [space, setSpace] = useState<"all" | "company" | "personal">("all");
   const [q, setQ] = useState("");

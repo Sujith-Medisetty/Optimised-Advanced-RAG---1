@@ -475,6 +475,9 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
 - **Index:** one summary per file (per sheet for Excel). Search finds the right table through it.
 - **Answer:** `describe_table` (columns, types, samples and data notes) → `query_table` (read-only SQL over the whole
   file) or `query_tables` (joins several files, each its own table). SELECT only.
+- **Which columns are numbers:** a column is a number only if every value is one. Commas are removed only where they
+  group digits ("4,618.44", "1,00,000"); a decimal comma ("12,50") is left alone, so that column stays text and the
+  data notes flag it, instead of silently becoming 1250 (fixed 2026-12-14; the table copies are rebuilt on first use).
 - **Data notes** (`tables_profile.py`, its own process like a query: 600 MB DuckDB limit, killed past 1.5 GB). The first
   rows hide most of what makes a table hard, so every row is read once and what a correct query must handle is kept
   beside the Parquet copy: numbers stored as text and how many are written with separators ("4,618.44") or are not
@@ -1013,7 +1016,9 @@ new version.
   assistant*, on by default; `security/personal.py`, decided 2026-12-14). Every lookup's result (search, reading,
   table queries) is masked in `Agent._finish`, before its passages are numbered, so the model, the model provider and
   the source cards under an answer all see `•••• 1111`, the last 4 characters only; when anything was masked, the
-  result also tells the model the numbers are hidden on purpose and never to guess them. What is matched, by format
+  result also tells the model the numbers are hidden on purpose and never to guess them. The names a later lookup is
+  addressed by (file paths, passage and document ids) are left as they are: masked, a file called
+  "Account 2024-2025.xlsx" could not be opened again. What is matched, by format
   and check digit so ordinary figures are left alone: card numbers (13-19 digits starting 2-6, together or in groups,
   Luhn check), US social security numbers (123-45-6789, unissued ranges left alone), Canadian social insurance numbers
   (Luhn), UK National Insurance numbers, IBANs (mod-97 check), and other account numbers only after "account",

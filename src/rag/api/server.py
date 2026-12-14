@@ -66,6 +66,7 @@ CSRF_HEADER = ("x-requested-with", "rag-ui")
 MAX_CHATS_AT_ONCE = 8
 DAY = 86400.0
 INTERRUPTED = "The answer was interrupted because the app restarted. Ask again."
+STOPPED = "You stopped this answer."
 SIGNUPS_PER_HOUR = 5  # per network address, so nobody can flood the approval list or fill the disk
 # The page loads nothing from anywhere else, so a hostile document cannot make the browser send data out through an
 # image, script, style or font address (the usual way a prompt injection leaks what it read).
@@ -569,8 +570,8 @@ def register(api: FastAPI) -> None:
         if c.limiter.blocked(key):
             raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
         found = c.db.user_by_email(body.email)
-        ok = auth.verify_password(body.password, found[1]) if found else auth.verify_password(
-            body.password, auth.hash_password("x"))  # same work for unknown emails: no user enumeration by timing
+        # same work for unknown emails (one check against a ready-made hash): no user enumeration by timing
+        ok = auth.verify_password(body.password, found[1] if found else auth.NOBODY_HASH)
         if not found or not ok:
             if not found and (req := c.db.signup_request_for(body.email)) and auth.verify_password(
                     body.password, req["password_hash"]):  # only someone who knows the password learns the status
@@ -774,9 +775,11 @@ def register(api: FastAPI) -> None:
     def retry_failed(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         """Process every failed file this person may change, again."""
         c = ctx_of(request)
-        started = 0
-        for rec in [r for r in c.db.uploads() if r["status"] == "failed" and can_see(r, user) and can_change(r, user)]:
+        todo = [r for r in c.db.uploads() if r["status"] == "failed" and can_change(r, user)]
+        for rec in todo:  # all checked before any is started: a missing key must not leave the job half done
             key_gap(c, user, rec["filename"])
+        started = 0
+        for rec in todo:
             try:
                 c.uploads.retry(rec["id"], user.id)
                 started += 1
@@ -972,9 +975,13 @@ def register(api: FastAPI) -> None:
     @api.post("/api/conversations/{cid}/stop")
     def stop_answer(cid: str, request: Request, user: User = Depends(current_user),
                     _: None = Depends(csrf)) -> dict[str, bool]:
-        live = ctx_of(request).runs.get(cid, user.id)
+        c = ctx_of(request)
+        live = c.runs.get(cid, user.id)
         if live is not None and not live.finished:
             live.cancel()
+            # the question now has a reply: without one, the next restart would call this answer "interrupted
+            # because the app restarted"
+            c.db.close_unanswered(STOPPED, cid)
         return {"ok": True}
 
     @api.patch("/api/conversations/{cid}")

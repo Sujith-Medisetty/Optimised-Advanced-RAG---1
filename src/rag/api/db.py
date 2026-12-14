@@ -446,13 +446,16 @@ class AppDB:
                       "WHERE user_id = ? AND at >= ?", (user_id, since))
         return (int(r["n"]), int(r["t"]), r["first"]) if r else (0, 0, None)
 
-    def close_unanswered(self, error: str) -> int:
+    def close_unanswered(self, error: str, conversation_id: str | None = None) -> int:
         """Give every chat whose last message is a question an error reply: its answer was being written when the
-        app stopped, so it will never come. The chat keeps its place in the list (its `updated` time is unchanged)."""
+        app stopped, so it will never come. The chat keeps its place in the list (its `updated` time is unchanged).
+        With `conversation_id`, only that chat (an answer the person stopped)."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT m.conversation_id FROM messages m WHERE m.role = 'user' AND m.id = "
-                "(SELECT MAX(id) FROM messages WHERE conversation_id = m.conversation_id)").fetchall()
+                "(SELECT MAX(id) FROM messages WHERE conversation_id = m.conversation_id)"
+                + (" AND m.conversation_id = ?" if conversation_id else ""),
+                (conversation_id,) if conversation_id else ()).fetchall()
             now = time.time()
             for r in rows:
                 self._conn.execute("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",

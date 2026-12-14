@@ -403,23 +403,31 @@ Fixed the same day (each verified in the code before the change):
 - [x] Removed: six functions nothing used (`find_set`, `read_token`, `best_quote`, `Retrieval.from_json`,
   `Agent._run_tool`, `citations.BACKED`) and 58 leftover lint comments.
 
-Open, most valuable first (bugs, each with the reviewer's failing case):
+Third batch, same day (the bugs that were still open):
 
-- [ ] Chat: a call that already ran is reported to the model as "Not run" when an earlier result of the same step
-  fills the size budget (matters for the replace-file tool); after a summary the kept part of a chat can start on
-  an assistant message (`agent.py`).
-- [ ] Number masking also rewrites file names and table names in tool results, so the next lookup by that name fails
-  (owner's call: leaving names unmasked lets a number in a file name reach the model).
-- [ ] Tables: a decimal comma ("12,50") is read as 1250 (`tables.py` `_typed_select`, `_number`,
-  `tables_profile.CLEAN`); the fix changes how columns are typed, so it needs a cache-version bump and a table run.
-- [ ] A stopped answer gets "interrupted because the app restarted" added at the next restart; "Retry failed"
-  stops at the first file missing a key after restarting earlier ones; sign-in does more work for an unknown email
-  than a known one (the comment says the opposite).
-- [ ] Question writer: a table "abstain" draft whose check reply is missing is kept as "checked"; a RAGAS draft's
-  progress bar cannot reach the end with the double-check on; a facts draft's evidence quote is never checked yet
-  decides its pages; the "text is short" note is wrong when tables take the remainder.
-- [ ] Page: the "files not searchable" banner and its sidebar badge lag behind the file list; the parse-quality
-  rows never highlight; the "memory refused" and "compacted" notes are never shown.
+- [x] Chat: a lookup the size budget refuses is really not run now (before, a file could be replaced and the model told
+  "not run"); after a summary the kept part of a chat starts on a question; a stopped answer is stored as "You
+  stopped this answer.", so the next restart no longer calls it "interrupted because the app restarted".
+- [x] Number masking leaves file paths and passage/document ids alone (masked, "Account 2024-2025.xlsx" could not be
+  opened again). Owner's note: a number inside a file NAME therefore reaches the model; the content never does.
+- [x] Tables: commas are removed only where they group digits, so "12,50" stays text instead of becoming 1250
+  (`tables.GROUPED`; table copies rebuilt on first use, cache version 3).
+- [x] "Retry failed" checks every file's keys before starting any; sign-in does the same work for an unknown email
+  as for a known one (`auth.NOBODY_HASH`).
+- [x] Question writer: a table draft the check reply left out is dropped, not kept as "checked"; a RAGAS draft's
+  progress bar reaches the end; pages are looked up by the quotes that really are in the text, else by the facts;
+  the "text is short" note is dropped when the tables fill in.
+- [x] Page: the "files not searchable" banner and badge follow the file list; parse-quality rows highlight and
+  close; "not saved as a note" is shown as a toast.
+
+Open (bugs):
+
+- [ ] The data notes of a table (`tables_profile.CLEAN`) still count a decimal-comma value as a number "written with
+  separators": align them with `tables.GROUPED`, then run csv-stress (keyed) to confirm nothing moved.
+- [ ] The "older messages were summarised" note is never shown in a chat (the event arrives when the note is no
+  longer drawn).
+- [ ] From the reviewers' "seen, not verified" lists: `LoginLimiter` never forgets old addresses; `open_judge` /
+  `open_search` may leave the app database open on a failure; re-index runs are labelled "resumed after a restart".
 
 Open, tidying (no behaviour change):
 
@@ -437,8 +445,8 @@ Open, tidying (no behaviour change):
   the `/api/source` fallback, the `indeterminate` checkbox styles, 13 `x == null ? "–" : pct(x)` guards that `pct`
   already covers, three identical openers and starters in `RunViews.tsx`.
 - [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`); "which parsers are paid" three times.
-- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `cli.py --prompt` example v12, README "add
-  ,docling", `draft.py` "checked by rules", `agent.py` "three nodes".
+- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `cli.py --prompt` example v12,
+  `draft.py` "checked by rules", `agent.py` "three nodes".
 
 Prompts (measured 2026-12-14): the answer instructions are 1,147 words (about 1,400 tokens), sent with every model
 call. Shortening them was tried as v13 (26% fewer words) and rejected: two new safety failures and about 4× the

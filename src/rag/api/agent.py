@@ -57,6 +57,8 @@ TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_
               "list_documents", "describe_table", "query_table", "query_tables"]
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (provider rate limits)
+# what the next lookup is addressed by: masked, a file called "Account 2024-2025.xlsx" could not be opened again
+LOOKUP_KEYS = frozenset({"path", "source_path", "source_paths", "chunk_id", "chunk_ids", "doc_id"})
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
 SNIPPET_CHARS = 320
@@ -450,7 +452,7 @@ class Agent:
         result = relativize(result, self.cfg.uploads_root) if self.cfg.uploads_root else result
         found: Counter[str] = Counter()
         if self.cfg.mask_ids:  # before the passages are numbered: the source cards show the masked text too
-            result = personal.mask(result, found)
+            result = personal.mask(result, found, keep=LOOKUP_KEYS)
         annotate(call.name, result, refs, self.cfg.skip_seen_passages, call.input)
         if found:
             result["masked"] = (f"{sum(found.values())} card, ID or bank number(s) are shown as •••• and their last 4 "
@@ -650,7 +652,10 @@ class Turn:
         live = msgs[state["keep_from"]:n_hist]
         if estimate_tokens(live) + len(state["summary"]) // 4 <= self.opts.context_budget or len(live) <= KEEP_RECENT:
             return {}
-        old, upto = live[:-KEEP_RECENT], n_hist - KEEP_RECENT
+        upto = n_hist - KEEP_RECENT
+        while upto < n_hist and not isinstance(msgs[upto], HumanMessage):
+            upto += 1  # what is kept word for word starts on a question, as in drop_to_fit: some providers require it
+        old = msgs[state["keep_from"]:upto]
         transcript = "\n".join(f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content}"
                                for m in old)
         prior = f"Earlier summary:\n{state['summary']}\n\n" if state["summary"] else ""
@@ -757,16 +762,17 @@ class Turn:
             with ThreadPoolExecutor(max_workers=min(len(run), MAX_PARALLEL_LOOKUPS)) as pool:
                 fetched = list(pool.map(lambda pair: pair[0].run(fetch, pair[1]), zip(copies, run, strict=True)))
         else:
+            # in turn, in the loop below: a later call sees what an earlier one changed, and a call the size budget
+            # refuses is really not run (a file must never be replaced and then reported as "not run")
             fetched = []
-            for call in run:  # in turn: a later call sees what an earlier one changed
-                fetched.append(fetch(call))
 
         out: list[BaseMessage] = []
         got = iter(fetched)
         for i, planned in enumerate(calls):
-            if planned is not None:
-                result, failed, ms, trace = next(got)
-            if planned is None or used >= MAX_TURN_TOOL_CHARS:
+            ms, spent = 0, used >= MAX_TURN_TOOL_CHARS
+            if planned is not None and (together or not spent):
+                result, failed, ms, trace = next(got) if together else fetch(planned)
+            if planned is None or spent:
                 # every call still needs a reply, or the provider refuses the next request
                 refused = BUDGET_SPENT if full or planned is not None else LIMIT_REACHED
                 out.append(ToolMessage(json.dumps({"error": refused}),

@@ -16,6 +16,9 @@ const where = (unit: ParseCheck["summary"]["unit"], n: number) => (unit === "doc
 export const CHECKED = /\.(pdf|docx|pptx|html?)$/i;
 export const AS_IS = /\.(md|markdown|rst|txt)$/i;
 
+// by content: the list of findings is rebuilt on every render, so its arrays are never the same objects twice
+const sameMarks = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 export function NothingToCheck({ kind }: { kind: "text" | "table" }) {
   return (
     <p className="mt-4 rounded-xl border border-line px-4 py-2.5 text-xs text-muted flex items-center gap-2">
@@ -159,7 +162,7 @@ export function ParseQuality({ uploadId }: { uploadId: string }) {
             <ul className="mt-2.5 space-y-1">
               {(all ? list : list.slice(0, 12)).map((f, i) => (
                 <li key={i}>
-                  <button onClick={() => setOpen(open?.page === f.page && open.marks === f.marks ? null : { page: f.page, marks: f.marks })} className={cx("w-full text-left flex items-start gap-2 text-[13px] rounded-md px-2 py-1 cursor-pointer hover:bg-surface2", open?.page === f.page && open.marks === f.marks && "bg-surface2")}>
+                  <button onClick={() => setOpen(open?.page === f.page && sameMarks(open.marks, f.marks) ? null : { page: f.page, marks: f.marks })} className={cx("w-full text-left flex items-start gap-2 text-[13px] rounded-md px-2 py-1 cursor-pointer hover:bg-surface2", open?.page === f.page && sameMarks(open.marks, f.marks) && "bg-surface2")}>
                     <Badge tone={f.tone} className="mt-px">{where(s.unit, f.page)}</Badge><span className="min-w-0 break-words">{f.text}</span>
                   </button>
                 </li>

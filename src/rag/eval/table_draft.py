@@ -409,6 +409,8 @@ class TableDrafter:
 
     def _agrees(self, job: TableJob, it: dict[str, Any], second: dict[str, Any] | None) -> str:
         """Why the second query does not confirm a draft, or "" when it does."""
+        if second is None:  # the check reply was cut short and left this one out: unchecked is not confirmed
+            return "the second query's reply left it out"
         sql = str((second or {}).get("sql", "")).strip()
         if str((second or {}).get("unclear", "")).strip():  # one right answer only: a reader could not know which
             return draft.UNCLEAR
@@ -481,6 +483,8 @@ class FilesDrafter:
         doc_jobs, doc_notes = self.docs.plan(replace(opts, n=n - n_tab))
         n_tab = n - sum(j.k for j in doc_jobs)  # what the documents' text cannot support goes to the tables
         tab_jobs, tab_notes = self.tables.plan(replace(opts, n=n_tab))
+        if tab_jobs:  # the tables took what the text could not support: "so N are drafted" would be wrong here
+            doc_notes = [x for x in doc_notes if not x.startswith(draft.SHORT_TEXT)]
         return [*doc_jobs, *tab_jobs], [*doc_notes, *tab_notes]
 
     def calls(self, job: Any, check: bool) -> int:
