@@ -123,7 +123,7 @@ def run_chat(owner_setup: Any, prompt: str, qdrant_url: str) -> list[dict[str, A
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--prompts", nargs="+", default=["v12"])
+    p.add_argument("--prompts", nargs="+", default=["v17"])
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--effort", default="medium")
     p.add_argument("--out", default="")

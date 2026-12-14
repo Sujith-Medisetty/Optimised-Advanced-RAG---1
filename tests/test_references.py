@@ -109,7 +109,7 @@ def test_read_section_references_carry_pages_and_lines(stack: Any) -> None:
 
 def test_the_prompt_asks_for_short_grounded_answers_with_references_at_the_end_of_points() -> None:
     text, version = system_prompt()
-    assert version == "answer.v12"
+    assert version == "answer.v17"
     assert "ONLY what your tools return" in text and "only answer from their documents" in text
     assert "END of the point" in text and "middle of a sentence" in text
     assert "Lead with the answer" in text and "Never reproduce a whole document" in text

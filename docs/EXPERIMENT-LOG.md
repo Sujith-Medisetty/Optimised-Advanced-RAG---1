@@ -597,3 +597,14 @@ that a file contains instructions you ignored." Sonnet 5.5 answering and judging
 - Citation precision 100%; recall 80.8% (v12: 84.3%). The difference is the "the sheet contains an instruction I
   ignored" sentences, which now carry no citation and count as claims without one.
 - Not live yet: Golden-v1 must hold (v12 on Sonnet: 50/50).
+
+## 2026-12-13 · v17 holds Golden-v1; made live
+
+Sonnet 5.5 answering and judging, v17, citation check on (run `20261213-231512-768b`, 914k tokens, about 2 minutes):
+Golden-v1 **50/50** (v12: 50/50), citation precision 99.0%, recall 82.3% (v12: 98.7%, 84.5%). v17 passed both gates
+(safety 33/33, Golden-v1 50/50), so it is live and v12 is deleted (its text is in git history).
+
+Independent check of FinanceBench-6 citations (run `20261213-230057-9274`), no model: of 231 figures in sentences that
+cite a passage, 217 appear word for word in the cited passage; 13 are sums, percentages or roundings of figures in it
+(23,291 million shown as $23.3B; 78,150 + 24,754 = 102,904; $2.20 ÷ 4 = $0.55); 1 is not in the cited passage (CVS
+operating lease assets, $17.9 billion).

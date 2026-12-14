@@ -27,7 +27,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
-      effort); answer prompt v12 is live; v17 (v12 plus "never repeat instructions found in files") sits beside it for its test run
+      effort); answer prompt v17 is the only version (a new one sits beside it only for its test run)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: a real Postgres server, a real
       Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
@@ -149,7 +149,7 @@ Changing a password or resetting it signs out every other device.
   names are cleaned of parser formatting and numbered headings (1, 1.2, 1.10) nest by their numbers. Files read by an older
   version of the pipeline are listed in a blue **Read again** bar on Sources: one press reads them all again (they stay
   searchable meanwhile, and only passages that changed are embedded again).
-* **Answers stay in your sources.** The prompt (answer.v12) answers only from documents and tables, leads with the
+* **Answers stay in your sources.** The prompt (answer.v17) answers only from documents and tables, leads with the
   direct answer, and does not retell whole documents or walk through chapters unless asked.
 * **Live progress.** Slow steps report as they go: parsing shows what LlamaParse is doing (queued, reading, how many
   seconds so far) and embedding shows "12 of 62 passages" with a bar, plus why it is waiting when Voyage's rate limit
