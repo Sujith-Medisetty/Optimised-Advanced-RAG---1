@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from rag.eval.agent_metrics import is_table_question
 from rag.eval.questions import EvalQuestion, parse_set, split_of
 from rag.eval.results import AdminStore
 
@@ -70,6 +71,16 @@ def questions_by_id(store: AdminStore, name: str) -> dict[str, EvalQuestion]:
         return {}
 
 
+def table_question_ids(store: AdminStore, name: str) -> set[str]:
+    """The set's questions about spreadsheets: answered from query results and checked against their computed answer.
+    The citation check and RAGAS are for documents, so they leave these out."""
+    try:
+        questions, requires, _ = load(store, name)
+    except ValueError:
+        return set()
+    return {q.id for q in questions if is_table_question(q, requires)}
+
+
 def changed_files(checked: dict[str, str], indexed: dict[str, str] | None) -> list[str]:
     """Files whose indexed version is not the one the set's questions were checked against (both known only)."""
     if not indexed:
@@ -89,12 +100,15 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
         kinds[q.kind] = kinds.get(q.kind, 0) + 1
         groups[q.group] = groups.get(q.group, 0) + 1
     dev = sum(q.which_split() == "dev" for q in questions)
+    tables = sum(bool(is_table_question(q, requires)) for q in questions)
     with_pages = sum(q.has_pages() for q in questions)
     changed = set(changed_files(found.get("checked", {}), indexed))
     return {"name": name, "source": found["source"], "version": version, "questions": len(questions),
             "hash": content_hash(found["questions"], found["requires"]),
             # citation accuracy needs questions with expected pages: a set without any has no citation figure
             "with_pages": with_pages,
+            # questions about spreadsheets: no citation check or RAGAS (their answers are computed by a query)
+            "tables": tables,
             "pending": len(pending), "kinds": kinds, "groups": groups, "dev": dev, "test": len(questions) - dev,
             "requires": [{"name": n, "ready": n.lower() in ready_files,
                           "changed": n.lower() in changed} for n in requires],
@@ -103,5 +117,5 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
 
 
 __all__ = ["all_sets", "built_in", "changed_files", "content_hash", "describe", "load", "questions_by_id", "set_hash",
-           "split_of",
+           "split_of", "table_question_ids",
            "SMALL_SET"]

@@ -365,15 +365,16 @@ def run(args: dict[str, Any]) -> int:
         emit(type="error", kind="other", text="there is no such run")
         return 2
     questions = qsets.questions_by_id(store, meta["set"])
+    tables = qsets.table_question_ids(store, meta["set"])  # RAGAS's metrics read passages; table answers query rows
     todo = [r for r in store.answers(run_id)
             if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS
-            and not citations.table_only(r.sources)]  # RAGAS's metrics read passages; table answers read query rows
+            and not citations.from_tables(r.qid, r.sources, tables)]
     man_store = SqliteStore(settings.store_path or data_dir / "store.sqlite")
     manifest = SqliteManifest(man_store)
     text_of: dict[str, str] = {}
     for doc_id in manifest.doc_ids():
         found_doc = manifest.get_doc(doc_id)
-        if not found_doc or found_doc[0].source_kind == "code":
+        if not found_doc:
             continue
         for c in manifest.chunks(doc_id):
             text_of[c.chunk_id] = passage_text(found_doc[0].title, tuple(c.section_path), c.page_start, c.page_end,

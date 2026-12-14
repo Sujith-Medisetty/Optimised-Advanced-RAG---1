@@ -101,6 +101,12 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   // out on every draw from the current choices, never by an effect that edits the ticks: such an effect could run in
   // the same moment as "Run this set" fills them in, see the documents from before, and untick the set just filled in.
   const picked = pickedRaw.filter((n) => shown.some((s) => s.name === n && runnable(s)));
+  // questions about spreadsheets are checked against the answer their query computed: the citation check and RAGAS
+  // read passages, so they are offered only for the document questions (and not at all when every question is a table)
+  const chosenSets = shown.filter((s) => picked.includes(s.name));
+  const tableQs = chosenSets.reduce((n, s) => n + (s.tables ?? 0), 0);
+  const onlyTables = chosenSets.length > 0 && tableQs === chosenSets.reduce((n, s) => n + s.questions, 0);
+  const tablesNote = tableQs > 0 && !onlyTables ? ` Not for the ${tableQs} table questions: they are checked against the answer their query computed.` : "";
   // a document deleted since is unticked
   useEffect(() => { if (o) setDocs((d) => { const keep = d.filter((id) => o.files.some((f) => f.id === id)); return keep.length === d.length ? d : keep; }); }, [o]);
 
@@ -113,10 +119,10 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: mode === "search" ? 1 : tries, workers, overrides, answer_with: answerWith, mode, setup_name: "", scope_files: docs,
     judge: mode === "search" ? { mode: "none" } : judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
-    ragas: mode === "answers" && ragasOn ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,
-    citations: mode === "answers" && citesOn,
+    ragas: mode === "answers" && ragasOn && !onlyTables ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,
+    citations: mode === "answers" && citesOn && !onlyTables,
   });
-  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics, citesOn]);
+  const key = JSON.stringify([picked, size, tries, workers, overrides, answerWith, docs, judge, prices, mode, ragasOn, ragasMetrics, citesOn, onlyTables]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const asked = useRef(0);  // only the reply to the latest request counts: an older one may arrive last
   useEffect(() => {
@@ -238,10 +244,11 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
               {EFFORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
-          {mode === "answers" && <Field2 label="Citations" hint={`ALCE citation recall and precision: does each cited sentence say what its sources say, and does each citation help? Graded by ${judge.mode === "none" ? "the saved judge model" : "the judge chosen above"}, one call per answer (in the estimate).`}>
+          {mode === "answers" && onlyTables && <Field2 label="Citations and RAGAS"><span className="text-sm text-muted">Not used: every chosen question is about a table. Each answer is checked against the answer its question's query computed, and for citing the right files.</span></Field2>}
+          {mode === "answers" && !onlyTables && <Field2 label="Citations" hint={`ALCE citation recall and precision: does each cited sentence say what its sources say, and does each citation help? Graded by ${judge.mode === "none" ? "the saved judge model" : "the judge chosen above"}, one call per answer (in the estimate).${tablesNote}`}>
             <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={citesOn} onChange={(e) => setCitesOn(e.target.checked)} />Also check citations</label>
           </Field2>}
-          {o.ragas && <RagasChoice opts={o.ragas} on={ragasOn} setOn={setRagasOn} metrics={ragasMetrics ?? o.ragas.defaults} setMetrics={setRagasMetrics} judgeNone={judge.mode === "none"} />}
+          {o.ragas && !onlyTables && <RagasChoice opts={o.ragas} on={ragasOn} setOn={setRagasOn} metrics={ragasMetrics ?? o.ragas.defaults} setMetrics={setRagasMetrics} judgeNone={judge.mode === "none"} note={tablesNote} />}
           </>}
           <Field2 group label="How many questions"><div className="flex gap-2">{([["quick", "A quick sample (about 20 per set)"], ["all", "All questions"]] as const).map(([id, label]) => <button key={id} onClick={() => setSize(id)} className={cx("flex-1 rounded-lg border px-3 py-2 text-sm text-left cursor-pointer", size === id ? "border-accent bg-accentsoft/40" : "border-line")}>{label}</button>)}</div></Field2>
           {mode === "answers" && <Field2 label="Tries per question" hint="More tries make the score steadier, and cost more."><select className={inputCls} aria-label="Tries per question" value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field2>}
@@ -316,11 +323,11 @@ const RAGAS_HINTS: Record<string, string> = {
   context_recall: "Share of the expected answer found in the passages given (a model's opinion; our search scores are measured).",
   context_precision: "Were the passages given useful, best first. Costs most: one call per passage.",
 };
-function RagasChoice({ opts, on, setOn, metrics, setMetrics, judgeNone }: { opts: RagasOptions; on: boolean; setOn: (v: boolean) => void; metrics: string[]; setMetrics: (m: string[]) => void; judgeNone: boolean }) {
+function RagasChoice({ opts, on, setOn, metrics, setMetrics, judgeNone, note }: { opts: RagasOptions; on: boolean; setOn: (v: boolean) => void; metrics: string[]; setMetrics: (m: string[]) => void; judgeNone: boolean; note: string }) {
   if (!opts.available) return <Field2 label="RAGAS scores"><span className="text-xs text-muted">RAGAS is not installed on this server (it is optional): <code>pip install -e ".[ragas]"</code></span></Field2>;
   const flip = (m: string) => setMetrics(metrics.includes(m) ? metrics.filter((x) => x !== m) : [...metrics, m]);
   return (
-    <Field2 group label="RAGAS scores" hint={`A second opinion from RAGAS, graded by ${judgeNone ? "the saved judge model" : "the judge chosen above"} after the answers are in. Adds model tokens (in the estimate).`}>
+    <Field2 group label="RAGAS scores" hint={`A second opinion from RAGAS, graded by ${judgeNone ? "the saved judge model" : "the judge chosen above"} after the answers are in. Adds model tokens (in the estimate).${note}`}>
       <label className="flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />Also score with RAGAS</label>
       {on && <div className="mt-2 grid gap-1">{opts.metrics.map((m) => (
         <label key={m} className="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" className="mt-1" checked={metrics.includes(m)} onChange={() => flip(m)} /><span>{opts.labels[m] ?? m}<span className="block text-xs text-muted">{RAGAS_HINTS[m]}</span></span></label>

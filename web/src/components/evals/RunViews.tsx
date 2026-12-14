@@ -25,7 +25,7 @@ type Ans = {
 };
 type Rate = { passed: number; of: number } | null;
 type EvidenceCard = { traced: number; by_quote: number; by_table?: number; wrong: number; right_without_evidence?: string[]; stages: Record<string, Rate>; losses: { stage: string; label: string; count: number; questions: string[] }[] };
-type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; citations?: CiteRun; agent?: AgentRun | null; answers: Ans[] };
+type Detail = { run: RunRow; judge: Judge; judge_warning?: string | null; summary: Summary; spend: Spend; evidence?: EvidenceCard | null; retrieval?: SearchSummary | null; ragas?: RagasRun; citations?: CiteRun; agent?: AgentRun | null; tables?: { questions: number; table_questions: number }; answers: Ans[] };
 
 // Where a wrong answer lost its evidence (eval/trace.py), in the order the evidence travels.
 const LOST: Record<string, string> = { parse: "lost in parsing", no_search: "answered without searching", out_of_lookups: "used every lookup before reaching it", retrieve: "not found by any search", rank: "found, not given (ranking)", answer: "had the evidence, answered wrong", citation: "wrong page cited" };
@@ -247,6 +247,8 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   );
   const s = d.summary;
   const groups = (s.by_group ?? {}) as Record<string, { questions: number; accuracy: number }>;
+  const tableQs = d.tables?.table_questions ?? 0;  // answered from tables: checked against the computed answer
+  const tablesOnly = tableQs > 0 && tableQs === d.tables?.questions;
   const search = d.retrieval ?? null;  // a search-only run: its own numbers, nothing to judge
   return (
     <div>
@@ -272,14 +274,15 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
         <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
-      <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div>
+      {tablesOnly ? <div className="text-[13px] text-muted mt-3">Table questions: each answer is checked against the answer its question's query computed, and for citing the right files (below). The citation check and RAGAS read passages, so they are not used.</div> : <>
+      {tableQs > 0 && <div className="text-[13px] text-muted mt-3">{tableQs} of {d.tables?.questions} questions are about tables: checked against their computed answers, and left out of the citation figures and RAGAS.</div>}
+      <div className="text-[13px] text-muted mt-3">{num(s.citation_questions) ? `Citation accuracy ${pct(s.citation_accuracy)} of ${s.citation_questions} questions with expected pages (a cited source of at most 3 pages includes one) · cited page overlap ${pct(s.cited_page_overlap)} of answers (loose)` : "Citation accuracy: this set has no questions with expected pages."}</div></>}
       <SearchSteps ms={(s as unknown as { search_ms_mean?: Record<string, number> }).search_ms_mean} label="Search time by step, average per answer" />
       {num(s.search_each_ms_median) != null && <div className="text-[13px] text-muted mt-2">One search, from the question to the passages handed back: median {Math.round(num(s.search_each_ms_median) ?? 0)} ms, slowest 5% {Math.round(num(s.search_each_ms_p95) ?? 0)} ms ({num(s.searches_timed)} searches)</div>}
       <Refusals a={(s as unknown as { abstention?: Abstention | null }).abstention} />
       <Card className="mt-3 p-4"><div className="text-[13px] text-muted mb-2">Accuracy by kind of question</div>
         <div className="grid sm:grid-cols-2 gap-x-8 gap-y-1.5">{Object.entries(groups).map(([g, v]) => <div key={g} className="flex justify-between text-sm"><span>{g} <span className="text-muted">({v.questions})</span></span><span className={cx("tabular", v.accuracy < 0.9 && "text-bad")}>{pct(v.accuracy)}</span></div>)}</div></Card>
-      <RagasPanel r={d.ragas} answers={d.answers} />
-      <CitationsPanel c={d.citations} />
+      {!tablesOnly && <><RagasPanel r={d.ragas} answers={d.answers} /><CitationsPanel c={d.citations} /></>}
       <AgentPanel a={d.agent} />
       <EvidenceTrace card={d.evidence ?? null} />
       <Answers answers={d.answers} />

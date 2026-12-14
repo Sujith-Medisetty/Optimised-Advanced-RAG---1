@@ -712,3 +712,16 @@ a test fails on the old code (0 tokens counted instead of 21).
 **Parser variance.** `rag parse-twice` read all 17 documents read without a paid reader again: same text and passages.
 Our steps after reading give the same passages in two processes with different hash seeds. The 16 LlamaParse PDFs
 need a paid re-read (`--paid`, after the owner's `rag eval-allow --llamaparse`).
+
+## 2026-12-14 · Table questions drafted with the second-query check: 20 of 20
+**Run:** "table Test", 20 hard questions drafted from orders, customers and exchange rates (data notes on), answered
+by MiniMax-M3.1-Flash. The writer drafted 31 and left out 11: 5 because a second query, written from the question
+alone, got a different answer; 2 because the tables could answer a "cannot answer" question; 2 queries did not run;
+1 found nothing; 1 unusable. **20 of 20 right** (7 joins, 12 one-table, 1 "cannot answer"). Three answers wrote a
+key fact differently and were checked by hand: right. One cited 1 of its 2 files; two used every lookup. Time: 40 s
+median, 89 s slowest 5% (Sonnet answers documents in about 6 s).
+
+**Changed after it:** table questions are left out of the citation check and RAGAS by question, not only by the
+answer's sources (the refusal cited nothing, so it was checked); a run of table questions only does not offer,
+estimate or run them, and Results explains why. RAGAS 0.4.4's two SQL metrics (DataCompyScore, LLMSQLEquivalence)
+compare queries, not answers, so they are not used.

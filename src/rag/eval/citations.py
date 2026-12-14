@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
@@ -205,6 +205,12 @@ def table_only(sources: Sequence[dict[str, Any]]) -> bool:
     numbers are right is checked against the question's computed answer (the judge), whether it cites the right files
     by code (agent_metrics); the sentence-by-sentence citation check and RAGAS's passage metrics are for text."""
     return bool(sources) and all(is_table_source(s) for s in sources)
+
+
+def from_tables(qid: str, sources: Sequence[dict[str, Any]], tables: Collection[str]) -> bool:
+    """Left out of the citation check and RAGAS: an answer to a question about spreadsheets (`tables`: their ids, see
+    qsets.table_question_ids), refusals included, or an answer drawn only from query results."""
+    return qid in tables or table_only(sources)
 
 
 def passages_of(sources: Sequence[dict[str, Any]], find: Callable[[str], list[tuple[int, int, str]]]) -> dict[int, str]:

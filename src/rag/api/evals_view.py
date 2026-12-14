@@ -308,6 +308,9 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
             "ragas": ragas_view(grader, rg, store.ragas_graders(run_id)),
             "citations": {"grader": cgrader, "summary": citations.summarize(cites) if cites else None},
             "judge": judge_status(store, jid), "summary": summarize(records),
+            # questions about spreadsheets: checked against their computed answer, not citation-checked or RAGAS-scored
+            "tables": {"questions": len({r.qid for r in records}),
+                       "table_questions": len({r.qid for r in records} & qsets.table_question_ids(store, run["set"]))},
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
             "agent": agent_metrics.summarize(records, qs, required_of(store, run["set"])),
@@ -465,9 +468,10 @@ def set_detail(store: AdminStore, name: str, data_dir: Path,
     if found is None:
         return None
     ready = ready_files(data_dir)
+    tables = qsets.table_question_ids(store, name)
     return {**qsets.describe(store, name, ready, indexed=indexed), "editable": found["source"] == "custom",
-            "items": [{**q, "status": q.get("status", "approved")} if isinstance(q, dict) else q
-                      for q in found["questions"]]}
+            "items": [{**q, "status": q.get("status", "approved"), "table": q.get("id") in tables}
+                      if isinstance(q, dict) else q for q in found["questions"]]}
 
 
 def save_question(store: AdminStore, name: str, raw: dict[str, Any], approve: bool = True,

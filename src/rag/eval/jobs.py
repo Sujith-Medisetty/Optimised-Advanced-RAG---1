@@ -30,6 +30,7 @@ from typing import Any
 from rag.config import Settings
 from rag.eval import citations, permission, qsets, setups
 from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live, open_search, run_eval
+from rag.eval.agent_metrics import is_table_question
 from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
 from rag.eval.results import AdminStore, AnswerRecord, tokens_of
@@ -237,14 +238,24 @@ def ragas_answers(questions: list[EvalQuestion], repeats: int) -> int:
     return sum(q.kind != "abstain" for q in questions) * repeats
 
 
-TABLES_NOT_CITED = ("{n} answers drawn only from tables were not citation-checked: their numbers are checked against "
-                    "the computed answer instead.")
+def document_questions(plans: list[Plan]) -> list[EvalQuestion]:
+    """The questions the citation check and RAGAS are for: all but those about spreadsheets."""
+    return [q for p in plans for q in p.questions if not is_table_question(q, p.requires)]
+
+
+TABLES_NOT_CITED = ("{n} answers to table questions were not citation-checked: their numbers are checked against the "
+                    "computed answer instead.")
+TABLES_ONLY = ("Every question is about a table, so the citation check and RAGAS were left out: each answer is checked "
+               "against the answer its question's query computed.")
 
 
 def ragas_count(store: AdminStore, run_id: str) -> int:
-    """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question)."""
+    """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question, not
+    about a table)."""
+    run = store.run(run_id)
+    tables = qsets.table_question_ids(store, run["set"]) if run else set()
     return sum(1 for r in store.answers(run_id) if r.verdict != "error" and r.answer.strip() and r.kind != "abstain"
-               and not citations.table_only(r.sources))
+               and not citations.from_tables(r.qid, r.sources, tables))
 
 
 def ragas_tokens_per_answer(store: AdminStore) -> int:
@@ -363,6 +374,7 @@ class JobState:
     run_id: str = ""
     run_ids: list[str] = field(default_factory=list)
     check_permission: bool = False
+    closing_note: str = ""  # added to the message when the job ends (each step's own message replaces the last)
     total: int = 0
     done: int = 0
     errors: int = 0
@@ -422,6 +434,7 @@ class Alongside:
                  cite: dict[str, Any] | None, email: str, check_permission: bool) -> None:
         self.state = state
         self.questions = qsets.questions_by_id(store, set_name) if judge else {}
+        self.tables = qsets.table_question_ids(store, set_name)  # answers to these are not citation-checked
         self.repeats = judge_repeats(judge) if judge else 1
         self.lj = jobs._open_judge(state, judge, email, check_permission, "The judge could not start") if judge \
             else None
@@ -437,7 +450,7 @@ class Alongside:
         self.checked: dict[tuple[str, int], citations.CitationCheck] = {}
         self.futures: list[Future[None]] = []
         self.asked_judge = 0
-        self.tables_only = 0  # answers drawn only from tables: no sentence-by-sentence citation check (table_only)
+        self.tables_only = 0  # answers to table questions: no sentence-by-sentence citation check (from_tables)
         self.stopped = ""
         self._lock = threading.Lock()
 
@@ -452,7 +465,7 @@ class Alongside:
         if self.lj is not None and to_judge([rec], self.questions):
             self.asked_judge += 1
             self.futures.append(self.pool.submit(self._judge_one, rec))
-        if self.lc is not None and citations.table_only(rec.sources):
+        if self.lc is not None and citations.from_tables(rec.qid, rec.sources, self.tables):
             self.tables_only += 1
         elif self.lc is not None and self.find is not None and rec.answer.strip() and rec.verdict != "error":
             item = (rec.qid, rec.repeat, rec.question, rec.answer, citations.passages_of(rec.sources, self.find))
@@ -638,6 +651,10 @@ class EvalJobs:
                     req.judge, req.repeats, req.ragas, req.citations = {"mode": "none"}, 1, None, False
                 if req.ragas is not None:
                     check_ragas(req.ragas)
+                documents = document_questions(plans)
+                tables_only = not documents and bool(req.citations or req.ragas is not None)
+                if not documents:  # nothing for them to read: never spend on them
+                    req.citations, req.ragas = False, None
                 if req.answer_with not in ("chat", "judge"):
                     raise JobError("Model to test: choose the chat model or the judge model.")
                 est = estimate(store, questions, req.repeats, set_name=plans[0].name, workers=req.workers,
@@ -647,9 +664,9 @@ class EvalJobs:
                                voyage_rerank_price=req.voyage_rerank_price, voyage_embed_price=req.voyage_embed_price,
                                search_only=req.mode == "search")
                 if req.ragas is not None:
-                    add_ragas_estimate(est, store, ragas_answers(questions, req.repeats))
+                    add_ragas_estimate(est, store, ragas_answers(documents, req.repeats))
                 if req.citations:
-                    add_citation_estimate(est, store, ragas_answers(questions, req.repeats))
+                    add_citation_estimate(est, store, ragas_answers(documents, req.repeats))
                 day = ledger(store)["today"]
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
@@ -681,7 +698,11 @@ class EvalJobs:
                 store.add_audit(who, "run started", {"sets": ", ".join(names), "label": state.label,
                                                       "answers": state.total, "estimate": est["tokens"]["mid"],
                                                       "overrides": overrides,
-                                                      "judge": req.judge.get("mode")})
+                                                      "judge": req.judge.get("mode"),
+                                                      **({"left out": "citations and RAGAS (table questions only)"}
+                                                         if tables_only else {})})
+                if tables_only:
+                    state.closing_note = TABLES_ONLY
             finally:
                 store.close()
             self._thread = None  # the previous job's worker is not this job's
@@ -831,6 +852,7 @@ class EvalJobs:
                     break
             if state.status != "failed":
                 state.status = final
+                state.message = " ".join(x for x in (state.message, state.closing_note) if x)
         except Exception as exc:  # noqa: BLE001
             state.status, state.message = "failed", f"the run stopped unexpectedly ({type(exc).__name__})"
         finally:
@@ -1249,7 +1271,9 @@ class EvalJobs:
                    check_permission: bool = False) -> None:
         """ALCE citation recall and precision of each answer (eval/citations.py), one judge call per answer."""
         answered = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
-        records = [r for r in answered if not citations.table_only(r.sources)]
+        run = store.run(run_id)
+        tables = qsets.table_question_ids(store, run["set"]) if run else set()
+        records = [r for r in answered if not citations.from_tables(r.qid, r.sources, tables)]
         if len(records) < len(answered):
             state.message = f"{state.message} {TABLES_NOT_CITED.format(n=len(answered) - len(records))}".strip()
         if not records:

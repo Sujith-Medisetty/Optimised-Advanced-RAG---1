@@ -45,6 +45,7 @@ from rag.eval.jobs import (
     RunRequest,
     add_citation_estimate,
     add_ragas_estimate,
+    document_questions,
     judge_repeats,
     ledger,
     over,
@@ -1391,10 +1392,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                                and not search else 0, price_in=body.price_in, price_out=body.price_out,
                                voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price,
                                search_only=search)
-            if body.ragas is not None and not search:
-                add_ragas_estimate(est, store, ragas_answers(chosen, body.repeats))
-            if body.citations and not search:
-                add_citation_estimate(est, store, ragas_answers(chosen, body.repeats))
+            documents = document_questions(plans)  # the citation check and RAGAS leave table questions out
+            if body.ragas is not None and not search and documents:
+                add_ragas_estimate(est, store, ragas_answers(documents, body.repeats))
+            if body.citations and not search and documents:
+                add_citation_estimate(est, store, ragas_answers(documents, body.repeats))
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []
@@ -1407,7 +1409,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             if est["usd"] and over(lim["per_day_usd"], day["usd"] + est["usd"]["mid"]):
                 blocked.append("over today's cost limit")
             files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
-            return {**est, "questions": len(chosen), "sets": {p.name: len(p.questions) for p in plans},
+            return {**est, "questions": len(chosen), "table_questions": len(chosen) - len(documents),
+                    "sets": {p.name: len(p.questions) for p in plans},
                     "overrides": overrides, "blocked": blocked, "missing_files": files, "limits": lim,
                     "needs_confirm": bool(est["usd"] and over(lim["confirm_over_usd"], est["usd"]["mid"]))}
         except JobError as exc:

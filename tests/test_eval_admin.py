@@ -576,7 +576,7 @@ def test_answers_drawn_only_from_tables_are_judged_but_not_citation_checked_or_r
     run = c.get(f"/api/evals/{job['run_id']}").json()
     assert run["judge"]["answers_judged"] == 2, "both answers are judged against their expected answer"
     assert sum("Passages the answer cites" in p for p in prompts) == 1, "only the document answer is citation-checked"
-    assert "1 answers drawn only from tables were not citation-checked" in job["message"]
+    assert "1 answers to table questions were not citation-checked" in job["message"]
     store = ctx.evals.store()
     try:
         kept = {r.qid: r.sources[0] for r in store.answers(job["run_id"])}
@@ -585,6 +585,44 @@ def test_answers_drawn_only_from_tables_are_judged_but_not_citation_checked_or_r
         assert jobs.ragas_count(store, job["run_id"]) == 1, "RAGAS reads passages: the table answer is left out"
     finally:
         store.close()
+
+
+def test_a_run_of_table_questions_leaves_the_citation_check_and_ragas_out_and_the_pages_know(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Questions about spreadsheets are checked against their computed answer. The citation check and RAGAS read
+    passages: with only table questions chosen they are not estimated, not run and not shown, whatever was ticked; a
+    refusal to a table question (it cites nothing) is not citation-checked either."""
+    from rag.eval import jobs, live_judge
+
+    _, ctx = stack
+    prompts: list[str] = []
+
+    class Seeing(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            prompts.append(prompt)
+            return super().ask(system, prompt)
+
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Seeing())
+    fake_live(monkeypatch, lambda q: Answer(text="It is 42.", usage={"input_tokens": 1000}, sources=[]))
+    c = admin(stack)
+    table_qs = [{**FACT, "id": "t1", "source": "orders.csv"},
+                {"id": "t2", "group": "g", "question": "What profit?", "kind": "abstain", "source": "orders.csv"}]
+    make_set(c, questions=table_qs)
+    sets = {s["name"]: s for s in c.get("/api/evals/sets").json()["sets"]}
+    assert sets["mine"]["tables"] == 2
+    assert all(q["table"] for q in c.get("/api/evals/sets/mine").json()["items"])
+    est = c.post("/api/evals/estimate", json=run_body(citations=True), headers=H).json()
+    assert est["table_questions"] == 2 and "citations" not in est, "nothing is estimated for a check that won't run"
+    assert start(c, judge={"mode": "saved"}, citations=True).status_code == 200
+    job = wait_job(ctx)
+    assert job["status"] == "done" and job["message"].endswith(jobs.TABLES_ONLY), job
+    assert not any("Passages the answer cites" in p for p in prompts), "no citation check was sent"
+    run = c.get(f"/api/evals/{job['run_id']}").json()
+    assert run["tables"] == {"questions": 2, "table_questions": 2} and run["citations"]["summary"] is None
+
+    make_set(c, name="mixed", questions=[{**FACT, "id": "t1", "source": "orders.csv"}, {**FACT, "id": "d1"}])
+    assert c.post("/api/evals/estimate", json=run_body(set_name="mixed", citations=True),
+                  headers=H).json()["citations"]["answers"] == 1, "only the document question is citation-checked"
 
 
 def test_stop_during_the_citation_check_ends_the_job_stopped_not_failed() -> None:

@@ -1447,8 +1447,21 @@ with the PDF's own text layer page by page.
 ### 13.6 RAGAS: a second opinion
 
 RAGAS (an open-source library for grading RAG answers) adds a **second opinion** beside our own grades; it never
-replaces them. Answers drawn only from spreadsheet queries are not scored: RAGAS's metrics read passages, and a table
-answer's numbers are checked against its question's computed answer (the judge) instead.
+replaces them. Table questions are not scored (see "Tables" below).
+
+#### Tables
+
+Answers to questions about spreadsheets (`qsets.table_question_ids`: the question names a .csv, .tsv or .xlsx file,
+or its set uses only such files), and answers drawn only from query results, are left out: RAGAS's metrics read
+passages, and a table answer is already checked more strictly, against the answer its question's query computed (the
+judge, execution accuracy) and for citing the right files. When every chosen question is about a table, the Run page
+does not offer RAGAS or the citation check, nothing is estimated or spent for them, and the run says so.
+
+RAGAS 0.4.4 has two table metrics, not used here: **DataCompyScore** compares two query results row by row (it needs
+the `datacompy` package and both results as CSV; no model) and **LLMSQLEquivalence** asks a model whether two queries
+are the same. Both compare queries, not the answer a person reads; our check compares the final answer with the
+computed one, which also catches a right query explained wrongly. Its answer-against-reference metrics (factual
+correctness) would work on table answers too, but repeat what the judge already checks.
 
 #### Install and isolation
 
@@ -1614,6 +1627,15 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 - **Measured without a model (2026-12-14):** 20 questions over the app's three CSVs plan as 14 on one table, 4 joins
   (orders with customers, orders with exchange rates) and 2 "cannot answer"; about 30k tokens with the check.
 
+- **On the Sets page:** a set of table questions only is marked "tables: answers computed by a query"; each table
+  question shows a "table" badge and the query that computed its answer (from its notes), and its edit form has no
+  evidence quotes (they are for documents).
+- **First graded run of the new writer (2026-12-14, "table Test", MiniMax-M3.1-Flash):** 31 drafted, 11 left out (5
+  because a second query got a different answer), 20 kept; **20 of 20 answered right**. Three answers wrote a key fact
+  differently ("82.2%" for 82.22, "December 2023" for 2023-12, "8.6571%" for -8.66) and were checked by hand: right.
+  One answer cited 1 of its 2 files; two used every lookup and were still right; answers took 40 s (median) and 89 s
+  (slowest 5%).
+
 **Built-in set `csv-stress`** (21 questions on orders, customers and exchange rates; 21M order rows with messy
 amounts, dates and duplicate rows). Its keys were computed by DuckDB (`eval/stress/answers.py`); recomputed from the
 files in the app on 2026-12-14, every key fact holds. Each question names the files it needs (`source`).
@@ -1766,9 +1788,10 @@ owner's `rag eval-allow --llamaparse` (the usual permission never covers LlamaPa
 
 ### 13.10 Citation quality
 
-Answers drawn only from spreadsheet queries are not checked here (`citations.table_only`): their sentences cite query
-results, whose numbers the judge checks against the question's computed answer, and whether they cite the right
-files is counted for free (section 13.11). The run's message says how many were left out.
+Answers to table questions are not checked here (`citations.from_tables`: the question is about a spreadsheet, or
+the answer cites only query results): their numbers are checked by the judge against the question's computed answer,
+and whether they cite the right files is counted for free (section 13.11). The run's message says how many were left
+out; a run of table questions only is not offered the check at all, and Results explains it in their place.
 
 Checks that an answer's citations back what it says (`src/rag/eval/citations.py`), with the industry standard:
 **ALCE citation recall and precision** (Gao et al., 2023, "Enabling Large Language Models to Generate Text with
@@ -1818,7 +1841,8 @@ version's scores are kept apart).
 
 #### Where to see it and what it costs
 
-- **Run a test → "Also check citations",** ticked by default for answer tests (search-only runs have no citations).
+- **Run a test → "Also check citations",** ticked by default for answer tests (search-only runs have no citations;
+  not shown when every chosen question is about a table, and its hint says how many table questions it leaves out).
   It runs beside the answers (each one checked as soon as it is saved, section 13.2), with the judge chosen for the
   run (the saved judge when none); "Check citations" on a finished run checks it afterwards.
 - **A finished run:** the book button ("Check citations") checks it later, without asking anything again of the
