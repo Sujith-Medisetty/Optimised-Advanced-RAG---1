@@ -337,3 +337,13 @@ def test_a_provider_still_busy_after_the_retries_fails_the_call() -> None:
     with pytest.raises(_RateLimitError):
         invoke_patiently(cold, _Model(), {"fixed": True}, [], retries=3, sleep=lambda _s: None)
     assert cold.calls == 4
+
+
+def test_the_judge_sees_the_earlier_messages_of_a_chat() -> None:
+    q = EvalQuestion(id="mt", group="g", question="And for a couple with two children?", kind="judge",
+                     rubric=("$679",), before=("What is the grocery supplement for a single adult?",))
+    prompt = build_prompt(q, "$679 [2].", [])
+    assert prompt.startswith("EARLIER MESSAGES") and "1. What is the grocery supplement" in prompt
+    assert prompt.index("EARLIER MESSAGES") < prompt.index("QUESTION: And for a couple")
+    alone = EvalQuestion(id="q", group="g", question="And for a couple?", kind="judge", rubric=("$679",))
+    assert build_prompt(alone, "$679", []).startswith("QUESTION:"), "a single question's prompt is unchanged"

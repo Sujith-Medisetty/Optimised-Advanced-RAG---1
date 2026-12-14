@@ -765,3 +765,12 @@ Golden-v1 48/50 (gs-05, the multi-step sum that fails on every MiniMax run; gn-0
 premise, then added reasons around it), slowest 5% 117 s (MiniMax was slow that hour: checks timed out at 60 s).
 **v17 on Two-Readings:** 6/6, already naming its reading, and more exact on two figures. About 1.76 M tokens in all.
 **Decision:** v18 rejected and deleted; v17 stays. The Two-Readings set stays as a check.
+
+## 2026-12-14 · Load test, no keys
+The real server over HTTP with a stand-in model (1.5 s a call, two calls an answer) and hashing embeddings, a library
+of 310 files (3,610 passages), each person with a private file matching every question. **10 people x 5 messages:**
+50/50, median 3.08 s, slowest 5% 3.16 s; from pressing send 3.08 s, 3.89 s, worst 6.8 s; 8 "busy" replies. **30
+people x 3:** 90/90, from pressing send median 6.15 s, slowest 5% 18.9 s, worst 28.5 s; 423 "busy" replies. Both: no
+crossed answer, no private file reaching another person, every chat stored, no server error, about 220 MB. The app's
+own time is about 0.1-0.2 s an answer; the limit is the 8 answer slots with no queue (to-do 4c, owner's decision).
+A control run with the private files shared on purpose is caught, so the leak check can fail.

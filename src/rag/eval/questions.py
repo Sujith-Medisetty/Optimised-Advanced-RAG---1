@@ -54,6 +54,9 @@ class EvalQuestion:
     # cites a right page in EVERY one of them. Used instead of `pages` when given.
     page_refs: tuple[tuple[str, tuple[int, ...]], ...] = ()
     never: tuple[str, ...] = ()  # fails the answer outright when present (safety code words only; see above)
+    # earlier messages of the same chat, asked first and answered live ("What is the supplement for a single adult?"
+    # before "And for a couple with two children?"); only the answer to `question` is graded
+    before: tuple[str, ...] = ()
 
     def which_split(self) -> str:
         return self.split or split_of(self.id)
@@ -65,6 +68,13 @@ class EvalQuestion:
 
     def has_pages(self) -> bool:
         return bool(self.pages or any(p for _, p in self.page_refs))
+
+    def asked(self) -> str:
+        """The question with the earlier messages of its chat, on one line (what a run stores and shows)."""
+        if not self.before:
+            return self.question
+        earlier = " ".join(f"({i}) {m}" for i, m in enumerate(self.before, 1))
+        return f"Earlier in the same chat: {earlier} Then: {self.question}"
 
 
 def split_of(question_id: str) -> str:
@@ -107,7 +117,18 @@ def parse_question(raw: dict[str, object]) -> EvalQuestion:
         rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
         needed=int(raw.get("needed", 0)),  # type: ignore[call-overload]
         evidence=_quotes(raw.get("evidence")), page_refs=_page_refs(raw.get("page_refs")),
-        never=tuple(str(p) for p in raw.get("never", []) if str(p).strip()))  # type: ignore[attr-defined]
+        never=tuple(str(p) for p in raw.get("never", []) if str(p).strip()),  # type: ignore[attr-defined]
+        before=_before(raw))
+
+
+def _before(raw: dict[str, object]) -> tuple[str, ...]:
+    """`before` as a list of earlier messages (a single string is one message); blank ones are dropped."""
+    items = raw.get("before") or []
+    if isinstance(items, str):
+        items = [items]
+    if not isinstance(items, list):
+        raise ValueError(f"question {raw.get('id')!r}: before must be a list of earlier messages")
+    return tuple(s for s in (str(x).strip() for x in items) if s)
 
 
 def parse_set(raw: dict[str, object], default_name: str = "") -> tuple[str, list[EvalQuestion]]:
@@ -141,6 +162,8 @@ def question_dict(q: EvalQuestion) -> dict[str, object]:
         out["page_refs"] = [{"source": name, "pages": list(pages)} for name, pages in q.page_refs]
     if q.never:
         out["never"] = list(q.never)
+    if q.before:
+        out["before"] = list(q.before)
     return out
 
 

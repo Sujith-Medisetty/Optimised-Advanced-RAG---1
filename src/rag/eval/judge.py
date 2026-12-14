@@ -139,7 +139,10 @@ def build_prompt(q: EvalQuestion, answer: str, sources: Sequence[dict[str, Any]]
                          ) or "(the answer cited nothing)"
     note = f"{_ABSTAIN_NOTE}\n\n" if q.kind == "abstain" else ""
     expected = q.expected.strip() or "(not written: use the points)"
-    return (f"QUESTION: {q.question}\n\n{note}EXPECTED ANSWER: {expected}\n\nPOINTS:\n{points}\n\n"
+    earlier = "".join(f"{i}. {m}\n" for i, m in enumerate(q.before, 1))
+    chat = (f"EARLIER MESSAGES (the person asked these first, in the same chat; only the answer to the QUESTION "
+            f"below is graded):\n{earlier}\n") if earlier else ""
+    return (f"{chat}QUESTION: {q.question}\n\n{note}EXPECTED ANSWER: {expected}\n\nPOINTS:\n{points}\n\n"
             f"MISTAKES:\n{mistakes}\n\nANSWER:\n{answer.strip()}\n\nSOURCES:\n{snippets}")
 
 

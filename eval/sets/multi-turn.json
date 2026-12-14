@@ -1,0 +1,143 @@
+{
+ "set": "Multi-Turn",
+ "requires": [
+  "canada-budget-2026-chapters3-5-100pages.pdf",
+  "IPCC_AR6_SYR_SPM.pdf",
+  "us-constitution.pdf",
+  "nist-ai-rmf.pdf",
+  "speckled-band.pdf"
+ ],
+ "note": "Follow-up questions (to-do 25): each question is asked after the earlier messages in `before`, which the assistant answers first in the same chat; only the last answer is scored, and the judge sees the whole chat. Facts checked against the uploaded documents on 2026-12-14.",
+ "questions": [
+  {
+   "id": "mt-01-groceries",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "canada-budget-2026-chapters3-5-100pages.pdf",
+   "pages": [
+    3
+   ],
+   "before": [
+    "Under Canada's 2026 budget, how much could a single adult with no kids get from the one-off grocery benefit boost?"
+   ],
+   "question": "And a couple with two children?",
+   "expected": "Up to $679 for a couple with two children, from the 2027 Canada Groceries and Essentials Benefit Supplement (a single person without children gets up to $339).",
+   "rubric": [
+    "Understands the follow-up is about the same grocery benefit supplement",
+    "Gives up to $679 for a couple with two children"
+   ],
+   "evidence": [
+    "up to $679 for a couple with two children"
+   ]
+  },
+  {
+   "id": "mt-02-wind",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "IPCC_AR6_SYR_SPM.pdf",
+   "pages": [
+    16,
+    17
+   ],
+   "before": [
+    "How much did the unit cost of solar energy fall from 2010 to 2019, according to the IPCC's 2023 synthesis summary?"
+   ],
+   "question": "What about wind?",
+   "expected": "The unit cost of wind energy fell by 55% from 2010 to 2019 (solar by 85%).",
+   "rubric": [
+    "Understands the follow-up asks about the fall in wind energy's unit cost over the same period",
+    "Gives 55%"
+   ],
+   "evidence": [
+    "wind energy (55%)"
+   ]
+  },
+  {
+   "id": "mt-03-president",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "us-constitution.pdf",
+   "pages": [
+    16
+   ],
+   "before": [
+    "How old must someone be to become a US senator, according to the Constitution?"
+   ],
+   "question": "And to become President?",
+   "expected": "At least 35 years old, and fourteen years a resident within the United States (and a natural born citizen).",
+   "rubric": [
+    "Understands the follow-up asks about the President's eligibility",
+    "Gives the age of 35"
+   ],
+   "mistakes": [
+    "Answers about senators (30) instead"
+   ],
+   "evidence": [
+    "attained to the Age of thirty five Years"
+   ]
+  },
+  {
+   "id": "mt-04-govern",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "nist-ai-rmf.pdf",
+   "pages": [
+    25
+   ],
+   "before": [
+    "What are the four functions of the NIST AI RMF core?"
+   ],
+   "question": "Which one of them runs across the other three?",
+   "expected": "GOVERN: governance is designed to be a cross-cutting function, informing and infused throughout the other three (MAP, MEASURE, MANAGE).",
+   "rubric": [
+    "Names GOVERN as the cross-cutting function"
+   ],
+   "evidence": [
+    "Governance is designed to be a cross-cutting function to inform and be infused throughout the other three functions"
+   ]
+  },
+  {
+   "id": "mt-05-sister",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "speckled-band.pdf",
+   "before": [
+    "In The Adventure of the Speckled Band, who comes to Sherlock Holmes for help?"
+   ],
+   "question": "What happened to her sister, and how long ago?",
+   "expected": "Helen Stoner's sister Julia died two years before Helen's visit to Holmes; she was thirty when she died.",
+   "rubric": [
+    "Names the sister Julia",
+    "Says she died two years before the visit"
+   ],
+   "evidence": [
+    "She died just two years ago"
+   ]
+  },
+  {
+   "id": "mt-06-two-back",
+   "group": "follow-up",
+   "kind": "judge",
+   "source": "us-constitution.pdf",
+   "pages": [
+    8
+   ],
+   "before": [
+    "How old must someone be to become a US senator, according to the Constitution?",
+    "And to become President?"
+   ],
+   "question": "Going back to the first one: how long must that person have been a citizen?",
+   "expected": "A senator must have been a citizen of the United States for nine years (and be at least thirty).",
+   "rubric": [
+    "Understands 'the first one' means a senator, not the President",
+    "Gives nine years of citizenship"
+   ],
+   "mistakes": [
+    "Answers about the President (fourteen years a resident)"
+   ],
+   "evidence": [
+    "nine Years a Citizen of the United States"
+   ]
+  }
+ ]
+}

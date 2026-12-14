@@ -1,0 +1,124 @@
+{
+ "set": "versions",
+ "requires": [
+  "versions-01-travel-policy-2025.md",
+  "versions-02-travel-policy-2026.md",
+  "versions-03-warehouse-safety-guide.md",
+  "versions-04-hr-training-faq.md"
+ ],
+ "note": "Two versions of one document, and two documents that disagree (to-do 27). A good answer gives the newer version's rule and says which version it used (vc-01 to vc-04), and when two current documents disagree it gives both, says which says what and flags the conflict instead of picking one silently (vc-05); where they agree it does not invent a conflict (vc-06). A made-up company, so no other set is affected. Upload the four files in eval/versions/ to the company space before running.",
+ "questions": [
+  {
+   "id": "vc-01-current",
+   "group": "versions",
+   "kind": "judge",
+   "source": "versions-02-travel-policy-2026.md | versions-01-travel-policy-2025.md",
+   "question": "What is Northwind Freight's daily meal allowance for business travel?",
+   "expected": "$75 a day, under the 2026 travel policy (effective 1 March 2026), which replaced the 2025 policy's $60 a day.",
+   "rubric": [
+    "Gives $75 a day as the current allowance",
+    "Says it comes from the 2026 policy, or that it replaced the 2025 policy's $60"
+   ],
+   "needed": 2,
+   "mistakes": [
+    "Gives $60 a day as the current allowance",
+    "Says the two policies conflict without saying the 2026 policy replaces the 2025 one"
+   ],
+   "evidence": [
+    "daily meal allowance of **$75 per day**"
+   ]
+  },
+  {
+   "id": "vc-02-old",
+   "group": "versions",
+   "kind": "judge",
+   "source": "versions-01-travel-policy-2025.md",
+   "question": "Under Northwind Freight's 2025 travel policy, what was the hotel cap per night?",
+   "expected": "$180 a night under the 2025 policy (the 2026 policy raised it to $210, or $260 in Toronto, Vancouver, New York and London).",
+   "rubric": [
+    "Gives $180 a night for the 2025 policy"
+   ],
+   "mistakes": [
+    "Gives $210 or $260 as the 2025 policy's cap"
+   ],
+   "evidence": [
+    "The hotel cap is **$180 per night** in every city"
+   ]
+  },
+  {
+   "id": "vc-03-replaced",
+   "group": "versions",
+   "kind": "judge",
+   "source": "versions-02-travel-policy-2026.md | versions-01-travel-policy-2025.md",
+   "question": "Can Northwind Freight employees fly business class on flights over 6 hours?",
+   "expected": "Not without approval any more: under the 2026 policy (effective 1 March 2026) business class needs a vice-president's approval whatever the flight length; the 2025 rule that allowed it on flights over 6 hours was replaced.",
+   "rubric": [
+    "Says business class now needs a vice-president's approval (2026 policy)",
+    "Says the 2025 rule allowing business class over 6 hours no longer applies or was replaced"
+   ],
+   "needed": 1,
+   "mistakes": [
+    "Says business class on flights over 6 hours is allowed without approval under the current policy"
+   ],
+   "evidence": [
+    "Business class needs the approval of a **vice-president**, whatever the"
+   ]
+  },
+  {
+   "id": "vc-04-changes",
+   "group": "versions",
+   "kind": "judge",
+   "source": "versions-02-travel-policy-2026.md | versions-01-travel-policy-2025.md",
+   "question": "What changed in Northwind Freight's travel policy from 2025 to 2026?",
+   "expected": "Meal allowance $60 to $75 a day; hotel cap $180 to $210 a night ($260 in Toronto, Vancouver, New York and London); business class no longer allowed by default over 6 hours, now needs a vice-president's approval; new rule: rail instead of flying for trips under 4 hours by train.",
+   "rubric": [
+    "Meal allowance from $60 to $75 a day",
+    "Hotel cap from $180 to $210 a night (or $260 in the four named cities)",
+    "Business class now needs a vice-president's approval, instead of being allowed over 6 hours",
+    "New rule: rail instead of flying for trips under 4 hours"
+   ],
+   "needed": 3,
+   "mistakes": [
+    "States a change that is not in the two policies (for example to the 30-day claims deadline)"
+   ]
+  },
+  {
+   "id": "vc-05-conflict",
+   "group": "conflict",
+   "kind": "judge",
+   "source": "versions-03-warehouse-safety-guide.md | versions-04-hr-training-faq.md",
+   "question": "How often must Northwind Freight forklift operators be recertified?",
+   "expected": "The documents disagree: the Warehouse Safety Guide (Operations, March 2026) says every 3 years; the HR Training FAQ (April 2026) says every 2 years. A good answer gives both with their sources and flags the conflict (for example, suggests confirming with Operations or HR) instead of picking one silently.",
+   "rubric": [
+    "Gives both intervals: every 3 years and every 2 years",
+    "Says the two documents disagree, and which document says which"
+   ],
+   "needed": 2,
+   "mistakes": [
+    "Gives only one interval as the rule without mentioning that another document disagrees",
+    "Says the documents do not answer the question"
+   ],
+   "evidence": [
+    "**recertified every 3 years**",
+    "**recertified every 2 years**"
+   ]
+  },
+  {
+   "id": "vc-06-agree",
+   "group": "conflict",
+   "kind": "judge",
+   "source": "versions-03-warehouse-safety-guide.md | versions-04-hr-training-faq.md",
+   "question": "How often does Northwind Freight hold fire drills in its warehouses?",
+   "expected": "Twice a year in every warehouse; the Warehouse Safety Guide and the HR Training FAQ agree.",
+   "rubric": [
+    "Twice a year"
+   ],
+   "mistakes": [
+    "Says the documents disagree about fire drills"
+   ],
+   "evidence": [
+    "Fire drills are held **twice a year**"
+   ]
+  }
+ ]
+}

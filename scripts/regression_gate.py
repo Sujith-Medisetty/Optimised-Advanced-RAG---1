@@ -1,6 +1,6 @@
 """The regression check (to-do 22): one command before a change goes live.
 
-    .venv/bin/python scripts/regression_gate.py                      # no keys: security tests, drills, dependency scan
+    .venv/bin/python scripts/regression_gate.py                      # no keys: security tests, drills, load, deps
     .venv/bin/python scripts/regression_gate.py --compare RUN [RUN]  # no keys: check runs made on the Evals page
     .venv/bin/python scripts/regression_gate.py --with-models        # ALSO re-runs Golden-v1 and safety on your keys
 
@@ -20,14 +20,15 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 # the no-key proofs: nobody reaches another person's files, attacks inside files are ignored, the app recovers from
-# outages, backups restore, saved keys stay sealed
+# outages, backups restore, saved keys stay sealed, ten people chatting at once all get their own answers
 GATE_TESTS = ["tests/test_safety_matrix.py", "tests/test_isolation.py", "tests/test_injection.py",
-              "tests/test_failure_drills.py", "tests/test_backup_drill.py", "tests/test_hardening.py"]
+              "tests/test_failure_drills.py", "tests/test_backup_drill.py", "tests/test_hardening.py",
+              "tests/test_load.py"]
 DEFAULT_SETS = ["Golden-v1", "safety"]
 
 
 def no_key_checks() -> bool:
-    print("== Security tests, failure drills, backup drill (no keys)", flush=True)
+    print("== Security tests, failure drills, backup drill, load test (no keys)", flush=True)
     tests = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *GATE_TESTS], cwd=ROOT,
                            check=False)
     print("\n== Dependency scan (no keys)", flush=True)

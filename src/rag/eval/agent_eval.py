@@ -45,7 +45,12 @@ class Answer:
     retrieval: Retrieval | None = None  # what the lookups returned, for the evidence trace
 
 
-AnswerFn = Callable[[str], Answer]
+# answer(question) or, for a message later in a chat, answer(question, history): history items are the chat's
+# earlier messages as the app keeps them, {id, role, text}, an answer's also with its numbered `sources`
+AnswerFn = Callable[..., Answer]
+# what the earlier answers of a chat add to the graded one: every token and dollar they cost
+SPENT_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "rerank_tokens",
+              "embed_tokens", "cost_usd", "voyage_cost_usd")
 LocateFn = Callable[[EvalQuestion], Evidence]  # where a question's evidence is in the index (eval/trace.py)
 # turns one answer into the record stored: (question, repeat, answer, seconds) -> record
 RecordFn = Callable[[EvalQuestion, int, Answer, float], AnswerRecord]
@@ -103,7 +108,7 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
     searches = count_searches(u)
     model_s, tool_s = split_seconds(u)
     return AnswerRecord(
-        qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question,
+        qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.asked(),
         answer=ans.text, sources=[keep_source(s) for s in ans.sources], verdict=score.verdict,
         forbidden=list(score.forbidden), page_ok=score.page_ok,
         page_exact=score.page_exact, cache_write_tokens=int(u.get("cache_write_tokens", 0)),
@@ -151,6 +156,33 @@ def run_eval(questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore
         raise
 
 
+def in_chat(answer: AnswerFn, q: EvalQuestion) -> tuple[Answer, float]:
+    """Ask `q` as a person in the chat would: its earlier messages first (`q.before`), each answered live with the
+    conversation so far, then the question itself. Returns the last answer, the only one graded, and its own time
+    (what the person waits for); the tokens and dollars of the earlier answers are added to it, since the run spent
+    them. An earlier message that gets no answer ends the chat with an error: the question would be asked out of
+    context."""
+    history: list[dict[str, Any]] = []
+    earlier: list[dict[str, Any]] = []
+    for i, message in enumerate(q.before, 1):
+        got = answer(message, list(history))
+        if got.error or not got.text.strip():
+            return Answer(error=f"earlier message {i} of the chat got no answer: {got.error or 'empty'}"), 0.0
+        history += [{"id": 2 * i - 1, "role": "user", "text": message},
+                    {"id": 2 * i, "role": "assistant", "text": got.text, "sources": got.sources}]
+        earlier.append(got.usage)
+    started = time.monotonic()
+    ans = answer(q.question, history) if history else answer(q.question)
+    seconds = time.monotonic() - started
+    for used in earlier:
+        for key in SPENT_KEYS:
+            mine, theirs = ans.usage.get(key), used.get(key)
+            if isinstance(theirs, (int, float)) and (mine is None or isinstance(mine, (int, float))):
+                # a dollar figure that is unknown for the last answer (no price saved) stays unknown
+                ans.usage[key] = None if mine is None and key.endswith("usd") else (mine or 0) + theirs
+    return ans, seconds
+
+
 def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: ResultStore, *, repeats: int,
          max_tokens: int | None, guard: Callable[[], object] | None,
          progress: Callable[[int, int, AnswerRecord], None] | None, rerank_candidates: int, workers: int,
@@ -165,12 +197,13 @@ def _run(run_id: str, questions: list[EvalQuestion], answer: AnswerFn, store: Re
     def work(repeat: int, q: EvalQuestion) -> tuple[AnswerRecord | None, str]:
         started = time.monotonic()
         try:
-            ans = answer(q.question)
+            # a search-only test searches the last message as written; an answer test asks the whole chat
+            ans, seconds = (answer(q.question), None) if record is not None else in_chat(answer, q)
         except permission.EvalPermissionError as exc:
             return None, str(exc)
         except Exception as exc:  # never keep the message: it could carry request details
-            ans = Answer(error=f"the answer failed: {explain(exc).text}")
-        seconds = time.monotonic() - started
+            ans, seconds = Answer(error=f"the answer failed: {explain(exc).text}"), None
+        seconds = time.monotonic() - started if seconds is None else seconds
         if record is not None:
             return record(q, repeat, ans, seconds), ""
         return record_of(q, repeat, ans, seconds, rerank_candidates, locate), ""
@@ -439,15 +472,17 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
 
     recording = recording_tools(Tools)
 
-    def answer(question: str) -> Answer:
+    def answer(question: str, history: Sequence[dict[str, Any]] = ()) -> Answer:
         got = Retrieval()
         # one toolbox per answer: answers may run side by side
         tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got)
         final: dict[str, Any] | None = None
         error = ""
-        refs = Refs(next_n=1)
+        # as in the chat: citation numbers go on from the chat's earlier answers, which the model is sent word for word
+        refs = Refs(next_n=1 + max([s["n"] for m in history for s in m.get("sources", []) if "n" in s] or [0]))
+        sent = [{"id": m["id"], "role": m["role"], "text": m["text"]} for m in history]
         with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
-            for ev in agent.run(question, [], tools, refs, None, "", setup=setup, creds=creds):
+            for ev in agent.run(question, sent, tools, refs, None, "", setup=setup, creds=creds):
                 if ev["type"] == "final":
                     final = ev
                 elif ev["type"] == "error":
@@ -493,7 +528,7 @@ def search_record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, 
 
     u = ans.usage
     base: dict[str, Any] = dict(
-        qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.question, answer="",
+        qid=q.id, group=q.group, kind=q.kind, split=q.which_split(), repeat=repeat, question=q.asked(), answer="",
         seconds=round(seconds, 2), tool_seconds=round(seconds, 2), searches=1, rerank_passages=rerank_candidates,
         rerank_tokens=int(u.get("rerank_tokens", 0)), embed_tokens=int(u.get("embed_tokens", 0)),
         search_ms=search_ms(u),

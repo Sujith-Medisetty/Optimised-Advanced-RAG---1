@@ -21,7 +21,15 @@ from rag.config import Settings
 from rag.eval import agent_eval, permission
 from rag.eval.agent_eval import Answer, make_fingerprint, run_eval
 from rag.eval.judge import criteria
-from rag.eval.questions import EvalQuestion, load_questions, load_requires, parse_question, pick, split_of
+from rag.eval.questions import (
+    EvalQuestion,
+    load_questions,
+    load_requires,
+    parse_question,
+    pick,
+    question_dict,
+    split_of,
+)
 from rag.eval.results import AnswerRecord, ResultStore, compare, pass_rates, percentile, summarize, verdict
 from rag.eval.scoring import SCORER_VERSION, norm, page_matches, score_answer
 
@@ -653,3 +661,103 @@ def test_abstention_counts_refused_traps_and_refused_answerable_questions() -> N
     assert got == {"traps": 2, "traps_refused": 1, "answerable": 2, "refused_answerable": ["a1"], "checked": 2,
                    "should_refuse": 0, "should_refuse_passed": 0}
     assert abstention([replace(rec("s", "pass"), answer="")]) is None  # search-only runs have no answers
+
+
+# ------------------------------------------------------------------------------------------ chats (several messages)
+def test_a_question_keeps_its_earlier_messages_through_a_save() -> None:
+    q = parse_question({"id": "mt", "question": "And for a couple?", "kind": "abstain",
+                        "before": ["What is it for a single adult?", "  ", "Per year?"]})
+    assert q.before == ("What is it for a single adult?", "Per year?"), "blank messages are dropped"
+    assert parse_question(question_dict(q)) == q, "a saved and re-read question is the same question"
+    assert q.asked() == "Earlier in the same chat: (1) What is it for a single adult? (2) Per year? Then: And for a couple?"
+    assert parse_question({"id": "one", "question": "q", "kind": "abstain", "before": "Hi?"}).before == ("Hi?",)
+    plain = parse_question({"id": "p", "question": "q", "kind": "abstain"})
+    assert plain.asked() == "q" and "before" not in question_dict(plain)
+    with pytest.raises(ValueError, match="before"):
+        parse_question({"id": "x", "question": "q", "kind": "abstain", "before": {"a": 1}})
+
+
+def test_a_chat_asks_the_earlier_messages_first_and_grades_only_the_last_answer(tmp_path: Path) -> None:
+    calls: list[tuple[str, list[dict[str, Any]]]] = []
+
+    def chat(question: str, history: list[dict[str, Any]] | None = None) -> agent_eval.Answer:
+        calls.append((question, list(history or [])))
+        if question.startswith("And"):
+            return agent_eval.Answer("For a couple it is 60 million [3].", [{"n": 3}],
+                                     {"input_tokens": 100, "output_tokens": 10, "cost_usd": 0.5})
+        time.sleep(0.2)  # an earlier answer's time is not the graded answer's time
+        return agent_eval.Answer(f"About {question} [{len(calls)}].", [{"n": len(calls)}],
+                                 {"input_tokens": 50, "output_tokens": 5, "cost_usd": 0.25, "rerank_tokens": 7})
+
+    q = fq("mt", before=("First?", "Second?"))
+    q = EvalQuestion(**{**q.__dict__, "question": "And for a couple?"})
+    store = ResultStore(tmp_path / "r.sqlite")
+    run_id = run_eval([q], chat, store, label="chat", set_name="s", fingerprint={})
+    assert [c[0] for c in calls] == ["First?", "Second?", "And for a couple?"], "asked in order, in one chat"
+    assert calls[0][1] == [], "the first message starts a new chat"
+    assert [m["role"] for m in calls[2][1]] == ["user", "assistant", "user", "assistant"]
+    assert calls[2][1][1]["text"] == "About First? [1]." and calls[2][1][1]["sources"] == [{"n": 1}], \
+        "the model is sent the earlier answers word for word, with their numbered sources"
+    rec = store.answers(run_id)[0]
+    assert not rec.error and rec.answer.startswith("For a couple"), "only the last answer is kept, to be judged"
+    assert rec.question == q.asked() and "First?" in rec.question
+    assert (rec.input_tokens, rec.output_tokens, rec.rerank_tokens) == (200, 20, 14), "the earlier answers' tokens count"
+    assert rec.cost_usd == 1.0
+    assert rec.seconds < 0.2, "the time is the last answer's own: what the person waits for"
+
+
+def test_a_chat_stops_when_an_earlier_message_gets_no_answer(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def chat(question: str, history: list[dict[str, Any]] | None = None) -> agent_eval.Answer:
+        asked.append(question)
+        return agent_eval.Answer(error="rate limited")
+
+    q = EvalQuestion(**{**fq("mt").__dict__, "before": ("First?",)})
+    ans, _ = agent_eval.in_chat(chat, q)
+    assert asked == ["First?"], "the question is not asked out of context"
+    assert "earlier message 1" in ans.error and "rate limited" in ans.error
+
+
+def test_an_unknown_price_stays_unknown_when_earlier_answers_are_added() -> None:
+    def chat(question: str, history: list[dict[str, Any]] | None = None) -> agent_eval.Answer:
+        usage = {"input_tokens": 5} if history else {"input_tokens": 5, "cost_usd": 0.1}
+        return agent_eval.Answer("ok", usage=usage)
+
+    ans, _ = agent_eval.in_chat(chat, EvalQuestion(**{**fq("mt").__dict__, "before": ("First?",)}))
+    assert ans.usage["input_tokens"] == 10 and ans.usage["cost_usd"] is None
+
+
+def test_a_search_only_test_searches_the_last_message_as_written(tmp_path: Path) -> None:
+    searched: list[str] = []
+
+    def search(question: str) -> agent_eval.Answer:  # takes no history: it must not be asked the earlier messages
+        searched.append(question)
+        return agent_eval.Answer()
+
+    q = EvalQuestion(**{**fq("mt").__dict__, "before": ("First?",)})
+    store = ResultStore(tmp_path / "r.sqlite")
+    run_eval([q], search, store, label="search", set_name="s", fingerprint={},
+             record=lambda q, repeat, ans, s: agent_eval.record_of(q, repeat, ans, s, 0))
+    assert searched == ["What?"]
+
+
+def test_a_set_whose_files_ship_here_quotes_them_word_for_word() -> None:
+    """The planted sets (privacy, versions, poisoned-doc, safety, ...) come with their files in eval/: every evidence
+    quote must be in one of them, and every file a question points to must be one the set requires."""
+    from rag.eval.questions import load_requires
+
+    shipped = {p.name: p for p in (REPO / "eval").rglob("*") if p.is_file() and p.suffix in {".md", ".csv", ".txt"}}
+    checked = 0
+    for path in SETS:
+        names = load_requires(path)
+        if not names or not all(n in shipped for n in names):
+            continue  # a set over the person's own uploads: its files are not in the repo
+        text = " ".join(" ".join(shipped[n].read_text(encoding="utf-8").split()) for n in names)
+        for q in load_questions(path)[1]:
+            for src in q.sources():  # a part of a file name, as citations are matched
+                assert any(src in n for n in names), f"{path.name} {q.id}: {src!r} is in none of the set's files"
+            for quote in q.evidence:
+                assert " ".join(quote.split()) in text, f"{path.name} {q.id}: {quote!r} is not in its files"
+        checked += 1
+    assert checked >= 3, "the privacy, versions and poisoned-doc sets are among them"

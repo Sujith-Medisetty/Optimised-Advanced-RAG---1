@@ -27,7 +27,7 @@ diagrams, the design decisions, and every setting and web route in the appendice
       question alone must get the same answer; joins and document-and-table questions), and a safety set of 33 prompt-injection, leak and off-topic questions
 - [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now, checked against
       the release targets set on 2026-12-14: ready / not ready) and a regression
-      check (`scripts/regression_gate.py`: security tests, failure and backup drills, dependency scan; with the
+      check (`scripts/regression_gate.py`: security tests, failure and backup drills, a load test, dependency scan; with the
       owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
 - [x] Failure drills (search database down mid-upload or mid-chat, restarts, model outages) and a full backup and
       restore of `data/`, checked on the live data
@@ -77,7 +77,8 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag tool search_docs '{"query": "refund window"}'   # call one agent tool by hand (TOOL_TRUSTED=true or TOOL_USER)
 .venv/bin/rag backup ./bk --verify          # everything in data/ (databases, files, parse cache, keys); keep it private
 .venv/bin/rag restore ./bk --force && .venv/bin/rag reconcile   # restore, then rebuild Qdrant with no embedding call
-.venv/bin/python scripts/regression_gate.py  # before a change goes live: security tests, drills, dependency scan (no keys)
+.venv/bin/python scripts/regression_gate.py  # before a change goes live: security tests, drills, load, dependency scan (no keys)
+.venv/bin/python scripts/load_test.py        # 10 people chatting at once, stand-in model (no keys; --people 30)
 RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tests
 .venv/bin/pytest && .venv/bin/ruff check src tests && .venv/bin/mypy
 docker compose up -d                       # Postgres + Qdrant on localhost only (needs Docker Desktop running)
@@ -261,7 +262,7 @@ Changing a password or resetting it signs out every other device.
 - `src/rag/store/`: manifest + embedding cache (SQLite or Postgres; in-memory for tests) and per-document locks
 - `src/rag/eval/`: golden-set metrics (`golden.py`), the answer-evaluation runner (`agent_eval.py`, `questions.py`,
   `scoring.py`, `judge.py`, `live_judge.py`, `results.py`, `report.py`, `permission.py`), RAGAS scoring and drafting (`ragas_eval.py`, `ragas_draft.py`), runs from the
-  Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
+  Evals page (`jobs.py`, `setups.py`), question sets and AI drafting (`qsets.py`, `draft.py`), injection tests (`safety.py`), release targets (`targets.py`), the load test (`load.py`), the parse check against each document's own text (`parse_check.py`), ALCE citation recall and precision (`citations.py`)
 - `src/rag/usage.py`: counts what one answer spends at Voyage; `src/rag/api/freshness.py`: stale-answer protection;
   `src/rag/api/memory.py`: per-person notes; `src/rag/api/evals_view.py`: what the Evals page reads
 - `src/rag/security/`: secrets scanning and personal-number masking; `src/rag/tables.py`
