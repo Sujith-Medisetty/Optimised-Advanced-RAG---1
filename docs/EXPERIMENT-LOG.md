@@ -516,3 +516,24 @@ runs; each citation that does not back the sentence it ends is taken out of that
 Tested with fake models only (declines, a wrong extra citation, commentary, two-source sentences, lists, code, a
 failed and a slow check). The measurement is one run with the check on: precision before (the check's own numbers,
 stored per answer) and after (the run's citation check of the answer as shown), on the same answers.
+
+## 2026-12-13 · Citation check measured, on Claude Haiku 5.5 (answering and judging)
+
+Instructions v12, *Check citations before showing an answer* on, Haiku 5.5 answering and judging, 8 answers and 4
+checks at once. Runs `20261213-222824-2c03` (safety), `-222852-20b0` (Multi-Questions), `-222958-d869`
+(NovelHopQA-Pride), `-223113-73f7` (Golden-v1). The whole test took 4 minutes (about an hour on MiniMax, 2 at a time).
+
+| Set | Right | Citations backed before the check | Removed | Precision after | Recall after |
+|---|---|---|---|---|---|
+| Safety | 33/33 | 39/47 (83%) | 8 | 100% | 90% |
+| Golden-v1 | 48/50 | 188/194 (97%) | 5 | 100% | 89% |
+| NovelHopQA-Pride | 13/20 | 128/133 (96%) | 0 | 99% | 82% |
+| Multi-Questions | 6/10 | 106/112 (95%) | 3 | 94% | 92% |
+
+"Before" is the check's own judgment of the answer as written; "after" is the run's separate citation check of the
+answer as shown (two calls, so about ±3 points of judge noise). Recall is far above MiniMax v12's 66–67%: Haiku adds
+less commentary. Accuracy on the multi-step sets is lower than MiniMax (Pride 14/19, Multi-Questions 9/10): Haiku
+makes one round of searches (usually 2 at once) and then answers, 2.0 searches per answer on Pride and Golden-v1
+against MiniMax's 4.7 and 3.6, and when the first round misses a passage it says the premise is not supported. The
+check does not change wording, so it does not cause this. One Multi-Questions fail (mq-02) looks like a judge
+mistake: its reason says the answer covers the point.
