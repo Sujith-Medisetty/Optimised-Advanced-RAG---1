@@ -681,6 +681,42 @@ reviewer, P = plausible (not fully verified).
 - [ ] E14 comments (C): `jobs.py` 177, 374, 401, 770; `agent_eval.py` 7-10 ("the ONLY place that opens the key");
   `setups.py` 2; `citations.py` 149; `retrieval.py` 23, 52.
 
+### Question writers, trace and parse check (reviewer 4)
+
+- [ ] Q1 (C) A draft kept because its check reply could not be read is still stored as "answer-back checked" /
+  "this query, checked" (the note is built from the option, not from what happened).
+- [ ] Q2 (C) Duplicate test: two questions that differ only in a number ("in 2023?" / "in 2024?") count as the same
+  and the second is dropped.
+- [ ] Q3 (C) Where questions are drafted from: slots are shifted half a step, so the first passages of a file are
+  never drafted from and the last is over-picked.
+- [ ] Q4 (C) A facts draft stores the model's quote without checking it is in the text; a `null` in the quote list
+  is stored as the quote "None".
+- [ ] Q5 (C/P) A two-quote answer keeps only the first quote's pages, so citing the second quote's page is marked a
+  wrong page.
+- [ ] Q6 (C) A "join" draft whose query uses one table keeps kind "join" and both files as its source, so a right
+  one-table answer fails "cited the right files".
+- [ ] Q7 (C) Importing a set: a lone string for `rubric`, `mistakes`, `never` or `pages` is split into letters.
+- [ ] Q8 (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".
+- [ ] Q9 (C) `open_judge` leaks the app database when the model cannot be built, and the user sees "drafting stopped
+  unexpectedly (LLMError)".
+- [ ] Q10 (P) `parse_json_list` strips thinking its own way; temperature 0 dropped for the whole job on one error
+  (same as E8); the RAGAS writer's embedding tokens are counted nowhere; the parse check removes every short numeric
+  line, not only page numbers.
+- [ ] Q11 (C) RAGAS check progress bar stops short when a sample's passages are not found.
+- [ ] Q12 (C, decision) An unreadable check reply: our two writers keep the question unchecked; `check_ragas` drops
+  it. The merge of the two writers (map ready: `first_pass` and `numbered` helpers) forces one rule.
+- [ ] Q13 dead (C): a no-op clamp and an always-true test in `plan`; `must_include` on judge drafts; `PageCheck.right`
+  (= `kept`) and the stored per-page list nothing reads; `golden.Question.notes`, `recall_at(outcomes=)`;
+  `qsets.split_of` re-export; `chunk_exp.build(email, check_permission)`; `ragas_draft` `max_passages`.
+- [ ] Q14 repeat (C): owner-instructions and "already written" blocks in both writers; `_pages` / `_refs`; dedupe
+  and id code in `collect` / `from_ragas`; the estimate band three times; two retry policies.
+- [ ] Q15 waste (C): the trace rebuilds each document's text for every question; drafting retries a whole job on
+  top of the model call's own three retries (up to 12 attempts); `plan()` runs up to 7 times per draft; every
+  set helper reloads all sets; table drafting runs SQL for k+2 items to keep k.
+- [ ] Q16 prompts: six pure repeat removals in the writers' prompts (about 40 words; no version tied to them);
+  two rewordings. Under 3% of a draft call's tokens (the document text dominates).
+- [ ] Q17 comments (C): `table_draft.py` 16, `draft.py` 11 and 612, `trace.py` 90, `failures.py` 13, `textnorm.py` 1.
+
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.
 - After any code or web change, restart the :8000 server and say it is live.
