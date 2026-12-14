@@ -453,9 +453,11 @@ Open, tidying (no behaviour change):
   `ModelSetup.source` (a test reads it), `recall@all`.
   (Removed 2026-12-14, seventh batch: `PipeTable.columns`, `App.refresh(ephemeral=)`, and the week bucket of
   `ledger()`: only today's runs are read now, before every job.)
-- [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", the `/api/source` fallback.
+- [x] Page, checked 2026-12-14 (ninth batch): the `Judge` type holds only what the server sends. Not dead after
+  all: `JudgeChoice` mode "model" (the server accepts it) and `/api/source` (the source card loads its text there).
   (Removed 2026-12-14: `setup_name` in the run request, the `indeterminate` checkbox styles.)
-- [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`).
+- [x] Reading tools named once (`tools.READ_TOOLS`, 2026-12-14); `mcp_server.py` lists the functions it offers,
+  which is its own, smaller choice.
 - [x] Stale comments corrected 2026-12-14: `ingest/sync.py`, `draft.py`, `agent.py` (four nodes, with `seed`).
 - [x] Merged 2026-12-14 (fifth batch, one helper or constant in place of each set of copies): which parsers are
   paid (`router.MANAGED`), the file hash (`scanner.sha256_file`), where the results database is

@@ -4,7 +4,7 @@ import { api } from "../../api";
 import { fieldCls, Card, fmtCost, usePoll } from "../../ui";
 
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
-export type Judge = { id: string; model: string; effort?: string; compared: number; agree: number; rate: number | null; false_pass: number; false_fail: number; validated: boolean; same_as_answerer: boolean; answers_judged: number } | null;
+export type Judge = { id: string; model: string; effort?: string; same_as_answerer: boolean; answers_judged: number } | null;
 export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; thinking_effort?: string; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number; mode?: "answers" | "search"; top_k?: number };
 export type Spend = { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; rerank_tokens: number; usd: number | null; answers: number };
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary; search?: { "hit@1": number; "hit@5": number; mrr: number } | null };

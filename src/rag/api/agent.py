@@ -50,12 +50,11 @@ from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
 from rag.security import personal
 from rag.thinking import shown_so_far, strip_thinking
-from rag.tools import Tools
+from rag.tools import READ_TOOLS, Tools
 
 log = logging.getLogger(__name__)
 
-TOOL_NAMES = ["search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
-              "list_documents", "describe_table", "query_table", "query_tables"]
+TOOL_NAMES = list(READ_TOOLS)
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (provider rate limits)
 # what the next lookup is addressed by: masked, a file called "Account 2024-2025.xlsx" could not be opened again

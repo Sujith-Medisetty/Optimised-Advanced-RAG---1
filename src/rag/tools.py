@@ -299,7 +299,8 @@ class Tools:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-for _name in ("search_docs", "get_document_outline", "read_section",
-              "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table",
-              "query_tables"):
+# every tool the assistant can call to read: named once, in the order the model is shown them (api/agent.py)
+READ_TOOLS = ("search_docs", "get_chunk_context", "read_section", "get_document_outline", "read_file_range",
+              "list_documents", "describe_table", "query_table", "query_tables")
+for _name in READ_TOOLS:
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))

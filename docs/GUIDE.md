@@ -2212,7 +2212,7 @@ activity view of an answer (every model call, tool call and result), and the ser
   `tests/test_settings_apply.py`, then run `PYTHONPATH=src python scripts/guide_appendix.py` and paste its output over
   the appendices.
 - **Add a tool:** a method on `Tools` (it runs as the viewer, reads only through `_visible` / `_flt`, and never takes
-  a user, owner or group parameter; file-changing tools go on `FileTools`), its name in `TOOL_NAMES` (`api/agent.py`), a call in `tests/test_tools_read_only.py` (it fails until the tool is
+  a user, owner or group parameter; file-changing tools go on `FileTools`), its name in `READ_TOOLS` (`tools.py`), a call in `tests/test_tools_read_only.py` (it fails until the tool is
   proven to change nothing), a mention in a **new prompt version**, `annotate` support if
   it returns evidence, and `build_server` in `mcp_server.py` if outside agents should have it.
 - **Add a file type:** `discovery/classify.py`, `UploadManager.check_type` (`api/uploads.py`), and a route in
