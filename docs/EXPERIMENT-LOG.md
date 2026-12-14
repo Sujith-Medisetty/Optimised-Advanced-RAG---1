@@ -659,3 +659,22 @@ stored file, the manifest, the vector cache and the index unchanged. Making one 
 **Change regression** (to-do 30): runs record the index state of their files; the Scorecard marks a run made on an
 older index, and the regression check says when it compares before and after a change. Ignoring every per-file detail
 in that record fails `tests/test_index_change.py`.
+
+## 2026-12-14 · Spreadsheet evals: drafting with computed answers, right-file check (no keys)
+**AI question writer for spreadsheets** (`eval/table_draft.py`): the model sees what the assistant sees (columns,
+types, row count, first rows) and writes the question with one read-only SQL query; the answer key is that query's
+result, so it is computed, not written. Kinds: one table, joined (two files, or two sheets of one workbook), a document
+and a table (the document's value is quoted and found word for word), "cannot answer". Two gaps found by the tests and
+fixed before use: sheets of one workbook could not be joined, and questions the documents could not support were lost
+instead of going to the tables. A document with nothing in common with a table gives a table-only question instead of
+a forced one.
+
+**csv-stress answer keys rechecked** from the files in the app (DuckDB, 16 s): every key fact of all 21 questions
+holds (the stored answers are shorter wordings of the same values). Each question now names its files.
+
+**Cited the right file** (agent metrics): a table answer must cite every spreadsheet its question names.
+
+**Not yet measured:** answers. Planned keyed run: csv-stress (21) and a drafted table set (about 20 questions, about 30k
+tokens to draft) with "Check citations" off, judged by meaning. The app holds no workbook yet: the SEC's
+`Financial_Report.xlsx` for the PepsiCo 2022 10-K (one sheet per statement, the same numbers as the PDF in the app)
+refused an automated download without a contact email, so it is downloaded in a browser.

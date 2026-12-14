@@ -57,6 +57,27 @@ def test_table_questions_are_known_from_their_source_or_a_set_of_only_tables() -
     assert is_table_question(None, []) is None
 
 
+def test_a_table_answer_must_cite_every_spreadsheet_its_question_names() -> None:
+    from rag.eval.agent_metrics import cited_right_files
+
+    q = EvalQuestion(id="q", group="g", question="?", source="orders.csv | fx_rates.csv", must_include=(("42",),))
+    up = "data/uploads/u1/"
+    both = [{"kind": "table", "path": up + "orders.csv"}, {"kind": "table", "path": "", "paths": [up + "fx_rates.csv"]}]
+    assert cited_right_files(rec("q", sources=both), q) is True
+    assert cited_right_files(rec("q", sources=both[:1]), q) is False  # the rate table is missing
+    assert cited_right_files(rec("q", sources=[{"kind": "doc", "path": up + "orders.csv"}]), q) is False
+    sheet = EvalQuestion(id="s", group="g", question="?", source="report.xlsx#Sales", must_include=(("1",),))
+    assert cited_right_files(rec("s", sources=[{"kind": "table", "path": up + "report.xlsx"}]), sheet) is True
+    refuse = EvalQuestion(id="r", group="g", question="?", source="orders.csv", kind="abstain")
+    assert cited_right_files(rec("r"), refuse) is None  # a refusal cites nothing: not counted
+    assert cited_right_files(rec("d"), EvalQuestion(id="d", group="g", question="?", source="a.pdf",
+                                                    must_include=(("1",),))) is None
+    out = summarize([rec("q", sources=both), rec("x", sources=both[:1])],
+                    {"q": q, "x": EvalQuestion(id="x", group="g", question="?", source="orders.csv | fx_rates.csv",
+                                               must_include=(("42",),))}, [])
+    assert out and out["right_files"] == {"cited": 1, "of": 2, "wrong": ["x"]}
+
+
 def test_the_run_summary_lists_what_to_look_at() -> None:
     records = [
         rec("t1", steps=[step("search_docs", "a"), step("query_table", "b")]),

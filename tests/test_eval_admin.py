@@ -168,6 +168,48 @@ def test_drafting_runs_in_the_background_stores_pending_questions_and_needs_the_
                   headers=H).status_code == 422
 
 
+def test_drafting_from_a_spreadsheet_and_a_document_computes_each_tables_answer(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import live_judge
+    from test_api import POLICY, upload
+
+    _, ctx = stack
+
+    class Writer(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            if system.startswith("You check test questions about spreadsheets"):
+                return json.dumps([{"n": i, "right": True} for i in range(1, prompt.count("QUESTION:") + 1)])
+            if "SQL name" in system:  # the table drafter
+                assert "order_id" in prompt and "Table `" in prompt, "the model saw the table's columns"
+                return json.dumps([{"question": "How many orders are in the shop's order list?",
+                                    "sql": "SELECT COUNT(*) FROM orders", "evidence": "45 days"}])
+            if "answer KEY" in system:
+                return json.dumps([{"n": 1, "agrees": True}])
+            if "NOT STATED" in system:
+                return json.dumps([{"n": 1, "answer": "45 days"}])
+            return json.dumps([{"question": "How many days do customers have to return physical goods?",
+                                "expected": "45 days", "must_include": [["45 days"]], "evidence": "45 days"}])
+
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: Writer())
+    c = admin(stack)
+    doc = upload(c, ctx, "policy.md", POLICY)
+    sheet = upload(c, ctx, "orders.csv", "order_id,amount\n" + "\n".join(f"O{i},{i}" for i in range(1, 8)) + "\n")
+    make_set(c, questions=[])
+    body = {"file_ids": [doc["id"], sheet["id"]], "n": 4, "complexity": "easy", "kinds": ["facts"]}
+    est = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H).json()
+    assert est["tables"] == 1 and est["sections"] >= 1 and est["questions"] >= 2, est
+    assert c.post("/api/evals/sets/mine/draft", json={**body, "acknowledged": True}, headers=H).status_code == 200
+    job = wait_job(ctx)
+    assert job["status"] == "done", job
+    items = c.get("/api/evals/sets/mine").json()["items"]
+    tabled = [q for q in items if q["group"] in ("drafted-table", "drafted-doc-and-table")]
+    assert tabled and all(q["expected"] == "7" and "orders.csv" in q["source"] for q in tabled)
+    assert any(q["group"] == "drafted-facts" for q in items), "the document's questions are drafted in the same run"
+    ragas = c.post("/api/evals/sets/mine/draft/estimate", json={**body, "file_ids": [sheet["id"]], "source": "ragas"},
+                   headers=H)
+    assert ragas.status_code == 400 and "documents only" in ragas.text
+
+
 # ------------------------------------------------------------------------------------------------ limits, estimate
 def test_limits_have_safe_defaults_and_validate_what_is_saved(stack: Any) -> None:
     c = admin(stack)

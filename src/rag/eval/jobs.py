@@ -912,9 +912,10 @@ class EvalJobs:
 
     def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
                        versions: dict[str, str] | None = None, est_tokens: int = 0,
-                       source: str = "ours") -> dict[str, Any]:
+                       source: str = "ours", drafter: Any = None) -> dict[str, Any]:
         """Draft questions for a custom set in the background (it takes minutes): progress by model call, Stop keeps
-        what is already written, every draft is stored pending."""
+        what is already written, every draft is stored pending. `drafter` (table_draft.drafter_for) writes from
+        documents and tables; without it, from the documents in `units`."""
         from rag.eval import draft
         from rag.eval.live_judge import open_judge
 
@@ -1003,8 +1004,9 @@ class EvalJobs:
                             if why:
                                 res.notes.append(why)
                         else:
-                            res = draft.draft_set(lj.ask, units, opts, existing, workers=3, step=step,
-                                                  on_batch=on_batch, cancelled=stop_now, more_calls=more_calls)
+                            res = draft.draft_set(lj.ask, units, opts, existing, drafter=drafter, workers=3,
+                                                  step=step, on_batch=on_batch, cancelled=stop_now,
+                                                  more_calls=more_calls)
                     finally:
                         lj.close()
                         spent = int(getattr(lj, "tokens", 0) or 0) + extra["ragas"]

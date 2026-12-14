@@ -122,8 +122,9 @@ src/rag/
   search/           searcher (the retrieval pipeline), RRF fusion, rerankers
   store/            SQLite and Postgres manifest + embedding cache; per-document locks
   security/         secret scanning and redaction
-  eval/             retrieval metrics (golden.py), the answer-evaluation system, the parse check, the
-                    regression check's rules (gate.py) and the index check (index_check.py) (sections 13, 14)
+  eval/             retrieval metrics (golden.py), the answer-evaluation system, question drafting (draft.py,
+                    table_draft.py for spreadsheets), the parse check, the regression check's rules (gate.py)
+                    and the index check (index_check.py) (sections 13, 14)
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
@@ -1040,7 +1041,7 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
 | **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text); embedding cost and fast-vs-exact search (section 14) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page; fast search finds 99.97% of what exact search finds |
 | **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises; citation accuracy | Golden-v1 50 of 50 on Sonnet 5.5; faithfulness ~0.93; every "not in the document" trap refused; false premises corrected; citations shown 98–100% correct |
-| **3 · Agent** | Agent metrics (section 13.11) | Sonnet 5.5: 2 steps per answer in the middle, never out of lookups, 0–2% wasted searches |
+| **3 · Agent** | Agent metrics (section 13.11); spreadsheet questions drafted with computed answers (section 13.7) | Sonnet 5.5: 2 steps per answer in the middle, never out of lookups, 0–2% wasted searches |
 | **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid; dependency scan; tools change nothing; per-person daily limits | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination; no unaccepted known hole in a library |
 | **5 · Operations** | Failure drills; backup and restore drill (section 14) | The app recovers from a search-database outage, a restart and a model outage with nothing half-saved; a backup of the live data restored every count exactly |
 | **6 · Make it permanent** | Scorecard; regression check; runs made on an older index marked (section 13.12) | v17 passes the check against v12; v12's safety run fails it, as it should |
@@ -1082,7 +1083,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Phase | Items |
 |---|---|
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations |
-| 3 | Spreadsheet questions; parser consistency; messy PDFs |
+| 3 | Spreadsheet answers graded (csv-stress, drafted table sets and a workbook: ready, need the next keyed run); parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run; a poisoned-document test (needs answers: the next keyed run) |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load |
 | 6 | Langfuse tracing |
@@ -1528,8 +1529,43 @@ may be wrong.*
 
 Drafts are written and checked by the **judge model** saved in Settings (the chat model when none is saved), so the
 model usually tested does not answer its own questions, which it would find easier; the job's result names the model.
-The same model writes and checks, so a blind spot can pass both layers: **skim drafts before approving.** Table files
-are skipped (planned: the model writes a query, the query's result becomes the key).
+The same model writes and checks, so a blind spot can pass both layers: **skim drafts before approving.**
+
+#### Spreadsheets: the answer is computed
+
+`eval/table_draft.py`, in the same job as the documents (one progress bar, the same retries, top-up rounds and
+limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through `FilesDrafter`).
+
+- **What the model sees:** each table's columns and types, row count and first 5 rows: what the assistant's
+  `describe_table` shows, credentials masked the same way, never the whole table. A workbook is one table per
+  worksheet with rows.
+- **What it writes:** the question and the **one read-only SQL query** that answers it.
+- **The key is computed:** the query runs in the assistant's own table engine (`tables.query_many`: read-only,
+  10-second limit). Its result becomes the expected answer and the key facts (each value written as an answer would:
+  `1,859`, two decimals; the plain digits as an alternative). The query is kept in the question's notes. Left out,
+  each with its reason: a query that does not run or tries to change data, one that finds nothing, and one that returns
+  more than 3 rows or 4 columns (a list, not an answer).
+- **Kinds,** shared out by the plan so every table gets questions:
+
+| Kind (group) | What it needs | Share |
+|---|---|---|
+| One table (`drafted-table`) | One table | the rest |
+| Joined (`drafted-join`) | Two tables, or two sheets of one workbook, that share a column; the query joins them | 10 / 25 / 40% for easy / mixed / hard |
+| Document and table (`drafted-doc-and-table`) | A value the document states (a limit, a period, a rate) used in the query; its words are quoted and found word for word in the passage; the question must not give the value away. With nothing natural in common, the model writes a table-only question instead | 30% when documents are chosen too |
+| Cannot answer (`drafted-not-in-table`) | A plausible question no chosen table can answer (a missing column or period) | 10% when "not in the document" is ticked |
+
+- **Check** (when double-checking is on): one call reads each question with the columns, the query and its result,
+  and keeps it only if the query computes exactly what the question asks: the same rows, measure, period and grouping,
+  one clear answer. For "cannot answer": only if the tables truly cannot answer it.
+- **Documents and spreadsheets together:** the questions are shared out by number of files, and what the documents'
+  text cannot support goes to the tables. Explanation questions are written from documents only. RAGAS writes from
+  documents only.
+- **Measured without a model (2026-12-14):** 20 questions over the app's three CSVs plan as 14 on one table, 4 joins
+  (orders with customers, orders with exchange rates) and 2 "cannot answer"; about 30k tokens with the check.
+
+**Built-in set `csv-stress`** (21 questions on orders, customers and exchange rates; 21M order rows with messy
+amounts, dates and duplicate rows). Its keys were computed by DuckDB (`eval/stress/answers.py`); recomputed from the
+files in the app on 2026-12-14, every key fact holds. Each question names the files it needs (`source`).
 
 #### Drafted by RAGAS
 
@@ -1782,6 +1818,7 @@ from the stored answers: no model and no keys, so older runs show it too.
 | Used every lookup allowed | Answers that hit the lookup limit (*Maximum lookups per answer*) |
 | Answered without looking anything up | Right for refusals and off-topic requests; for a document question the answer did not come from the documents |
 | Table questions answered with a table tool | A question is a table question when its `source` names a table file, or its set uses only table files |
+| Table answers citing the right file | The answer's sources include every spreadsheet its question names (a worksheet counts as its workbook); counted for questions that name their files and expect an answer |
 | Cost per answer | The model's cost per answer, once its prices are set |
 
 Each answer also lists its **steps**: every tool call in order, with what it asked. Since 2026-12-13 the activity
@@ -2008,7 +2045,8 @@ activity view of an answer (every model call, tool call and result), and the ser
 - **Memory** is capped by size, has no admin view, and is not shared between people.
 - **Evaluations:** the judge is checked by re-judging every fail and by RAGAS, not against a person's grades, and it
   is the same model family as the answering model unless changed in Settings. Sets are small (Golden-v1 50 questions,
-  EBA 13 test questions), so differences under about 5 points are noise. Drafting questions for tables is not built.
+  EBA 13 test questions), so differences under about 5 points are noise. Answers on spreadsheets have not been
+  graded yet (the sets and the drafter are ready; the next keyed run).
   Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
 - **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the assistant
   searching again after reading the first one. It misses one when it does not notice a step is missing (the Ramayana

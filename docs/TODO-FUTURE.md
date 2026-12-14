@@ -22,7 +22,7 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 - [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
 - [x] v7 and v13 uploaded and graded (see `eval/diff_test/UPLOAD-PLAN.md`, results table).
 - [ ] Upload `injection-test-memo.pdf` (one page, new file) and run the four chat questions in the plan.
-- [ ] Grade the CSV stress chat against `~/Downloads/csv-stress/QUESTIONS.md`.
+- [ ] Grade the CSV stress set: in the next keyed run (to-do 10; its keys were rechecked against the files in the app on 2026-12-14).
 
 ## 1. Evaluation plan (Phases 1-6)
 
@@ -100,7 +100,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 
 ### Phase 3: Agent, tables, robustness
 - [x] 9. Agent metrics (done 2026-12-13, GUIDE 13.11, no keys): right tool, steps per question, cost per question, no loops. A "How the assistant worked" panel on every answer run: steps per answer (middle, slowest 5%, most), searches that brought nothing new, repeated identical calls, failed calls, answers that used every lookup, answers given without a lookup, table questions answered with a table tool, cost per answer; each answer lists its tool calls in order. Each call's input is kept since 2026-12-13, so repeats are exact for new runs. On the stored Sonnet runs: 2 steps in the middle, no lookup limit reached, 0–2% of searches brought nothing new.
-- [ ] 10. Table questions: grade the CSV stress chat (exact answers).
+- [ ] 10. (ready 2026-12-14, no keys used: the AI writer drafts spreadsheet questions whose answers are computed by running their query, one table, joins across files or a workbook's sheets, a document and a table together, and "cannot answer" (`eval/table_draft.py`, GUIDE 13.7); csv-stress keys recomputed from the app's files, all hold, and each question names its files; table answers are checked for citing them (agent metrics). Left: the keyed run, csv-stress plus a drafted table set, with "Check citations" off; and one workbook, the SEC's PepsiCo 2022 Financial_Report.xlsx, downloaded in a browser and uploaded, to draft Excel and document-and-workbook questions) Table questions: grade the CSV stress chat (exact answers).
 - [ ] 11. Parser variance: standing test that parses the same file twice and reports how many passages differ.
 - [ ] 12. Messy input: scanned PDF, multi-column layout, table-heavy page.
 

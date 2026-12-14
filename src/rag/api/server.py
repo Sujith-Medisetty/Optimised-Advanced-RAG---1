@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import BaseModel, Field, field_validator
 
-from rag import credentials, usage
+from rag import credentials, tables, usage
 from rag.api import auth, evals_view, prompts
 from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
 from rag.api.db import AppDB, User
@@ -1626,32 +1626,83 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         finally:
             store.close()
 
-    def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str], dict[str, str]]:
-        """The chosen files as units of real text cut along their section headings (see eval/draft.py)."""
+    def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str], dict[str, str], list[Any]]:
+        """The chosen documents as units of real text cut along their section headings (see eval/draft.py), and the
+        chosen spreadsheets as tables, one per worksheet with rows (see eval/table_draft.py)."""
         from rag.eval.draft import Piece, build_units
+        from rag.eval.table_draft import Table
 
         notes: list[str] = []
         files: dict[str, list[Piece]] = {}
+        found: list[tuple[str, Path, str | None, dict[str, Any]]] = []  # spreadsheets: (name, path, sheet, describe)
         versions: dict[str, str] = {}  # the file versions the questions are drafted from (warned about if replaced)
         records = {u["id"]: u for u in c.db.uploads()}
+        scrub = c.rag.settings.secrets_action != "off"  # the drafter sees the tables as the assistant does
         for fid in file_ids:
             rec = records.get(fid)
             if rec is None:
                 raise HTTPException(400, "One of the chosen files does not exist.")
-            if str(rec["filename"]).lower().endswith((".csv", ".tsv", ".xlsx", ".xls")):
-                notes.append(f"{rec['filename']} is a table: questions for tables are not drafted yet.")
-                continue
+            name = str(rec["filename"])
             for doc_id in c.rag.manifest.doc_ids():
                 state = c.rag.manifest.get_doc(doc_id)
-                if state and f"/{fid}/" in state[0].source_path:
-                    versions[str(rec["filename"]).lower()] = state[0].file_hash
-                    files[str(rec["filename"])] = [
+                if not state or f"/{fid}/" not in state[0].source_path:
+                    continue
+                versions[name.lower()] = state[0].file_hash
+                if state[0].source_kind == "data":
+                    path = Path(state[0].source_path)
+                    sheets: list[str | None] = [*tables.sheet_names(path)] or [None]  # a CSV is one table
+                    for sheet in sheets:
+                        try:
+                            info = tables.describe(path, scrub=scrub, sheet=sheet,
+                                                   cache_dir=c.rag.settings.data_dir / "tables")
+                        except Exception as exc:  # noqa: BLE001 - an unreadable sheet is named, the rest go on
+                            notes.append(f"{name}{'#' + sheet if sheet else ''} could not be read "
+                                         f"({type(exc).__name__}).")
+                            continue
+                        if info.get("rows"):
+                            found.append((name, path, sheet, info))
+                else:
+                    files[name] = [
                         Piece(ch.text, ch.page_start, ch.page_end, " > ".join(ch.section_path[:2]) or "(whole file)")
                         for ch in c.rag.manifest.chunks(doc_id)]
+            if name.lower() not in versions:
+                notes.append(f"{name} is not searchable yet.")
         units = build_units(files)
-        if not units:
-            raise HTTPException(400, " ".join(["None of the chosen files has readable text yet.", *notes]))
-        return units, notes, versions
+        names = tables.table_names([tables.TableRef(p, s) for _, p, s, _ in found])
+        tabs = [Table(n, str(p), s, sql_name, tuple((str(col["name"]), str(col["type"])) for col in info["columns"]),
+                      int(info["rows"]), tuple(tuple(r) for r in info.get("sample") or []))
+                for (n, p, s, info), sql_name in zip(found, names, strict=True)]
+        if not units and not tabs:
+            raise HTTPException(400, " ".join(["None of the chosen files has readable text or rows yet.", *notes]))
+        return units, notes, versions, tabs
+
+    def table_sql(c: Ctx) -> Callable[[Any, str], dict[str, Any]]:
+        """How the drafter runs a query: read-only, with credentials masked, as the assistant's query_tables does."""
+        scrub = c.rag.settings.secrets_action != "off"
+
+        def run(tabs: Any, sql: str) -> dict[str, Any]:
+            return tables.query_many([tables.TableRef(Path(t.path), t.sheet, t.name) for t in tabs], sql, limit=20,
+                                     scrub=scrub, cache_dir=c.rag.settings.data_dir / "tables")
+        return run
+
+    def drafting_plan(c: Ctx, body: DraftBody, units: list[Any], tabs: list[Any], opts: Any,
+                      notes: list[str]) -> tuple[Any, dict[str, Any], int]:
+        """The drafter for the chosen files, its estimate and the number of questions it will write."""
+        from rag.eval import table_draft
+
+        if body.source == "ragas":
+            if not units:
+                raise HTTPException(400, "RAGAS writes from documents only: choose at least one document, or use "
+                                         "our drafter for tables.")
+            if tabs:
+                notes.append("RAGAS writes from documents only: the tables are left out.")
+            est, rnotes = ragas_draft_estimate(units, opts)
+            notes += rnotes
+            return None, est, opts.n
+        drafter = table_draft.drafter_for(units, tabs, table_sql(c), opts)
+        jobs, pnotes = drafter.plan(opts)
+        notes += pnotes
+        return drafter, table_draft.estimate(jobs, opts.check), sum(j.k for j in jobs)
 
     def ragas_draft_estimate(units: list[Any], opts: Any) -> tuple[dict[str, Any], list[str]]:
         """Calls and tokens of drafting with RAGAS (refused when it is not installed)."""
@@ -1681,7 +1732,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.post("/api/evals/sets/{name}/draft/estimate")
     def evals_draft_estimate(name: str, body: DraftBody, request: Request, _: User = Depends(admin_only),
                              __: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval import draft
 
         c = ctx_of(request)
         store = with_store(request)
@@ -1689,15 +1739,11 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
-            units, notes, _versions = draft_units(c, body.file_ids)
+            units, notes, _versions, tabs = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
-            if body.source == "ragas":
-                est, rnotes = ragas_draft_estimate(units, opts)
-                return {**est, "questions": opts.n, "sections": len(units), "notes": [*notes, *rnotes],
-                        "limits": evals_view.limits_view(store)["values"]}
-            jobs, pnotes = draft.plan(units, opts)
-            est = draft.estimate(jobs, opts.check)
-            return {**est, "questions": sum(j.k for j in jobs), "sections": len(units), "notes": [*notes, *pnotes],
+            _drafter, est, questions = drafting_plan(c, body, units, tabs, opts, notes)
+            return {**est, "questions": questions, "sections": len(units),
+                    "tables": 0 if body.source == "ragas" else len(tabs), "notes": notes,
                     "limits": evals_view.limits_view(store)["values"]}
         finally:
             store.close()
@@ -1705,7 +1751,6 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
     @api.post("/api/evals/sets/{name}/draft")
     def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
                     _: None = Depends(csrf)) -> dict[str, Any]:
-        from rag.eval import draft
 
         c = ctx_of(request)
         store = with_store(request)
@@ -1716,13 +1761,9 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             if not body.acknowledged:
                 raise HTTPException(400, {"message": "Tick the box that says you understand this uses your model key "
                                                      "and costs money.", "code": "invalid"})
-            units, _notes, versions = draft_units(c, body.file_ids)
+            units, notes, versions, tabs = draft_units(c, body.file_ids)
             opts = draft_options(body, len(cur["questions"]))
-            if body.source == "ragas":
-                est, _rnotes = ragas_draft_estimate(units, opts)
-            else:
-                jobs, _pnotes = draft.plan(units, opts)
-                est = draft.estimate(jobs, opts.check)
+            drafter, est, _questions = drafting_plan(c, body, units, tabs, opts, notes)
             lim = evals_view.limits_view(store)["values"]
             if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                 raise HTTPException(400, {"message": f"This would use about {est['tokens']['mid']:,} tokens, over your "
@@ -1732,7 +1773,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             store.close()
         try:
             return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions,
-                                                   int(est["tokens"]["mid"]), source=body.source)
+                                                   int(est["tokens"]["mid"]), source=body.source, drafter=drafter)
         except JobError as exc:
             raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
 

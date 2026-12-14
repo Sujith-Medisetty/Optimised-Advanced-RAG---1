@@ -130,10 +130,10 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 ## 10. Tables (CSV, Excel)
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| Tb1 | Exact answer equals the computed result | Run the query, compare | Text-to-SQL execution accuracy | Partial (set exists, not graded) |
+| Tb1 | Exact answer equals the computed result | Run the query, compare | Text-to-SQL execution accuracy | Partial (csv-stress keys recomputed from the app's files 2026-12-14, all hold; each question names its files; table answers checked for citing them; not graded yet: next keyed run) |
 | Tb2 | The query runs and is read-only | Logs | Ours | Built |
-| Tb3 | Joins across files are right | Multi-table questions | Text-to-SQL practice | To build |
-| Tb4 | Question drafting for tables with computed keys | Query then run | Ours | To build |
+| Tb3 | Joins across files are right | Multi-table questions | Text-to-SQL practice | Partial (8 csv-stress questions join two or three files; the drafter writes joins across files and across a workbook's sheets; not graded yet) |
+| Tb4 | Question drafting for tables with computed keys | Query then run | Ours | Built (2026-12-14, `eval/table_draft.py`: one table, joins, a document and a table, "cannot answer"; the key is the query's result; GUIDE 13.7) |
 
 ## 11. Speed and cost
 | ID | Metric | How | Standard | Status |

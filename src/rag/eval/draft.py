@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Protocol
 
 from rag.eval.failures import Failure, explain
 from rag.eval.questions import parse_question, question_dict
@@ -688,19 +688,56 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
         return None
 
 
+class Drafter(Protocol):
+    """What `draft_set` runs: documents (DocDrafter), tables (table_draft.TableDrafter) or both (FilesDrafter)."""
+
+    def plan(self, opts: Options) -> tuple[list[Any], list[str]]: ...
+    def calls(self, job: Any, check: bool) -> int: ...
+    def process(self, ask: Ask, job: Any, opts: Options, taken: Sequence[str],
+                step: Callable[[], None]) -> Result: ...
+    def finalize(self, raw: dict[str, Any], kind: str, job: Any, qid: str,
+                 opts: Options) -> dict[str, Any] | None: ...
+
+
+@dataclass
+class DocDrafter:
+    """Questions from documents: the functions above, with the library "not in the document" checks read."""
+
+    units: Sequence[Unit]
+    library: Library | None = None
+
+    @staticmethod
+    def of(units: Sequence[Unit], opts: Options) -> DocDrafter:
+        return DocDrafter(units, Library.of(units) if opts.check and opts.kinds and "abstain" in opts.kinds else None)
+
+    def plan(self, opts: Options) -> tuple[list[Any], list[str]]:
+        jobs, notes = plan(self.units, opts)
+        return list(jobs), notes
+
+    def calls(self, job: Any, check: bool) -> int:
+        return 3 if check else 1  # write; answer back; compare the answers with the keys
+
+    def process(self, ask: Ask, job: Any, opts: Options, taken: Sequence[str], step: Callable[[], None]) -> Result:
+        return process(ask, job, opts, taken, step, self.library)
+
+    def finalize(self, raw: dict[str, Any], kind: str, job: Any, qid: str, opts: Options) -> dict[str, Any] | None:
+        return finalize(raw, kind, job, qid, opts)
+
+
 def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence[dict[str, Any]], *,
-              workers: int = 3, step: Callable[[], None] | None = None,
+              drafter: Drafter | None = None, workers: int = 3, step: Callable[[], None] | None = None,
               on_batch: Callable[[list[dict[str, Any]]], None] | None = None,
               cancelled: Callable[[], bool] | None = None,
               more_calls: Callable[[int], None] | None = None) -> Result:
-    """Write, check and collect the questions. `on_batch` receives each finished batch (so a stopped job keeps what
-    is done); `step` is told after every model call (progress). The checks leave out drafts that are not grounded or
-    whose answer key does not hold up; up to TOP_UP_ROUNDS more rounds then write replacements from other parts of
-    the text, so the number asked for is reached when the text supports it. `more_calls` is told how many model
-    calls each extra round adds (the progress total grows)."""
-    jobs, notes = plan(units, opts)
+    """Write, check and collect the questions (from `units`, or with `drafter` from documents and tables). `on_batch`
+    receives each finished batch (so a stopped job keeps what is done); `step` is told after every model call
+    (progress). The checks leave out drafts that are not grounded or whose answer key does not hold up; up to
+    TOP_UP_ROUNDS more rounds then write replacements from other parts of the text, so the number asked for is
+    reached when the text supports it. `more_calls` is told how many model calls each extra round adds (the progress
+    total grows)."""
+    run_with = drafter or DocDrafter.of(units, opts)
+    jobs, notes = run_with.plan(opts)
     total = Result(asked=sum(j.k for j in jobs), notes=list(notes))
-    library = Library.of(units) if opts.check and opts.kinds and "abstain" in opts.kinds else None
     taken_ids = {str(q.get("id")) for q in existing}
     texts = [str(q.get("question", "")) for q in existing]
     counter = len(taken_ids)
@@ -716,7 +753,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
     def stopped() -> bool:
         return bool(fatal) or bool(cancelled and cancelled())
 
-    def run(job: Job) -> Result:
+    def run(job: Any) -> Result:
         if stopped():
             return Result()
         with lock:
@@ -724,7 +761,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         pause = RETRY_PAUSE
         for attempt in range(CALL_RETRIES + 1):
             try:
-                return process(ask, job, opts, recent, locked_step, library)
+                return run_with.process(ask, job, opts, recent, locked_step)
             except Exception as exc:  # noqa: BLE001 - one failed call must not lose the rest (never keep its message: it may name a host)
                 why = explain(exc)
                 if not why.retry or attempt == CALL_RETRIES or stopped():
@@ -733,12 +770,12 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
                 pause *= 2
         with lock:  # a rejected key, or a provider still failing after the retries: no further call is started
             fatal.append(why)
-        for _ in range(3 if opts.check else 1):  # the calls the estimate counted: write, answer back, compare
+        for _ in range(run_with.calls(job, opts.check)):  # the calls the estimate counted
             locked_step()
         return Result(dropped=Counter({"the model call failed": job.k}),
                       notes=[f"A batch was skipped: {why.text}."])
 
-    def run_all(round_jobs: Sequence[Job]) -> None:
+    def run_all(round_jobs: Sequence[Any]) -> None:
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
             futures = [pool.submit(run, j) for j in round_jobs]
             for fut in as_completed(futures):
@@ -760,7 +797,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
             while qid in taken_ids:
                 counter += 1
                 qid = f"draft-{counter}"
-            q = finalize(d["raw"], d["kind"], d["job"], qid, opts)
+            q = run_with.finalize(d["raw"], d["kind"], d["job"], qid, opts)
             if q is None:
                 total.dropped["unusable"] += 1
                 continue
@@ -780,11 +817,11 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
         if short <= 0 or stopped():
             break
         want = min(MAX_QUESTIONS, short + math.ceil(short * TOP_UP_SPARE))
-        extra, _ = plan(units, replace(opts, n=want, seed=opts.seed + 7919 * round_no))
+        extra, _ = run_with.plan(replace(opts, n=want, seed=opts.seed + 7919 * round_no))
         if not extra:
             break
         if more_calls:
-            more_calls(len(extra) * (3 if opts.check else 1))
+            more_calls(sum(run_with.calls(j, opts.check) for j in extra))
         before = len(total.drafted)
         run_all(extra)
         replaced += len(total.drafted) - before

@@ -22,8 +22,9 @@ diagrams, the design decisions, and every setting and web route in the appendice
 - [x] Answer evaluation runner (accuracy, speed, tokens, cost), a model judge that grades every answer by meaning
       (each fail re-judged, RAGAS as a second opinion), Evals page where admins start, watch, judge and compare runs
       (results and decisions in `docs/EXPERIMENT-LOG.md`, the plan in `docs/TODO-FUTURE.md`)
-- [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person) and a safety set of
-      33 prompt-injection, leak and off-topic questions
+- [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person), spreadsheets
+      included (the answer key is computed by running the question's query; joins and document-and-table questions),
+      and a safety set of 33 prompt-injection, leak and off-topic questions
 - [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now) and a regression
       check (`scripts/regression_gate.py`: security tests, failure and backup drills, dependency scan; with the
       owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
