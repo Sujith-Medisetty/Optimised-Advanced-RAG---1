@@ -144,7 +144,8 @@ tests/ eval/ scripts/ docs/   development, test data, tools and documents (not p
 
 `index_one` (in `app.py`) runs this for one file.
 
-- **Every step is timed and recorded;** that record is what the Pipeline page shows.
+- **Every step is timed and recorded;** that record is what the Pipeline page shows. Any number of runs can be open
+  there at once; a run that starts opens by itself once, and the live refresh never closes the ones you opened.
 - **After the read step,** a PDF, Word, PowerPoint or HTML file's parse is checked against the file's own text, in
   the background (section 13.9);
   the result shows under **Parse quality** on the file's run.

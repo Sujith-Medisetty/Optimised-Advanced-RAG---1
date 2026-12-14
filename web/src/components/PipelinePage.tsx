@@ -1,6 +1,6 @@
 import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Cpu, Database, Equal, FileSpreadsheet, FileText, Fingerprint, Hash, History, Info, Layers, Link2, Loader2, Minus, Plus, RefreshCw, Scissors, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { AS_IS, CHECKED, NothingToCheck, ParseQuality } from "./ParseQuality";
 import type { Lane, Run, RunsResponse, Stage } from "../types";
@@ -278,7 +278,8 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
   const [lanes, setLanes] = useState<Lane[]>([]);
   const [tab, setTab] = useState<"runs" | "how">("runs");
   const [filter, setFilter] = useState<"all" | "document" | "table">("all");
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set());  // any number of runs can be open at once
+  const autoOpened = useRef<Set<string>>(new Set());  // runs opened for the person once; never forced open again
   const [first, setFirst] = useState(true);
 
   const toast = useToast();
@@ -292,13 +293,17 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
   usePoll(load, live ? 800 : 4000, tab === "runs");
 
   const runs = useMemo(() => (data?.runs ?? []).filter((r) => (filter === "all" || r.kind === filter) && (!focus || r.upload_id === focus)), [data, filter, focus]);
-  // open the run that is moving, otherwise the newest
+  // a run that starts moving opens once (and the newest, on the first visit); nothing the person opened or closed
+  // is changed by the refresh
   useEffect(() => {
     if (!data) return;
-    const running = data.runs.find((r) => r.status === "running");
-    if (running) setOpenId(running.id);
-    else if (openId === null && runs[0]) setOpenId(runs[0].id);
+    const add = data.runs.filter((r) => r.status === "running" && !autoOpened.current.has(r.id)).map((r) => r.id);
+    if (autoOpened.current.size === 0 && add.length === 0 && runs[0]) add.push(runs[0].id);
+    if (add.length === 0) return;
+    add.forEach((id) => autoOpened.current.add(id));
+    setOpenIds((s) => new Set([...s, ...add]));
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (id: string) => setOpenIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const c = data?.counts;
   const stats = [
@@ -326,7 +331,7 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
               {first ? <div className="mt-5 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px]" />)}</div> : runs.length === 0 ? (
                 <Card className="mt-5"><Empty icon={<AlertTriangle className="size-5" />} title="No runs yet" hint="Add a file on the Sources page and its steps will appear here as they happen." /></Card>
               ) : (
-                <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openId === r.id} onToggle={() => setOpenId(openId === r.id ? null : r.id)} onRetry={(run) => void retryRun(run)} />)}</AnimatePresence></ul>
+                <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openIds.has(r.id)} onToggle={() => toggle(r.id)} onRetry={(run) => void retryRun(run)} />)}</AnimatePresence></ul>
               )}
             </motion.div>
           )}
