@@ -196,9 +196,10 @@ SPECS: list[Spec] = [
          "of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows "
          "accuracy holds.", "Search tuning", default=False, config=True),
     Spec("agent_check_citations", "workspace", "bool", "Check citations before showing an answer",
-         "One more call to the chat model reads each answer with the passages it cites and leaves out any citation "
-         "that does not back its sentence (the sentence stays, without it). About 1,000 to 6,000 tokens and a few "
-         "seconds per answer.", "Search tuning", default=False, config=True),
+         "One more call to the chat model checks each sentence against the passages it cites: a citation that does "
+         "not back its sentence is taken out, and a citation at the end of a paragraph moves to the sentence it "
+         "backs. No word changes. About 2,000 to 6,000 tokens and a few seconds per answer.", "Search tuning",
+         default=False, config=True),
     # ---- workspace: indexing and safety
     Spec("secrets_action", "workspace", "choice", "When a file contains a password or key",
          "The assistant must never see credentials that were left in a document.", "Safety",

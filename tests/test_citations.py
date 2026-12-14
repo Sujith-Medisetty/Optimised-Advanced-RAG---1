@@ -10,38 +10,53 @@ from rag.eval import citations
 from rag.eval.agent_eval import keep_source, with_passages
 
 
-def fake_judge(statements: list[dict[str, Any]]) -> Any:
+def fake_judge(sentences: list[dict[str, Any]], seen: list[str] | None = None) -> Any:
     def ask(prompt: str) -> str:
-        assert "Passages the answer cites" in prompt and "Answer:" in prompt
-        return "<think>hm</think>" + json.dumps({"statements": statements})
+        assert "Passages the answer cites" in prompt and "one sentence per line" in prompt
+        if seen is not None:
+            seen.append(prompt)
+        return "<think>hm</think>" + json.dumps({"sentences": sentences})
     return ask
 
 
-def test_the_judge_splits_and_labels_and_code_counts_as_in_alce() -> None:
+def test_sentences_are_split_in_code_and_labelled_by_number_as_in_alce() -> None:
     answer = "Here is what I found. The term is four years [1][2]. It began in 1789 [2]. So 3 + 4 = 7. No source here."
+    seen: list[str] = []
     ask = fake_judge([
-        {"text": "Here is what I found.", "refs": [], "label": "not_claim"},
-        {"text": "The term is four years", "refs": [1, 2], "label": "supported", "helps": {"1": True, "2": False}},
-        {"text": "It began in 1789", "refs": [2], "label": "partly", "helps": {"2": True}},
-        {"text": "So 3 + 4 = 7.", "refs": [], "label": "derived"},
-        {"text": "No source here.", "refs": [], "label": "supported"},  # no citation: never "supported"
-    ])
+        {"s": 1, "label": "not_claim"},
+        {"s": 2, "label": "supported", "helps": {"1": True, "2": False}},
+        {"s": 3, "label": "partly", "helps": {"2": True}},
+        {"s": 4, "label": "derived"},
+        {"s": 5, "label": "supported"},  # no citation: never "supported"
+    ], seen)
     check = citations.check_answer(ask, "q", answer, {1: "four years", 2: "1789"})
+    assert "S2: The term is four years.  (cites [1][2])" in seen[0] and "S5: No source here.  (no citation)" in seen[0]
+    assert [s["text"] for s in check.statements][1] == "The term is four years."
     s = check.scores()
     assert (s["claims"], s["supported"], s["derived"], s["partly"], s["unsupported"], s["uncited"]) == (4, 1, 1, 1, 1, 2)
     assert s["recall"] == 0.5, "backed = supported + derived"
     assert (s["citations"], s["helpful"], s["precision"]) == (3, 2, round(2 / 3, 4))
 
 
+def test_a_sentence_before_a_citation_is_covered_by_it_and_one_left_out_is_unchecked() -> None:
+    answer = "Jane trusts her. She reads the letter [1]. Later she doubts it [2]."
+    check = citations.check_answer(fake_judge([{"s": 1, "label": "supported", "helps": {"1": True}},
+                                               {"s": 2, "label": "supported", "helps": {"1": True}}]),
+                                   "q", answer, {1: "a", 2: "b"})
+    first, _, third = check.statements
+    assert first["refs"] == [1] and first["inherited"] and third["label"] == "unchecked"
+    assert check.scores()["claims"] == 2, "an unchecked sentence is not scored"
+
+
 def test_the_judge_sees_only_the_passages_the_answer_cites() -> None:
     seen: list[str] = []
-    citations.check_answer(lambda p: seen.append(p) or '{"statements": []}', "q", "A fact [2].",
+    citations.check_answer(lambda p: seen.append(p) or '{"sentences": []}', "q", "A fact [2].",
                            {1: "NOT CITED", 2: "the cited one"})
     assert "the cited one" in seen[0] and "NOT CITED" not in seen[0]
 
 
 def test_a_cited_number_the_answer_was_never_given_never_helps() -> None:
-    ask = fake_judge([{"text": "A fact", "refs": [5], "label": "supported", "helps": {"5": True}}])
+    ask = fake_judge([{"s": 1, "label": "supported", "helps": {"5": True}}])
     assert citations.check_answer(ask, "q", "A fact [5].", {1: "x"}).scores()["helpful"] == 0
 
 

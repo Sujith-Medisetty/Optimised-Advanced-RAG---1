@@ -40,6 +40,10 @@ from rag.api.evidence import attach as attach_evidence
 from rag.api.filetools import FileTools
 from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
+from rag.api.sentences import CITE_RUN as _CITE_RUN
+from rag.api.sentences import SPACED_RUN as _SPACED_RUN
+from rag.api.sentences import place as place_citations
+from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
 from rag.thinking import strip_thinking
 from rag.tools import Tools
@@ -137,24 +141,6 @@ class Refs:
 
 
 _CITE = re.compile(r"\[(\d{1,3})\]")
-# a run of references like [2] or [1][4]. One glued to a name (argv[1], items[0]) or to a bracket (a Markdown link
-# label, matrix[0][1]) is code or a link, never a reference
-_CITE_RUN = re.compile(r"(?<![\w\]])(?:\[\d{1,3}\])+")
-_SPACED_RUN = re.compile(r"([ \t]*)((?<![\w\]])(?:\[\d{1,3}\])+)")
-# code the answer shows, where [n] is never a reference: fenced blocks (an unclosed fence runs to the end) and `inline`
-_CODE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n.*?(?:^[ \t]*\1[ \t]*$|\Z)|\Z)|`[^`\n]+`", re.S | re.M)
-
-
-def _prose_parts(text: str) -> list[tuple[bool, str]]:
-    """The text cut into (is_code, piece) in order; joined again they give the text back unchanged."""
-    parts: list[tuple[bool, str]] = []
-    pos = 0
-    for m in _CODE.finditer(text):
-        parts += [(False, text[pos:m.start()]), (True, m.group(0))]
-        pos = m.end()
-    parts.append((False, text[pos:]))
-    return parts
-
 
 def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dict[str, Any]], dict[int, int]]:
     """Number the references the answer actually uses 1, 2, 3 in the order they first appear (the model's own numbers
@@ -178,52 +164,6 @@ def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dic
 
     text = "".join(part if code else _SPACED_RUN.sub(fix, part) for code, part in parts)
     return text, [{**known[old], "n": new} for old, new in mapping.items()], mapping
-
-
-def _words(text: str) -> str:
-    """Text compared by its words only: no citations, Markdown or punctuation, lower case."""
-    return " ".join(re.sub(r"[^\w]+", " ", _CITE.sub(" ", text)).lower().split())
-
-
-def keep_backing_citations(text: str, statements: list[dict[str, Any]], checked: set[int]) -> tuple[str, int]:
-    """The answer with each citation group keeping only the numbers whose passage backs the text it ends, as the
-    citation check judged it (statements: {text, refs, label, helps}). A number that backs nothing there is taken out
-    of that group only, so a passage cited rightly elsewhere keeps those citations; a sentence whose every citation
-    goes stays, without one. A group is tied to the checked statements whose words overlap the text it covers (since
-    the previous group, on the same line) and that list one of its numbers; when none can be tied, a number stays if
-    it backs any statement. Numbers that were not checked (no passage text) and code are left as written. Returns the
-    text and how many citations were taken out."""
-    claims = [s for s in statements if s.get("label") != "not_claim"]
-    backs_any = {int(n) for s in claims for n, ok in (s.get("helps") or {}).items() if ok and str(n).isdigit()}
-    said = [(_words(str(s.get("text", ""))), s) for s in statements]
-    removed = 0
-
-    def tied(covered: str, nums: list[int]) -> list[dict[str, Any]]:
-        if not covered:
-            return []
-        return [s for w, s in said if w and set(nums) & set(s.get("refs") or [])
-                and (w in covered or (len(covered) >= 12 and covered in w))]
-
-    def prune(part: str) -> str:
-        nonlocal removed
-        out, pos, last = [], 0, ""
-        for run in _SPACED_RUN.finditer(part):
-            covered = _words(part[pos:run.start()].rsplit("\n", 1)[-1])
-            if not covered and "\n" not in part[pos:run.start()]:
-                covered = last  # "fact [1] [2]": the second group covers the same text as the first
-            last = covered
-            nums = [int(m.group(1)) for m in _CITE.finditer(run.group(2))]
-            on = tied(covered, nums)
-            keep = [n for n in nums if n not in checked
-                    or (any(s.get("label") != "not_claim" and (s.get("helps") or {}).get(str(n)) for s in on)
-                        if on else n in backs_any)]
-            removed += len(nums) - len(keep)
-            out.append(part[pos:run.start()] + (run.group(1) + "".join(f"[{n}]" for n in keep) if keep else ""))
-            pos = run.end()
-        return "".join(out) + part[pos:]
-
-    text = "".join(part if code else prune(part) for code, part in _prose_parts(text))
-    return text, removed
 
 
 def _snip(text: str | None) -> str:
@@ -844,10 +784,11 @@ class Turn:
         return graph.compile()
 
     def checked_text(self) -> str:
-        """The answer with every citation that does not back its own sentence taken out (keep_backing_citations), from
-        one call to the chat model that reads the answer with the passages it cites: the ALCE check of
-        eval/citations.py, the same one that scores test runs. The sentences stay as written. A check that fails or
-        takes longer than CITATION_CHECK_SECONDS changes nothing."""
+        """The answer with each sentence keeping only the citations that back it (sentences.place: kept numbers stay
+        where they were, a number a sentence took from a later group is written at its own end), from one call to the
+        chat model that reads the numbered sentences with the passages they cite: the ALCE check of eval/citations.py,
+        the same one that scores test runs. No word changes. A check that fails or takes longer than
+        CITATION_CHECK_SECONDS changes nothing."""
         from concurrent.futures import TimeoutError as Late
 
         from rag.eval import citations
@@ -878,14 +819,22 @@ class Turn:
             log.warning("the citation check failed (%s): every citation is kept", check.error)
             self.citation_check = {"removed": 0, "error": check.error}
             return self.text
-        text, removed = keep_backing_citations(self.text, check.statements, used)
+        said = check.statements
+
+        def keep(i: int, n: int) -> bool:
+            st: dict[str, Any] = said[i] if i < len(said) else {"label": "unchecked", "helps": {}}
+            if n not in used or st["label"] == "unchecked":
+                return True  # no passage text to judge it by, or the judge left the sentence out
+            return st["label"] != "not_claim" and bool(st["helps"].get(str(n)))
+
+        text, removed = place_citations(self.text, keep)
         self.citation_check = {"removed": removed, **{k: v for k, v in check.scores().items()
                                                       if k in ("claims", "citations", "helpful")}}
         return text
 
     def final_event(self, started: float) -> dict[str, Any]:
         """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost. With
-        check_citations, a citation that backs none of its sentences is left out first (the sentence stays)."""
+        check_citations, each sentence first keeps only the citations that back it (checked_text)."""
         raw = self.checked_text() if self.cfg.check_citations else self.text
         text, cited, mapping = renumber(raw, self.refs.sources)
         attach_evidence(text, cited,

@@ -94,8 +94,8 @@ the admins, who give a temporary password from the People page; the person must 
 Changing a password or resetting it signs out every other device.
 
 * **Chat** streams the answer token by token, with the agent's steps (searches, table queries, code lookups) and
-  numbered citations; click a number to see the exact lines. An optional check (*Check citations before showing an
-  answer*) takes out any citation that does not back its sentence. The agent is a LangGraph graph over LangChain chat
+  numbered citations; click a number to see the exact lines. A check before the answer is shown (*Check citations
+  before showing an answer*) keeps on each sentence only the citations that back it; no word changes. The agent is a LangGraph graph over LangChain chat
   models (`src/rag/api/agent.py`): `compact -> model <-> tools`. Every message goes to the model, which decides what to
   search, read or query; the loop is bounded (a limit on lookups per question, then it must answer). Long chats are
   compacted: older messages are folded into a running summary (by a smaller model if you pick one), so context and

@@ -405,8 +405,7 @@ def test_the_citation_check_runs_after_the_answers_by_default(stack: Any, monkey
         def ask(self, system: str, prompt: str) -> str:
             self.calls += 1
             assert "Passages the answer cites" in prompt and "It is 42." in prompt
-            return json.dumps({"statements": [{"text": "The answer is 42", "refs": [1], "label": "supported",
-                                               "helps": {"1": True}}]})
+            return json.dumps({"sentences": [{"s": 1, "label": "supported", "helps": {"1": True}}]})
 
     judge = CiteJudge()
     monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: judge)
@@ -451,8 +450,7 @@ def test_answers_are_judged_and_checked_while_the_next_answers_are_written(
                 self.calls += 1
                 events.append("check")
             if "Passages the answer cites" in prompt:
-                return json.dumps({"statements": [{"text": "It is 42", "refs": [1], "label": "supported",
-                                                   "helps": {"1": True}}]})
+                return json.dumps({"sentences": [{"s": 1, "label": "supported", "helps": {"1": True}}]})
             return super().ask(system, prompt)
 
     judge = Both()

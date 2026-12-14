@@ -127,6 +127,7 @@ src/rag/
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
                       agent.py (the loop)   prompts.py   live.py (answers that outlive the tab)
                       filetools.py (find / replace uploaded files)   evidence.py   passage.py
+                      sentences.py (an answer's sentences and the citations on each)
                       freshness.py (stale answers)   memory.py   models.py (chat models per provider)
                       evals_view.py (what the Evals page reads)
 web/src/            React app: App.tsx (shell, routing; pages other than Chat, Login and Profile are separate
@@ -712,21 +713,28 @@ passage is judged by both together. A number written in none of the passages a s
 cites is flagged "Not found as written in the cited text" (it may be spelled out, as "thirty five", calculated, or not
 from the documents). Test answers keep the same quotes, and Results lists the flagged numbers per answer.
 
-**Citation check before showing an answer** (*Check citations before showing an answer*, off by default). After
-the model has written the answer, one more call to the **chat model** reads it with the full text of every passage
-it cites. This is the same ALCE check that scores test runs (13.10): it splits the answer into statements, and for
-each citation says whether that passage states all or part of the statement. `keep_backing_citations` then takes out
-of each citation group the numbers that back nothing there, and keeps the sentence:
+**Citation check before showing an answer** (*Check citations before showing an answer*). After the model has
+written the answer, one more call to the **chat model** checks it sentence by sentence. This is the same ALCE check
+that scores test runs (13.10):
 
-- a decline's "here is what I searched" citations go, because such sentences are not claims;
-- a passage cited rightly in one sentence and wrongly in another keeps only the right citation;
-- commentary the passages do not state loses its citation, so it reads as uncited;
-- a sentence combining two passages keeps both when both help.
+1. `api/sentences.py` splits the answer into sentences in code. List items and table rows are one unit each; "Mr.",
+   "U.S." and decimals do not end a sentence; code is never read for citations. Each sentence gets the citations that
+   cover it: its own, or, for a sentence without one, the first group after it on its line.
+2. The judge reads the numbered sentences with the full text of every passage they cite, and says for each citation
+   whether that passage states all or part of the sentence.
+3. `sentences.place` writes the citation marks again, and **only the marks**; no word changes:
+   - a decline's "here is what I searched" citations go, because such sentences are not claims;
+   - a passage cited rightly in one sentence and wrongly in another keeps only the right citation;
+   - commentary the passages do not state loses its citation;
+   - a group at the end of a paragraph is shared out: "A. B [1][2]." becomes "A [1]. B [2]." when [1] backs A and [2]
+     backs B, and stays as written when both back both;
+   - a sentence combining two passages keeps both when both help.
 
-A group is tied to the judged statements whose words overlap the text it covers and that list one of its numbers.
-When the judge reworded a statement so that it cannot be tied, a number stays if it backs anything in the answer.
-Numbers with no passage text and code are left as written. The check never adds or rewrites text. If it fails or
-takes longer than 60 seconds, the answer is shown unchanged. The activity panel shows the call ("checked the
+One limit: an unbacked sentence right before a backed one on the same line still reads as covered by the next
+citation, since a citation cannot be written as "none". Numbers with no passage text are left as written, and so is
+a sentence the judge's reply leaves out. If the check fails or takes longer than 60 seconds, the answer is shown
+unchanged. Keeping every citation gives back every one of the 2,018 stored test answers unchanged, character for
+character. The activity panel shows the call ("checked the
 citations: took out N…"). Test answers store what the check saw before it took any out (`citation_check`:
 claims, citations, helpful, removed), so one test run shows citation precision before the check (from these numbers)
 and after it (the run's own citation check of the answer as shown). Cost: one model call per answer that cites
@@ -1634,11 +1642,12 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 
 #### How it works
 
-1. **One judge call per answer:** the judge model reads the whole answer with the full text of every passage it
-   cites, splits it into statements itself (no code splitting), and gives each statement the citations that **cover**
-   it. **A citation covers its span:** the text since the previous citation in its paragraph, so one `[n]` closing a
-   paragraph from one source covers the whole paragraph.
-2. **A label for each statement:**
+1. **Sentences split in code, one judge call per answer,** as in ALCE: `api/sentences.py` splits the answer (list
+   items and table rows are one unit each; code is skipped), and gives each sentence the citations that **cover** it:
+   its own, or, for a sentence without one, the first group after it on its line (so one `[n]` closing a paragraph
+   from one source covers the whole paragraph). The judge reads the numbered sentences with the full text of every
+   passage they cite and answers by sentence number. A sentence its reply leaves out is "unchecked": not scored.
+2. **A label for each sentence:**
 
 | Label | Meaning |
 |---|---|
@@ -1658,8 +1667,9 @@ Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: R
 
 ALCE was built for facts copied from a passage and would count a correct sum or conclusion as unsupported; here such
 statements count as backed and are shown as their own number ("derived"), so nothing is hidden. A run's scores are
-counted over all its statements, not averaged per answer. Check version 4 (versions 1 and 2 split the answer with
-code; version 3 scored statements about the assistant itself; every version's scores are kept apart).
+counted over all its statements, not averaged per answer. Check version 5 (versions 1 and 2 split the answer with
+simpler code; versions 3 and 4 let the judge split it, and 3 scored statements about the assistant itself; every
+version's scores are kept apart).
 
 #### The passages it reads
 
@@ -1899,7 +1909,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Say “not found” below this score | `search_min_rerank_score` | admin | none | Empty = never refuse. Scores depend on the reranker; tune with the evaluation sweep. |
 | Do not resend passages already read | `agent_skip_seen_passages` | admin | False | Later searches in one answer replace passages the assistant already read with a short note. Saves input tokens; turn it on only after an evaluation shows accuracy holds. |
 | Search for the first question automatically | `agent_first_search` | admin | False | The system makes the first search itself, so the assistant answers one step sooner. Only the first message of a chat, and only for questions of four words or more. Turn it on only after an evaluation shows accuracy holds. |
-| Check citations before showing an answer | `agent_check_citations` | admin | False | One more call to the chat model reads each answer with the passages it cites and leaves out any citation that does not back its sentence (the sentence stays, without it). About 1,000 to 6,000 tokens and a few seconds per answer. |
+| Check citations before showing an answer | `agent_check_citations` | admin | False | One more call to the chat model checks each sentence against the passages it cites: a citation that does not back its sentence is taken out, and a citation at the end of a paragraph moves to the sentence it backs. No word changes. About 2,000 to 6,000 tokens and a few seconds per answer. |
 | **Safety** (admins) | | | | |
 | When a file contains a password or key | `secrets_action` | admin | redact | The assistant must never see credentials that were left in a document. |
 | **Passages** (admins) | | | | |

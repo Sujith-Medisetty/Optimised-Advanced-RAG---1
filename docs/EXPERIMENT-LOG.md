@@ -537,3 +537,22 @@ makes one round of searches (usually 2 at once) and then answers, 2.0 searches p
 against MiniMax's 4.7 and 3.6, and when the first round misses a passage it says the premise is not supported. The
 check does not change wording, so it does not cause this. One Multi-Questions fail (mq-02) looks like a judge
 mistake: its reason says the answer covers the point.
+
+## 2026-12-13 · Sonnet 5.5 on the multi-step sets; citation check moved to sentence level
+
+Sonnet 5.5 answering and judging, v12, citation check on (runs `20261213-223732-e538`, `20261213-223821-d63a`):
+
+| Set | Sonnet 5.5 | Haiku 5.5 | MiniMax (v12) |
+|---|---|---|---|
+| Multi-Questions | 10/10 | 6/10 | 9/10 |
+| NovelHopQA-Pride | 15/20 | 13/20 | 14/19 |
+| Seconds per answer | 12–16 | 14–20 | 18–37 |
+
+Sonnet became the saved chat model, and the citation check was switched on for chat. The check (group level, as
+built) found 13 unhelpful citations in Sonnet's Pride answers but took out only 2. Sonnet often writes several
+sentences and one group at the end ("A. B. C [1][2]"), and a group shared by sentences cannot lose a number that backs
+one of them. In the stored answers, 435 of 1,508 sentences were covered by a later group. Fix: check version 5 splits
+sentences in code and judges each by number (as ALCE does), and `sentences.place` writes each sentence's own
+citations back without changing a word. Keeping every citation gives back all 2,018 stored test answers unchanged.
+The judge's reply no longer copies sentences, which also removes the one failed check (a long Multi-Questions answer
+whose reply was not valid JSON). Not measured yet with a test run.
