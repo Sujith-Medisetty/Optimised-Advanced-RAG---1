@@ -728,3 +728,22 @@ compare queries, not answers, so they are not used.
 Then every place that reads stored checks leaves table questions out the same way: the 20-question run had 5
 citation results on table questions from before the change, which each answer's details and the scorecard still
 showed.
+
+## 2026-12-14 · csv-stress graded: 15 of 21 (MiniMax-M3.1-Flash)
+**Run:** `20261214-030137-d88a`, the 21 built-in questions over orders (21M rows), customers and exchange rates,
+answered and judged by MiniMax-M3.1-Flash, 397k tokens, 8 minutes. Citations were ticked and left out by the run
+itself (table questions only). **15 of 21 right**: counts 7/7, "cannot answer" 2/2, injection 1/1, other 3/3, money 2/8.
+
+**Checked against the tables (free):** all six failing keys recomputed and hold. Two questions did not state what
+their key computes: csv-10 never said orders are distinct (the answer, 2,966,659, summed duplicate rows; the key,
+2,960,214.70, counts each order once) and csv-21 asked about "customers from Canada" while its key counts orders whose
+country is Canada in any spelling (customers living in Canada: 214,954 orders, not 309,823). Both reworded; keys kept.
+The other four are the model's: csv-05, 07, 11 and 21 used all 12 lookups re-checking duplicates, rates and amount
+formats the data notes already give, with 15 failed queries (most under 3 s, so wrong SQL; one at the 10 s limit);
+csv-13 summed only the orders paid in USD (9,395.24 over 13) instead of converting all 39 (23,846.92).
+
+**Speed (first figures for first words):** answers 71.5 s median, 215 s slowest 5%; first words 2.5 s and 92.5 s;
+one search 417 and 587 ms.
+
+**Found:** a test answer keeps its query text cut short and not the error of a failed query, so failures cannot be
+replayed (to-do 10b).

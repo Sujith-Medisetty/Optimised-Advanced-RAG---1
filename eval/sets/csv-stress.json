@@ -5,7 +5,7 @@
   "customers.csv",
   "fx_rates.csv"
  ],
- "note": "21 questions with the answer key computed by DuckDB (eval/stress/answers.py); orders.csv has 21M rows, so these are slow and exercise the table tools",
+ "note": "21 questions with the answer key computed by DuckDB (eval/stress/answers.py); orders.csv has 21M rows, so these are slow and exercise the table tools; 2026-12-14: csv-10 states that orders are distinct and csv-21 asks for the order's country (its key always did), found by the first graded run",
  "questions": [
   {
    "id": "csv-01",
@@ -185,7 +185,7 @@
   {
    "id": "csv-10",
    "group": "csv-money",
-   "question": "Who is the customer with the highest USD spend on completed orders in 2022, and what is their name? (ties: lowest customer_id)",
+   "question": "Who is the customer with the highest USD spend on completed orders in 2022 (distinct orders, month-matched fx rate, unparseable amounts ignored), and what is their name? (ties: lowest customer_id)",
    "kind": "facts",
    "expected": "C00000001 Müller Silva, 2,960,214.70 USD over 4019 orders",
    "must_include": [
@@ -362,7 +362,7 @@
   {
    "id": "csv-21",
    "group": "csv-money",
-   "question": "How many distinct orders did customers from Canada place in 2021 as completed orders, and what was the total in CAD and in USD?",
+   "question": "How many distinct completed orders in 2021 have Canada as the order's country (any spelling or casing), and what was their total in CAD and in USD?",
    "kind": "facts",
    "expected": "309,823 orders; 289,275,701.84 CAD; 192,051,245.72 USD",
    "must_include": [

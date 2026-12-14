@@ -130,7 +130,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 ## 10. Tables (CSV, Excel)
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| Tb1 | Exact answer equals the computed result | Run the query, compare | Text-to-SQL execution accuracy | Partial (csv-stress keys recomputed from the app's files 2026-12-14, all hold; each question names its files; table answers checked for citing them, judged against the computed answer, not citation-checked sentence by sentence or RAGAS-scored; first graded run of 10 drafted questions 2026-12-14: 4 of 6 fails were wrong keys, fixed; the new writer's 20: 20 of 20 right; csv-stress not graded yet) |
+| Tb1 | Exact answer equals the computed result | Run the query, compare | Text-to-SQL execution accuracy | Partial (csv-stress keys recomputed from the app's files 2026-12-14, all hold; each question names its files; table answers checked for citing them, judged against the computed answer, not citation-checked sentence by sentence or RAGAS-scored; first graded run of 10 drafted questions 2026-12-14: 4 of 6 fails were wrong keys, fixed; the new writer's 20: 20 of 20 right; csv-stress graded: 15 of 21, 2 questions reworded to match their keys, the rest the model's) |
 | Tb2 | The query runs and is read-only | Logs | Ours | Built |
 | Tb3 | Joins across files are right | Multi-table questions | Text-to-SQL practice | Partial (8 csv-stress questions join two or three files; the drafter writes joins across files and across a workbook's sheets; not graded yet) |
 | Tb4 | Question drafting for tables with computed keys | Query then run; a second query from the question alone must agree | Ours; self-consistency as in text-to-SQL test sets | Built (2026-12-14, `eval/table_draft.py`: one table, joins, a document and a table, "cannot answer"; the key is the query's result; data notes measured over every row; GUIDE 13.7) |
@@ -144,7 +144,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | S4 | Dollars per answer, per stage | Tokens x price | Cost control | Partial (needs prices) |
 | S5 | Cost per correct answer | Cost / accuracy | Ours | To build |
 | S6 | Thinking effort vs accuracy vs time curve | Runs at each level | Provider guidance | Partial (ladder) |
-| S7 | Time to first word (how fast the answer starts to appear) | Timed from send to first streamed text | Latency practice for chat | Built (2026-12-14; hidden thinking left out; first figures with the next run) |
+| S7 | Time to first word (how fast the answer starts to appear) | Timed from send to first streamed text | Latency practice for chat | Built (2026-12-14; hidden thinking left out; first measured on csv-stress: 2.5 s median, 92.5 s slowest 5%) |
 | S8 | Speed and errors under several users at once | Concurrent runs (4 workers fine, 8 hit rate limits) | Load testing | Partial |
 | S9 | Tokens and time per stage (parse, search, rerank, each model round) | Per-stage counters | Tracing practice | To build |
 

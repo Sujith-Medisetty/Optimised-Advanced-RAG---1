@@ -1325,7 +1325,10 @@ First words and one search are recorded since 2026-12-14; older runs show the an
 (`rag eval-report`) prints the same figures. **Measured from stored runs (2026-12-14):** on Sonnet, an answer takes
 6.1 s (median) and 14.6 s (slowest 5%) over 219 answers; the model is about 90% of it. One search takes 414 ms and
 670 ms (75 answers that searched once). MiniMax-M3.1-Flash took 36.7 s and 64.5 s on 10 table questions (34 s of it
-the model). First words: from the next run.
+the model). **First words**, measured on the csv-stress run (MiniMax-M3.1-Flash, 21 table questions, 2026-12-14):
+2.5 s median and 92.5 s for the slowest 5%; its answers took 71.5 s and 215 s (76 s of it the model), its 14 searches
+417 ms and 587 ms. The slowest answers ran many queries over 21M rows before writing anything, so their first words
+came late.
 
 #### Comparing two runs
 
@@ -1639,6 +1642,16 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 **Built-in set `csv-stress`** (21 questions on orders, customers and exchange rates; 21M order rows with messy
 amounts, dates and duplicate rows). Its keys were computed by DuckDB (`eval/stress/answers.py`); recomputed from the
 files in the app on 2026-12-14, every key fact holds. Each question names the files it needs (`source`).
+
+- **First graded run (2026-12-14, MiniMax-M3.1-Flash answering and judging): 15 of 21 right.** Every count (7),
+  "cannot answer" (2), injection and other question right; 2 of the 8 money questions.
+- **Every failing key was recomputed from the tables and holds,** but two questions did not say what their key
+  computes, and are reworded: csv-10 now states that orders are distinct (the answer summed duplicate rows: 2,966,659
+  instead of 2,960,214.70) and csv-21 asks for the order's country (its key always counted orders shipped to Canada in
+  any spelling, not customers living there).
+- **The model's own failures:** four answers used every lookup without the final figure, re-checking what the data
+  notes already said, with 15 failed queries (most failed within 3 s, so wrong SQL; one hit the 10 s limit), and one
+  summed only the orders paid in USD instead of converting every order (to-do 10b).
 
 #### Drafted by RAGAS
 
