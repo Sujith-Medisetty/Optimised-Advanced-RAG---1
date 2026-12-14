@@ -252,11 +252,29 @@ def _filter_from_args(args: argparse.Namespace):  # type: ignore[no-untyped-def]
     return None if flt.is_empty() else flt
 
 
+
+def workspace_settings() -> Any:
+    """The settings a command uses on the stored index: the .env file plus the workspace settings saved on the Settings
+    page, exactly as the server applies them. With the .env alone, a model chosen in the app would look like an
+    embedding-model change to the command, which then starts the index over (and drops every stored vector)."""
+    s = load_settings()
+    if not (s.data_dir / "app.db").exists():
+        return s
+    from rag.api.db import AppDB
+    from rag.api.settings import SettingsService
+    from rag.api.vault import load_box
+
+    db = AppDB(s.data_dir / "app.db")
+    try:
+        return s.model_copy(update=SettingsService(db, load_box(s.settings_key, s.data_dir), s).workspace_overrides())
+    finally:
+        db.close()
+
 def cmd_index(args: argparse.Namespace) -> int:
     """Index documents: parse (cached) -> normalize -> chunk -> diff -> embed only what changed -> write."""
     from rag.app import build_app, index_paths
 
-    s = load_settings()
+    s = workspace_settings()
     roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
     if not roots:
         print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
@@ -291,7 +309,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     """Compare the manifest and the search index in both directions and repair any drift."""
     from rag.app import build_app
 
-    app = build_app(load_settings())
+    app = build_app(workspace_settings())
     try:
         r = app.writer.reconcile()
     finally:
@@ -305,7 +323,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     """Run a search and show every result with its citation (and, with --debug, why it ranked)."""
     from rag.app import build_app
 
-    s = load_settings()
+    s = workspace_settings()
     app = build_app(s)
     try:
         resp = app.searcher.search(args.query, _filter_from_args(args), top_k=args.top_k,
@@ -341,7 +359,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
     from rag.app import build_app, index_paths
     from rag.eval.golden import evaluate, format_report, load_golden
 
-    s = load_settings()
+    s = workspace_settings()
     app = build_app(s, ephemeral=bool(args.docs))
     try:
         if args.docs:
@@ -565,7 +583,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     from rag.index.text import tokenize
     from rag.ingest.hashing import embedding_text
 
-    s = load_settings()
+    s = workspace_settings()
     app = build_app(s)
     try:
         ids = app.manifest.doc_ids()
@@ -593,7 +611,7 @@ def cmd_rebuild_keywords(args: argparse.Namespace) -> int:
     chunks and the cached vectors only: no parsing, no embedding, no API key."""
     from rag.app import build_app
 
-    app = build_app(load_settings(), deferred=True)  # deferred: holds no key, so nothing can call a paid service
+    app = build_app(workspace_settings(), deferred=True)  # deferred: holds no key, so nothing can call a paid service
     rewritten = unchanged = 0
     skipped: list[str] = []
     try:
@@ -618,7 +636,7 @@ def cmd_gc(args: argparse.Namespace) -> int:
     """Delete cached vectors that no indexed chunk uses any more."""
     from rag.app import build_app
 
-    app = build_app(load_settings())
+    app = build_app(workspace_settings(), deferred=True)  # it embeds nothing, so it needs no key
     try:
         print(f"removed {app.writer.collect_garbage()} unused cached vector(s)")
     finally:
@@ -632,7 +650,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
     from rag.app import build_app, watch
 
-    s = load_settings()
+    s = workspace_settings()
     roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
     if not roots:
         print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
@@ -665,7 +683,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     from rag.app import build_app
     from rag.mcp_server import build_server, groups_from_setting
 
-    s = load_settings()
+    s = workspace_settings()
     app = build_app(s)
     try:
         build_server(app, groups_from_setting(s.tool_acl_groups), viewer=s.tool_user,
@@ -681,7 +699,7 @@ def cmd_tool(args: argparse.Namespace) -> int:
     from rag.mcp_server import groups_from_setting
     from rag.tools import Tools
 
-    s = load_settings()
+    s = workspace_settings()
     app = build_app(s)
     try:
         tools = Tools(app, groups_from_setting(s.tool_acl_groups), viewer=s.tool_user, trusted=s.tool_trusted)

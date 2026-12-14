@@ -1739,7 +1739,9 @@ behaviour, not citation logic (`docs/EXPERIMENT-LOG.md`).
 `DATABASE_URL`, session settings) and starting defaults; everything else lives in Settings. `SETTINGS_KEY` optionally
 supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 and proxies `/api` to :8000.
 
-**Command line** (`rag …`):
+**Command line** (`rag …`). Commands that use the stored index read the `.env` file plus the workspace settings saved
+on the Settings page, exactly as the server does, so a model chosen in the app never looks like an embedding change to
+a command (which would start the index over):
 
 | Command | Does |
 |---|---|
@@ -1752,7 +1754,7 @@ supplies the sealing key. For UI work, `npm run dev` in `web/` serves on :5173 a
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `parse-check [NAME…] [--private]` | Check indexed documents' parses against their own text (section 13.9; no API call). |
-| `gc` | Delete cached vectors no file uses or holds (not while indexing). |
+| `gc` | Delete cached vectors no file uses or holds (not while indexing). Needs no key. |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
 | `backup DEST`, `restore SRC` | Copy or restore `store.sqlite` only. |

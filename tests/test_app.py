@@ -305,3 +305,24 @@ def test_cli_eval_prints_a_report(cli_env: Path, capsys: pytest.CaptureFixture[s
 def test_cli_index_requires_paths(cli_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["index"]) == 2
     assert "No paths" in capsys.readouterr().err
+
+
+def test_commands_use_the_workspace_settings_and_gc_needs_no_key(cli_env: Path, corpus: Path,
+                                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    """A setting saved on the Settings page applies to commands too, so a command can never see a different
+    embedding setup than the server (that would start the index over); `rag gc` embeds nothing and needs no key."""
+    from rag.api.db import AppDB
+    from rag.cli import workspace_settings
+    from rag.config import load_settings
+
+    assert main(["index", str(corpus)]) == 0
+    capsys.readouterr()
+    data = load_settings().data_dir
+    db = AppDB(data / "app.db")
+    try:
+        db.put_setting("workspace", "search_top_k", "3", False, "test")
+    finally:
+        db.close()
+    assert workspace_settings().search_top_k == 3 and load_settings().search_top_k != 3
+    assert main(["gc"]) == 0 and "removed 0" in capsys.readouterr().out
+    assert main(["status"]) == 0 and "documents=2" in capsys.readouterr().out  # nothing was started over
