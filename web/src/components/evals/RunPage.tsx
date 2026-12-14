@@ -64,21 +64,15 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   useEffect(() => { if (active) void load(); }, [active, load]);
 
   // "Run" was pressed on a question set: tick that set and the documents it is made for (a set for any documents: all of them)
+  // The set is filled in only after a fresh fetch: the list this tab holds is from before the set was made, drafted
+  // or approved on the Sets tab (it would say "no approved questions" about questions approved a moment ago).
   const [wanted, setWanted] = useState<string | null>(null);
-  const retried = useRef<string | null>(null);
-  useEffect(() => { if (prefill) { setWanted(prefill); onPrefillUsed(); } }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (prefill) { onPrefillUsed(); void load().then(() => setWanted(prefill)); } }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!o || !wanted) return;
-    const s = o.sets.find((x) => x.name === wanted);
-    if (!s) {
-      // a set this page has not seen yet (just made or drafted): fetch once more, then fill it in
-      if (retried.current !== wanted) { retried.current = wanted; void load(); return; }
-      toast("bad", `“${wanted}” was not found: it may have been deleted or renamed.`);
-      setWanted(null);
-      return;
-    }
     setWanted(null);
-    retried.current = null;
+    const s = o.sets.find((x) => x.name === wanted);
+    if (!s) { toast("bad", `“${wanted}” was not found: it may have been deleted or renamed.`); return; }
     const want = new Set(s.requires.map((r) => low(r.name)));
     const ids = s.requires.length ? o.files.filter((f) => want.has(low(f.filename))).map((f) => f.id) : o.files.map((f) => f.id);
     const have = new Set(o.files.filter((f) => ids.includes(f.id)).map((f) => low(f.filename)));
