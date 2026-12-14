@@ -440,6 +440,10 @@ Open (bugs):
 - [ ] After the number changes of 2026-12-14 (tables and data notes), run csv-stress once (keyed) to confirm the
   table answers did not move.
 
+Regression tests added 2026-12-14 for three fixes that had been checked by hand only: the data notes' number
+rule (`test_table_profile.py`), the sign-in limiter forgetting an address, and a refused test run opening no
+database (both in `test_hardening.py`). Each fails on the code from before its fix.
+
 Open, tidying (no behaviour change):
 
 - [ ] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two

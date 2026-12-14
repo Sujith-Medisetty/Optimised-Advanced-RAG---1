@@ -188,3 +188,29 @@ def test_an_unreachable_qdrant_server_gives_a_clear_error() -> None:
 
     with pytest.raises(RuntimeError, match="cannot reach the Qdrant server"):
         QdrantIndex(96, url="http://127.0.0.1:9")
+
+
+def test_the_sign_in_limiter_blocks_then_forgets_an_address_with_no_recent_failure() -> None:
+    from rag.api.auth import LoginLimiter
+
+    lim = LoginLimiter(limit=2, window=10.0)
+    lim.fail("a", now=100.0)
+    lim.fail("a", now=101.0)
+    assert lim.blocked("a", now=102.0) and not lim.blocked("b", now=102.0)
+    assert "b" not in lim._fails, "asking about an address must not start a record for it"
+    assert not lim.blocked("a", now=200.0) and "a" not in lim._fails, "past the window: forgotten, not kept empty"
+
+
+def test_a_refused_test_run_opens_no_database(tmp_path: Path) -> None:
+    """A bad option or an index copy aimed at the live collection is refused before the app database is opened
+    (it used to be opened first and left open)."""
+    from rag.eval.agent_eval import open_live, open_search
+
+    s = Settings(_env_file=None, data_dir=tmp_path)  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="live collection"):
+        open_search(s, check_permission=False, index_copy={"qdrant_collection": s.qdrant_collection})
+    with pytest.raises(ValueError):
+        open_search(s, check_permission=False, overrides={"no_such_option": 1})
+    with pytest.raises(ValueError):
+        open_live(s, check_permission=False, overrides={"no_such_option": 1})
+    assert not (tmp_path / "app.db").exists()

@@ -84,3 +84,18 @@ def test_upload_prepares_every_sheets_copy_and_profile(tmp_path: Path) -> None:
     wb.save(tmp_path / "book.xlsx")
     assert tables.prepare(tmp_path / "book.xlsx", True, tmp_path / "cache") == 2
     assert sum("profile" in json.loads(m.read_text()) for m in (tmp_path / "cache").glob("*.json")) == 2
+
+
+def test_the_data_notes_read_a_number_the_way_the_table_is_typed() -> None:
+    """Commas that group digits are dropped; a decimal comma is not a number (it stays text in the table too)."""
+    import duckdb
+
+    from rag import tables_profile
+
+    assert tables_profile.GROUPED is tables.GROUPED, "one rule, shared with the table's own typing"
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT * FROM (VALUES ('12,50'), ('1.234,56'), ('$4,618.44'), ('1,00,000'), "
+                "(' 7 '), ('-2,500.5'), ('N/A')) v(x)")
+    got = dict(con.execute(f"SELECT x, {tables_profile.number('x')} FROM t").fetchall())
+    assert got == {"12,50": None, "1.234,56": None, "$4,618.44": 4618.44, "1,00,000": 100000.0, " 7 ": 7.0,
+                   "-2,500.5": -2500.5, "N/A": None}
