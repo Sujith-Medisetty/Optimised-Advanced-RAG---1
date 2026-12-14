@@ -734,11 +734,12 @@ One limit: an unbacked sentence right before a backed one on the same line still
 citation, since a citation cannot be written as "none". Numbers with no passage text are left as written, and so is
 a sentence the judge's reply leaves out. If the check fails or takes longer than 60 seconds, the answer is shown
 unchanged. Keeping every citation gives back every one of the 2,018 stored test answers unchanged, character for
-character. The activity panel shows the call ("checked the
-citations: took out N…"). Test answers store what the check saw before it took any out (`citation_check`:
-claims, citations, helpful, removed), so one test run shows citation precision before the check (from these numbers)
-and after it (the run's own citation check of the answer as shown). Cost: one model call per answer that cites
-something, roughly 1,000–6,000 tokens (the passages it cites plus the answer).
+character. The activity panel shows the call ("checked the citations: took out N…"), where N counts the citations
+that no longer cover a sentence they covered (a heading that still reads as covered counts nothing). Test answers
+store what the check saw before it took any out (`citation_check`: claims, citations, helpful, removed), so one test
+run shows citation precision before the check (from these numbers) and after it (the run's own citation check of the
+answer as shown). Cost: one model call per answer that cites something, roughly 2,000–6,000 tokens (the passages it
+cites plus the answer). Measured with Sonnet 5.5 on five sets: precision after the check 98–100% (experiment log).
 
 The Sources panel groups cited passages per file. `passage.py` makes a cited passage readable (line numbers removed,
 tables rendered); inside code blocks the line numbers stay.

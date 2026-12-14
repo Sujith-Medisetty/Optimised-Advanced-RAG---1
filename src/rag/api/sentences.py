@@ -143,7 +143,8 @@ def place(answer: str, keep: Callable[[int, int], bool]) -> tuple[str, int]:
     keeps a different set than that later group shows ("A. B [1][2]." with [1] backing A and [2] backing B becomes
     "A [1]. B [2]."; with both backing both it stays as written). A sentence that keeps nothing before a group that
     keeps something still reads as covered by it: a citation cannot be written as "none". Returns the text and how
-    many citations were taken from sentences (each sentence a citation covered counts)."""
+    many citations no longer cover a sentence they covered (one citation taken from two sentences counts twice; a
+    sentence that still reads as covered by a number counts nothing for it)."""
     found = units(answer)
     parts = prose_parts(answer, inline=False)
     edits: dict[int, list[tuple[int, int, str]]] = {}  # part -> (start, end, replacement)
@@ -152,21 +153,26 @@ def place(answer: str, keep: Callable[[int, int], bool]) -> tuple[str, int]:
     for i, u in enumerate(found):
         lines.setdefault(u.line, []).append(i)
     for idx in lines.values():
-        carry: list[int] | None = None  # what the next group to the right shows, as the text now stands
+        carry: list[int] = []  # what the next shown group to the right holds, as the text now stands
         for i in reversed(idx):
             u = found[i]
             kept = [n for n in u.refs if keep(i, n)]
-            removed += len(u.refs) - len(kept)
             if u.groups:
+                removed += len(u.refs) - len(kept)
+                shown = []
                 for g in u.groups:
                     mine = [n for n in g.refs if n in kept]
+                    shown.append(mine)
                     space = parts[u.part][1][g.start:g.end].split("[", 1)[0]
                     edits.setdefault(u.part, []).append(
                         (g.start, g.end, space + "".join(f"[{n}]" for n in mine) if mine else ""))
-                carry = [n for n in u.groups[0].refs if n in kept] or None
-            elif u.inherited and kept and (carry is None or set(kept) != set(carry)):
+                carry = next((m for m in shown if m), carry)  # an emptied group is gone: the next one covers more
+            elif u.inherited and kept and set(kept) != set(carry):
                 edits.setdefault(u.part, []).append((u.words_end, u.words_end, " " + "".join(f"[{n}]" for n in kept)))
+                removed += len(u.refs) - len(kept)
                 carry = kept
+            elif u.inherited:
+                removed += sum(n not in carry for n in u.refs)
     out = []
     for pi, (_, part) in enumerate(parts):
         for start, end, new in sorted(edits.get(pi, []), reverse=True):

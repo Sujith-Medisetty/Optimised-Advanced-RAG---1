@@ -112,3 +112,10 @@ def test_with_the_setting_off_there_is_no_extra_call(stack: Any) -> None:
     final, fake = chat(stack, verdict, on=False)
     assert final["text"] == ANSWER and "citation_check" not in final["usage"] and final["usage"]["model_calls"] == 2
     assert len(fake.steps) == 1  # the check's reply was never asked for
+
+
+def test_only_citations_that_stop_covering_a_sentence_are_counted_as_taken_out() -> None:
+    # a heading the judge calls "not a claim" still reads as covered by the group after it: nothing changed, 0
+    assert place("**Jane.** She trusts the letter [4][5].", keeping(set(), {4, 5}))[1] == 0
+    assert place("Rent rose. Pay fell [1]. Tax held [2].", keeping({1}, set(), {2})) == (
+        "Rent rose [1]. Pay fell. Tax held [2].", 1)
