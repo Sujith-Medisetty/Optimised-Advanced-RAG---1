@@ -316,3 +316,27 @@ def test_build_for_existing_files_estimates_first_and_needs_an_admin(
     assert admin.get("/api/links").json()["estimate"]["files"] == 0  # nothing left to build
     own = [x for x in ctx.db.runs() if [s["key"] for s in x["stages"]] == ["link"]]
     assert own and own[0]["status"] == "success" and own[0]["summary"]["outcome"] == "links"
+
+
+def test_only_proper_names_and_terms_start_a_walk_whatever_the_question_s_case() -> None:
+    facts = [("Rama", "trusted", "reason"), ("He", "spoke to", "Sita"), ("her sister", "met", "Rama"),
+             ("king", "ruled", "Ayodhya"), ("capital surcharge", "applies to", "banks")]
+    text = ("Then Rama went to Ayodhya, and the king was glad. For this reason Sita stayed with Rama; the king of "
+            "Ayodhya agreed. A capital surcharge applies to banks.")
+    gr = links.build_graph([("d", "c1", facts)], [text])
+    assert links.names_in("why did the king trust reason and what did he tell her sister about rama", gr) == ["rama"]
+    assert links.names_in("Who rules AYODHYA? does the capital surcharge apply", gr) == ["ayodhya", "capital surcharge"]
+
+
+def test_a_short_name_is_linked_to_its_longer_forms() -> None:
+    rows = [("d", "c1", [("Darcy", "danced with", "Elizabeth")]),
+            ("d", "c2", [("Mr. Darcy", "wrote", "a letter to Elizabeth Bennet")]),
+            ("d", "c3", [("Mr Darcy", "owns", "Pemberley")])]
+    text = "Darcy danced. Then Mr. Darcy wrote, and Elizabeth Bennet read it; Darcy owns Pemberley."
+    gr = links.build_graph(rows, [text])
+    assert [k for k in gr.mentions if k.startswith("mr")] == ["mr darcy"]  # Mr. Darcy and Mr Darcy are one name
+    start = {"n:darcy": 1.0}
+    scores = links.personalized_pagerank(gr, start)
+    assert scores[gr.index["p:c3"]] > 0, "a passage naming only Mr. Darcy was not reached from Darcy"
+    assert links._short_forms("article 8(5) of the regulation") == set()  # a description, not a name
+    assert "8(5)" not in links._short_forms("article 8(5)")

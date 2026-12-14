@@ -23,6 +23,9 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
   NovelHopQA benchmark (3- and 4-step, human-checked) over *Pride and Prejudice* (Project Gutenberg text in
   `~/Downloads/NovelHopQA-Pride/`, header removed); each question's paragraphs sit 20-99% of the book apart. NovelQA
   was the first choice but keeps its answers hidden behind its online grader, so it cannot be scored here.
+  **Progress 2026-12-13:** both sets approved; links built for their six files (0.92M tokens); first search-only
+  runs off vs on: small gain, nothing lost (EXPERIMENT-LOG). Then: only real names start a walk, and synonym links
+  (Darcy ↔ Mr. Darcy); being measured with 3, 5 and 8 linked passages. Still to do: full runs, then step (4).
 
 - [x] Diff compares passages by their words, so parser formatting noise is not an edit (`rag/ingest/hashing.py`, `writer.py`).
 - [x] v7 and v13 uploaded and graded (see `eval/diff_test/UPLOAD-PLAN.md`, results table).

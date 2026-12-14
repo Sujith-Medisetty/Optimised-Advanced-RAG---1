@@ -615,7 +615,11 @@ once, at upload (Microsoft GraphRAG, HippoRAG, LightRAG); this is the HippoRAG w
   reply with no such line (and not NONE) counts as a failed passage and is read again by the next build.
 - Facts are saved under the passage's exact words, so a passage is never read twice (a replaced file pays only for
   its new passages; a copy in another file costs nothing).
-- Spellings of one name are merged (Ravan / Ravana, Lakshman / Lakshmana, never across numbers: Article 8 ≠ 80).
+- Spellings of one name are merged (Ravan / Ravana, Lakshman / Lakshmana, Mrs. / Mrs, never across numbers:
+  Article 8 ≠ 80).
+- **Synonym links** (HippoRAG's): a short name is linked to its longer forms (Darcy ↔ Mr. Darcy, RTS ↔ draft RTS,
+  Elizabeth ↔ Elizabeth Bennet), so a walk from one reaches passages that use the other. They are made when the graph
+  is loaded, from the saved facts: no model, no rebuild.
 - It runs in the background, one file at a time (4 passages at once), and shows as a **Build link graph** step on
   the file's Pipeline run. A failure never affects the file: it stays searchable. A passage the model could not read
   is counted as failed; building again retries it.
@@ -627,6 +631,9 @@ once, at upload (Microsoft GraphRAG, HippoRAG, LightRAG); this is the HippoRAG w
 **Searching (free, milliseconds).**
 - The names in the question, and the best 5 search results, are starting points. A random walk that keeps jumping
   back to them (Personalized PageRank, damping 0.5, numpy) spreads over the links; rarer names weigh more.
+- **Only real names start a walk:** a multi-word name or term ("capital surcharge"), or a single word the documents
+  themselves write with a capital in mid-sentence (Garuda, RTS, Pemberley). Everyday words the model wrote down as
+  names ("reason", "evening", "king") and pronouns ("he", "her sister") are ignored, whatever the question's case.
 - The passages the walk reaches most, that search did not already return, are added after the results, with the
   names they were reached through. The assistant is told they did not match the question's words and to use one only
   if it really answers part of it.

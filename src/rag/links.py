@@ -155,8 +155,10 @@ def key(name: str) -> str:
 
 
 def same_word(a: str, b: str) -> bool:
-    """Two spellings of one word: equal, or one is the other plus at most two letters (Ravan/Ravana,
-    Lakshman/Lakshmana, union/unions). Never across digits, so Article 8 and Article 80 stay apart."""
+    """Two spellings of one word: equal (a full stop after it does not count: Mrs./Mrs), or one is the other plus at
+    most two letters (Ravan/Ravana, Lakshman/Lakshmana, union/unions). Never across digits, so Article 8 and Article 80
+    stay apart."""
+    a, b = a.rstrip("."), b.rstrip(".")
     if a == b:
         return True
     short, long_ = (a, b) if len(a) < len(b) else (b, a)
@@ -181,6 +183,51 @@ def _word(w: str) -> str:
 def same_name(a: str, b: str) -> bool:
     wa, wb = a.split(), b.split()
     return len(wa) == len(wb) and all(same_word(x, y) for x, y in zip(wa, wb, strict=True))
+
+
+# Words that are never a name, or never begin one ("her sister", "to Mr. Darcy" are not names of their own).
+PRONOUNS = frozenset({"i", "me", "my", "mine", "we", "us", "our", "ours", "you", "your", "yours", "he", "him", "his",
+                      "she", "her", "hers", "it", "its", "they", "them", "their", "theirs", "this", "that", "these",
+                      "those", "who", "whom", "whose", "which", "what", "one", "someone", "something"})
+_NOT_FIRST = PRONOUNS | {"to", "with", "for", "from", "of", "by", "in", "on", "at", "as", "and", "or"}
+_TOKEN = re.compile(r"[^\W\d_][\w'’-]*")
+_ABBREVIATION = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|No|Art|Sec|Vol|Mt)\.\s*$")
+
+
+def word_casing(texts: Iterable[str]) -> dict[str, tuple[int, int]]:
+    """word -> (times the text writes it with a capital inside a sentence, times in lower case): how the documents
+    themselves tell a proper name ("Garuda", "RTS") from an everyday word ("reason", "king"). A word at the start of
+    a sentence, line or heading says nothing and is not counted; neither is case in a fact, where a model capitalises
+    the first word ("He", "Caregivers")."""
+    caps: Counter[str] = Counter()
+    lower: Counter[str] = Counter()
+    for text in texts:
+        for m in _TOKEN.finditer(text):
+            word = _POSSESSIVE.sub("", m.group()).rstrip("'’-")
+            head = text[max(0, m.start() - 12):m.start()]
+            before = head.rstrip(" \t\"'“‘(*_[")
+            if not before or (before[-1] in ".!?:;\n#|>-" and not _ABBREVIATION.search(head)):
+                continue
+            if word[:1].isupper():
+                caps[word.casefold()] += 1
+            elif word[:1].islower():
+                lower[word.casefold()] += 1
+    return {w: (caps[w], lower[w]) for w in caps.keys() | lower.keys()}
+
+
+def specific(name: str, casing: Mapping[str, tuple[int, int]] | None) -> bool:
+    """A name that can start a walk or stand for a longer name: not a pronoun, not a phrase starting with one ("her
+    sister") or with a preposition; a single word only when the documents write it with a capital (or it has a digit).
+    Without the documents' text (`casing` None) every other name counts."""
+    words = name.split()
+    if not words or words[0] in _NOT_FIRST:
+        return False
+    if len(words) > 1 or any(ch.isdigit() for ch in name):
+        return True
+    if casing is None:
+        return True
+    caps, lower = casing.get(name.rstrip("."), (0, 0))
+    return caps > 0 and caps >= lower
 
 
 # ------------------------------------------------------------------------------------------------ storage
@@ -391,7 +438,7 @@ class _Graph:
     dst: Any
     weight: Any  # edge weight divided by its source node's total weight (one step of the walk)
     shown: dict[str, str]  # name key -> how it is most often written
-    by_prefix: dict[str, list[tuple[str, list[str]]]]  # first 4 letters -> (name key, its words), for names_in
+    by_prefix: dict[str, list[tuple[str, list[str]]]]  # first 4 letters -> (specific name key, its words), names_in
     mentions: dict[str, int]  # name key -> passages that mention it
     names_of: dict[str, list[str]]  # chunk_id -> the name keys its facts use
 
@@ -402,7 +449,7 @@ def _canonical(keys: Iterable[str]) -> dict[str, str]:
     by_shape: dict[tuple[int, str], list[str]] = defaultdict(list)
     for k in sorted(set(keys), key=len):
         words = k.split()
-        bucket = by_shape[(len(words), words[0][:4] if words else "")]
+        bucket = by_shape[(len(words), words[0].rstrip(".")[:4] if words else "")]
         target = next((c for c in bucket if same_name(c, k)), None)
         if target is None:
             bucket.append(k)
@@ -411,7 +458,21 @@ def _canonical(keys: Iterable[str]) -> dict[str, str]:
     return out
 
 
-def build_graph(rows: Sequence[tuple[str, str, list[Fact]]]) -> _Graph:
+def _short_forms(name: str) -> set[str]:
+    """Shorter names a name may be called by: without its first one or two words ("Mr. Darcy" -> "Darcy", "draft RTS"
+    -> "RTS", "Miss Elizabeth Bennet" -> "Elizabeth Bennet", "Bennet"), and a two-word name's first word ("Elizabeth
+    Bennet" -> "Elizabeth"). Names of more than four words are descriptions, not names: none."""
+    words = name.split()
+    if not 2 <= len(words) <= 4:
+        return set()
+    out = {" ".join(words[i:]) for i in range(1, min(3, len(words)))}
+    if len(words) == 2:
+        out.add(words[0])
+    return {s for s in out if not any(ch.isdigit() for ch in s)}  # "8(5)" does not stand for "Article 8(5)"
+
+
+def build_graph(rows: Sequence[tuple[str, str, list[Fact]]], texts: Iterable[str] | None = None) -> _Graph:
+    """`texts`: the passages' own text, to tell proper names from everyday words (see `specific`)."""
     import numpy as np
 
     canon = _canonical(k for _, _, fs in rows for s, _, o in fs for k in (key(s), key(o)) if k)
@@ -435,16 +496,30 @@ def build_graph(rows: Sequence[tuple[str, str, list[Fact]]]) -> _Graph:
             for k in in_passage:
                 edges[(f"p:{chunk}", f"n:{k}")] += 1
                 mentions[k] += 1
-    nodes = sorted({n for e in edges for n in e})
+    casing = word_casing(texts) if texts is not None else None
+    usable = {k for k in mentions if specific(k, casing)}
+    # synonym links (HippoRAG adds them between names that mean the same): a short name and its longer forms, its
+    # weight shared when it has several ("Bennet": Mr., Mrs., Miss Bennet)
+    longer: dict[str, list[str]] = defaultdict(list)
+    for name in mentions:
+        for short in _short_forms(name):
+            if short in usable and short != name:
+                longer[short].append(name)
+    weights: dict[tuple[str, str], float] = dict(edges)
+    for short, names in longer.items():
+        for name in names:
+            a, b = sorted((f"n:{short}", f"n:{name}"))
+            weights[(a, b)] = weights.get((a, b), 0.0) + min(mentions[short], mentions[name]) / len(names)
+    nodes = sorted({n for e in weights for n in e})
     index = {n: i for i, n in enumerate(nodes)}
-    pairs = list(edges.items())
+    pairs = list(weights.items())
     src = np.array([index[x] for (x, _), _ in pairs] + [index[y] for (_, y), _ in pairs], dtype=np.int64)
     dst = np.array([index[y] for (_, y), _ in pairs] + [index[x] for (x, _), _ in pairs], dtype=np.int64)
-    w = np.array([float(c) for _, c in pairs] * 2, dtype=np.float64)
+    w = np.array([float(c) for _, c in pairs] * 2, dtype=np.float64)  # a fact counts 1; a synonym link a share
     total = np.bincount(src, weights=w, minlength=len(nodes)) if len(nodes) else np.zeros(0)
     step = w / total[src] if len(w) else w
     by_prefix: dict[str, list[tuple[str, list[str]]]] = defaultdict(list)
-    for k in mentions:
+    for k in usable:  # only these can start a walk
         words = [_word(w) for w in k.split()]
         if words and words[0]:
             by_prefix[words[0][:4]].append((k, words))
@@ -506,7 +581,7 @@ class Linker:
             if k in self._cache:
                 self._cache.move_to_end(k)
                 return self._cache[k]
-        gr = build_graph(self.store.facts_of(docs))
+        gr = build_graph(self.store.facts_of(docs), (c.text for d in docs for c in self.manifest.chunks(d)))
         with self._lock:
             self._cache[k] = gr
             while len(self._cache) > self._cache_size:
