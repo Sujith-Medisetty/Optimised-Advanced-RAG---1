@@ -697,3 +697,18 @@ agree; table-only answers are no longer citation-checked sentence by sentence or
 each source's kind (they did not, so "cited the right file" could not count real runs). The set's keys were corrected
 (draft-3 and draft-4 reworded to convert to dollars) and draft-7 and draft-8 removed. Not yet measured: whether the
 notes cut the assistant's lookups, and how many drafts the second query rejects.
+
+## 2026-12-14 · Speed baseline and parser variance (no keys)
+**Speed, from stored runs.** Sonnet: answer 6.1 s median, 14.6 s slowest 5% (219 answers; model about 90%). One
+search: 414 ms median, 670 ms slowest 5% (75 answers that searched once). MiniMax-M3.1-Flash on 10 table questions:
+36.7 s and 64.5 s, 34 s of it the model. First words were not recorded before; now they are (hidden thinking left
+out), with each lookup's time.
+
+**Bug found on the way.** Lookups the model asks for in one step run at the same time in other threads, which did not
+see the answer's counter: their Voyage tokens and search times were lost. 29 of the 50 answers of the last Golden-v1
+run showed no rerank tokens, so its Voyage cost was undercounted. Fixed (a copy of the answer's context per lookup);
+a test fails on the old code (0 tokens counted instead of 21).
+
+**Parser variance.** `rag parse-twice` read all 17 documents read without a paid reader again: same text and passages.
+Our steps after reading give the same passages in two processes with different hash seeds. The 16 LlamaParse PDFs
+need a paid re-read (`--paid`, after the owner's `rag eval-allow --llamaparse`).

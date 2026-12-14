@@ -79,7 +79,12 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              *([f"  {judge}"] if judge else []),
              *(["  the judge is the same model that wrote these answers: NOT independent (it may favour its own "
                 "answers)"] if judge and _judge_model(judge) == str(fp.get("model", "")) else []),
-             f"  time: median {s['seconds_median']:.1f}s  slowest 5%: {s['seconds_p95']:.1f}s",
+             f"  time: median {s['seconds_median']:.1f}s  slowest 5%: {s['seconds_p95']:.1f}s"
+             + (f"  first words: median {s['first_words_median']:.1f}s, slowest 5% {s['first_words_p95']:.1f}s"
+                if s["first_words_median"] is not None else "")
+             + (f"  one search: median {s['search_each_ms_median']:.0f} ms, slowest 5% "
+                f"{s['search_each_ms_p95']:.0f} ms ({s['searches_timed']} searches)"
+                if s["search_each_ms_median"] is not None else ""),
              f"  where the time goes: model {s['model_seconds_mean']:.1f}s, tools {s['tool_seconds_mean']:.1f}s "
              "(per answer, on average; 0 for runs made before this was recorded)",
              f"  per answer: {s['model_calls_mean']:.1f} model calls, {s['searches_mean']:.1f} searches, "

@@ -30,7 +30,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | To build |
 | P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | Built (`rag parse-check`: order of the shared words per page; 0.99-1.0 median on five PDFs, the sixth's text layer is itself out of order) |
 | P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | Built (evidence trace, "parsed"); only meaningful for quotes taken from the original file: drafted quotes come from our parse and always pass. Next: a second parser (PyMuPDF / pdfplumber) compared page by page, and drafting from the text only it has |
-| P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | To build |
+| P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | Built (2026-12-14, `rag parse-twice`, standing test; 17 of 17 unpaid files the same; LlamaParse PDFs not run: paid) |
 | P7 | Small or margin text lost (known bug: footers, 7 pt text) | Seeded test files | Ours | Built (`rag parse-check`: numbers kept per page and possible misreads; found the two callouts of budget Chart 3.1 dropped) |
 | P8 | Parse time and cost per page, per parser | Timed and billed | Operational | Partial (pipeline page shows time) |
 | P9 | Scans and images (OCR quality) | Character error rate on scanned samples | OCR practice | Partial (`rag parse-check` lists pages with no text layer; no OCR reference to score them against yet) |
@@ -139,12 +139,12 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | S1 | Median and slowest-5% answer time | Timed per answer | Latency SLOs | Built |
-| S2 | Where the time goes: model vs tools, per stage | Timeline | Tracing practice | Built (model vs tool); per stage To build |
+| S2 | Where the time goes: model vs tools, per stage | Timeline | Tracing practice | Built (model vs tool; each lookup's time and one search's median and slowest 5% since 2026-12-14); per stage To build |
 | S3 | Tokens: fresh in, out, cached, kept apart | Counted | Cost control | Built |
 | S4 | Dollars per answer, per stage | Tokens x price | Cost control | Partial (needs prices) |
 | S5 | Cost per correct answer | Cost / accuracy | Ours | To build |
 | S6 | Thinking effort vs accuracy vs time curve | Runs at each level | Provider guidance | Partial (ladder) |
-| S7 | Time to first word (how fast the answer starts to appear) | Timed from send to first streamed text | Latency practice for chat | To build |
+| S7 | Time to first word (how fast the answer starts to appear) | Timed from send to first streamed text | Latency practice for chat | Built (2026-12-14; hidden thinking left out; first figures with the next run) |
 | S8 | Speed and errors under several users at once | Concurrent runs (4 workers fine, 8 hit rate limits) | Load testing | Partial |
 | S9 | Tokens and time per stage (parse, search, rerank, each model round) | Per-stage counters | Tracing practice | To build |
 

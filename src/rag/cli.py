@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from rag import credentials
 from rag.config import load_settings
 from rag.discovery.scanner import Report, build_report, report_to_dict
 
@@ -155,6 +156,88 @@ def cmd_route(args: argparse.Namespace) -> int:
     if managed_pages:
         print(f"Pages that would go to managed parsers: {managed_pages:,} (check pricing before running)")
     return 0
+
+
+def cmd_parse_twice(args: argparse.Namespace) -> int:
+    """Read indexed documents again and count the passages that differ from the first reading (plan item 11). Files
+    read with a paid reader (LlamaParse) are skipped unless --paid is given, with the owner's permission to use it."""
+    import functools
+
+    from rag.eval import permission
+    from rag.eval.parse_variance import compare, line
+    from rag.ingest.pipeline import chunk_markdown, for_parser, ingest_config
+    from rag.interfaces import ParserError
+    from rag.parsing.cache import ParseCache
+    from rag.parsing.factory import build_router
+    from rag.parsing.router import MANAGED, RouteDecision
+    from rag.store.manifest import SqliteStore
+
+    s = workspace_settings()
+    manifest = SqliteStore(s.store_path or s.data_dir / "store.sqlite").manifest
+    cache, router, cfg = ParseCache(s.data_dir / "parse_cache"), build_router(s), ingest_config(s)
+    creds: dict[str, str] = {}
+    if args.paid:
+        permission.require(s.data_dir, ("llamaparse",))
+        creds = _owner_service_keys(s)
+    want = [w.lower() for w in args.names]
+    results, skipped = [], 0
+
+    def cut_with(chunker: Any, markdown: str) -> list[Any]:
+        return list(chunk_markdown(markdown, chunker))
+
+    for doc_id in manifest.doc_ids():
+        found = manifest.get_doc(doc_id)
+        if not found or found[0].source_kind != "doc":  # tables are not read by a parser
+            continue
+        meta = found[0]
+        name, path = Path(meta.source_path).name, Path(meta.source_path)
+        if (want and not any(w in name.lower() for w in want)) or (meta.owner_id and not args.private):
+            continue
+        first = cache.get(meta.file_hash, meta.parser, meta.parser_version)
+        if first is None or not path.is_file():
+            print(f"{name}: skipped (no cached reading or no original file)")
+            skipped += 1
+            continue
+        if meta.parser in MANAGED and not args.paid:
+            print(f"{name}: skipped (read by {meta.parser}, a paid reader: add --paid after `rag eval-allow "
+                  "--llamaparse`)")
+            skipped += 1
+            continue
+        try:
+            with credentials.using(creds):  # never cached: the first reading stays the one the index was built from
+                second = router.parse(path, RouteDecision(meta.parser, "the reader it was read with",
+                                                          (meta.parser,)))
+        except ParserError as exc:
+            print(f"{name}: could not be read again ({exc})")
+            skipped += 1
+            continue
+        v = compare(name, meta.parser, first.markdown, second.markdown,
+                    functools.partial(cut_with, for_parser(cfg, meta.parser)))
+        results.append(v)
+        print(line(v))
+    differ = [v for v in results if not v.text_same]
+    print(f"\n{len(results)} read again: {len(results) - len(differ)} the same, {len(differ)} different"
+          + (f" ({sum(v.changed for v in differ)} passages changed)" if differ else "")
+          + (f"; {skipped} skipped" if skipped else ""))
+    if args.json:
+        Path(args.json).write_text(json.dumps([v.as_dict() for v in results], indent=1), encoding="utf-8")
+    return 1 if differ else 0
+
+
+def _owner_service_keys(s: Any) -> dict[str, str]:
+    """The Voyage / LlamaParse keys the first active admin saved in the app (used only for this command's calls)."""
+    from rag.api.db import AppDB
+    from rag.api.settings import SettingsService
+    from rag.api.vault import load_box
+
+    db = AppDB(s.data_dir / "app.db")
+    try:
+        owner = next((u for u in db.users() if u.is_admin and not u.disabled), None)
+        if owner is None:
+            raise SystemExit("no active admin account whose saved keys could be used")
+        return SettingsService(db, load_box(s.settings_key, s.data_dir), s).service_credentials(owner.id)
+    finally:
+        db.close()
 
 
 def cmd_parse(args: argparse.Namespace) -> int:
@@ -453,7 +536,8 @@ def cmd_eval_allow(args: argparse.Namespace) -> int:
     if args.status:
         print(permission.describe(permission.read(s.data_dir)))
         return 0
-    perm = permission.grant(s.data_dir, args.hours, granted_by="owner")
+    scope = (*permission.SCOPES, "llamaparse") if args.llamaparse else permission.SCOPES
+    perm = permission.grant(s.data_dir, args.hours, scope=scope, granted_by="owner")
     print(f"granted: {permission.describe(perm)}. It expires by itself; renew it when asked.")
     return 0
 
@@ -886,6 +970,12 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("names", nargs="*", help="only files whose name contains one of these")
     pc.add_argument("--private", action="store_true", help="also personal files (shared files only by default)")
     pc.set_defaults(func=cmd_parse_check)
+    pt = sub.add_parser("parse-twice", help="read indexed documents again and count the passages that differ")
+    pt.add_argument("names", nargs="*", help="only files whose name contains one of these")
+    pt.add_argument("--private", action="store_true", help="also personal files (shared files only by default)")
+    pt.add_argument("--paid", action="store_true", help="also files read by a paid reader (LlamaParse: paid per page)")
+    pt.add_argument("--json", help="also write the results to this file")
+    pt.set_defaults(func=cmd_parse_twice)
     chunks = sub.add_parser("chunks", help="show how a file is normalized and chunked")
     chunks.add_argument("file")
     chunks.add_argument("--limit", type=int, default=30)
@@ -935,6 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
     ea = sub.add_parser("eval-allow", help="give or take back the time-limited yes to spend the saved keys")
     ea.add_argument("--hours", type=float, default=6.0)
     ea.add_argument("--revoke", action="store_true")
+    ea.add_argument("--llamaparse", action="store_true", help="also the LlamaParse key (rag parse-twice --paid)")
     ea.add_argument("--status", action="store_true")
     ea.set_defaults(func=cmd_eval_allow)
     ae = sub.add_parser("agent-eval", help="run the whole assistant over a question set (spends the saved keys)")

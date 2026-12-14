@@ -56,6 +56,7 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag parse FILE                   # convert one file to Markdown (cached)
 .venv/bin/rag chunks FILE                  # see exactly how a file is chunked
 .venv/bin/rag parse-check [NAME]           # check indexed documents' parses against their own text (no API calls)
+.venv/bin/rag parse-twice [NAME]           # read documents again: do the passages come out the same? (--paid: LlamaParse)
 .venv/bin/rag diff OLD NEW                 # what an update would change (kept/added/removed)
 .venv/bin/rag index PATH [--no-prune]      # parse -> chunk -> diff -> embed only what changed -> write (deleted files are pruned)
 .venv/bin/rag reconcile                    # repair drift between the manifest and the search index (no key)
@@ -66,7 +67,7 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag eval eval/orderflow_golden.json --docs tests/fixtures/orderflow_docs   # measure retrieval quality
 .venv/bin/rag rebuild-keywords                # rewrite keyword vectors with the current tokenizer (no API calls)
 # Answer evaluation (uses your saved model and Voyage keys, so it needs your fresh yes first; see below)
-.venv/bin/rag eval-allow --hours 6         # your time-limited permission (--status, --revoke)
+.venv/bin/rag eval-allow --hours 6         # your time-limited permission (--status, --revoke; --llamaparse adds it)
 .venv/bin/rag agent-eval eval/sets/eba.json --label baseline --workers 4 --price-in USD --price-out USD   # prices per million tokens
 .venv/bin/rag eval-judge RUN_ID            # grade every answer with the judge model
 .venv/bin/rag eval-report RUN_ID           # or: --compare BEFORE AFTER

@@ -73,6 +73,11 @@ def test_a_permission_has_a_ceiling_and_a_scope(tmp_path: Path) -> None:
     permission.grant(tmp_path, 1, scope=("model",))
     with pytest.raises(permission.EvalPermissionError, match="voyage"):
         permission.require(tmp_path, ("model", "voyage"))
+    permission.grant(tmp_path, 1)  # the usual yes covers the model and Voyage, never LlamaParse (paid per page)
+    with pytest.raises(permission.EvalPermissionError, match="llamaparse"):
+        permission.require(tmp_path, ("llamaparse",))
+    permission.grant(tmp_path, 1, scope=(*permission.SCOPES, "llamaparse"))
+    assert "llamaparse" in permission.require(tmp_path, ("llamaparse",)).scope
 
 
 def test_an_unreadable_or_tampered_permission_file_counts_as_no_permission(tmp_path: Path) -> None:
@@ -465,6 +470,20 @@ def test_voyage_tokens_and_cost_reach_the_record_and_the_summary() -> None:
     assert summarize([rec])["rerank_tokens_mean"] == 9000 and summarize([rec])["voyage_cost_usd_mean"] == 0.00045
     plain = agent_eval.record_of(fq("q"), 1, agent_eval.Answer("x"), 5.0, 40)
     assert summarize([plain])["voyage_cost_usd_mean"] is None, "no price given: no invented cost"
+
+
+def test_first_words_and_each_search_are_timed_median_and_slowest_5_percent() -> None:
+    tl = [{"kind": "model", "ms": 900}, {"kind": "tool", "name": "search_docs", "ms": 400, "ok": True},
+          {"kind": "tool", "name": "search_docs", "ms": 600, "ok": True},
+          {"kind": "tool", "name": "read_passage", "ms": 50, "ok": True}, {"kind": "model", "ms": 2000}]
+    recs = [agent_eval.record_of(fq(f"q{i}"), 1, agent_eval.Answer(
+        "x", usage={"timeline": tl, "first_words_ms": 1000 * (i + 1)}), 5.0, 40) for i in range(3)]
+    assert recs[0].first_words_ms == 1000 and [st["ms"] for st in recs[0].steps or []] == [400, 600, 50]
+    s = summarize(recs)
+    assert s["first_words_median"] == 2.0 and s["first_words_p95"] == 2.9
+    assert s["search_each_ms_median"] == 500 and s["searches_timed"] == 6, "only searches count, not other lookups"
+    old = summarize([rec("a", "pass")])
+    assert old["first_words_median"] is None and old["search_each_ms_median"] is None, "runs before: no figure"
 
 
 def test_the_tokens_verdict_counts_what_the_model_wrote_not_only_what_it_read() -> None:

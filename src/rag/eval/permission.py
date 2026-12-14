@@ -18,7 +18,8 @@ from pathlib import Path
 DEFAULT_HOURS = 6.0
 MAX_HOURS = 24.0
 FILENAME = "eval-permission.json"
-SCOPES = ("model", "voyage")
+SCOPES = ("model", "voyage")  # what a permission covers unless more is asked for
+KNOWN_SCOPES = (*SCOPES, "llamaparse")  # LlamaParse only when named: reading a file again is paid per page
 
 
 class EvalPermissionError(Exception):
@@ -47,9 +48,9 @@ def grant(data_dir: Path, hours: float = DEFAULT_HOURS, *, scope: tuple[str, ...
           granted_by: str = "owner", now: float | None = None) -> Permission:
     if not 0 < hours <= MAX_HOURS:
         raise ValueError(f"hours must be above 0 and at most {MAX_HOURS:g}")
-    unknown = [s for s in scope if s not in SCOPES]
+    unknown = [s for s in scope if s not in KNOWN_SCOPES]
     if unknown:
-        raise ValueError(f"unknown scope {unknown}; use {', '.join(SCOPES)}")
+        raise ValueError(f"unknown scope {unknown}; use {', '.join(KNOWN_SCOPES)}")
     start = time.time() if now is None else now
     perm = Permission(start, start + hours * 3600, tuple(scope), granted_by)
     target = path_for(data_dir)

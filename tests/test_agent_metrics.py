@@ -109,6 +109,6 @@ def test_a_test_answer_keeps_each_tool_call_in_order() -> None:
                           {"kind": "tool", "name": "query_table", "ms": 5, "ok": False, "args": "{}", "key": "k2"}],
              "lookup_limit_reached": True}
     r = agent_eval.record_of(EvalQuestion(id="q", group="g", question="?"), 1, agent_eval.Answer("x", usage=usage), 1.0, 40)
-    assert r.steps == [{"tool": "search_docs", "args": '{"query": "x"}', "key": "k1", "ok": True},
-                       {"tool": "query_table", "args": "{}", "key": "k2", "ok": False}]
+    assert r.steps == [{"tool": "search_docs", "args": '{"query": "x"}', "key": "k1", "ok": True, "ms": 5},
+                       {"tool": "query_table", "args": "{}", "key": "k2", "ok": False, "ms": 5}]
     assert r.lookup_limit is True

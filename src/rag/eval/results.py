@@ -101,6 +101,8 @@ class AnswerRecord:
     steps: list[dict[str, Any]] | None = None  # its tool calls in order: {tool, args, key, ok} (None: runs made
     # before 2026-12-13, which kept only how many)
     lookup_limit: bool = False  # it used every lookup it was allowed and was told to answer with what it had
+    first_words_ms: int | None = None  # how long until its first words appeared, hidden thinking left out (None:
+    # runs made before 2026-12-14)
 
 
 # every change to a custom question set reads and writes it under this lock (see AdminStore.edit_qset); the server is
@@ -435,6 +437,9 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         if r.verdict in ("pass", "fail"):
             by_q[r.qid].add(r.verdict)
     secs = [r.seconds for r in ok]
+    first = [r.first_words_ms / 1000 for r in ok if r.first_words_ms is not None]
+    each = [float(st["ms"]) for r in ok for st in (r.steps or [])
+            if st.get("tool") == "search_docs" and st.get("ms") is not None]
     return {
         "answers": len(records), "questions": len({r.qid for r in records}),
         "scored_questions": len(rates), "accuracy": _mean(list(rates.values())) if rates else None,
@@ -451,6 +456,12 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         "citation_accuracy": (sum(cited) / len(cited)) if cited else None,
         "citation_questions": len(cited),
         "seconds_median": percentile(secs, 0.5), "seconds_p95": percentile(secs, 0.95), "seconds_mean": _mean(secs),
+        # how long until the answer's first words appeared (None: no answer of the run timed it)
+        "first_words_median": percentile(first, 0.5) if first else None,
+        "first_words_p95": percentile(first, 0.95) if first else None,
+        # one search, from the question to the passages handed back (embedding, both searches, rerank)
+        "search_each_ms_median": percentile(each, 0.5) if each else None,
+        "search_each_ms_p95": percentile(each, 0.95) if each else None, "searches_timed": len(each),
         "model_calls_mean": _mean([r.model_calls for r in ok]),
         "model_seconds_mean": _mean([r.model_seconds for r in ok]),
         "tool_seconds_mean": _mean([r.tool_seconds for r in ok]),

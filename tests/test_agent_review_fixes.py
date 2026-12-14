@@ -162,6 +162,41 @@ def test_lookups_asked_in_one_step_run_at_the_same_time_and_come_back_in_order(
     assert [json.loads(c["content"])["path"] for c in replies] == ["doc0.md", "doc1.md", "doc2.md"]
 
 
+def test_lookups_run_at_the_same_time_still_count_their_voyage_tokens_and_search_times(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each lookup runs in another thread: what it spends must still reach the answer's count. Before 2026-12-14 the
+    pool's threads saw no count at all, and 29 of 50 Golden-v1 answers showed no rerank tokens and no search times."""
+    from rag import usage
+    from rag.tools import Tools
+    _, ctx = stack
+
+    def spending_outline(self, path: str):  # type: ignore[no-untyped-def]
+        """The headings of a document (and what it cost)."""
+        usage.add("rerank_tokens", 7)
+        usage.add("search_rerank_ms", 5)
+        return {"path": path, "headings": []}
+    monkeypatch.setattr(Tools, "get_document_outline", spending_outline)
+    batch = calls(*(ToolCall(f"t{i}", "get_document_outline", {"path": f"doc{i}.md"}) for i in range(3)))
+    ctx.agent.llm = Scripted([batch, says("Done.")])
+    evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "outline three documents please"}))
+    spent = next(e for e in evs if e["type"] == "final")["usage"]
+    assert spent["rerank_tokens"] == 21 and spent["search_rerank_ms"] == 15, spent
+
+
+def test_the_time_until_the_first_words_leaves_hidden_thinking_out(stack: Any) -> None:
+    from rag.thinking import shown_so_far
+
+    assert shown_so_far("<think>still planning") == ""
+    assert shown_so_far("<think>done</think>The") == "The"
+    assert shown_so_far("<thi") == "" and shown_so_far("Refunds <") == "Refunds "
+    assert shown_so_far("Refunds take") == "Refunds take"
+    _, ctx = stack
+    ctx.agent.llm = Scripted([says("<think>secret plan</think>Refunds take 45 days.")])
+    evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "how long do refunds take?"}))
+    spent = next(e for e in evs if e["type"] == "final")["usage"]
+    assert isinstance(spent["first_words_ms"], int) and 0 <= spent["first_words_ms"] <= spent["total_ms"]
+
+
 # ------------------------------------------------------------------------------------------------ A6
 def test_a_model_that_ignores_the_limit_is_asked_once_more_without_tools(stack: Any) -> None:
     _, ctx = stack

@@ -46,7 +46,7 @@ from rag.api.sentences import SPACED_RUN as _SPACED_RUN
 from rag.api.sentences import place as place_citations
 from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
-from rag.thinking import strip_thinking
+from rag.thinking import shown_so_far, strip_thinking
 from rag.tools import Tools
 
 log = logging.getLogger(__name__)
@@ -506,7 +506,7 @@ class Agent:
             yield from self._no_model(started)
             return
         turn = Turn(self, model, opts, host, question=question, history=history, tools=tools, refs=refs, files=files,
-                    creds=creds, memory=memory)
+                    creds=creds, memory=memory, started=started)
         past = [to_message(m) for m in history if m.get("text")]
         initial: GraphState = {"messages": [*past, HumanMessage(question + note)], "history_len": len(past),
                                "summary": summary, "keep_from": 0, "calls_made": 0, "tool_chars": 0}
@@ -571,8 +571,10 @@ class Turn:
 
     def __init__(self, agent: Agent, model: BaseChatModel, opts: RunOptions, host: str, *, question: str,
                  history: list[dict[str, Any]], tools: Tools, refs: Refs, files: FileTools | None,
-                 creds: Mapping[str, str] | None, memory: str) -> None:
+                 creds: Mapping[str, str] | None, memory: str, started: float | None = None) -> None:
         self.agent, self.cfg, self.model, self.opts, self.host = agent, agent.cfg, model, opts, host
+        self.started = time.monotonic() if started is None else started
+        self.first_words_ms: int | None = None  # when the first words a reader sees appeared (not hidden thinking)
         self.question, self.history, self.tools, self.refs, self.files = question, history, tools, refs, files
         self.creds, self.memory = creds or {}, memory
         self.system_text, self.prompt_version = system_prompt(version=self.cfg.prompt_version)
@@ -606,10 +608,15 @@ class Turn:
     def stream(self, runnable: Any, prompt: list[BaseMessage], write: Callable[[Any], None]) -> AIMessageChunk:
         """One model call, its words passed on as they come."""
         acc: AIMessageChunk | None = None
+        seen = ""  # this call's words so far, until the first ones a reader sees have come
         try:
             for chunk in runnable.stream(prompt):
                 if piece := str(chunk.text):
                     write({"type": "delta", "text": piece})
+                    if self.first_words_ms is None:
+                        seen += piece
+                        if shown_so_far(seen).strip():
+                            self.first_words_ms = int((time.monotonic() - self.started) * 1000)
                 acc = chunk if acc is None else acc + chunk
         except Exception as exc:
             raise LLMError(explain_error(exc, self.host)) from exc
@@ -734,8 +741,11 @@ class Turn:
 
         together = len(run) > 1 and not any(c.name in FILE_TOOLS for c in run)  # never two file changes at once
         if together:
+            # each lookup runs in a copy of THIS thread's context (made here, not in the pool's thread, whose context
+            # is empty): what the answer counts, its Voyage tokens and search times, is seen by every lookup
+            copies = [contextvars.copy_context() for _ in run]
             with ThreadPoolExecutor(max_workers=min(len(run), MAX_PARALLEL_LOOKUPS)) as pool:
-                fetched = list(pool.map(lambda c: contextvars.copy_context().run(fetch, c), run))
+                fetched = list(pool.map(lambda pair: pair[0].run(fetch, pair[1]), zip(copies, run, strict=True)))
         else:
             fetched = []
             for call in run:  # in turn: a later call sees what an earlier one changed
@@ -859,6 +869,7 @@ class Turn:
                                  "model": getattr(self.model, "model_name", None) or getattr(self.model, "model", "?"),
                                  "prompt": self.prompt_version}
         usage["cost_usd"] = cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
+        usage["first_words_ms"] = self.first_words_ms
         # it used every lookup it was allowed and was told to answer with what it had (the evaluation's evidence trace
         # tells "ran out of lookups" apart from "found nothing")
         usage["lookup_limit_reached"] = usage["tool_calls"] >= self.opts.max_tool_calls

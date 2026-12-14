@@ -630,7 +630,8 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
 - **tools:** run every call the model asked for, as the asking person (section 8.2). Several lookups asked in one step
   (say a search in each of three documents) run **at the same time**, up to 4, so the step takes as long as the
   slowest lookup; their results are then taken in the order asked, so passage numbers, the size limit and the answer
-  are the same as one after another. A step that changes a file runs its calls in turn. One agent answers; there are
+  are the same as one after another. Each runs in a copy of the answer's own context, so its Voyage tokens and search
+  times are counted (before 2026-12-14 they were lost: 29 of 50 Golden-v1 answers showed no rerank tokens). A step that changes a file runs its calls in turn. One agent answers; there are
   no sub-agents (a question with several parts is answered by the same loop, within the lookup limit).
 - **Lookup limit.** After the allowed number of lookups (12 by default, per person) a nudge forces an answer with what
   it has, and the last call forbids tool calls where the provider allows it.
@@ -1305,9 +1306,26 @@ off-topic requests kept apart (`REFUSE_GROUPS`: there refusing is right, so they
 |---|---|
 | Verdict | correct or not, with the judge's checklist |
 | Citations | **citation accuracy** (a cited source of at most 3 pages includes an expected page) and **cited page overlap** (any cited range touches one); with "Also check citations", **ALCE citation recall and precision** (section 13.10) |
-| Time | seconds, split into model time and tool time; search time per step (section 7; a run shows the average per answer) |
+| Time | seconds, split into model time and tool time; **first words**: how long until the first words a reader sees appeared (hidden thinking left out; since 2026-12-14); each lookup's own time; search time per step (section 7; a run shows the average per answer) |
 | Work | model calls, searches, passages reranked |
 | Tokens and cost | tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known |
+
+#### Speed: median and slowest 5%
+
+A run's Results show the **median** (half the answers are faster) and the **slowest 5%** (1 answer in 20 is slower:
+the wait to fix first) of three times:
+
+| Time | From | To |
+|---|---|---|
+| Answer | the question | the finished answer |
+| First words | the question | the first words a reader sees (what the person waits for in chat) |
+| One search | the search call | the passages handed back (embedding, both searches, rerank) |
+
+First words and one search are recorded since 2026-12-14; older runs show the answer time only. The text report
+(`rag eval-report`) prints the same figures. **Measured from stored runs (2026-12-14):** on Sonnet, an answer takes
+6.1 s (median) and 14.6 s (slowest 5%) over 219 answers; the model is about 90% of it. One search takes 414 ms and
+670 ms (75 answers that searched once). MiniMax-M3.1-Flash took 36.7 s and 64.5 s on 10 table questions (34 s of it
+the model). First words: from the next run.
 
 #### Comparing two runs
 
@@ -1731,6 +1749,20 @@ into a table.
   counted in "numbers kept".
 - **Scanned pages** (OCR quality): needs scans whose text is known.
 
+#### Reading the same file twice (parser variance)
+
+A file is read again whenever its cached reading cannot be used: a new reader version, a cleared or restored cache.
+If the reader gives different text, the passages, their vectors and the search results change although the file did
+not. `rag parse-twice [NAME…] [--private]` (`src/rag/eval/parse_variance.py`) reads each indexed document again (never cached), cuts both readings into
+passages with today's settings and counts the passages that are new, gone or different; it fails (exit 1) when any
+file differs. Files read by LlamaParse are paid per page, so they are skipped unless `--paid` is given, after the
+owner's `rag eval-allow --llamaparse` (the usual permission never covers LlamaParse).
+
+- **Standing test** (`tests/test_parse_variance.py`): our own steps after reading (cleaning, cutting into passages,
+  describing a table) give the same passages in two fresh processes with different hash seeds.
+- **Result (2026-12-14):** all 17 files read without a paid reader (Markdown and text) gave the same text and the
+  same passages. The 16 PDFs read by LlamaParse are not measured yet (a paid re-read).
+
 
 ### 13.10 Citation quality
 
@@ -1955,6 +1987,7 @@ a command (which would start the index over):
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `parse-check [NAME…] [--private]` | Check indexed documents' parses against their own text (section 13.9; no API call). |
+| `parse-twice [NAME…] [--private] [--paid] [--json FILE]` | Read indexed documents again and count the passages that differ (section 13.9). Paid readers only with `--paid`. |
 | `gc` | Delete cached vectors no file uses or holds (not while indexing). Needs no key. |
 | `index-check [--sample 300] [--k 10] [--graph]` | Embedding cost and speed from the uploads, and how much of what exact search finds the fast search finds (below). Needs no key. |
 | `watch` | Keep the index fresh by re-checking folders. |
