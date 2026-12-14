@@ -396,3 +396,22 @@ away"); the 336 that recur (people, places) carry the links. **Weak spot:** one 
 connected ("Darcy" in 34 passages, "Mr. Darcy" in 123; the same for Bingley and Wickham), because spellings are merged
 only by small letter differences. HippoRAG adds synonym edges between names whose embeddings are close; to be decided
 after the first measurement.
+
+**First measurement, links off vs on (2026-12-13, search only, 3 linked passages).** Links were built for the six
+files the two sets need (730 passages read, 0 failed with the line format, 0.92M tokens, about 1,250 a passage). The
+walk added about 15 ms a search and no Voyage tokens; nothing search found was lost (links only add after the top 8).
+
+| Set | All needed (off → on) | Needed passages found (off → on) | Questions helped |
+|---|---|---|---|
+| Far-Links (18) | 56% → 61% | 81% → 84% | 1 (fl-10) |
+| NovelHopQA-Pride (20) | 5% → 5% | 47% → 51% | 3 (one more passage each) |
+
+Why so little (checked offline, seeding the walk with the question's names and the needed passages search found):
+- **Far-Links:** 6 of the 8 passages still missing were close, at walk ranks 5-13; only the top 3 are added.
+- **NovelHopQA-Pride:** the missing passages sat at walk ranks 11-420. Its chains run through the main characters
+  (Elizabeth in 244 passages, Mr. Darcy in 123) and everyday words, which a name graph cannot single out.
+- **Noise in the question's names:** any graph name found in the question is a starting point, including everyday
+  words and pronouns that the model wrote as names ("reason", "change", "evening", "he", "her"). A rare everyday word
+  weighs more than a main character (weight 1/mentions), so the walk often starts in the wrong place. HippoRAG finds
+  the question's names with a model (named entities); here a rule is needed (proper nouns and multi-word terms).
+- **Names not joined:** Darcy / Mr. Darcy, RTS / draft RTS (HippoRAG's synonym edges).
