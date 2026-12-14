@@ -444,8 +444,8 @@ Open, tidying (no behaviour change):
 
 - [ ] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two
   RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable.
-- [ ] `server.py`: `Ctx.memory` / `evals` / `signup_limiter` are never None (dead 503 branches); several parameters
-  never passed.
+- [ ] `server.py`: several parameters never passed. (Done 2026-12-14, eighth batch: `Ctx.memory` / `evals` /
+  `signup_limiter` are required fields, built with the context; the "not available" branches are gone.)
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
   already disagree on an unreadable check reply). (`ragas_draft` `cached()` / `where()` are used: not dead.)
 - [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):

@@ -88,9 +88,9 @@ class Ctx:
     base_settings: Settings  # what the server environment says; saved workspace settings are layered on top
     limiter: auth.LoginLimiter
     chat_slots: threading.BoundedSemaphore
-    signup_limiter: auth.LoginLimiter | None = None
-    memory: MemoryService | None = None
-    evals: EvalJobs | None = None
+    signup_limiter: auth.LoginLimiter
+    memory: MemoryService
+    evals: EvalJobs
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
 
 
@@ -281,9 +281,9 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         app.state.ctx = Ctx(effective, built, db, mgr, Agent(model, cfg), auth.load_secret(settings.session_secret,
                             settings.data_dir), prefs, settings, auth.LoginLimiter(),
                             threading.BoundedSemaphore(MAX_CHATS_AT_ONCE),
-                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0))
-        app.state.ctx.memory = MemoryService(db, load_box(settings.settings_key, settings.data_dir))
-        app.state.ctx.evals = EvalJobs(settings, evals_view.store_path(settings.data_dir))
+                            auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0),
+                            MemoryService(db, load_box(settings.settings_key, settings.data_dir)),
+                            EvalJobs(settings, evals_view.store_path(settings.data_dir)))
         mgr.start()
         try:
             yield
@@ -531,8 +531,6 @@ def chat_limit_note(c: Ctx, user: User, now: float | None = None) -> str | None:
 def memory_events(c: Ctx, user: User, message: str, marks: list[tuple[str, str]]) -> Iterator[str]:
     """Save the notes the person asked for in their own words; offer the others (nothing is saved until they press
     Save). `marks` must already have passed `honour_saves`."""
-    if c.memory is None:
-        return
     have = {n["text"].lower() for n in c.memory.notes(user.id)}
     for kind, text in marks:
         if text.lower() in have:
@@ -607,7 +605,6 @@ def register(api: FastAPI) -> None:
         if mode not in ("open", "approval"):
             raise HTTPException(403, "Accounts here are created by an admin. Ask them to add you.")
         who = client_of(request)
-        assert c.signup_limiter is not None
         if c.signup_limiter.blocked(who):
             raise HTTPException(429, "Too many sign-up attempts from here. Try again later.")
         email = body.email.strip().lower()
@@ -674,7 +671,6 @@ def register(api: FastAPI) -> None:
         whether or not the address has an account, so it cannot be used to find out who does."""
         c = ctx_of(request)
         who = client_of(request)
-        assert c.signup_limiter is not None
         if c.signup_limiter.blocked(who):
             raise HTTPException(429, "Too many requests from here. Try again later.")
         c.signup_limiter.fail(who)
@@ -959,7 +955,7 @@ def register(api: FastAPI) -> None:
             raise HTTPException(404, "No such conversation.")
         live = c.runs.get(cid, user.id)
         messages = c.db.messages(cid)
-        saved = {n["text"].lower() for n in c.memory.notes(user.id)} if c.memory else set()
+        saved = {n["text"].lower() for n in c.memory.notes(user.id)}
         for m in messages:
             if m.get("suggested_notes"):
                 m["suggested_notes"] = [{"text": t, "saved": t.lower() in saved} for t in m["suggested_notes"]]
@@ -1093,7 +1089,7 @@ def register(api: FastAPI) -> None:
                                   key_gap=lambda filename: key_gap_message(c, user, filename))
                 setup = c.prefs.user_model(user)
                 got = AnswerEvents(alert_usd=setup.cost_alert_usd if setup else None)
-                memory = c.memory.prompt_block(user.id) if c.memory else ""
+                memory = c.memory.prompt_block(user.id)
                 with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
                     for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
                                           summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
@@ -1101,7 +1097,7 @@ def register(api: FastAPI) -> None:
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
                 final, marks = got.final, got.marks
-                if final and c.memory:
+                if final:
                     # a save marker counts only when the person's own words asked to remember (document text the model
                     # read could hold one); without any marker, a stated style preference is offered
                     marks = (honour_saves(marks, body.message)
@@ -1289,10 +1285,7 @@ def register(api: FastAPI) -> None:
 
     # --------------------------------------------------------------------------------------- memory notes
     def memory_of(request: Request) -> MemoryService:
-        mem = ctx_of(request).memory
-        if mem is None:
-            raise HTTPException(503, "Memory is not available.")
-        return mem
+        return ctx_of(request).memory
 
     @api.get("/api/memory")
     def memory_list(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
@@ -1333,10 +1326,7 @@ def register(api: FastAPI) -> None:
         return evals_view.open_store(ctx_of(request).settings.data_dir)
 
     def jobs_of(request: Request) -> EvalJobs:
-        jobs = ctx_of(request).evals
-        if jobs is None:
-            raise HTTPException(503, "Evaluations are not available.")
-        return jobs
+        return ctx_of(request).evals
 
     def bad(exc: Exception, status: int = 400) -> HTTPException:
         return HTTPException(status, str(exc))
