@@ -360,6 +360,9 @@ def pipeline_versions(app: App) -> dict[str, str]:
         f"rev={PIPELINE_REVISION}", f"bm25len={app.settings.sparse_avg_len:g}", f"kw={TOKENIZER_VERSION}",
         app.ingest.chunker.fingerprint,
         f"{app.embedder.model}:{app.embedder.version}",
+        # what is done with a credential changes the stored text. Named only when it is not the default, so files
+        # indexed before this was part of the version do not all count as changed.
+        *([f"secrets={app.settings.secrets_action}"] if app.settings.secrets_action != "redact" else []),
     ])
     return {
         "doc": f"{base}|{app.ingest.normalize!r}",
@@ -682,8 +685,22 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
             continue
         if any(_under(path, p) for p in protected):
             continue
+        state = app.manifest.get_doc(doc_id)
         app.writer.remove(doc_id)
+        if state is not None:
+            _forget_copies(app, state[0])
         run.pruned += 1
+
+
+def _forget_copies(app: App, meta: DocMeta) -> None:
+    """The parsed text and the table copy of a file that is gone are copies of its content: drop them too (as the web
+    app does), unless another indexed file has exactly this content."""
+    path = Path(meta.source_path)
+    if tables.supports(path):
+        tables.forget(path, app.settings.data_dir / "tables")
+    if meta.file_hash and not any((o := app.manifest.get_doc(d)) is not None and o[0].file_hash == meta.file_hash
+                                  for d in app.manifest.doc_ids()):
+        app.parse_cache.forget(meta.file_hash, meta.parser, meta.parser_version)
 
 
 def index_one(app: App, path: Path, owner_id: str = "",

@@ -781,7 +781,7 @@ class EvalJobs:
                     break
                 before = state.done
                 # in an answer test the judge and the citation check follow the answers (Alongside); a search test has
-                # neither, so the sequential steps below find nothing to do
+                # neither (`start` turns both off for it)
                 along = Alongside(self, state, store, plan.name, req.judge if judging else None,
                                   (req.judge if judging else {"mode": "saved"}) if req.citations else None, email,
                                   req.check_permission) \
@@ -837,28 +837,11 @@ class EvalJobs:
                     if state.cancel.is_set():
                         final = "stopped"
                         break
-                if along is None and status == "done" and judging and not state.cancel.is_set():
-                    judged_before = state.done
-                    self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission)
-                    state.done = judged_before
-                    state.status = "running"
-                    if state.cancel.is_set():  # stopped while judging: the job was stopped, not done
-                        final = "stopped"
-                        break
                 if status == "done" and req.ragas is not None and not state.cancel.is_set():
                     graded_before = state.done
                     judge = req.judge if req.judge.get("mode", "none") != "none" else {"mode": "saved"}
                     self._ragas(state, store, run_id, {**req.ragas, "judge": judge}, email, req.check_permission)
                     state.done = graded_before
-                    state.status = "running"
-                    if state.cancel.is_set():
-                        final = "stopped"
-                        break
-                if along is None and status == "done" and req.citations and not state.cancel.is_set():
-                    checked_before = state.done
-                    judge = req.judge if req.judge.get("mode", "none") != "none" else {"mode": "saved"}
-                    self._citations(state, store, run_id, judge, email, req.check_permission)
-                    state.done = checked_before
                     state.status = "running"
                     if state.cancel.is_set():
                         final = "stopped"

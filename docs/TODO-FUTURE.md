@@ -582,9 +582,9 @@ reviewer, P = plausible (not fully verified).
 
 - [ ] P1 (C) Tables: a text column of codes such as `2024_01` or `12E3` is typed as a number and altered
   (`2024_01` becomes 202401): DuckDB and Python both accept `_` and exponents. Same family as "12,50".
-- [ ] P2 (C) `pipeline_versions()` omits `secrets_action`: after an admin switches to "Hide the secret", files
+- [x] P2 (fixed 2026-12-14) (C) `pipeline_versions()` omits `secrets_action`: after an admin switches to "Hide the secret", files
   already indexed count as unchanged and keep their plain credentials searchable.
-- [ ] P3 (C) Command line: `rag index` / `rag watch` removing a deleted file leave its parsed text and Parquet copy
+- [x] P3 (fixed 2026-12-14: `rag index` pruning; the secrets-skip remove is unchanged) (C) Command line: `rag index` / `rag watch` removing a deleted file leave its parsed text and Parquet copy
   on disk (the web path deletes both).
 - [x] P4 (fixed 2026-12-14) (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
 - [x] P5 (fixed 2026-12-14) (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
@@ -667,7 +667,8 @@ reviewer, P = plausible (not fully verified).
   turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
   back to the first admin in two openers; a decimal for a whole-number option is cut silently.
 - [ ] E9 (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
-- [ ] E10 (C, map ready) `jobs.py`: the sequential judge and citation steps in `_work` are unreachable (`start()`
+- [ ] E10 (the two unreachable steps in `_work` were removed 2026-12-14; the merges are still open) `jobs.py`:
+  the sequential judge and citation steps were unreachable (`start()`
   resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;
   `check_permission` of the three starters is never passed; five copies each of the busy check, the launch tail
   and the token checks.

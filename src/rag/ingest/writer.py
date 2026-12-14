@@ -202,9 +202,10 @@ class IndexWriter:
                     step["cost_usd"] = round(tokens * self.embed_price_per_mtok / 1_000_000, 6)
 
         records = [self._record(meta, stored[j]) for j in [*added, *in_place]]
+        moved = set(in_place)  # looked up once per kept chunk below
         updates: dict[str, dict[str, Any]] = {}
         for j, i in keep_map.items():
-            if j in in_place:
+            if j in moved:
                 continue
             new_p = chunk_payload(meta, stored[j])
             old_p = chunk_payload(old_meta or meta, old[i])

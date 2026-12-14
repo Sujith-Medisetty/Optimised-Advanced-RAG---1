@@ -411,7 +411,9 @@ Each indexed document stores the **pipeline version** it was made with. That ver
 - the chunker's settings (target, maximum, minimum, overlap, merging a short tail, `CHUNKER_VERSION`) and every
   cleanup setting,
 - the keyword-tokenizer version and the BM25 average length,
-- the embedding model and its version.
+- the embedding model and its version,
+- what is done with a found credential (`secrets_action`), when it is not the default "hide it": switching it makes
+  every file stale, so text indexed under the old rule is read again.
 
 If the current version differs, the file is **stale**: the Sources page shows the blue bar "N files were read by an
 older version. Read again". Pressing it (`POST /api/documents/reread-stale`, or the per-file re-read) queues those
