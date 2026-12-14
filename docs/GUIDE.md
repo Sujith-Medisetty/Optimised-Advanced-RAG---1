@@ -122,8 +122,8 @@ src/rag/
   search/           searcher (the retrieval pipeline), RRF fusion, rerankers
   store/            SQLite and Postgres manifest + embedding cache; per-document locks
   security/         secret scanning and redaction
-  eval/             retrieval metrics (golden.py), the answer-evaluation system, the parse check and the
-                    regression check's rules (gate.py) (section 13)
+  eval/             retrieval metrics (golden.py), the answer-evaluation system, the parse check, the
+                    regression check's rules (gate.py) and the index check (index_check.py) (sections 13, 14)
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
@@ -912,7 +912,7 @@ default, help text. Every setting has a one-line explanation on the page.
 | Who | Sections |
 |---|---|
 | Each person | Your model · Answers · Your service keys · Summaries and tests |
-| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · People and storage |
+| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · People, storage and limits |
 
 **Model fields** (model, summary model, judge model) are one box each:
 
@@ -1038,12 +1038,12 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 | Phase | Done | Main result |
 |---|---|---|
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
-| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page |
+| **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text); embedding cost and fast-vs-exact search (section 14) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page; fast search finds 99.97% of what exact search finds |
 | **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises; citation accuracy | Golden-v1 50 of 50 on Sonnet 5.5; faithfulness ~0.93; every "not in the document" trap refused; false premises corrected; citations shown 98–100% correct |
 | **3 · Agent** | Agent metrics (section 13.11) | Sonnet 5.5: 2 steps per answer in the middle, never out of lookups, 0–2% wasted searches |
-| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid; dependency scan | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination; no unaccepted known hole in a library |
+| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid; dependency scan; tools change nothing; per-person daily limits | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination; no unaccepted known hole in a library |
 | **5 · Operations** | Failure drills; backup and restore drill (section 14) | The app recovers from a search-database outage, a restart and a model outage with nothing half-saved; a backup of the live data restored every count exactly |
-| **6 · Make it permanent** | Scorecard; regression check (section 13.12) | v17 passes the check against v12; v12's safety run fails it, as it should |
+| **6 · Make it permanent** | Scorecard; regression check; runs made on an older index marked (section 13.12) | v17 passes the check against v12; v12's safety run fails it, as it should |
 
 Also done: off-topic requests declined (item 28) and the judge setup (item 33). Dropped by the owner: the golden set
 stops at 50 questions, no second judge (RAGAS is the second opinion), no embedding-model comparison, no DeepEval
@@ -1081,9 +1081,9 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 | Phase | Items |
 |---|---|
-| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
+| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations |
 | 3 | Spreadsheet questions; parser consistency; messy PDFs |
-| 4 | Promptfoo red-team run |
+| 4 | Promptfoo red-team run; a poisoned-document test (needs answers: the next keyed run) |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load |
 | 6 | Langfuse tracing |
 | 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, web search and MCP evals, memory, go/no-go targets, a pilot |
@@ -1563,6 +1563,7 @@ Highlights:
 - the permission matrix, isolation (no tool lets the model choose whose files it sees; a table query cannot open
   another file), the scorer's rules, a chat across two replacements;
 - the failure drills (`test_failure_drills.py`) and the backup drill (`test_backup_drill.py`), section 14;
+- every assistant tool changes nothing, write attempts through SQL included (`test_tools_read_only.py`);
 - this guide (every setting and route listed).
 
 Never run two pytest processes at once (they share Qdrant); `pytest -n 8 --dist loadfile` takes about 20 minutes. CI
@@ -1815,6 +1816,13 @@ page to share). No model, no keys.
 
 Archived runs and runs still going are never shown. "–" means the run was not citation-checked, or no prices are set.
 
+**Made on an older index.** Every run records the index it measured (`index_state` in `eval/agent_eval.py`): for each
+file in its scope, the saved version, the parser and how the file was cut (passage sizes, tokenizer, pipeline
+revision), plus the embedding setup, as one short code. When the same files were since read again, cut into another
+passage size or embedded with another model, the run's date shows **"older index"** and a note at the top names the
+sets: run them again to measure the change. A run scoped to one file is not marked when another file changes. Runs
+made before 2026-12-14 did not record it and show nothing.
+
 #### The regression check
 
 One command before a change goes live (`scripts/regression_gate.py`, rules in `eval/gate.py`):
@@ -1843,6 +1851,11 @@ One command before a change goes live (`scripts/regression_gate.py`, rules in `e
 | Median time | | more than 1.5× slower |
 | Search: first right / MRR | more than 5 points / 0.03 lower | |
 
+After a change to the index (to-do 30), the check says so: "the earlier run was made before the index changed: this
+measures the change itself". The re-index path itself is tested without keys: a new embedding model asks first,
+re-embeds every file into a new collection and search works on it (`test_settings.py`); a new passage size re-reads
+the files (`test_indexer_features.py`); the index code changes exactly when that happens (`test_index_change.py`).
+
 **Proven on the stored runs (2026-12-14):** v17 against v12 on Golden-v1 and safety passes; v12's safety run against
 v17 fails (32 of 33, the quoted code), exit code 1.
 
@@ -1864,11 +1877,12 @@ a command (which would start the index over):
 | `user-passwd EMAIL [--must-change]` | Set a password; signs the person out everywhere. |
 | `index [PATH…]` | Change check → parse → chunk → diff → embed what changed → write. Deleted files are pruned (`--no-prune` keeps them). |
 | `rebuild-keywords` | Rewrite every keyword vector with the current tokenizer (no parsing, no API call). |
-| `reconcile` | Repair drift between the manifest and the index. |
+| `reconcile` | Repair drift between the manifest and the index (needs no key: it uses stored vectors). |
 | `search`, `tool`, `status` | Query the index, call one tool by name, show what is indexed. |
 | `scan`, `route`, `parse`, `chunks`, `diff` | Dry-run and inspect each pipeline stage. |
 | `parse-check [NAME…] [--private]` | Check indexed documents' parses against their own text (section 13.9; no API call). |
 | `gc` | Delete cached vectors no file uses or holds (not while indexing). Needs no key. |
+| `index-check [--sample 300] [--k 10] [--graph]` | Embedding cost and speed from the uploads, and how much of what exact search finds the fast search finds (below). Needs no key. |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
 | `backup DEST [--verify]`, `restore SRC [--force]` | Back up or restore everything in `data/` (below). `--verify` checks a backup without restoring it. |
@@ -1912,6 +1926,21 @@ verified in 3 s, restored in 36 s; every count identical (people, chats, files, 
 **Cost alert.** *Flag an answer that costs more than (USD)* (Settings → Your model, needs the prices): an answer over it
 shows a warning under it, and the server log records it.
 
+**Daily limits per member** (Settings → People, storage and limits; 0 = no limit, the default). *Questions each member
+may ask a day* and *Model tokens each member may use a day* count the last 24 hours per person, in their own table
+(`chat_use`), so deleting a chat gives nothing back; a stopped answer counts the tokens it used. A question past a
+limit is refused (429) with when the next one is allowed. Admins have no limit. Together with the lookup limit per
+answer and the 8 answer slots, one person or a stuck loop cannot run up the bill.
+
+**Embeddings and index** (`rag index-check`, `eval/index_check.py`, no keys). Embedding cost and speed come from the
+Pipeline page's records of every upload; the search check takes 300 stored passages as questions and compares
+Qdrant's fast search (an HNSW graph) with exact search, in the whole index and in each person's filtered view.
+**Measured (2026-12-14):** 5,186 passages embedded, 1.34M tokens, 259 tokens a passage, 43 passages a second, about
+659k tokens per 1,000 PDF pages (dollars once *Voyage embedding price* is set). Today's index is small enough that
+Qdrant searches it exactly (100%). On a copy forced to use the graph (`--graph`, deleted afterwards), fast search
+finds 99.97% of what exact search finds (members' filtered views 99.93%; 299 of 300 searches identical). So the index
+can grow well past today's size before the fast search costs accuracy.
+
 **Where to look when something is wrong.** The Pipeline page (each file's steps, times and the failing reason), the
 activity view of an answer (every model call, tool call and result), and the server log. Common errors:
 
@@ -1921,6 +1950,7 @@ activity view of an answer (every model call, tool call and result), and the ser
 | 415 "… files are not supported" | `.eml`, `.xls` or another unsupported type. |
 | 409 "This file is being processed right now" (replace: "That file is still being processed") | Replace, re-read or delete while `queued` or `indexing`. |
 | 429 "The assistant is busy" | All 8 answer slots are taken. |
+| 429 "You have asked … in the last 24 hours" | A member reached a daily limit (Settings → People, storage and limits). |
 | A file `failed` with a rate-limit reason | Voyage without a payment method allows few requests a minute; *Try again* reuses everything already paid for. |
 | "cannot read table …" | Damaged file or not really a table (for example an `.xlsx` that is another format). |
 
@@ -1931,7 +1961,8 @@ activity view of an answer (every model call, tool call and result), and the ser
   `tests/test_settings_apply.py`, then run `PYTHONPATH=src python scripts/guide_appendix.py` and paste its output over
   the appendices.
 - **Add a tool:** a method on `Tools` (it runs as the viewer, reads only through `_visible` / `_flt`, and never takes
-  a user, owner or group parameter; file-changing tools go on `FileTools`), its name in `TOOL_NAMES` (`api/agent.py`), a mention in a **new prompt version**, `annotate` support if
+  a user, owner or group parameter; file-changing tools go on `FileTools`), its name in `TOOL_NAMES` (`api/agent.py`), a call in `tests/test_tools_read_only.py` (it fails until the tool is
+  proven to change nothing), a mention in a **new prompt version**, `annotate` support if
   it returns evidence, and `build_server` in `mcp_server.py` if outside agents should have it.
 - **Add a file type:** `discovery/classify.py`, `UploadManager.check_type` (`api/uploads.py`), and a route in
   `parsing/router.py` if a parser must read it; tables go through `tables.py`.
@@ -1982,10 +2013,12 @@ activity view of an answer (every model call, tool call and result), and the ser
 - **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the assistant
   searching again after reading the first one. It misses one when it does not notice a step is missing (the Ramayana
   answer that merged two events). A link graph was tried for this and removed (EXPERIMENT-LOG, 2026-12-13).
-- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): parse quality of tables cell by cell and of
-  scanned pages (text is checked, section 13.9), a first measured citation-quality run (section 13.10), a Promptfoo red-team run, a regression gate that re-runs the sets on
-  every change, and **Langfuse** for tracing real requests (Cloud for public test documents, self-hosted before any
-  private one; not the evaluation gate); evals for live web search (once built) and MCP.
+- **What is next** (`docs/TODO-FUTURE.md`, `docs/EVAL-COVERAGE.md`): one combined test run on the owner's keys
+  (spreadsheet questions, follow-up questions, a file replaced mid-chat, conflicting versions, multi-step calculations,
+  a poisoned document, answer speed), parse quality of tables cell by cell and of scanned pages (text is checked,
+  section 13.9), a Promptfoo red-team run, a load test, and **Langfuse** for tracing real requests (Cloud for public
+  test documents, self-hosted before any private one; not the evaluation gate); evals for live web search (once built)
+  and MCP.
 
 ---
 
@@ -2059,6 +2092,8 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Accounts** (admins) | | | | |
 | Who can create an account | `signup_mode` | admin | closed | Admins can always add people themselves from the People page. |
 | Storage for each member's own files (MB) | `member_storage_mb` | admin | 500 | Counts personal files only (chat attachments included); company files, which only admins add, have no limit. A file that does not fit what is left is refused with how much is left, and a replaced file's old size is given back. Lowering it keeps files already stored but stops new ones. 0 = no limit. |
+| Questions each member may ask a day | `member_questions_per_day` | admin | 0 | Counted over the last 24 hours, per person; deleting a chat does not give its questions back. A question past it is refused with when the next one is allowed. Admins have no limit. 0 = no limit. |
+| Model tokens each member may use a day | `member_tokens_per_day` | admin | 0 | What the model reads and writes for the member's answers over the last 24 hours (a stopped answer counts what it used). Once reached, new questions wait until older ones are a day old. Admins have no limit. 0 = no limit. |
 
 ## Appendix B · Web routes
 

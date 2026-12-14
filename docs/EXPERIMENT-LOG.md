@@ -634,3 +634,28 @@ by the optional RAGAS extra, no fix released) accepted. Result: no unaccepted fi
 **Regression check on stored runs** (`scripts/regression_gate.py --compare`): v17 Golden-v1 and safety
 (`20261213-231512-768b`, `20261213-231126-4a7e`) against v12: **passed** (Golden-v1 100% → 100%, citations correct
 99% → 99%; safety 97% → 100%). v12 safety against v17: **failed** (32 of 33, the quoted code), exit code 1.
+
+## 2026-12-14 · Embeddings and index, tools read-only, daily limits, change regression (no keys)
+**Embedding cost and speed** (`rag index-check`, from the Pipeline page's records of 40 uploads): 5,186 passages,
+1,341,852 tokens, 119.8 s (1,075 passages reused from the cache): 259 tokens a passage, 43 passages a second, about
+659k tokens per 1,000 PDF pages (1,789 pages). No price is set, so no dollars.
+
+**Fast vs exact search** (300 stored passages as questions, top 10, the query's own passage left out):
+
+| Index | Whole index | Admin's view | Members' views | Time, fast vs exact |
+|---|---|---|---|---|
+| Today (5 segments of about 4.6 MB, under Qdrant's 10 MB graph threshold) | 100% | 100% | 100% | about 1.2-1.4 ms both: every search is exact |
+| A temporary copy forced to use the graph (`--graph`, deleted afterwards) | 99.97% (299 of 300 identical, worst 90%) | 99.97% | 99.93% | 1.23 ms vs 1.62 ms in filtered views |
+
+Decision: nothing to change; the default graph settings (m 16, ef_construct 100) keep accuracy as the index grows.
+Also found: `rag reconcile` asked for a Voyage key it does not need, which would have broken the documented restore
+path; fixed (it opens the app without keys, like the web app).
+
+**Tools change nothing** (`tests/test_tools_read_only.py`): every tool called, 20 SQL write attempts refused, every
+stored file, the manifest, the vector cache and the index unchanged. Making one tool append to a file fails the test.
+
+**Daily limits per member**: questions and model tokens per 24 hours, counted apart from the chats, admins exempt.
+
+**Change regression** (to-do 30): runs record the index state of their files; the Scorecard marks a run made on an
+older index, and the regression check says when it compares before and after a change. Ignoring every per-file detail
+in that record fails `tests/test_index_change.py`.

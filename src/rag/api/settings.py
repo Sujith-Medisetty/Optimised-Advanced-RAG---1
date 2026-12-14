@@ -1,5 +1,5 @@
 """Settings kept in the database: what each person brings (their model, key, preferences) and what an admin sets for
-the whole workspace (rules only: embedding model, parsers, search tuning, who may sign up, code folders).
+the whole workspace (rules only: embedding model, parsers, search tuning, who may sign up, members' limits).
 
 Nobody shares credentials: every person, members and admins alike, brings their own model key and their own Voyage
 and LlamaParse keys. The workspace only decides WHICH services are used, never pays for them.
@@ -229,6 +229,14 @@ SPECS: list[Spec] = [
          "limit. A file that does not fit what is left is refused with how much is left, and a replaced file's old "
          "size is given back. Lowering it keeps files already stored but stops new ones. 0 = no limit.", "Accounts",
          lo=0, hi=1000000, integer=True, default=500),
+    Spec("member_questions_per_day", "workspace", "number", "Questions each member may ask a day",
+         "Counted over the last 24 hours, per person; deleting a chat does not give its questions back. A question "
+         "past it is refused with when the next one is allowed. Admins have no limit. 0 = no limit.", "Accounts",
+         lo=0, hi=100000, integer=True, default=0),
+    Spec("member_tokens_per_day", "workspace", "number", "Model tokens each member may use a day",
+         "What the model reads and writes for the member's answers over the last 24 hours (a stopped answer counts "
+         "what it used). Once reached, new questions wait until older ones are a day old. Admins have no limit. "
+         "0 = no limit.", "Accounts", lo=0, hi=1000000000, integer=True, default=0),
 ]
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
 _URL_OK = {"http", "https"}

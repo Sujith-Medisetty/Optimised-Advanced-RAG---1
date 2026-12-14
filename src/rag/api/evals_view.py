@@ -13,6 +13,7 @@ import json
 import sqlite3
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -133,7 +134,8 @@ def _params(run: dict[str, Any]) -> dict[str, Any]:
             "split": rp.get("split"), "setup": rp.get("setup", ""), "overrides": rp.get("overrides", {}),
             "files": rp.get("files", 0), "groups": rp.get("groups", []), "repeats": run["repeats"],
             # answers: the assistant answered; search: one search per question, no model (search-only test)
-            "mode": fp.get("mode") or rp.get("mode") or "answers", "top_k": fp.get("top_k")}
+            "mode": fp.get("mode") or rp.get("mode") or "answers", "top_k": fp.get("top_k"),
+            "index": fp.get("index")}  # which index the run measured (agent_eval.index_state); None before 2026-12-14
 
 
 def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[str, Any]]:
@@ -178,12 +180,18 @@ def as_live(params: dict[str, Any], live: Settings) -> bool:
     return True
 
 
-def score_row(store: AdminStore, row: dict[str, Any]) -> dict[str, Any]:
+IndexNow = Callable[[list[str]], str]  # the index state of these files today (agent_eval.index_state)
+
+
+def score_row(store: AdminStore, row: dict[str, Any], index_now: IndexNow | None = None) -> dict[str, Any]:
     """One run's line on the scorecard (`row` from list_runs): its search numbers for a search-only run, else its
-    answer numbers. The regression check (eval/gate.py) compares two of these."""
+    answer numbers. The regression check (eval/gate.py) compares two of these. `index_changed`: its files were read
+    again, cut differently or embedded with another model since the run (None: not recorded, runs before 2026-12-14)."""
+    idx = row["params"].get("index")
+    changed = (idx["state"] != index_now(idx["docs"])) if idx and index_now else None
     base = {"set": row["set"], "run": row["id"], "label": row["label"], "created": row["created"],
             "model": row["params"].get("model"), "prompt": row["params"].get("prompt"), "judge": row["judge"],
-            "pinned": PIN in row["tags"]}
+            "pinned": PIN in row["tags"], "index_changed": changed}
     if row["search"]:
         return {**base, "kind": "search", **row["search"]}
     s = row["summary"]
@@ -196,7 +204,8 @@ def score_row(store: AdminStore, row: dict[str, Any]) -> dict[str, Any]:
             "citation_precision": c["precision"] if c else None, "citation_recall": c["recall"] if c else None}
 
 
-def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = frozenset()) -> dict[str, Any]:
+def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = frozenset(),
+                  index_now: IndexNow | None = None) -> dict[str, Any]:
     """The scorecard: for each question set, the answer run and the search-only run to show (archived runs left out):
     the newest one tagged `scorecard`, else the newest finished run made with the app as it works now (experiments
     that changed a setting are skipped). With the numbers asked about first and the run each comes from. `exclude`:
@@ -207,7 +216,7 @@ def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = f
     for row in pinned + [r for r in rows if PIN not in r["tags"] and as_live(r["params"], live)]:
         key = (row["set"], "search" if row["search"] else "answers")
         if key not in picked:
-            picked[key] = score_row(store, row)
+            picked[key] = score_row(store, row, index_now)
     return {kind: [picked[k] for k in sorted(picked) if k[1] == want]
             for kind, want in (("answers", "answers"), ("search", "search"))}
 
@@ -236,6 +245,10 @@ def scores_markdown(card: dict[str, Any]) -> str:
         mrr = "–" if x.get("mrr") is None else f"{x['mrr']:.2f}"
         lines.append(f"| {x['set']} | {pct(x.get('hit@1'))} | {pct(x.get('hit@5'))} | {mrr} "
                      f"| {x['label']} ({day(x['created'])}) |")
+    stale = [r["set"] for k in ("answers", "search") for r in card[k] if r.get("index_changed")]
+    if stale:
+        lines += ["", f"**Made on an older index:** {', '.join(sorted(set(stale)))}. Their files were read again, cut "
+                  "differently or embedded with another model since: run the regression check to measure the change."]
     lines += ["", "Also proven on every code change, without a model: the permission matrix (nobody reaches another "
               "person's private files), the failure drills, backup and restore, and the dependency scan."]
     return "\n".join(lines) + "\n"

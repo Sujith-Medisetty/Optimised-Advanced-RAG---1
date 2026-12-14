@@ -38,7 +38,7 @@ from rag.api.vault import load_box
 from rag.app import App, build_app, doc_id_for, embedding_identity, pipeline_versions
 from rag.config import Settings
 from rag.eval import parse_check, qsets, setups
-from rag.eval.agent_eval import missing_files
+from rag.eval.agent_eval import index_state, missing_files
 from rag.eval.jobs import (
     EvalJobs,
     JobError,
@@ -63,6 +63,7 @@ log = logging.getLogger(__name__)
 COOKIE = "rag_session"
 CSRF_HEADER = ("x-requested-with", "rag-ui")
 MAX_CHATS_AT_ONCE = 8
+DAY = 86400.0
 INTERRUPTED = "The answer was interrupted because the app restarted. Ask again."
 SIGNUPS_PER_HOUR = 5  # per network address, so nobody can flood the approval list or fill the disk
 # The page loads nothing from anywhere else, so a hostile document cannot make the browser send data out through an
@@ -466,6 +467,7 @@ class AnswerEvents:
     failure: str = ""
     marks: list[tuple[str, str]] = field(default_factory=list)
     alert_usd: float | None = None  # the person's "flag an answer that costs more than"
+    tokens: int = 0  # model tokens read and written so far, a stopped answer included (per-person daily limit)
 
     def take(self, ev: dict[str, Any], c: Ctx, conv: str, spent: Any) -> dict[str, Any]:
         """Note one agent event and return what the browser is sent for it."""
@@ -473,7 +475,9 @@ class AnswerEvents:
             if ev["upto"] is not None:
                 c.db.set_conversation_summary(conv, ev["summary"], ev["upto"])
             return {"type": "compacted", "folded": ev["folded"]}
-        if ev["type"] == "tool":
+        if ev["type"] == "model_call":
+            self.tokens += int(ev.get("input_tokens") or 0) + int(ev.get("output_tokens") or 0)
+        elif ev["type"] == "tool":
             self.trace[ev["id"]] = {"id": ev["id"], "name": ev["name"], "input": ev["input"]}
         elif ev["type"] == "tool_result":
             self.trace[ev["id"]].update(ok=ev["ok"], ms=ev["ms"], summary=ev["summary"],
@@ -491,6 +495,27 @@ class AnswerEvents:
         elif ev["type"] == "error":
             self.failure = ev["message"]
         return ev
+
+
+def chat_limit_note(c: Ctx, user: User, now: float | None = None) -> str | None:
+    """Why this member may not ask now, under the workspace's daily limits (None: they may). Admins have no limit."""
+    if user.is_admin:
+        return None
+    most_q = int(c.prefs.workspace_value("member_questions_per_day") or 0)
+    most_t = int(c.prefs.workspace_value("member_tokens_per_day") or 0)
+    if not most_q and not most_t:
+        return None
+    now = now or time.time()
+    asked, used, first = c.db.chat_use(user.id, now - DAY)
+    if most_q and asked >= most_q:
+        what = f"asked {asked} questions"
+    elif most_t and used >= most_t:
+        what = f"used {used:,} model tokens"
+    else:
+        return None
+    wait = max(60.0, (first or now) + DAY - now)
+    when = f"{wait / 3600:.0f} hours" if wait >= 5400 else f"{max(1, round(wait / 60))} minutes"
+    return f"You have {what} in the last 24 hours, the most this workspace allows. You can ask again in about {when}."
 
 
 def memory_events(c: Ctx, user: User, message: str, marks: list[tuple[str, str]]) -> Iterator[str]:
@@ -987,6 +1012,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 raise HTTPException(400, "An attached file was not found. Upload it again.")
         if cid and (running := c.runs.get(cid, user.id)) is not None and not running.finished:
             raise HTTPException(409, "This chat is still answering. Wait for it, or press Stop.")
+        if (over := chat_limit_note(c, user)) is not None:
+            raise HTTPException(429, over)
         first_line = body.message.strip().splitlines()[0]  # never empty: blank messages are refused by ChatBody
         # the slot is taken last, and every way out before the answer thread owns it gives it back
         if not c.chat_slots.acquire(blocking=False):
@@ -1020,6 +1047,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
 
         def stream() -> Iterator[str]:
             asked = answered = False
+            use_id: int | None = None
+            got = AnswerEvents()
             try:
                 started = time.time()
                 summary, upto = c.db.conversation_summary(conv)
@@ -1038,6 +1067,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     **({"notice": notice.text, "notice_ui": notice.ui, "notice_for": notice.message_ids,
                         "notice_at": started} if notice else {})})
                 asked = True
+                use_id = c.db.count_question(user.id)
                 yield sse({"type": "conversation", "id": conv})
                 yield from start_naming(prior)
                 yield from wait_for_files(c, user, body.attachments)
@@ -1080,6 +1110,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     c.db.add_message(conv, "assistant", {"text": "", "error": message + " Ask again."})
                 yield sse({"type": "error", "message": message})
             finally:
+                if use_id is not None and got.tokens:
+                    c.db.add_chat_tokens(use_id, got.tokens)
                 c.chat_slots.release()
 
         def work() -> None:
@@ -1717,7 +1749,10 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         """The newest finished run of each question set, answers and search: the numbers to show someone."""
         store = with_store(request)
         try:
-            card = evals_view.latest_scores(store, ctx_of(request).settings)
+            rag = ctx_of(request).rag
+            card = evals_view.latest_scores(
+                store, ctx_of(request).settings,
+                index_now=lambda docs: index_state(rag.manifest, frozenset(docs), rag.identity)["state"])
         finally:
             store.close()
         if format == "md":

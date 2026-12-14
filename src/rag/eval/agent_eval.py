@@ -12,6 +12,7 @@ Two parts:
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import subprocess
 import time
@@ -243,6 +244,22 @@ def estimate(n_questions: int, repeats: int, avg_tokens: float | None) -> dict[s
 
 
 # ------------------------------------------------------------------------------------------ the live path
+def index_state(manifest: Any, only_docs: frozenset[str] | None, identity: str) -> dict[str, Any]:
+    """Which index a run measured (to-do 30): for each file in its scope, the saved version and how it was read and cut
+    (`pipeline_version`: normalizer, passage sizes, tokenizer, embedding model, pipeline revision), plus the embedding
+    setup. The same files read again with a new passage size, a new parser or a new embedding model give another
+    `state`, so the scorecard and the regression check can tell a run made on an older index."""
+    docs = sorted(only_docs if only_docs is not None else manifest.doc_ids())
+    parts = [identity]
+    for doc_id in docs:
+        found = manifest.get_doc(doc_id)
+        if found:
+            meta, version = found
+            parts.append(f"{doc_id}:{version}:{meta.file_hash}:{meta.parser}:{meta.parser_version}:"
+                         f"{meta.pipeline_version}")
+    return {"docs": docs, "state": hashlib.sha1("\n".join(parts).encode()).hexdigest()[:12]}
+
+
 def make_fingerprint(setup: Any, settings: Settings, prompt_version: str, commit: str) -> dict[str, Any]:
     """What this run measured, from an allow-list: model and search settings, never a key or a URL with a password."""
     return {
@@ -449,8 +466,9 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         return locate(q, docs)
 
     root = Path(__file__).resolve().parents[3]
-    return LiveAgent(answer, make_fingerprint(setup, effective, system_prompt(version=prompt_version)[1],
-                                              git_commit(root)),
+    fp = {**make_fingerprint(setup, effective, system_prompt(version=prompt_version)[1], git_commit(root)),
+          "index": index_state(rag.manifest, only_docs, rag.identity)}
+    return LiveAgent(answer, fp,
                      effective.search_rerank_candidates, close, locate_evidence)
 
 
@@ -592,5 +610,6 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
                                                        "chunk_overlap_ratio", "chunker_version")},
           "voyage_rerank_price": effective.voyage_rerank_price_per_mtok,
           "voyage_embed_price": effective.voyage_embed_price_per_mtok,
-          **({"index_copy": effective.qdrant_collection} if index_copy else {})}
+          **({"index_copy": effective.qdrant_collection} if index_copy else
+             {"index": index_state(rag.manifest, only_docs, rag.identity)})}
     return LiveSearch(answer, record, fp, effective.search_rerank_candidates, close)

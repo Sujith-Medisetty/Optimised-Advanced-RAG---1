@@ -52,7 +52,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       { id: "search", title: "Search", hint: "The reranker, and how passages are found, combined and handed to the assistant.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
       { id: "passages", title: "Passages and safety", hint: "How files are cut into passages, and what happens to passwords found in them.", scope: "workspace", open: false, has: (i) => ["Passages", "Safety"].includes(i.group) },
       { id: "prices", title: "Prices (for cost display)", hint: "Voyage and LlamaParse prices, so answers and file uploads show what they cost. Empty = tokens only, never a guessed price.", scope: "workspace", open: false, has: (i) => i.group === "Prices" },
-      { id: "people", title: "People and storage", hint: "Who can sign up, and how much each member may store.", scope: "workspace", open: false, has: () => true },
+      { id: "people", title: "People, storage and limits", hint: "Who can sign up, how much each member may store, and how much each member may ask a day.", scope: "workspace", open: false, has: () => true },
     ];
     const secs: Sec[] = defs.map((d) => ({ id: d.id, title: d.title, hint: d.hint, scope: d.scope, open: d.open, rows: [] }));
     for (const i of [...(view?.user ?? []), ...(view?.workspace ?? [])]) {

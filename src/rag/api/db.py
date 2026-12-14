@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, role TEXT NOT NULL,
   body TEXT NOT NULL, created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS msg_conv ON messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS chat_use (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, at REAL NOT NULL, tokens INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS chat_use_user ON chat_use(user_id, at);
 """
 
 
@@ -195,6 +198,7 @@ class AppDB:
         self._run("DELETE FROM conversations WHERE user_id = ?", (uid,))
         self._run("DELETE FROM app_settings WHERE scope = ?", (uid,))
         self._run("DELETE FROM user_notes WHERE user_id = ?", (uid,))
+        self._run("DELETE FROM chat_use WHERE user_id = ?", (uid,))
         self._run("DELETE FROM runs WHERE user_id = ? AND upload_id IN (SELECT id FROM uploads WHERE owner_id = ?)",
                   (uid, uid))
         self._run("DELETE FROM users WHERE id = ?", (uid,))
@@ -420,6 +424,25 @@ class AppDB:
         self._run("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",
                   (cid, role, json.dumps(body, default=str), now))
         self._run("UPDATE conversations SET updated=? WHERE id=?", (now, cid))
+
+    # ------------------------------------------------------------------- chat use (per-person daily limits)
+    # One row per question, kept apart from the chats so deleting a chat does not give its questions back. Only the
+    # last day counts; rows older than two days are removed as new ones come in.
+    def count_question(self, user_id: str) -> int:
+        now = time.time()
+        with self._lock:
+            row_id = self._conn.execute("INSERT INTO chat_use (user_id, at) VALUES (?, ?)", (user_id, now)).lastrowid
+            self._conn.execute("DELETE FROM chat_use WHERE at < ?", (now - 2 * 86400,))
+        return int(row_id or 0)
+
+    def add_chat_tokens(self, row_id: int, tokens: int) -> None:
+        self._run("UPDATE chat_use SET tokens = tokens + ? WHERE id = ?", (tokens, row_id))
+
+    def chat_use(self, user_id: str, since: float) -> tuple[int, int, float | None]:
+        """Questions asked and model tokens used since `since`, and when the oldest of those questions was asked."""
+        r = self._one("SELECT COUNT(*) AS n, COALESCE(SUM(tokens), 0) AS t, MIN(at) AS first FROM chat_use "
+                      "WHERE user_id = ? AND at >= ?", (user_id, since))
+        return (int(r["n"]), int(r["t"]), r["first"]) if r else (0, 0, None)
 
     def close_unanswered(self, error: str) -> int:
         """Give every chat whose last message is a question an error reply: its answer was being written when the

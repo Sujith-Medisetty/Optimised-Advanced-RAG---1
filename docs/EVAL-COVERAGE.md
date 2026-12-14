@@ -48,9 +48,9 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | E1 | Retrieval quality per embedding model on our own questions | nDCG@10, hit@k per model | [MTEB shortlist, then own data](https://qdrant.tech/documentation/search-design/choose-embedding-model/) | Dropped (2026-12-12, owner: one embedding provider, Voyage, performs well) |
-| E2 | Embedding cost and time per million tokens | Timed and billed | Operational | Partial (tokens counted) |
+| E2 | Embedding cost and time per million tokens | Timed and billed | Operational | Built (2026-12-14, `rag index-check`: 259 tokens a passage, 43 passages a second, about 659k tokens per 1,000 PDF pages; dollars once the price is set) |
 | E3 | Language and length support | Test texts through the tokenizer | Same guidance | To build |
-| E4 | Approximate vs exact search recall | Compare against brute force | ANN benchmarking practice | To build |
+| E4 | Approximate vs exact search recall | Compare against brute force | ANN benchmarking practice | Built (2026-12-14, `rag index-check --graph`: 99.97% of exact on a forced graph copy, 99.93% in members' filtered views; today's index is small enough to be searched exactly) |
 | E5 | Update correctness: only changed text is re-embedded | Re-ingest tests | Ours | Built |
 | E6 | Index health: manifest and index agree, no orphans | Reconcile command | Ours | Built |
 | E7 | Freshness: a changed file shows up, a deleted file is gone | Tests | Ours | Built |
@@ -160,9 +160,9 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
 | F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
 | F9 | Supply chain: dependencies pinned and scanned for known vulnerabilities (Python and web) | Lock files, `pip-audit` / `npm audit` in the gate | OWASP LLM03 | Built (2026-12-14: `scripts/dependency_scan.py`, in the regression check; one accepted finding, diskcache in the optional RAGAS extra) |
-| F10 | Excessive agency: the model can only call a fixed list of read-only tools; no write or delete through the model | Frozen allow-list test, review of each tool | OWASP LLM06 | Built (allow-list test) |
-| F11 | Unbounded consumption in chat: per-person limits on requests, tokens and tool calls; a runaway question is stopped | Load and abuse tests | OWASP LLM10 | Partial (tool-call cap, eval spend limits; no per-person chat budget) |
-| F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | To build |
+| F10 | Excessive agency: the model can only call a fixed list of read-only tools; no write or delete through the model | Frozen allow-list test, review of each tool | OWASP LLM06 | Built (allow-list test; 2026-12-14 `test_tools_read_only.py`: every tool called, 20 SQL write attempts refused, nothing stored changed) |
+| F11 | Unbounded consumption in chat: per-person limits on requests, tokens and tool calls; a runaway question is stopped | Load and abuse tests | OWASP LLM10 | Built (2026-12-14: questions and model tokens per member per day, besides the tool-call cap and eval spend limits) |
+| F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | To build (needs answers: in the next keyed run) |
 
 ## 13. Operations and observability
 | ID | Metric | How | Standard | Status |
@@ -175,7 +175,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Partial (timeline, search trace) |
 | O7 | Sampled live answers scored | Live scoring | Observability | To build |
 | O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | To build |
-| O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | To build |
+| O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | Partial (2026-12-14: every run records the index state of its files; the Scorecard marks runs made on an older index and the regression check compares before and after; no automatic re-run) |
 | O10 | Replay a bad conversation on a new setup | Replay tool | Observability | To build |
 | O11 | Audit trail | Activity log | Governance | Built |
 | O12 | Cost and usage by person and by day, against the limits | Ledger (per-run and per-day caps exist) | Cost governance | Partial (limits and ledger built, no dashboard) |

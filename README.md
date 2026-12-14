@@ -29,13 +29,16 @@ diagrams, the design decisions, and every setting and web route in the appendice
       owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
 - [x] Failure drills (search database down mid-upload or mid-chat, restarts, model outages) and a full backup and
       restore of `data/`, checked on the live data
+- [x] Every assistant tool proven to change nothing (SQL write attempts included); daily question and token limits per
+      member; `rag index-check` (embedding cost, and the fast search finds 99.97% of what exact search finds); every
+      test run records which index it measured, so runs made before a re-index are marked
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
       effort); answer prompt v17 is the only version (a new one sits beside it only for its test run)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: a real Postgres server, a real
-      Qdrant server (the whole test suite, about 1,260 tests, and CI) and a live model check of two file replacements
+      Qdrant server (the whole test suite, about 1,290 tests, and CI) and a live model check of two file replacements
       in one chat (`scripts/live_freshness_check.py`)
 - [ ] Not verified: Azure and Cohere adapters (mocked HTTP only), OCR of scanned pages. Voyage and LlamaParse (the v2
       API with modes) are used with real keys in the app and evaluation runs, but the automated suite mocks their HTTP
@@ -54,7 +57,8 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag parse-check [NAME]           # check indexed documents' parses against their own text (no API calls)
 .venv/bin/rag diff OLD NEW                 # what an update would change (kept/added/removed)
 .venv/bin/rag index PATH [--no-prune]      # parse -> chunk -> diff -> embed only what changed -> write (deleted files are pruned)
-.venv/bin/rag reconcile                    # repair drift between the manifest and the search index
+.venv/bin/rag reconcile                    # repair drift between the manifest and the search index (no key)
+.venv/bin/rag index-check --graph          # embedding cost; fast vs exact search on a temporary copy (no key)
 .venv/bin/rag search "your question"       # hybrid search with citations (--debug shows why)
 .venv/bin/rag status                       # what is indexed
 .venv/bin/rag gc                           # delete cached vectors nothing uses any more
@@ -122,8 +126,7 @@ Changing a password or resetting it signs out every other device.
   * **Workspace** (admins) holds rules only: **embeddings** (provider, model, vector size, batch size, rate cap);
     **reranking** (provider and model); **parsing** (the LlamaParse mode: Fast, Cost effective, Agentic or Agentic
     Plus, and a page limit that keeps huge PDFs off the paid parser); **search tuning**; **indexing and safety** (what to do with passwords found in files, passage
-    sizes); **accounts** (who can sign up, storage per member); and **code folders** (checked when saved, applied
-    immediately, never copied or indexed).
+    sizes); and **accounts** (who can sign up; storage, questions and model tokens per member).
   * Changes apply immediately. A bad value is refused and nothing is left half-saved. Changing the embedding model
     or size is the one expensive change: vectors from different models cannot share an index, so the app asks first
     (not while files are still being processed), deletes the old index and its cached vectors, builds a new one and
@@ -138,7 +141,9 @@ Changing a password or resetting it signs out every other device.
 * **People** (admins). Who can create an account is an admin's choice: **Invite only** (default; admins add people),
   **Approval needed** (anyone can ask; each request lands in People for you to approve or reject; a rejected person
   has to ask again) or **Open** (anyone signs up and starts, bringing their own keys). Sign-ups are limited to 5 per
-  hour per address, and Settings (Accounts) caps each member's own storage (500 MB by default). From People an admin can turn someone's access off
+  hour per address. Settings (People, storage and limits) caps each member's own storage (500 MB by default) and,
+  if you set them, the questions and model tokens each member may use a day (admins have no limit; deleting a chat
+  gives nothing back). From People an admin can turn someone's access off
   (they are signed out at once and their data is kept), change their role, or **delete the person and everything of
   theirs**: account, saved keys, chats, personal files (also from the search index and disk); files they added for
   everyone stay. You cannot remove yourself or the last active admin. Email verification is not built in: in Open

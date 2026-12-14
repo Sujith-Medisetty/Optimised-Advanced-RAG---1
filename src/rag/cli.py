@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
 import sys
 import time
 from datetime import datetime
@@ -309,13 +310,73 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     """Compare the manifest and the search index in both directions and repair any drift."""
     from rag.app import build_app
 
-    app = build_app(workspace_settings())
+    # no key is held, as in the web app: rebuilding the index reuses the cached vectors; a vector missing from the
+    # cache would need a person's Voyage key and stops with that message instead of paying from the command line
+    app = build_app(workspace_settings(), deferred=True)
     try:
         r = app.writer.reconcile()
     finally:
         app.close()
     print(f"documents checked: {r.docs_checked}; stray chunks deleted: {r.strays_deleted}; "
           f"missing chunks restored: {r.missing_restored}; orphan documents removed: {r.orphan_docs_removed}")
+    return 0
+
+
+def cmd_index_check(args: argparse.Namespace) -> int:
+    """Embedding cost and time from the uploads, and how much Qdrant's fast approximate search misses compared with an
+    exact search, under each person's permission filter (to-do 1b.4). No model, no paid call."""
+    from rag.api.db import AppDB
+    from rag.app import build_app
+    from rag.eval.index_check import ann_recall, embedding_cost
+    from rag.index.base import SearchFilter
+    from rag.index.qdrant_index import QdrantIndex
+
+    s = workspace_settings()
+    db = AppDB(s.data_dir / "app.db")
+    try:
+        runs, people = db.runs(100_000), [u for u in db.users() if not u.disabled]
+    finally:
+        db.close()
+    cost = embedding_cost(runs, s.voyage_embed_price_per_mtok)
+    print(f"Embedding ({cost['files']} uploads that embedded something): {cost['passages']:,} passages, "
+          f"{cost['tokens']:,} tokens, {cost['seconds']} s; {cost['reused_from_cache']:,} vectors reused free")
+    if cost["passages"]:
+        print(f"  {cost['tokens_per_passage']} tokens per passage; {cost['passages_per_second']} passages per second")
+    if cost.get("tokens_per_1000_pages"):
+        print(f"  {cost['tokens_per_1000_pages']:,} tokens per 1,000 PDF pages ({cost['pages']:,} pages measured)")
+    if "usd" in cost:
+        print(f"  ${cost['usd']:.4f} in all; ${cost.get('usd_per_1000_pages', 0):.4f} per 1,000 PDF pages")
+    else:
+        print("  dollars: set the Voyage embedding price in Settings (no price is guessed)")
+    app = build_app(s, deferred=True)  # no key: nothing is embedded
+    try:
+        index = app.index
+        if not isinstance(index, QdrantIndex):
+            print("Approximate search: only the Qdrant index is approximate")
+            return 0
+        queries = index.sample_vectors(args.sample, seed=args.seed)
+        views: list[tuple[str, SearchFilter | None]] = [("the whole index (no filter)", None)]
+        views += [(f"{'admin' if u.is_admin else 'member'} {i}'s view",
+                   SearchFilter(acl_groups=("admin",) if u.is_admin else (), viewer=u.id))
+                  for i, u in enumerate(people, 1)]
+        def report(idx: QdrantIndex, title: str) -> None:
+            print(title)
+            for label, flt in views:
+                r = ann_recall(idx, queries, flt, k=args.k, label=label)
+                print(f"  {label}: {r.recall * 100:.2f}% of the exact results found (worst query "
+                      f"{r.worst * 100:.0f}%, {r.perfect} of {r.queries} identical); {r.ms_fast} ms fast vs "
+                      f"{r.ms_exact} ms exact")
+
+        n = f"top {args.k}, {len(queries)} stored passages as stand-in questions"
+        report(index, f"Approximate search as Qdrant runs it today ({n}):")
+        if args.graph:
+            copy = index.graph_copy(f"index_check_{secrets.token_hex(4)}")
+            try:
+                report(copy, "With the shortcut always on (a temporary copy, as a much bigger library would be):")
+            finally:
+                copy.drop()
+    finally:
+        app.close()
     return 0
 
 
@@ -844,6 +905,13 @@ def main(argv: list[str] | None = None) -> int:
     index.set_defaults(func=cmd_index)
     reconcile = sub.add_parser("reconcile", help="repair drift between the manifest and the search index")
     reconcile.set_defaults(func=cmd_reconcile)
+    ic = sub.add_parser("index-check", help="embedding cost and time, and approximate-search recall (no API calls)")
+    ic.add_argument("--sample", type=int, default=300, help="stored passages used as stand-in questions")
+    ic.add_argument("--k", type=int, default=10, help="how many results to compare")
+    ic.add_argument("--seed", type=int, default=0)
+    ic.add_argument("--graph", action="store_true",
+                    help="also measure on a temporary copy that always uses the approximate graph (then deleted)")
+    ic.set_defaults(func=cmd_index_check)
     search = sub.add_parser("search", help="search the index")
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=None)

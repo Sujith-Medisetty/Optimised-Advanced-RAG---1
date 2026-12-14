@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from rag.api import evals_view
@@ -106,3 +107,27 @@ def test_a_run_tagged_scorecard_is_shown_even_when_a_newer_one_exists(stack: Any
     store.close()
     row = as_user(stack, "admin").get("/api/evals/scorecard").json()["answers"][0]
     assert (row["run"], row["pinned"]) == (chosen, True)
+
+
+def test_the_scorecard_marks_a_run_made_on_an_older_index(stack: Any) -> None:
+    from rag.eval.agent_eval import index_state
+    from test_api import upload
+
+    _, ctx = stack
+    upload(as_user(stack, "admin"), ctx, "policy.md", "# Policy\n\nRefunds take 45 days.\n", "company")
+    ctx.uploads.wait_idle()
+    now = index_state(ctx.rag.manifest, None, ctx.rag.identity)
+    store = ResultStore(evals_view.store_path(ctx.settings.data_dir))
+    fresh = scored_run(store, "fresh", "Golden", ["pass"])
+    old = scored_run(store, "old", "Safety", ["pass"])
+    unknown = scored_run(store, "before recording", "Multi", ["pass"])  # made before runs recorded their index
+    for run, idx in ((fresh, now), (old, {"docs": now["docs"], "state": "000000000000"})):  # as a run records it
+        store._db.execute("UPDATE runs SET fingerprint = json_set(fingerprint, '$.index', json(?)) WHERE id = ?",
+                          (json.dumps(idx), run))
+    store._db.commit()
+    store.close()
+    admin = as_user(stack, "admin")
+    rows = {r["run"]: r for r in admin.get("/api/evals/scorecard").json()["answers"]}
+    assert (rows[fresh]["index_changed"], rows[old]["index_changed"], rows[unknown]["index_changed"]) == \
+        (False, True, None)
+    assert "Made on an older index:** Safety" in admin.get("/api/evals/scorecard?format=md").text

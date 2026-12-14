@@ -50,6 +50,8 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "voyage_batch_size": (32, lambda c: c.rag.settings.voyage_batch_size == 32),  # used when the embedder is Voyage
     "member_storage_mb": (7, lambda c: c.uploads.quota_mb == 7),
     "signup_mode": ("open", lambda c: c.prefs.workspace_value("signup_mode") == "open"),
+    "member_questions_per_day": (3, lambda c: c.prefs.workspace_value("member_questions_per_day") == 3),
+    "member_tokens_per_day": (5000, lambda c: c.prefs.workspace_value("member_tokens_per_day") == 5000),
 }
 # changing these re-embeds every file: asked first, so tested apart (see test_the_embedding_settings_...)
 REINDEX = {"embedder", "voyage_embed_model", "voyage_output_dimension", "hashing_dimension"}
@@ -165,6 +167,44 @@ def test_the_signup_rule_decides_who_can_create_an_account(stack: Any) -> None:
     assert anon.post("/api/auth/signup", json=body).json() == {"status": "pending"}
     put(admin, "workspace", signup_mode="open")
     assert anon.post("/api/auth/signup", json={**body, "email": "open@x.test"}).json()["status"] == "created"
+
+
+def test_daily_limits_stop_a_member_and_deleting_chats_does_not_reset_them(stack: Any) -> None:
+    """Scripted answers use 150 input and 30 output tokens per model call (test_api.says)."""
+    import time
+
+    _, ctx = stack
+    ctx.agent.factory = lambda setup, name: Scripted([says("Physical goods: 45 days [none]")])
+    ctx.agent.cfg.auto_title = False  # every model call here is an answer
+    admin, bob = as_user(stack, "admin"), as_user(stack, "bob")
+    for who in (admin, bob):
+        put(who, "user", api_key="sk-" "ant-api03-FAKE-KEY-123456", model_name="m")
+    assert put(admin, "workspace", member_questions_per_day=2).status_code == 200
+
+    def ask(who: Any, text: str = "refund window?") -> Any:
+        return who.post("/api/chat", json={"message": text})
+
+    for _ in range(2):
+        assert any(e["type"] == "final" for e in events(ask(bob)))
+    refused = ask(bob)
+    assert refused.status_code == 429 and "asked 2 questions in the last 24 hours" in refused.json()["detail"]
+    assert "about 24 hours" in refused.json()["detail"] or "about 23 hours" in refused.json()["detail"]
+    for conv in bob.get("/api/conversations").json()["conversations"]:  # deleting the chats gives nothing back
+        assert bob.delete(f"/api/conversations/{conv['id']}").status_code == 200
+    assert ask(bob).status_code == 429
+    assert any(e["type"] == "final" for e in events(ask(admin)))  # admins have no limit
+    bob_id = next(u.id for u in ctx.db.users() if u.email.startswith("bob"))
+    deadline = time.time() + 5  # an answer's tokens are added just after it ends
+    while ctx.db.chat_use(bob_id, 0)[1] < 2 * 180 and time.time() < deadline:
+        time.sleep(0.05)
+    asked, used, _ = ctx.db.chat_use(bob_id, time.time() - 86400)
+    assert asked == 2 and used == 2 * 180  # tokens of both answers counted
+    put(admin, "workspace", member_questions_per_day=0, member_tokens_per_day=300)  # now tokens decide
+    assert ask(bob).status_code == 429 and "used 360 model tokens" in ask(bob).json()["detail"]
+    put(admin, "workspace", member_tokens_per_day=0)
+    assert any(e["type"] == "final" for e in events(ask(bob)))  # 0 = no limit
+    ctx.db.delete_user(bob_id)
+    assert ctx.db.chat_use(bob_id, 0) == (0, 0, None)  # deleting a person removes their count too
 
 
 def test_only_admins_can_change_workspace_settings_and_members_cannot_see_them(stack: Any) -> None:

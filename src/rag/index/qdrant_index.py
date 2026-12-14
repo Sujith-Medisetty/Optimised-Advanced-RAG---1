@@ -155,10 +155,61 @@ class QdrantIndex:
         s = score if score is not None else getattr(point, "score", 0.0)
         return Hit(_cid(point.id), doc_id, ordinal, text, float(s or 0.0), p)
 
-    def search_dense(self, vector: Sequence[float], flt: SearchFilter | None, limit: int) -> list[Hit]:
+    def search_dense(self, vector: Sequence[float], flt: SearchFilter | None, limit: int,
+                     exact: bool = False) -> list[Hit]:
+        """Meaning search. Qdrant's index is approximate (HNSW); `exact` compares against every vector instead, to
+        measure how much the shortcut misses (eval/index_check.py), never in normal search."""
         res = self._c.query_points(self._collection, query=list(vector), using=DENSE, query_filter=_flt(flt),
-                                   limit=limit, with_payload=True)
+                                   limit=limit, with_payload=True,
+                                   search_params=m.SearchParams(exact=True) if exact else None)
         return [self._hit(p) for p in res.points]
+
+    def graph_copy(self, name: str, wait_s: float = 600.0) -> QdrantIndex:
+        """A copy of this collection in which Qdrant always uses its approximate graph. Below about 10 MB per segment
+        Qdrant searches every vector exactly, so a small index never shows what the shortcut misses; this copy does,
+        as a much bigger library would (eval/index_check.py). The caller drops it after use."""
+        import time
+
+        self._c.create_collection(
+            name, vectors_config={DENSE: m.VectorParams(size=self.dimension, distance=m.Distance.COSINE)},
+            hnsw_config=m.HnswConfigDiff(full_scan_threshold=10),  # KB: the graph is used, filtered searches too
+            optimizers_config=m.OptimizersConfigDiff(indexing_threshold=10, default_segment_number=1))  # one graph
+        for field_name in KEYWORD_FIELDS:
+            self._c.create_payload_index(name, field_name, m.PayloadSchemaType.KEYWORD)
+        offset = None
+        while True:
+            pts, offset = self._c.scroll(self._collection, limit=256, offset=offset, with_payload=True,
+                                         with_vectors=[DENSE])
+            batch = [m.PointStruct(id=p.id, vector={DENSE: p.vector[DENSE]}, payload=p.payload)
+                     for p in pts if isinstance(p.vector, dict) and DENSE in p.vector]
+            if batch:
+                self._c.upsert(name, batch, wait=True)
+            if offset is None:
+                break
+        copy = QdrantIndex(self.dimension, name, client=self._c)
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:  # the graph is built in the background
+            info = self._c.get_collection(name)
+            built, total = info.indexed_vectors_count or 0, info.points_count or 0
+            if info.status == m.CollectionStatus.GREEN and built >= total:
+                return copy
+            time.sleep(1)
+        copy.drop()
+        raise TimeoutError("the copy's search graph was not ready in time")
+
+    def sample_vectors(self, n: int, seed: int = 0) -> list[tuple[str, list[float]]]:
+        """`n` stored passages chosen at random (the same ones for the same seed), with their meaning vectors."""
+        import random
+
+        ids = sorted(str(p.id) for p in self._scroll(None, with_payload=False))
+        chosen = random.Random(seed).sample(ids, min(n, len(ids)))
+        pts = self._c.retrieve(self._collection, chosen, with_payload=False, with_vectors=[DENSE])
+        out = []
+        for p in sorted(pts, key=lambda p: str(p.id)):
+            vec = p.vector.get(DENSE) if isinstance(p.vector, dict) else p.vector
+            if isinstance(vec, list) and vec and isinstance(vec[0], float):  # a plain dense vector
+                out.append((_cid(p.id), [float(x) for x in vec]))
+        return out
 
     def search_sparse(self, vector: SparseVector, flt: SearchFilter | None, limit: int) -> list[Hit]:
         if not vector.indices:

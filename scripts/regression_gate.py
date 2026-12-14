@@ -77,26 +77,39 @@ def run_sets(sets: list[str], judge_model: str, email: str) -> list[str]:
 
 def compare(run_ids: list[str]) -> bool:
     from rag.api.evals_view import latest_scores, list_runs, score_row, store_path
+    from rag.app import embedding_identity
+    from rag.eval.agent_eval import index_state
     from rag.eval.gate import check_answers, check_search, passed, table
     from rag.eval.results import AdminStore
+    from rag.store.manifest import SqliteStore
 
     s = live_settings()
     store = AdminStore(store_path(s.data_dir))
+    manifest_store = SqliteStore(s.store_path or s.data_dir / "store.sqlite")
+
+    def index_now(docs: list[str]) -> str:
+        return str(index_state(manifest_store.manifest, frozenset(docs), embedding_identity(s))["state"])
+
     try:
-        card = latest_scores(store, s, exclude=frozenset(run_ids))
+        card = latest_scores(store, s, exclude=frozenset(run_ids), index_now=index_now)
         rows = {r["id"]: r for r in list_runs(store, include_archived=True)}
         checks = []
         for rid in run_ids:
             if rid not in rows or rows[rid]["status"] != "done":
                 raise SystemExit(f"{rid}: no finished run with that id")
-            now = score_row(store, rows[rid])
+            now = score_row(store, rows[rid], index_now)
             before = next((r for r in card[now["kind"]] if r["set"] == now["set"]), None)
             print(f"   {now['set']}: {now['label']} against "
                   f"{before['label'] + ' (judge ' + str(before['judge']) + ')' if before else 'nothing earlier'}"
                   f"; this run's judge {now['judge']}")
+            if before and before.get("index_changed"):
+                print("     (the earlier run was made before the index changed: this measures the change itself)")
+            if now.get("index_changed"):
+                print("     (this run's own files changed since it ran: run the sets again for today's index)")
             checks += check_answers(before, now) if now["kind"] == "answers" else check_search(before, now)
     finally:
         store.close()
+        manifest_store.close()
     print(table(checks))
     return passed(checks)
 
