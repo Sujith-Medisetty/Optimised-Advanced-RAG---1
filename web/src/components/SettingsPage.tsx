@@ -20,6 +20,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const isAdmin = me.user.role === "admin";
   const [view, setView] = useState<SettingsView | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [opened, setOpened] = useState<string[]>([]);  // sections the person opened: they stay open after Save
   const [shown, setShown] = useState<Record<string, string>>({}); // secrets the person chose to reveal (plaintext, only in memory)
   const [saving, setSaving] = useState(false);
   // the models each connection's key can use, loaded by themselves: one box per model, a list when it can be loaded
@@ -230,7 +231,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
         </>
       ) : (
         <Card className="px-4 sm:px-5">
-          <details className="group" open={sec.rows.some((r) => r.key in draft)}>
+          <details className="group" open={opened.includes(sec.title) || sec.rows.some((r) => r.key in draft)} onToggle={(e) => { const on = e.currentTarget.open; setOpened((o) => (on ? [...new Set([...o, sec.title])] : o.filter((t) => t !== sec.title))); }}>
             <summary className="flex items-center gap-3 py-3.5 cursor-pointer list-none"><span className="flex-1 min-w-0"><span className="text-sm font-medium">{sec.title}</span><span className="block text-xs text-muted">{sec.hint}</span></span><span className="text-xs text-muted">{sec.rows.length} setting{sec.rows.length > 1 ? "s" : ""}</span><ChevronDown className="size-4 text-muted transition-transform group-open:rotate-180" /></summary>
             <div className="divide-y divide-line border-t border-line">{sec.rows.map((i) => <Fragment key={i.key}>{renderRow(i)}</Fragment>)}</div>
           </details>

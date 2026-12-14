@@ -107,8 +107,12 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
   useEffect(() => {
     if (!draft || draft.chosen.length === 0 || (draft.source === "ours" && draft.kinds.length === 0)) { setEst(null); setEstErr(""); return; }
     setEst(null); setEstErr("");
-    const t = setTimeout(() => { api<DraftEstimate>(`${url}/draft/estimate`, { method: "POST", json: draftBody(draft) }).then(setEst).catch((e) => setEstErr(e.message)); }, 350);
-    return () => clearTimeout(t);
+    let live = true;  // only the reply to the latest choices counts: an older one may arrive last
+    const t = setTimeout(() => {
+      api<DraftEstimate>(`${url}/draft/estimate`, { method: "POST", json: draftBody(draft) })
+        .then((r) => { if (live) setEst(r); }).catch((e) => { if (live) setEstErr(e.message); });
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
   }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const runDraft = async () => {
     if (!draft) return; setBusy(true);
