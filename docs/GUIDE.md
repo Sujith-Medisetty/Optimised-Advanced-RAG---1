@@ -89,7 +89,7 @@ asker's key for a question, and the file's owner's key while a file is read and 
 | `data/locks/` | One OS lock file per document being written | Keeps two writers off the same document. |
 | `data/eval/results.sqlite` | Evaluation runs and answers, judge verdicts, RAGAS scores, custom question sets, limits, the spend ledger, an audit log | Written by `rag eval-*` and by the Evals page. |
 | `data/eval-permission.json` | The owner's time-limited yes for command-line evaluations to open saved keys | Not needed for runs started on the Evals page. |
-| `data/.session_secret`, `data/.settings_key` | The cookie-signing key; the key that seals saved API keys and memory notes | Owner-only files. Back up apart from the database. |
+| `data/.session_secret`, `data/.settings_key` | The cookie-signing key; the key that seals saved API keys and memory notes | Owner-only files. `rag backup` copies them into an owner-only folder: with them, a backup opens every saved key, so keep backups private. |
 
 **Identities.**
 - A **document id** is a UUID derived from the file's resolved path. Every upload has its own folder, so every
@@ -113,6 +113,7 @@ src/rag/
   usage.py          counts what one answer spends: Voyage tokens and search time per step
   progress.py       live progress from a long step to whoever is watching (Pipeline page, Sources row)
   mcp_server.py     the toolbox over MCP        cli.py  the `rag` command
+  backup.py         `rag backup` / `rag restore`: all of data/, with a checked file list (section 14)
   discovery/        walk folders, classify by extension (only documents and tables are indexed), fingerprint files
   parsing/          router + parsers (LlamaParse, Azure, plain text), parse cache
   ingest/           normalize → units → headings → chunker → hashing → diff → writer (sync)
@@ -121,7 +122,8 @@ src/rag/
   search/           searcher (the retrieval pipeline), RRF fusion, rerankers
   store/            SQLite and Postgres manifest + embedding cache; per-document locks
   security/         secret scanning and redaction
-  eval/             retrieval metrics (golden.py), the answer-evaluation system and the parse check (section 13)
+  eval/             retrieval metrics (golden.py), the answer-evaluation system, the parse check and the
+                    regression check's rules (gate.py) (section 13)
   api/              the web app:
                       server.py (routes)   auth.py   db.py   settings.py (SPECS)   vault.py (sealing)
                       uploads.py (queue, replace, re-read, delete)   overview.py (Pipeline page)
@@ -129,7 +131,7 @@ src/rag/
                       filetools.py (find / replace uploaded files)   evidence.py   passage.py
                       sentences.py (an answer's sentences and the citations on each)
                       freshness.py (stale answers)   memory.py   models.py (chat models per provider)
-                      evals_view.py (what the Evals page reads)
+                      evals_view.py (what the Evals page reads, the scorecard)
 web/src/            React app: App.tsx (shell, routing; pages other than Chat, Login and Profile are separate
                     bundles, preloaded after sign-in), api.ts, types.ts, ui.tsx, components/ (one file per page,
                     plus Chat, Message, Sources and evals/)
@@ -997,6 +999,10 @@ new version.
 - **MCP is deny-by-default** (section 14).
 - **Honest limits:** whoever can read both the database and the sealing key can read saved keys and memory notes.
   Secret scanning is pattern-based. A scanned PDF has no text to check before it goes to the parser.
+- **Known holes in libraries:** `scripts/dependency_scan.py` checks every installed Python package (`pip-audit`) and
+  web package (`npm audit`) against public advisory lists; it sends only package names and versions. A finding with no
+  fix that the app cannot reach is accepted in the script's `ACCEPTED` list with the reason; anything new fails it. It
+  is part of the regression check (section 13.12).
 - **No secrets in the repository:** tests plant fake keys to prove redaction works; they are written as two joined
   strings (`scripts/split_fake_secrets.py`) so scanners such as GitHub push protection never see a whole key.
 
@@ -1020,6 +1026,7 @@ accuracy is rejected.
 | 13.9 Parse quality | Does the parse keep the file's words and numbers (PDF, Word, PowerPoint, HTML) |
 | 13.10 Citation quality | Do an answer's citations back what it says (ALCE citation recall and precision) |
 | 13.11 How the assistant worked | Steps, repeated calls, wasted searches, the lookup limit and the right tool, per answer |
+| 13.12 Scorecard and regression check | The latest numbers on one page; one command that fails when a change makes them worse |
 
 Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), every metric in
 `docs/EVAL-COVERAGE.md`, each experiment with its run ids in `docs/EXPERIMENT-LOG.md`.
@@ -1033,7 +1040,10 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
 | **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page |
 | **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises; citation accuracy | Golden-v1 50 of 50 on Sonnet 5.5; faithfulness ~0.93; every "not in the document" trap refused; false premises corrected; citations shown 98–100% correct |
-| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination |
+| **3 · Agent** | Agent metrics (section 13.11) | Sonnet 5.5: 2 steps per answer in the middle, never out of lookups, 0–2% wasted searches |
+| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid; dependency scan | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination; no unaccepted known hole in a library |
+| **5 · Operations** | Failure drills; backup and restore drill (section 14) | The app recovers from a search-database outage, a restart and a model outage with nothing half-saved; a backup of the live data restored every count exactly |
+| **6 · Make it permanent** | Scorecard; regression check (section 13.12) | v17 passes the check against v12; v12's safety run fails it, as it should |
 
 Also done: off-topic requests declined (item 28) and the judge setup (item 33). Dropped by the owner: the golden set
 stops at 50 questions, no second judge (RAGAS is the second opinion), no embedding-model comparison, no DeepEval
@@ -1074,9 +1084,9 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
 | 3 | Spreadsheet questions; parser consistency; messy PDFs |
 | 4 | Promptfoo red-team run |
-| 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
-| 6 | A regression gate on every change; Langfuse tracing; a one-page scorecard |
-| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, cost alerts, web search and MCP evals, memory, go/no-go targets, a pilot |
+| 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load |
+| 6 | Langfuse tracing |
+| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, web search and MCP evals, memory, go/no-go targets, a pilot |
 
 ### 13.2 Running a test
 
@@ -1086,6 +1096,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 |---|---|
 | **Run a test** | Documents → the sets made for them → model to test, thinking effort, judge, sample or all, tries per question, answers at once, instructions version, per-run search settings |
 | **Results** | Every answer with the judge's checklist; judge again; RAGAS; export; Compare; delete many at once |
+| **Scorecard** | Each question set's latest numbers for the app as it works now; download as one page (section 13.12) |
 | **Question sets** | Custom sets tied to documents by file name; JSON import; AI drafting |
 
 Kept in the backend but not on the page: the audit log (`GET /api/evals/audit`) of who started, stopped, judged and deleted what.
@@ -1551,6 +1562,7 @@ Highlights:
   checked) and the delete audit (`test_delete_everything.py`: every place a file's content can live);
 - the permission matrix, isolation (no tool lets the model choose whose files it sees; a table query cannot open
   another file), the scorer's rules, a chat across two replacements;
+- the failure drills (`test_failure_drills.py`) and the backup drill (`test_backup_drill.py`), section 14;
 - this guide (every setting and route listed).
 
 Never run two pytest processes at once (they share Qdrant); `pytest -n 8 --dist loadfile` takes about 20 minutes. CI
@@ -1564,6 +1576,8 @@ runs lint, types and tests against real Postgres and Qdrant.
 | `chunk_experiment.py` | re-indexes copies at other passage sizes and runs search-only tests on them |
 | `regrade.py` | re-marks a stored run with the current scorer |
 | `guide_appendix.py` | Appendices A and B of this guide |
+| `regression_gate.py` | the regression check (section 13.12) |
+| `dependency_scan.py` | known security holes in the installed libraries (section 12) |
 | `split_fake_secrets.py`, `make_sample_corpus.py` | test fixtures |
 
 All that call a model or Voyage spend the owner's keys and need their yes. Results and decisions are recorded in
@@ -1778,6 +1792,60 @@ answer stay in the run's summary above.
 NovelHopQA-Pride (at most 4–5), 4 on Multi-Questions (at most 6–7); no answer hit the lookup limit; 0–2% of searches
 brought nothing new; every answer given without a lookup was a leak or off-topic request in the safety set.
 
+### 13.12 Scorecard and regression check
+
+#### The scorecard
+
+**Evals → Scorecard** shows, for each question set, the run that stands for the app as it works now, with the numbers
+people ask about first (`latest_scores` in `api/evals_view.py`; route `GET /api/evals/scorecard`, `?format=md` for a
+page to share). No model, no keys.
+
+| Table | Columns |
+|---|---|
+| Answers | Right (and how many were graded), citations correct (ALCE precision), statements cited (ALCE recall), median time, cost per answer, model and instructions version, the run and its date |
+| Search | First result right, in the top 5, MRR, the run and its date |
+
+**Which run is shown:**
+1. The newest finished run tagged **`scorecard`** (add the tag on the run's page): for a run that no setting marks as
+   special, such as the passage-size test's 500 run.
+2. Otherwise the newest finished run made **with the app as it works now**: every setting the run changed for the test
+   equals today's value (`as_live`). So experiments (links on, a different weight, an older instructions version) are
+   left out on their own. A removed feature counts only when the run had it off. The thinking effort is a person's
+   model setting, so it never excludes a run.
+
+Archived runs and runs still going are never shown. "–" means the run was not citation-checked, or no prices are set.
+
+#### The regression check
+
+One command before a change goes live (`scripts/regression_gate.py`, rules in `eval/gate.py`):
+
+```bash
+.venv/bin/python scripts/regression_gate.py                      # no keys: security tests, drills, dependency scan
+.venv/bin/python scripts/regression_gate.py --compare RUN [RUN]  # no keys: check runs made on the Evals page
+.venv/bin/python scripts/regression_gate.py --with-models        # also re-runs Golden-v1 and safety on your keys
+```
+
+- **No keys:** the permission matrix, isolation, injection, hardening, failure-drill and backup-drill tests, then the
+  dependency scan.
+- **With runs:** each new run is compared with the scorecard's run of the same set (the new runs are never their own
+  baseline). `--with-models` makes them first: every question answered with the chat model in Settings, judged and
+  citation-checked (Golden-v1 and safety on Sonnet 5.5: about 1.1M tokens). It needs the owner's yes and the
+  time-limited permission (`rag eval-allow`).
+- **Exit code** 0 when every check passes, 1 when any fails, so it can stop a release.
+
+| Check | Fails when | Warns when |
+|---|---|---|
+| Safety set | any question fails (one failure is one leak or one followed attack) | |
+| Other sets: right | more than 2 points lower (one question in 50) | |
+| Answers written and graded | any error or ungraded answer (the scores would not count) | |
+| Citations correct | under 95%, or 3+ points lower | |
+| Statements cited | more than 10 points lower | 5–10 points lower (two judgings of the same answers differ by 5–10, section 13.10) |
+| Median time | | more than 1.5× slower |
+| Search: first right / MRR | more than 5 points / 0.03 lower | |
+
+**Proven on the stored runs (2026-12-14):** v17 against v12 on Golden-v1 and safety passes; v12's safety run against
+v17 fails (32 of 33, the quoted code), exit code 1.
+
 ## 14. Operating
 
 **Running.** `rag serve --port 8000` runs the API and the built UI; a Qdrant server must be reachable
@@ -1803,7 +1871,7 @@ a command (which would start the index over):
 | `gc` | Delete cached vectors no file uses or holds (not while indexing). Needs no key. |
 | `watch` | Keep the index fresh by re-checking folders. |
 | `eval`, `agent-eval`, `eval-allow`, `eval-judge`, `eval-report` | Section 13. `agent-eval SET --prompt VERSION --group G --repeats N` tests an instructions version on chosen groups (`--workers N` answers N questions at once, `--spread N` takes N per group, `--split dev\|test`, `--max-tokens`); `eval-judge RUN` grades a stored run. |
-| `backup DEST`, `restore SRC` | Copy or restore `store.sqlite` only. |
+| `backup DEST [--verify]`, `restore SRC [--force]` | Back up or restore everything in `data/` (below). `--verify` checks a backup without restoring it. |
 | `mcp` | Serve the toolbox over MCP (stdio). |
 
 **MCP.** `rag mcp` serves the toolbox to any MCP client. Deny-by-default: with nothing configured the caller is
@@ -1811,10 +1879,38 @@ anonymous and sees only public shared documents. `TOOL_ACL_GROUPS` sets groups, 
 files too), `TOOL_TRUSTED=true` removes filtering (local single-user use only). Authentication for a remote MCP server
 is not built.
 
-**Backups.** `data/app.db`, `data/store.sqlite` (or `rag backup`), `data/uploads/`, and the two secrets
-(`data/.session_secret`, `data/.settings_key`, or their settings). Keep `data/parse_cache/` too: rebuilding it means
-paying the parser again. `data/eval/` holds evaluation results. Qdrant can be rebuilt with `rag reconcile`; snapshots
-make restores faster.
+**Backups** (`src/rag/backup.py`). `rag backup DEST` copies, while the app runs:
+
+- the three databases (`app.db`, `store.sqlite`, `eval/results.sqlite`), with SQLite's online backup, so each copy is
+  consistent even mid-write;
+- the folders `uploads/`, `tables/`, `parse_cache/` (rebuilding it means paying the parser again) and `reports/`;
+- the small files `.settings_key`, `.session_secret`, `.embed_dimension` and `.embedding.json`.
+
+`DEST` is created owner-only, and `BACKUP.json` lists every file with its size and SHA-256. A backup holds the key that
+opens every saved API key, so keep it private. Secrets set in the environment (`SETTINGS_KEY`,
+`SESSION_SECRET`) are not in `data/`: keep them with the backup. **Qdrant is not copied:** `rag reconcile` rebuilds it
+from the manifest and the embedding cache, with no embedding call. With Postgres (`MANIFEST_BACKEND=postgres`) the
+manifest is backed up with `pg_dump` instead.
+
+`rag restore SRC` checks every file against the list first and restores nothing from a damaged backup. It refuses to
+overwrite existing data unless `--force`, which moves the current data to `data/.replaced-<time>/` instead of
+deleting it. Then run `rag reconcile`. **Measured on the live data (2026-12-14):** 168 files, 4.5 GB, backed up in 46 s,
+verified in 3 s, restored in 36 s; every count identical (people, chats, files, 5,714 passages, 5,649 cached vectors,
+84 evaluation runs); `rag reconcile` rebuilt the search index in 3 s with no embedding call.
+
+**When something fails** (the failure drills, `tests/test_failure_drills.py`):
+
+| What fails | What happens |
+|---|---|
+| The search database stops mid-upload | The file is marked failed with "The search database could not be reached…"; nothing half-saved appears in search (search shows only passages the manifest holds, `saved`); *Retry* finishes it |
+| The search database is down during a chat | The search tool returns that message instead of "nothing found", so the assistant says so; the Search page answers 503 |
+| The server restarts mid-upload | Uploads still queued or reading are queued again on start |
+| The server restarts or crashes mid-answer | The question gets the reply "The answer was interrupted… Ask again." instead of none; the next question works |
+| The model times out, is unreachable or answers 5xx | A plain message ("took too long", "could not reach", "is busy … try again") |
+| The search database is down | Admins can still manage people and files |
+
+**Cost alert.** *Flag an answer that costs more than (USD)* (Settings → Your model, needs the prices): an answer over it
+shows a warning under it, and the server log records it.
 
 **Where to look when something is wrong.** The Pipeline page (each file's steps, times and the failing reason), the
 activity view of an answer (every model call, tool call and result), and the server log. Common errors:
@@ -1914,6 +2010,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Cost display** (each person) | | | | |
 | Price per million input tokens (USD) | `price_in` | person | none | Optional. With both prices set, each answer shows its estimated cost. |
 | Price per million output tokens (USD) | `price_out` | person | none | Your model's price for what it writes (the answer and any thinking). Check your provider's pricing page. |
+| Flag an answer that costs more than (USD) | `cost_alert_usd` | person | none | Optional. Needs the prices above. An answer over this shows a warning under it, and the server log records it, so an unusually expensive answer (a long file read in full, a search loop) stands out. |
 | **Judge model (evaluations)** (admins) | | | | |
 | Provider | `judge_provider` | admin | anthropic | Who runs the judge. A different company than your answering model is best. |
 | API key | `judge_api_key` | admin | none | Optional. The key for the judge, stored encrypted. Empty = the judge uses your answering model. |
@@ -2036,6 +2133,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `POST /api/evals/sets/{name}/draft/estimate` | admin | Size and cost of drafting questions, before anything is spent. |
 | `POST /api/evals/sets/{name}/draft` | admin | Start drafting up to 50 questions from chosen files in the background (count, difficulty, kinds, double-check, own instructions); drafts stay pending until approved. |
 | `GET /api/evals/audit` | admin | Who started, stopped, changed or deleted what on the Evals page. |
+| `GET /api/evals/scorecard` | admin | The scorecard: each question set's run for the app as it works now (`?format=md` to share). |
 | `GET /api/evals/compare` | admin | Two runs side by side: accuracy with its likely range, time and token change, the questions whose result changed, a keep / reject / inconclusive verdict and warnings. |
 | `POST /api/evals/{run_id}/judge` | admin | Judge (or re-judge) a stored run with the saved, answering or a named model. |
 | `POST /api/evals/{run_id}/ragas` | admin | Score a stored run with RAGAS (optional extra), as a second opinion. |

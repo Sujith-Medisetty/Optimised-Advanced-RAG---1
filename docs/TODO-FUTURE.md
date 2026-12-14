@@ -30,7 +30,7 @@ Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md
 
 Goal: measure every layer, know the numbers, block changes that make them worse. Do not call it "production ready" until Phase 5 and sections 2-3 are done.
 
-Tools: **RAGAS** (draft test questions; score answers), **DeepEval** (score answers; the build gate), **Langfuse** (trace and monitor real requests; decided 2026-12-08, Phoenix dropped for now), **Promptfoo** (red-team), plus our own checks (retrieval metrics, citations, permissions, diff).
+Tools: **RAGAS** (draft test questions; score answers), **Langfuse** (trace and monitor real requests; decided 2026-12-08, Phoenix dropped for now), **Promptfoo** (red-team), plus our own checks (retrieval metrics, citations, permissions, diff).
 Judges send document passages to a model: decide the judge (own key + hosted model, or local) before running.
 
 ### Phase 1: Retrieval (the foundation)
@@ -115,13 +115,13 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 17b. Mid-chat replace (G9): ask, replace the file with a changed figure, ask again. The follow-up must give the new figure, not the old one still in the chat; a question about another file must not re-read; a question already answered AFTER the replace should reuse that answer, not search (prompt v5 rule; the live v4 prompt has no follow-up rule, so it searches every time). Scripted chats, run with the rest.
 - [ ] 18. Latency: p50 and p95 for search and first token.
 - [ ] 19. Load test: e.g. 10 users chatting at once, with a large library.
-- [ ] 20. Failure drills: kill Qdrant mid-upload, provider rate limits, restart the server.
-- [ ] 21. Backup and restore drill for `data/` and Qdrant.
+- [x] 20. (done 2026-12-14: `tests/test_failure_drills.py`; found and fixed five real problems: a raw error as an upload's failure note, the Search page answering 200 with an error, unclear timeout and 5xx messages, half-saved passages of a failed upload showing in search, a question left with no reply after a restart or crash; GUIDE 14) Failure drills: kill Qdrant mid-upload, provider rate limits, restart the server.
+- [x] 21. (done 2026-12-14: `rag backup` now copies all of `data/`, with a file list and checksums; restore checks it first and keeps the old data aside; `tests/test_backup_drill.py`; the live data restored with every count identical and Qdrant rebuilt with no embedding call; GUIDE 14) Backup and restore drill for `data/` and Qdrant.
 
 ### Phase 6: Make it permanent
-- [ ] 22. Regression gate: one command re-runs Phases 1, 2 and 4 on every change (DeepEval + our own tests) and fails if a score drops past a threshold.
+- [x] 22. (done 2026-12-14: `scripts/regression_gate.py`, rules in `eval/gate.py`; our own tests instead of DeepEval, which was dropped; no keys unless `--with-models`, which needs the owner's yes; GUIDE 13.12) Regression gate: one command re-runs Phases 1, 2 and 4 on every change (DeepEval + our own tests) and fails if a score drops past a threshold.
 - [ ] 23. **Langfuse** tracing and monitoring for real requests (Cloud for public test documents with masking, self-hosted before any private document; one-day trial first); thumbs up/down in the app; sample traces scored; cost by person and day. See `docs/EVAL-COVERAGE.md` 15c.
-- [ ] 24. One-page scorecard with the latest numbers and the date.
+- [x] 24. (done 2026-12-14: Evals → Scorecard, and `?format=md` to share; GUIDE 13.12) One-page scorecard with the latest numbers and the date.
 
 ### Phase 7: Gaps found when comparing with what production teams usually evaluate
 - [ ] 25. Multi-turn chats: follow-up questions ("and the previous year?"), context carried over, sensible query rewriting.
@@ -131,7 +131,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 - [ ] 29. Personal data in answers: names, emails, ID numbers (today only passwords and keys are scanned).
 - [ ] 30. Change regression: re-run the golden set when the embedding model, parser version or chunk size changes; the re-index path needs its own check.
 - [ ] 31. (optional) Multilingual questions and documents, if users need them.
-- [ ] 32. (optional) Cost budget per answer, with an alert when a question is unusually expensive.
+- [x] 32. (done 2026-12-14: *Flag an answer that costs more than (USD)* in Settings; a warning under the answer and a line in the server log) (optional) Cost budget per answer, with an alert when a question is unusually expensive.
 - [x] 33. (done 2026-12-12: any judge model can be chosen in Settings and a run judged again from Results; the owner switches to a stronger, other-family judge in production) LLM-as-judge setup: pick the judge (stronger than the answering model, ideally another family, to avoid self-preference); written, versioned rubrics and prompts at temperature 0; run each score 3 times and report the spread; set regression-gate thresholds above that noise; check length bias and (for pairwise) position bias by swapping the order; use pairwise "new vs old" judging for before/after comparisons; decide hosted vs local judge (it sees document passages). Builds on items 5, 7 and 22. **Next piece to build (right after experiment 1):** per-question checklist of required points and common mistakes; the judge sees only question + checklist + answer (+ the cited passages, to check support); stores a verdict and a one-line reason per answer; validated on about 30 human-graded answers (aim 90%+ agreement) before its scores count; re-score the baseline with it.
 
 ### Phase 8: Code search (the agentic grep tools: `glob_files`, `grep_code`, `read_code`) **(dropped 2026-12-12 by the owner: code search removed from this app, last commit tagged `code-search-last`; a separate code app is planned)**
@@ -154,7 +154,7 @@ Metric ids (Cs, W, M) are in `docs/EVAL-COVERAGE.md` section 14b.
 
 ### Phase 10: Catalogue items that had no line in the phases above (added 2026-12-08)
 Ids are in `docs/EVAL-COVERAGE.md`; this keeps the to-do and the catalogue in step.
-- [ ] 44. Security additions from OWASP LLM Top 10: dependency scanning in the gate (F9), review that model tools stay read-only (F10), per-person chat limits on requests, tokens and tool calls (F11), a poisoned-document test (F12).
+- [ ] 44. (F9 done 2026-12-14: `scripts/dependency_scan.py`, in the regression check; orjson removed and setuptools upgraded; one accepted finding, diskcache, used only by the optional RAGAS extra, no fix released) Security additions from OWASP LLM Top 10: dependency scanning in the gate (F9), review that model tools stay read-only (F10), per-person chat limits on requests, tokens and tool calls (F11), a poisoned-document test (F12).
 - [ ] 45. RGB abilities: report multi-passage (pair) questions separately (B7); noise robustness with 0-100% distractor passages (B8).
 - [ ] 46. Memory tests Mm1-Mm7 (save precision, missed saves, the note changes later answers, nothing sensitive, contradictions, isolation, cost). Include the [[save:]] injection found in review (4a, A2).
 - [ ] 47. Speed: time to first word (S7), behaviour with several users (S8), time and tokens per stage (S9).
@@ -181,7 +181,7 @@ Steps (marked K = needs keys):
 - [ ] 5. (K) Baseline: all questions x 3 repeats (noise). Saved as the reference.
 - [ ] 6. (K) One-at-a-time experiments, each judged by the rule above: parallel searches; stop-when-nothing-new rule; rerank off / lexical / Voyage; rerank 40 vs 25 vs 15; wider fan-out for hard questions; answer prompt v5; chunk sizes.
 - [ ] 7. Gate: a fast subset (about 30) on every change, the full set before a release; comparison report with confidence ranges.
-- [ ] 8. Then the Phase 2-6 tools (RAGAS, DeepEval, Langfuse, Promptfoo) on top of this runner; the judge's second opinion is RAGAS (second judge and hand grading dropped 2026-12-12; their code removed 2026-12-13).
+- [ ] 8. Then the Phase 2-6 tools (RAGAS, Langfuse, Promptfoo; DeepEval dropped 2026-12-14, the regression gate uses our own runs) on top of this runner; the judge's second opinion is RAGAS (second judge and hand grading dropped 2026-12-12; their code removed 2026-12-13).
 - [x] 8b. **Built 2026-12-07 (branch `eval-runner`): Evals page (admin only), see GUIDE 13, simplified the same day to three tabs (Run a test, Results, Question sets): pick documents, then the question sets made for them, estimate and cost warning, limits, live job with stop, compare/export, custom question sets tied to documents with AI drafting. The setups, blind-grading and audit routes remain but are not on the page; suggestions and the on-page permission were removed. Not built: the accuracy-vs-time chart (accuracy-vs-tokens only), RAGAS/DeepEval/Langfuse, per-person delegation of the page.** Original plan: **Evals dashboard page in the app (owner/admin only)**, built on the runner's stored results: scorecard vs baseline with confidence ranges; accuracy by question group; failures with drill-down (expected vs got, sources, step timeline); experiment log (change, before/after, kept or rejected, why); accuracy-vs-cost and accuracy-vs-time chart with the best-trade-off configs highlighted; trend over runs and gate status; test-suite health; coverage of the 40 eval items; the current recommended settings with the evidence behind each; run panel with the 6-hour key permission (grant/revoke, countdown, spend estimate). Shows "not enough data" instead of guessing; no sample numbers.
   - **The three goals, always on screen together:** accuracy (the gate), speed (median and slowest 5%, split into model time and tool time), and cost (tokens in / out / cached, dollars once a price is set). Every chart and table can switch between them; a configuration is only called "best" if accuracy did not drop.
   - **Flexible views:** filter by question set, group, split (dev / held-out test), model, setup, date; compare any two or more runs side by side; sort and slice by any metric; export results (CSV / JSON) and a one-page report.

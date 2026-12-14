@@ -12,6 +12,24 @@ from typing import Any, Protocol
 
 from rag.index.text import SparseVector
 
+SEARCH_DB_DOWN = "The search database could not be reached. Check that it is running, then try again."
+
+
+def unreachable(exc: BaseException) -> bool:
+    """True when `exc`, or an error that caused it, means the search database server did not answer (it is stopped,
+    restarting or out of reach), so people get SEARCH_DB_DOWN instead of a client library's error."""
+    import httpx
+
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, (ConnectionError, httpx.ConnectError, httpx.RemoteProtocolError, httpx.TimeoutException)):
+            return True
+        source = getattr(e, "source", None)  # the Qdrant client wraps the network error it got in `source`
+        e = source if isinstance(source, BaseException) else (e.__cause__ or e.__context__)
+    return False
+
 PUBLIC = "*"  # an acl_groups entry meaning "visible to everyone"
 SHARED = ""  # owner_id of a shared (company) document; a private document carries its owner's id
 

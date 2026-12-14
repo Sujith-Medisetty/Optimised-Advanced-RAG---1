@@ -44,6 +44,12 @@ class DocMeta:
 class Manifest(Protocol):
     def get_doc(self, doc_id: str) -> tuple[DocMeta, int] | None: ...
     def chunks(self, doc_id: str) -> list[StoredChunk]: ...
+    def saved(self, pairs: Sequence[tuple[str, str]]) -> set[str]:
+        """Which of these (doc_id, chunk_id) passages belong to a saved version of their document. Search shows only
+        these: a passage the index holds but the manifest does not was written by an update that has not finished
+        (or failed halfway), so it is not part of any file yet."""
+        ...
+
     def commit(self, meta: DocMeta, chunks: list[StoredChunk]) -> int:
         """Atomically replace the document's chunk list. Returns the new version number (1, 2, ...)."""
         ...
@@ -104,6 +110,10 @@ class InMemoryManifest:
 
     def chunks(self, doc_id: str) -> list[StoredChunk]:
         return list(self._chunks.get(doc_id, []))
+
+    def saved(self, pairs: Sequence[tuple[str, str]]) -> set[str]:
+        ids = {d: {c.chunk_id for c in self._chunks.get(d, [])} for d in {d for d, _ in pairs}}
+        return {c for d, c in pairs if c in ids[d]}
 
     def commit(self, meta: DocMeta, chunks: list[StoredChunk]) -> int:
         version = (self._docs[meta.doc_id][1] if meta.doc_id in self._docs else 0) + 1
@@ -194,6 +204,13 @@ class SqliteManifest:
     def chunks(self, doc_id: str) -> list[StoredChunk]:
         rows = self._s.run("SELECT data FROM chunks WHERE doc_id=? ORDER BY ordinal", (doc_id,))
         return [_chunk_from_json(str(r[0])) for r in rows]
+
+    def saved(self, pairs: Sequence[tuple[str, str]]) -> set[str]:
+        if not pairs:
+            return set()
+        rows = self._s.run("SELECT chunk_id FROM chunks WHERE (doc_id, chunk_id) IN (VALUES "
+                           + ",".join("(?,?)" for _ in pairs) + ")", tuple(x for p in pairs for x in p))
+        return {str(r[0]) for r in rows}
 
     def commit(self, meta: DocMeta, chunks: list[StoredChunk]) -> int:
         current = self.get_doc(meta.doc_id)

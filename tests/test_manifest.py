@@ -51,6 +51,17 @@ def test_documents_are_independent_and_removable(manifest) -> None:  # type: ign
     assert manifest.remove("d") == []  # removing twice is harmless
 
 
+def test_saved_lists_only_passages_of_a_saved_version(manifest) -> None:  # type: ignore[no-untyped-def]
+    manifest.commit(META, [chunk(0), chunk(1)])
+    manifest.commit(DocMeta("e", "/data/e.md", "E", "md"), [chunk(2)])
+    pairs = [("d", chunk(0).chunk_id), ("d", chunk(1).chunk_id), ("d", chunk(9).chunk_id),  # 9: written, not saved
+             ("e", chunk(2).chunk_id), ("e", chunk(0).chunk_id), ("x", chunk(3).chunk_id)]  # e has no chunk 0
+    assert manifest.saved(pairs) == {chunk(0).chunk_id, chunk(1).chunk_id, chunk(2).chunk_id}
+    assert manifest.saved([]) == set()
+    manifest.commit(META, [chunk(1)])  # a newer version without chunk 0
+    assert manifest.saved([("d", chunk(0).chunk_id), ("d", chunk(1).chunk_id)]) == {chunk(1).chunk_id}
+
+
 def test_sqlite_state_survives_reopening(tmp_path: Path) -> None:
     path = tmp_path / "persist.sqlite"
     s1 = SqliteStore(path)

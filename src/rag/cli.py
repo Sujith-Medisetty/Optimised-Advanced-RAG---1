@@ -714,10 +714,15 @@ def cmd_tool(args: argparse.Namespace) -> int:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
-    from rag.backup import backup
+    from rag.backup import backup, verify
 
+    if args.verify:
+        problems = verify(Path(args.dest))
+        print("\n".join(problems) if problems else "the backup is intact: every file matches its checksum")
+        return 1 if problems else 0
     info = backup(load_settings(), Path(args.dest))
-    print(f"backed up: {', '.join(info['files']) or 'nothing'}")
+    print(f"backed up {len(info['files'])} files ({info['bytes'] / 1e6:.1f} MB): {', '.join(info['items'])}")
+    print("  it holds your saved keys and people's files: keep it as private as the data folder")
     for n in info["notes"]:
         print(f"  note: {n}")
     return 0
@@ -727,7 +732,10 @@ def cmd_restore(args: argparse.Namespace) -> int:
     from rag.backup import restore
 
     info = restore(load_settings(), Path(args.src), force=args.force)
-    print(f"restored backup from {info['created']}: {', '.join(info['files'])}")
+    print(f"restored the backup from {info['created']}: {', '.join(info.get('items') or info['files'])}")
+    if info.get("replaced"):
+        print(f"  the state it replaced was moved to {info['replaced']} (delete it once all is well)")
+    print("  next: run `rag reconcile` to rebuild the search index from the restored records (no embedding cost)")
     return 0
 
 
@@ -915,10 +923,11 @@ def main(argv: list[str] | None = None) -> int:
     tool.add_argument("name")
     tool.add_argument("args", nargs="?", default="{}")
     tool.set_defaults(func=cmd_tool)
-    bk = sub.add_parser("backup", help="back up the local index state into a new folder")
+    bk = sub.add_parser("backup", help="back up everything the app keeps (databases, files, keys) into a new folder")
     bk.add_argument("dest")
+    bk.add_argument("--verify", action="store_true", help="check an existing backup against its checksums")
     bk.set_defaults(func=cmd_backup)
-    rs = sub.add_parser("restore", help="restore a backup")
+    rs = sub.add_parser("restore", help="restore a backup (stop the app first; then run `rag reconcile`)")
     rs.add_argument("src")
     rs.add_argument("--force", action="store_true")
     rs.set_defaults(func=cmd_restore)

@@ -96,6 +96,13 @@ class PostgresManifest:
         rows = self._s.run("SELECT data FROM chunks WHERE doc_id=%s ORDER BY ordinal", (doc_id,))
         return [_chunk_from_json(json.dumps(_as_dict(r[0]))) for r in rows]
 
+    def saved(self, pairs: Sequence[tuple[str, str]]) -> set[str]:
+        if not pairs:
+            return set()
+        rows = self._s.run("SELECT chunk_id FROM chunks WHERE (doc_id, chunk_id) IN ("
+                           + ",".join("(%s,%s)" for _ in pairs) + ")", tuple(x for p in pairs for x in p))
+        return {str(r[0]) for r in rows}
+
     def commit(self, meta: DocMeta, chunks: list[StoredChunk]) -> int:
         current = self.get_doc(meta.doc_id)
         version = (current[1] if current else 0) + 1

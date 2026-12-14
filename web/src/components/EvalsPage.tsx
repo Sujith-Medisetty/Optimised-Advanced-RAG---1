@@ -5,11 +5,12 @@ import { Badge, Button, Card, PageHeader, Segmented, Skeleton, fmtTok, tokenLine
 import { Results } from "./evals/Results";
 import { CompareView, RunView } from "./evals/RunViews";
 import { RunPage } from "./evals/RunPage";
+import { Scorecard } from "./evals/Scorecard";
 import { Sets } from "./evals/Sets";
 import { type Job, type RunRow, type SetInfo, Progress, hms, useJob, usd } from "./evals/shared";
 
-type Tab = "run" | "results" | "sets";
-const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, { id: "results", label: "Results" }, { id: "sets", label: "Question sets" }];
+type Tab = "run" | "results" | "scorecard" | "sets";
+const TABS: { id: Tab; label: string }[] = [{ id: "run", label: "Run a test" }, { id: "results", label: "Results" }, { id: "scorecard", label: "Scorecard" }, { id: "sets", label: "Question sets" }];
 
 function JobPanel({ job, stop, open }: { job: Job; stop: () => void; open: (id: string) => void }) {
   const failed = job.status === "failed" || job.status === "aborted";
@@ -99,6 +100,7 @@ export function EvalsPage() {
           <div className="mb-5 overflow-x-auto"><Segmented label="Evaluations section" value={tab} onChange={setTab} items={TABS} /></div>
           <div hidden={tab !== "run"} className={tab === "run" ? "fade-in" : undefined}><RunPage job={job} refreshJob={refresh} goSets={(name) => { setOpenSet(name); setTab("sets"); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onStarted={started} createSetFor={(names) => { setStartNew(names); setTab("sets"); }} active={tab === "run" && view.kind === "tabs"} /></div>
           {visited.has("results") && <div hidden={tab !== "results"} className={tab === "results" ? "fade-in" : undefined}>{runs ? <Results runs={runs} open={openRun} compare={(a, b) => show({ kind: "compare", a, b })} showArchived={archived} setShowArchived={setArchived} goRun={() => setTab("run")} changed={loadRuns} /> : <Skeleton className="h-40" />}</div>}
+          {visited.has("scorecard") && <div hidden={tab !== "scorecard"} className={tab === "scorecard" ? "fade-in" : undefined}><Scorecard open={openRun} reloadKey={finished} /></div>}
           {visited.has("sets") && <div hidden={tab !== "sets"} className={tab === "sets" ? "fade-in" : undefined}>{sets ? <Sets sets={sets} reload={loadSets} runSet={(name) => { setPrefill(name); setTab("run"); }} startNew={startNew} clearStartNew={() => setStartNew(null)} openName={openSet} clearOpen={() => setOpenSet(null)} onDrafting={refresh} jobKey={job?.kind === "draft" ? `${job.id}:${job.done}:${job.status}` : ""} /> : <Skeleton className="h-40" />}</div>}
       </div>
     </div></div>

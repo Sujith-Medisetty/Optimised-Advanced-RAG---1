@@ -114,8 +114,12 @@ class Searcher:
         reranker: Reranker | None = None,
         config: SearchConfig | None = None,
         tracer: Callable[[dict[str, Any]], None] | None = None,
+        saved: Callable[[Sequence[tuple[str, str]]], set[str]] | None = None,
     ) -> None:
+        """`saved` (the manifest's): which (doc_id, chunk_id) candidates belong to a saved file. Without it every
+        candidate the index returns is kept."""
         self._tracer = tracer
+        self._saved = saved
         self._index, self._embedder = index, embedder
         self._encoder = encoder or SparseEncoder()
         self._reranker = reranker
@@ -161,6 +165,11 @@ class Searcher:
         with clock("combine"):
             fused = rrf({"dense": dense, "sparse": sparse}, cfg.fuse_k,
                         {"dense": cfg.dense_weight, "sparse": cfg.sparse_weight})
+            if self._saved is not None and fused:  # passages of an update that has not finished (or failed halfway)
+                keep = self._saved([(f.hit.doc_id, f.hit.chunk_id) for f in fused])
+                if len(keep) < len(fused):
+                    debug["unsaved"] = [f.hit.chunk_id for f in fused if f.hit.chunk_id not in keep]
+                    fused = [f for f in fused if f.hit.chunk_id in keep]
         debug.update({
             "dense": [h.chunk_id for h in dense], "sparse": [h.chunk_id for h in sparse],
             "fused": [f.hit.chunk_id for f in fused],

@@ -94,6 +94,8 @@ ROUTES = {  # "METHOD path": what it does
                                          "(count, difficulty, kinds, double-check, own instructions); drafts stay "
                                          "pending until approved.",
     "GET /api/evals/audit": "Who started, stopped, changed or deleted what on the Evals page.",
+    "GET /api/evals/scorecard": "The scorecard: each question set's run for the app as it works now "
+                                "(`?format=md` to share).",
     "GET /api/evals/compare": "Two runs side by side: accuracy with its likely range, time and token change, the "
                               "questions whose result changed, a keep / reject / inconclusive verdict and warnings.",
     "POST /api/evals/{run_id}/judge": "Judge (or re-judge) a stored run with the saved, answering or a named model.",

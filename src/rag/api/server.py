@@ -63,6 +63,7 @@ log = logging.getLogger(__name__)
 COOKIE = "rag_session"
 CSRF_HEADER = ("x-requested-with", "rag-ui")
 MAX_CHATS_AT_ONCE = 8
+INTERRUPTED = "The answer was interrupted because the app restarted. Ask again."
 SIGNUPS_PER_HOUR = 5  # per network address, so nobody can flood the approval list or fill the disk
 # The page loads nothing from anywhere else, so a hostile document cannot make the browser send data out through an
 # image, script, style or font address (the usual way a prompt injection leaks what it read).
@@ -259,6 +260,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
     async def lifespan(app: FastAPI) -> Any:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         db = AppDB(settings.data_dir / "app.db")
+        db.close_unanswered(INTERRUPTED)  # answers being written when the app last stopped will never arrive
         prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
         prefs.migrate_legacy()
         effective = settings if rag else settings.model_copy(update=prefs.workspace_overrides())
@@ -447,6 +449,13 @@ def unready_files_note(c: Ctx, user: User, attachments: list[str], attached: lis
     return events, note
 
 
+def answer_cost(usage: dict[str, Any]) -> float | None:
+    """What an answer cost as far as prices are known: the model and Voyage's search (None: no price is set)."""
+    parts = [usage.get("cost_usd"), usage.get("voyage_cost_usd")]
+    known = [float(p) for p in parts if p is not None]
+    return round(sum(known), 6) if known else None
+
+
 @dataclass
 class AnswerEvents:
     """What the agent's events leave behind for saving: the tool trace, the final answer or the failure, and the
@@ -456,6 +465,7 @@ class AnswerEvents:
     final: dict[str, Any] | None = None
     failure: str = ""
     marks: list[tuple[str, str]] = field(default_factory=list)
+    alert_usd: float | None = None  # the person's "flag an answer that costs more than"
 
     def take(self, ev: dict[str, Any], c: Ctx, conv: str, spent: Any) -> dict[str, Any]:
         """Note one agent event and return what the browser is sent for it."""
@@ -473,6 +483,10 @@ class AnswerEvents:
             pol = c.prefs.policy
             ev = {**ev, "text": clean, "usage": {**ev["usage"], **voyage_fields(
                 spent, pol.voyage_rerank_price_per_mtok, pol.voyage_embed_price_per_mtok)}}
+            total = answer_cost(ev["usage"])
+            if self.alert_usd and total is not None and total > self.alert_usd:
+                ev["usage"]["cost_alert"] = {"limit": self.alert_usd, "cost": total}
+                log.warning("an answer in chat %s cost $%.4f, over its $%.4f limit", conv, total, self.alert_usd)
             self.final = ev
         elif ev["type"] == "error":
             self.failure = ev["message"]
@@ -867,6 +881,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
         t0 = time.monotonic()
         with credentials.using(c.prefs.service_credentials(user.id)):
             found = tools_for(c, user).search_docs(q, top_k=max(1, min(top_k or c.rag.searcher.config.top_k, 50)))
+        if "error" in found:  # not an empty list: that would read as "nothing in your files matches"
+            raise HTTPException(503, found["error"])
         result: dict[str, Any] = relativize(found, str(c.uploads.root) + "/")
         annotate("search_docs", result, Refs())
         result["ms"] = int((time.monotonic() - t0) * 1000)
@@ -1003,6 +1019,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 namer[0].start()
 
         def stream() -> Iterator[str]:
+            asked = answered = False
             try:
                 started = time.time()
                 summary, upto = c.db.conversation_summary(conv)
@@ -1020,6 +1037,7 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                     "text": body.message, "attachments": attached,
                     **({"notice": notice.text, "notice_ui": notice.ui, "notice_for": notice.message_ids,
                         "notice_at": started} if notice else {})})
+                asked = True
                 yield sse({"type": "conversation", "id": conv})
                 yield from start_naming(prior)
                 yield from wait_for_files(c, user, body.attachments)
@@ -1027,8 +1045,8 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                 yield from events
                 files = FileTools(c.db, c.uploads, user, [a["id"] for a in attached],
                                   key_gap=lambda filename: key_gap_message(c, user, filename))
-                got = AnswerEvents()
                 setup = c.prefs.user_model(user)
+                got = AnswerEvents(alert_usd=setup.cost_alert_usd if setup else None)
                 memory = c.memory.prompt_block(user.id) if c.memory else ""
                 with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
                     for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
@@ -1044,18 +1062,23 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
                              or [("suggest", t) for t in style_suggestions(body.message)])
                     yield from memory_events(c, user, body.message, marks)
                 if final:
+                    answered = True
                     c.db.add_message(conv, "assistant", {
                         "text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
                         "usage": final["usage"], "mode": final["mode"],
                         **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
                         "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)})
                 elif got.failure:
+                    answered = True
                     c.db.add_message(conv, "assistant", {"text": "", "error": got.failure,
                                                          "tools": list(got.trace.values())})
                 yield sse({"type": "done"})
             except Exception as exc:  # never leave the browser hanging on a broken stream
                 log.exception("chat answer failed")
-                yield sse({"type": "error", "message": f"Something went wrong ({type(exc).__name__})."})
+                message = f"Something went wrong ({type(exc).__name__})."
+                if asked and not answered and not live.cancelled:  # reopening the chat shows why there is no answer
+                    c.db.add_message(conv, "assistant", {"text": "", "error": message + " Ask again."})
+                yield sse({"type": "error", "message": message})
             finally:
                 c.chat_slots.release()
 
@@ -1688,6 +1711,19 @@ def register(api: FastAPI) -> None:  # noqa: C901 - one flat list of routes read
             return {"audit": evals_view.audit_view(store)}
         finally:
             store.close()
+
+    @api.get("/api/evals/scorecard")
+    def evals_scorecard(request: Request, format: str = "json", _: User = Depends(admin_only)) -> Any:
+        """The newest finished run of each question set, answers and search: the numbers to show someone."""
+        store = with_store(request)
+        try:
+            card = evals_view.latest_scores(store, ctx_of(request).settings)
+        finally:
+            store.close()
+        if format == "md":
+            return Response(evals_view.scores_markdown(card), media_type="text/markdown",
+                            headers={"Content-Disposition": 'attachment; filename="scorecard.md"'})
+        return card
 
     @api.get("/api/evals/compare")
     def evals_compare(a: str, b: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:

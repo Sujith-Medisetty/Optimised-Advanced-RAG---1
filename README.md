@@ -23,19 +23,24 @@ diagrams, the design decisions, and every setting and web route in the appendice
       (each fail re-judged, RAGAS as a second opinion), Evals page where admins start, watch, judge and compare runs
       (results and decisions in `docs/EXPERIMENT-LOG.md`, the plan in `docs/TODO-FUTURE.md`)
 - [x] AI-drafted question sets (coverage-planned, grounded, double-checked, approved by a person) and a safety set of
-      24 prompt-injection and leak questions
+      33 prompt-injection, leak and off-topic questions
+- [x] Scorecard (Evals → Scorecard: each question set's latest numbers for the app as it works now) and a regression
+      check (`scripts/regression_gate.py`: security tests, failure and backup drills, dependency scan; with the
+      owner's yes, Golden-v1 and safety re-run and compared with the scorecard)
+- [x] Failure drills (search database down mid-upload or mid-chat, restarts, model outages) and a full backup and
+      restore of `data/`, checked on the live data
 - [x] Keyword search in every script (Chinese, Japanese and Korean as character pairs); `rag rebuild-keywords`
       rewrites existing keyword vectors without parsing or API calls
 - [x] Stale-answer protection with an explicit update note (live check passed with prompt v4, at medium and low
       effort); answer prompt v17 is the only version (a new one sits beside it only for its test run)
 - [ ] Not built yet: see "Known limits and what is next" at the end of the Guide
 - [x] Checked against real software: a real Postgres server, a real
-      Qdrant server (the whole test suite, about 1,070 tests, and CI) and a live model check of two file replacements
+      Qdrant server (the whole test suite, about 1,260 tests, and CI) and a live model check of two file replacements
       in one chat (`scripts/live_freshness_check.py`)
 - [ ] Not verified: Azure and Cohere adapters (mocked HTTP only), OCR of scanned pages. Voyage and LlamaParse (the v2
       API with modes) are used with real keys in the app and evaluation runs, but the automated suite mocks their HTTP
-- [ ] Planned: Langfuse for tracing and monitoring real requests (the only observability tool in the plan), RAGAS /
-      DeepEval answer scores, a stage scorecard (see `docs/TODO-FUTURE.md`)
+- [ ] Planned: Langfuse for tracing and monitoring real requests (the only observability tool in the plan; see
+      `docs/TODO-FUTURE.md`)
 
 ## Quick start
 ```bash
@@ -62,8 +67,10 @@ cp .env.example .env                       # then edit SOURCE_PATHS
 .venv/bin/rag eval-report RUN_ID           # or: --compare BEFORE AFTER
 .venv/bin/rag watch                        # keep the index fresh (polls; cheap when nothing changed)
 .venv/bin/rag mcp                          # serve the knowledge base over MCP (stdio); deny-by-default: set TOOL_TRUSTED=true for local full access
-.venv/bin/rag tool grep_code '{"pattern": "def refund"}'   # call one agent tool by hand (needs CODE_ROOTS + TOOL_TRUSTED)
-.venv/bin/rag backup ./bk && .venv/bin/rag restore ./bk --force
+.venv/bin/rag tool search_docs '{"query": "refund window"}'   # call one agent tool by hand (TOOL_TRUSTED=true or TOOL_USER)
+.venv/bin/rag backup ./bk --verify          # everything in data/ (databases, files, parse cache, keys); keep it private
+.venv/bin/rag restore ./bk --force && .venv/bin/rag reconcile   # restore, then rebuild Qdrant with no embedding call
+.venv/bin/python scripts/regression_gate.py  # before a change goes live: security tests, drills, dependency scan (no keys)
 RAG_PROP_SCALE=8 .venv/bin/pytest          # long soak run of the randomized tests
 .venv/bin/pytest && .venv/bin/ruff check src tests && .venv/bin/mypy
 docker compose up -d                       # Postgres + Qdrant on localhost only (needs Docker Desktop running)
@@ -173,14 +180,15 @@ Changing a password or resetting it signs out every other device.
   Documents always win over a note.
 * **Cost of an answer** = the model's price (your own, in Settings) plus Voyage search (rerank and question embedding,
   prices set by an admin under Reranking). A part is shown only when its price is known.
-* **Evals** (admins): tests of the assistant, started from the page in three tabs. *Run a test*: tick the documents, pick
+* **Evals** (admins): tests of the assistant, started from the page in four tabs. *Run a test*: tick the documents, pick
   from the question sets made for them (built in or your own, with AI-drafted questions a person approves), choose the
   model, its thinking effort and the judge, then see an estimate in tokens, minutes and dollars and a clear cost warning before anything is
   spent; limits per run and per day apply, one test at a time, with a live progress panel and a stop button. *Results*:
   every answer with the judge's checklist, export, and before/after comparison (keep / reject / inconclusive; runs that
-  did not measure the same thing, such as different sets, scorer versions or judges, are always inconclusive). *Question sets*: your own sets tied to documents. The command line still needs
+  did not measure the same thing, such as different sets, scorer versions or judges, are always inconclusive). *Scorecard*:
+  each question set's latest numbers for the app as it works now, downloadable as one page. *Question sets*: your own sets tied to documents. The command line still needs
   the owner's time-limited permission (`rag eval-allow`).
-* **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person) and code repositories. Two roles only: admin and member.
+* **Sources** is one page for everything the assistant can answer from: files shared with everyone (added by admins), personal files (private to one person). Two roles only: admin and member.
 * **Same name is a new file.** Every upload is kept separately, even when another file has the same name. A file is
   only replaced on request: the Replace button on that file, or in chat by attaching the new version and asking
   ("replace the orders file with this"). If several files match, the assistant lists them and asks which one. A

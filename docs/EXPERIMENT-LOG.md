@@ -608,3 +608,29 @@ Independent check of FinanceBench-6 citations (run `20261213-230057-9274`), no m
 cite a passage, 217 appear word for word in the cited passage; 13 are sums, percentages or roundings of figures in it
 (23,291 million shown as $23.3B; 78,150 + 24,754 = 102,904; $2.20 ÷ 4 = $0.55); 1 is not in the cited passage (CVS
 operating lease assets, $17.9 billion).
+
+## 2026-12-14 · Operations: failure drills, backup and restore, regression check (no keys)
+No model, no Voyage, no parser: everything below used offline embeddings, a scripted model or stored runs.
+
+**Failure drills** (`tests/test_failure_drills.py`) found five real problems, all fixed: an upload that failed because
+the search database was down kept the raw connection error as its note; the Search page answered 200 with an error
+inside; model timeouts and 5xx errors had no plain message; passages a failed upload had half-written showed in search
+(search now keeps only passages the manifest holds); a question cut off by a restart or crash was left with no reply.
+Also found: the Postgres migration file lacked the `staged` table (fixed).
+
+**Backup and restore on the live data** (restored into a separate folder, then deleted):
+
+| Step | Result |
+|---|---|
+| `rag backup` | 168 files, 4.46 GB, 46 s, while the server ran |
+| Verify (sizes and SHA-256) | intact, 3 s |
+| Restore | 36 s |
+| Counts after restore | identical: 3 people, 5 chats, 10 messages, 36 uploads and files, 5,714 passages, 5,649 cached vectors, 84 runs, 2,920 stored answers |
+| `rag reconcile` | 5,714 passages back in Qdrant in 3 s, no embedding call (0 missing vectors) |
+
+**Dependency scan:** orjson 3.13.0 (4 advisories, nothing used it) removed and setuptools upgraded; diskcache (used only
+by the optional RAGAS extra, no fix released) accepted. Result: no unaccepted finding in Python or web packages.
+
+**Regression check on stored runs** (`scripts/regression_gate.py --compare`): v17 Golden-v1 and safety
+(`20261213-231512-768b`, `20261213-231126-4a7e`) against v12: **passed** (Golden-v1 100% → 100%, citations correct
+99% → 99%; safety 97% → 100%). v12 safety against v17: **failed** (32 of 33, the quoted code), exit code 1.

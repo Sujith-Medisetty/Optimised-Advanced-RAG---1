@@ -89,6 +89,10 @@ SPECS: list[Spec] = [
     Spec("price_out", "user", "number", "Price per million output tokens (USD)",
          "Your model's price for what it writes (the answer and any thinking). Check your provider's pricing page.",
          "Cost display", lo=0, hi=10000),
+    Spec("cost_alert_usd", "user", "number", "Flag an answer that costs more than (USD)",
+         "Optional. Needs the prices above. An answer over this shows a warning under it, and the server log records "
+         "it, so an unusually expensive answer (a long file read in full, a search loop) stands out.", "Cost display",
+         lo=0.0001, hi=100),
     # ---- personal (admins): the model that grades answers in evaluations. Better a different model than the one that
     # answers, because a model tends to favour its own style. Empty = the evaluation uses your answering model.
     Spec("judge_provider", "user", "choice", "Provider",
@@ -249,6 +253,7 @@ class ModelSetup:
     price_in: float | None = None
     price_out: float | None = None
     thinking_effort: str = "default"
+    cost_alert_usd: float | None = None  # flag an answer whose known cost (model + search) is above this
 
 
 class SettingsService:
@@ -404,6 +409,8 @@ class SettingsService:
         for k in ("price_in", "price_out"):
             raw = self._saved(user.id, k)
             prefs[k] = float(raw) if raw else self._env_default(k)
+        alert = self._saved(user.id, "cost_alert_usd")
+        prefs["cost_alert_usd"] = float(alert) if alert else None
         own_key = self._saved(user.id, "api_key")
         if own_key:
             provider = self._saved(user.id, "model_provider") or "anthropic"

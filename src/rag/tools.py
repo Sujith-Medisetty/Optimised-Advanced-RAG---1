@@ -22,7 +22,7 @@ from typing import Any
 from rag import tables
 from rag.app import App
 from rag.discovery.scanner import sha256_file
-from rag.index.base import SearchFilter, visible
+from rag.index.base import SEARCH_DB_DOWN, SearchFilter, unreachable, visible
 from rag.ingest.headings import clean_heading
 from rag.search.searcher import Citation, SearchResponse
 from rag.security import secrets
@@ -60,7 +60,7 @@ def _guarded(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]
             return fn(*args, **kwargs)
         except Exception as exc:
             log.exception("tool %s failed", fn.__name__)
-            return {"error": f"{type(exc).__name__}: {exc}"}
+            return {"error": SEARCH_DB_DOWN if unreachable(exc) else f"{type(exc).__name__}: {exc}"}
     return wrapper
 
 

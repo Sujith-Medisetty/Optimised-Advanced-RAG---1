@@ -61,7 +61,7 @@ export type Usage = {
   input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; tool_calls: number; seconds: number;
   total_ms?: number; model_ms?: number; tool_ms?: number; model_calls?: number; timeline?: TimelineItem[];
   model: string | null; prompt: string | null; cost_usd: number | null;
-  rerank_tokens?: number; embed_tokens?: number; voyage_cost_usd?: number | null;
+  rerank_tokens?: number; embed_tokens?: number; voyage_cost_usd?: number | null; cost_alert?: { limit: number; cost: number } | null;
   /** the answer's own citation check (Settings: Check citations before showing an answer) */
   citation_check?: { removed: number; error?: string };
 };

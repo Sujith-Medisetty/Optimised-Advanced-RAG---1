@@ -24,6 +24,7 @@ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS chunks_doc_ordinal ON chunks (doc_id, ordinal);
 CREATE TABLE IF NOT EXISTS dirty (doc_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS staged (doc_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (doc_id, key));
 CREATE TABLE IF NOT EXISTS embeddings (
     key TEXT PRIMARY KEY,
     dim INTEGER NOT NULL,

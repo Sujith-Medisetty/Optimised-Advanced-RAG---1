@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from rag.api import evals_view
-from rag.eval.results import AnswerRecord, ResultStore
+from rag.eval.results import AdminStore, AnswerRecord, ResultStore
 from test_api import as_user
 
 
@@ -68,3 +68,41 @@ def test_comparing_two_runs_gives_a_verdict_and_the_questions_that_changed(stack
 def test_nothing_stored_yet_is_an_empty_list_not_an_error(stack: Any) -> None:
     r = as_user(stack, "admin").get("/api/evals")
     assert r.status_code == 200 and r.json()["runs"] == []
+
+
+# ------------------------------------------------------------------------------------------------ scorecard
+def scored_run(store: ResultStore, label: str, set_name: str, verdicts: list[str], **params: Any) -> str:
+    run = store.create_run(label, set_name, 1, {"model": "m", "prompt": "answer.v17", "run_params": params})
+    for i, v in enumerate(verdicts):
+        store.add(run, rec(f"q{i}", v))
+    store.finish(run, "done")
+    return run
+
+
+def test_the_scorecard_shows_each_sets_run_made_with_the_app_as_it_works_now(stack: Any) -> None:
+    _, ctx = stack
+    store = ResultStore(evals_view.store_path(ctx.settings.data_dir))
+    live = scored_run(store, "live", "Golden", ["pass", "pass", "fail", "pass"])
+    scored_run(store, "experiment", "Golden", ["pass"] * 4, overrides={"search_dense_weight": 9.0})  # newer, changed
+    scored_run(store, "removed feature on", "Golden", ["pass"] * 4, overrides={"links_use": True})
+    old = scored_run(store, "other set", "Safety", ["pass", "pass"], overrides={"links_use": False})  # off = as now
+    running = store.create_run("still running", "Safety", 1, {})
+    store.close()
+    admin = as_user(stack, "admin")
+    card = admin.get("/api/evals/scorecard").json()
+    assert [(a["set"], a["run"], a["accuracy"]) for a in card["answers"]] == [("Golden", live, 0.75), ("Safety", old, 1.0)]
+    assert running not in {a["run"] for a in card["answers"]}
+    md = admin.get("/api/evals/scorecard?format=md")
+    assert md.headers["content-type"].startswith("text/markdown") and "| Golden | 75% of 4 |" in md.text
+    assert as_user(stack, "alice").get("/api/evals/scorecard").status_code == 403  # admins only, like all results
+
+
+def test_a_run_tagged_scorecard_is_shown_even_when_a_newer_one_exists(stack: Any) -> None:
+    _, ctx = stack
+    store = AdminStore(evals_view.store_path(ctx.settings.data_dir))
+    chosen = scored_run(store, "chunks 500", "Golden", ["pass", "fail"])
+    scored_run(store, "chunks 800", "Golden", ["pass", "pass"])  # newer, and nothing in it says it was an experiment
+    store.set_meta(chosen, tags=["scorecard"])
+    store.close()
+    row = as_user(stack, "admin").get("/api/evals/scorecard").json()["answers"][0]
+    assert (row["run"], row["pinned"]) == (chosen, True)

@@ -159,7 +159,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
 | F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
-| F9 | Supply chain: dependencies pinned and scanned for known vulnerabilities (Python and web) | Lock files, `pip-audit` / `npm audit` in the gate | OWASP LLM03 | Partial (locked, not scanned) |
+| F9 | Supply chain: dependencies pinned and scanned for known vulnerabilities (Python and web) | Lock files, `pip-audit` / `npm audit` in the gate | OWASP LLM03 | Built (2026-12-14: `scripts/dependency_scan.py`, in the regression check; one accepted finding, diskcache in the optional RAGAS extra) |
 | F10 | Excessive agency: the model can only call a fixed list of read-only tools; no write or delete through the model | Frozen allow-list test, review of each tool | OWASP LLM06 | Built (allow-list test) |
 | F11 | Unbounded consumption in chat: per-person limits on requests, tokens and tool calls; a runaway question is stopped | Load and abuse tests | OWASP LLM10 | Partial (tool-call cap, eval spend limits; no per-person chat budget) |
 | F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | To build |
@@ -168,10 +168,10 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
 | O1 | Load: users at once, p95, error rate | Load test | Load testing | To build |
-| O2 | Failure drills: Qdrant down, provider limit, restart | Break and recover | Resilience practice | Partial (unit tests) |
-| O3 | Backup and restore round trip | Test | Operations | Built (round-trip test); the drill on the real `data/` and Qdrant is to-do item 21 |
+| O2 | Failure drills: Qdrant down, provider limit, restart | Break and recover | Resilience practice | Built (2026-12-14: `test_failure_drills.py`; five real problems found and fixed, GUIDE 14) |
+| O3 | Backup and restore round trip | Test | Operations | Built (2026-12-14: all of `data/` with checksums, `test_backup_drill.py`; the live data restored with every count identical, Qdrant rebuilt with no embedding call) |
 | O4 | Rate-limit handling (8 workers failed, 4 fine) | Observed | Operations | Built (measured) |
-| O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | To build |
+| O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | Built (2026-12-14: `scripts/regression_gate.py` against the scorecard's runs, GUIDE 13.12) |
 | O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Partial (timeline, search trace) |
 | O7 | Sampled live answers scored | Live scoring | Observability | To build |
 | O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | To build |
@@ -179,7 +179,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | O10 | Replay a bad conversation on a new setup | Replay tool | Observability | To build |
 | O11 | Audit trail | Activity log | Governance | Built |
 | O12 | Cost and usage by person and by day, against the limits | Ledger (per-run and per-day caps exist) | Cost governance | Partial (limits and ledger built, no dashboard) |
-| O13 | Alerts: accuracy drop, cost spike, slow stage, failed ingests | Thresholds on the above | Observability | To build |
+| O13 | Alerts: accuracy drop, cost spike, slow stage, failed ingests | Thresholds on the above | Observability | Partial (2026-12-14: an expensive answer is flagged and logged; an accuracy drop fails the regression check; no live alerts) |
 | O14 | Online A/B test: a new setup serves a share of real requests and is compared on feedback, refusals, time and cost before it becomes the default | Split traffic, compare | Online experimentation practice | To build |
 
 ## 14. Robustness and scale
@@ -274,7 +274,7 @@ No single tool covers everything, so the plan is to use the standard tool where 
 |---|---|---|---|
 | Our own runner and judge | Question sets, exact-fact rules, refusal check, judge, comparisons with confidence ranges | A1-A3, A6, A8, Q1, S1-S6, G1-G4, T-rows | Built |
 | [RAGAS](https://arxiv.org/html/2309.15217v2) | Scores answers and retrieved context with a judge model: faithfulness, answer relevancy, factual correctness, context precision and recall; also drafts questions (single- and multi-hop) | A4, A5, R7, T3 | Built 2026-12-09 (scores per answer and per run, in Compare; second drafter, kept 20 of 33 on NIST) |
-| DeepEval | Similar metrics as a test framework, usable as a build gate | O5 (A4, A5, R7 are covered by RAGAS) | To build, for the regression gate only (decided 2026-12-10: not a second copy of RAGAS's scores) |
+| DeepEval | Similar metrics as a test framework, usable as a build gate | O5 (A4, A5, R7 are covered by RAGAS) | Dropped (2026-12-14: the regression gate is built on our own runs and tests, so DeepEval would only repeat them) |
 | TruLens | The "RAG triad": context relevance, groundedness, answer relevance | A4, R7 | To consider |
 | [Langfuse](https://langfuse.com/docs) | Open source (MIT, self-hostable) platform: traces of every request (retrieval, embedding, model steps), LLM-as-judge evaluators on live traces, datasets and experiments, prompt versions linked to traces and costs | O6-O10, O12, O13, S2, S9, parts of A4 | **Adopt** (Cloud for public test documents, self-hosted for private; see 15c) |
 | Promptfoo | Red-team and prompt test runner | F2, F3, F8 | To build |
@@ -291,7 +291,7 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Run, score and compare (question sets, exact rules, refusal check, verdict keep/reject/inconclusive, confidence ranges, dev/test split, owner permission and spend limits) | **Keep ours** | Langfuse datasets/experiments do not enforce the accuracy-gate verdict, our scorer rules or our spend limits |
 | Evidence trace and failure waterfall (gold quote followed through parse, chunk, retrieve, rerank, answer, cite) | **Built** (`eval/trace.py`; run page and `eval-report`; table queries, which search found it, out-of-lookups loss, replaced-file warning) | No tool does this |
 | Safety and permission tests (matrix, injection corpus) | **Keep ours**; add Promptfoo later for a wider red-team | Tied to our routes |
-| Faithfulness, answer relevancy, context precision and recall | **Adopted RAGAS** as scorers inside our runner (built 2026-12-09); DeepEval only as the regression gate (O5); skip TruLens, same triad | Standard names; no need to write our own judge prompts. Check against a second judge (A9) |
+| Faithfulness, answer relevancy, context precision and recall | **Adopted RAGAS** as scorers inside our runner (built 2026-12-09); no DeepEval (the regression gate, O5, uses our own runs); skip TruLens, same triad | Standard names; no need to write our own judge prompts. Check against a second judge (A9) |
 | Request tracing, per-stage time and tokens, dashboards, cost by person and day, alerts, replay, live scoring (O6-O10, O12, O13, S2, S9) | **Adopt Langfuse. Do not build our own trace store or dashboards** | This is what they exist for; building it would be the largest piece of new work. Decided 2026-12-08: one tool is simpler than two; Phoenix is out of the plan for now |
 | Prompt version comparison | Use the tool's prompt versions only if adopted; otherwise keep our `prompt_version` field | Avoid two sources of truth |
 | Memory | **Keep ours** unless LangMem beats it on Mm1-Mm7 | A library, not a tester |

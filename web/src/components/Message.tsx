@@ -190,6 +190,7 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
         ) : <Stat i={1} label="Tokens" value="0" sub="no model was used" />}
         {cost && <Stat i={4} label="Cost" value={cost} sub={costParts + (calls > 1 ? ` · ${calls} model calls` : "")} />}
       </div>
+      {u.cost_alert && <div role="status" className="mt-2 text-xs text-warn">This answer cost {fmtCost(u.cost_alert.cost)}, more than your {fmtCost(u.cost_alert.limit)} limit (Settings → Cost display). The activity below shows which steps used the most.</div>}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         {steps > 0 && <button onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 hover:text-fg cursor-pointer transition-colors"><ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{open ? "Hide" : "Show"} every step ({calls ? `${calls} model call${calls > 1 ? "s" : ""}, ` : ""}{u.tool_calls} tool call{u.tool_calls === 1 ? "" : "s"})</button>}
         {u.model && <span>{u.model}</span>}{u.prompt && <span>prompt {u.prompt}</span>}

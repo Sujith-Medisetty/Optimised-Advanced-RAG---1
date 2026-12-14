@@ -33,7 +33,7 @@ from rag.discovery.scanner import FileRecord, sha256_file, walk
 from rag.embedding.hashing import HashingEmbedder
 from rag.embedding.ratelimit import RateLimitedEmbedder
 from rag.embedding.voyage import VoyageEmbedder
-from rag.index.base import VectorIndex
+from rag.index.base import SEARCH_DB_DOWN, VectorIndex, unreachable
 from rag.index.memory import InMemoryIndex
 from rag.index.qdrant_index import QdrantIndex
 from rag.index.qdrant_launcher import ensure_running as ensure_qdrant_running
@@ -306,7 +306,8 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     if not ephemeral:
         _remember_embedding(s, identity, collection)
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
-    searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer)
+    searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer,
+                        saved=manifest.saved)
     parse_dir = s.data_dir / "parse_cache"
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s, deferred), ingest_config(s),
                ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, pg, qdrant_proc,
@@ -597,7 +598,8 @@ def index_paths(
         try:
             apply(app, result, run, on_file)
         except Exception as exc:  # a write error (disk full, index hiccup) fails THIS file, not the whole run
-            run.failed.append((str(result.path), f"{type(exc).__name__}: {exc}"))
+            reason = SEARCH_DB_DOWN if unreachable(exc) else f"{type(exc).__name__}: {exc}"
+            run.failed.append((str(result.path), reason))
         consecutive["failures"] = consecutive["failures"] + 1 if len(run.failed) > before else 0
         if consecutive["failures"] >= MAX_CONSECUTIVE_FAILURES:
             raise RuntimeError(

@@ -83,8 +83,12 @@ def explain_error(exc: Exception, host: str = "") -> str:
         return f"The server{at} does not know that model or address. Check the model name and server URL in Settings."
     if status == 429 or "ratelimit" in name:
         return "The model is rate limited right now. Try again in a moment."
-    if "timeout" in name or "connection" in name or "connect" in name:
+    if "timeout" in name:
+        return f"The model provider{at} took too long to answer. Try again."
+    if "connection" in name or "connect" in name:
         return f"Could not reach the model provider{at}."
+    if isinstance(status, int) and status >= 500:  # 500-503, and 529 when the provider is overloaded
+        return f"The model provider{at} is busy or having problems right now ({status}). Try again in a moment."
     if isinstance(status, int):
         return f"The model provider{at} returned an error ({status})."
     return f"The model call failed ({type(exc).__name__})."

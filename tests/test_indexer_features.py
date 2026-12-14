@@ -242,7 +242,8 @@ def test_systemic_failure_aborts_the_run_instead_of_failing_every_file(tmp_path:
         raise ConnectionError("index unreachable")
 
     app.writer.sync = broken_sync  # type: ignore[method-assign]
-    with pytest.raises(RuntimeError, match="20 files in a row failed.*index unreachable"):
+    # an unreachable index is named in plain words, not as the raw connection error (failure drills, GUIDE 14)
+    with pytest.raises(RuntimeError, match="20 files in a row failed.*search database could not be reached"):
         index_paths(app, [root])
     app.close()
 

@@ -421,6 +421,19 @@ class AppDB:
                   (cid, role, json.dumps(body, default=str), now))
         self._run("UPDATE conversations SET updated=? WHERE id=?", (now, cid))
 
+    def close_unanswered(self, error: str) -> int:
+        """Give every chat whose last message is a question an error reply: its answer was being written when the
+        app stopped, so it will never come. The chat keeps its place in the list (its `updated` time is unchanged)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT m.conversation_id FROM messages m WHERE m.role = 'user' AND m.id = "
+                "(SELECT MAX(id) FROM messages WHERE conversation_id = m.conversation_id)").fetchall()
+            now = time.time()
+            for r in rows:
+                self._conn.execute("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",
+                                   (r["conversation_id"], "assistant", json.dumps({"text": "", "error": error}), now))
+        return len(rows)
+
     def messages(self, cid: str) -> list[dict[str, Any]]:
         return [{"id": r["id"], "role": r["role"], "created": r["created"], **json.loads(r["body"])}
                 for r in self._all("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]

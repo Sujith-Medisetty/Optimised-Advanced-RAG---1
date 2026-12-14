@@ -11,10 +11,12 @@ import csv
 import io
 import json
 import sqlite3
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from rag.config import Settings
 from rag.eval import agent_metrics, citations, qsets, retrieval
 from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import criteria
@@ -151,6 +153,92 @@ def list_runs(store: AdminStore, include_archived: bool = False) -> list[dict[st
                     "search": {k: found["lists"]["returned"].get(k) for k in ("hit@1", "hit@5", "mrr")}
                     if found and found["lists"]["returned"].get("n") else None})
     return out
+
+
+PIN = "scorecard"  # a run with this tag is the one its set shows on the scorecard
+NOT_PIPELINE = {"thinking_effort"}  # a model setting of the person who ran the test, not how the app works
+
+
+def as_live(params: dict[str, Any], live: Settings) -> bool:
+    """True when a run used the app as it works now: every setting it changed for the test is today's value. A
+    setting that no longer exists counts only when it was off (the feature it turned on was removed)."""
+    from rag.api.prompts import CURRENT
+
+    for key, value in (params.get("overrides") or {}).items():
+        if key in NOT_PIPELINE:
+            continue
+        if key == "prompt_version":
+            now: Any = CURRENT["answer"]
+        elif key in type(live).model_fields:
+            now = getattr(live, key)
+        else:
+            now = False
+        if value != now:
+            return False
+    return True
+
+
+def score_row(store: AdminStore, row: dict[str, Any]) -> dict[str, Any]:
+    """One run's line on the scorecard (`row` from list_runs): its search numbers for a search-only run, else its
+    answer numbers. The regression check (eval/gate.py) compares two of these."""
+    base = {"set": row["set"], "run": row["id"], "label": row["label"], "created": row["created"],
+            "model": row["params"].get("model"), "prompt": row["params"].get("prompt"), "judge": row["judge"],
+            "pinned": PIN in row["tags"]}
+    if row["search"]:
+        return {**base, "kind": "search", **row["search"]}
+    s = row["summary"]
+    _, cites = store.citations(row["id"])
+    c = citations.summarize(cites) if cites else None
+    priced = [v for v in (s.get("cost_usd_mean"), s.get("voyage_cost_usd_mean")) if v is not None]
+    return {**base, "kind": "answers", "questions": s["questions"], "graded": s["scored_questions"],
+            "accuracy": s["accuracy"], "not_graded": s["unscored"], "errors": s["errors"],
+            "seconds_median": s["seconds_median"], "cost_per_answer": round(sum(priced), 5) if priced else None,
+            "citation_precision": c["precision"] if c else None, "citation_recall": c["recall"] if c else None}
+
+
+def latest_scores(store: AdminStore, live: Settings, exclude: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """The scorecard: for each question set, the answer run and the search-only run to show (archived runs left out):
+    the newest one tagged `scorecard`, else the newest finished run made with the app as it works now (experiments
+    that changed a setting are skipped). With the numbers asked about first and the run each comes from. `exclude`:
+    runs left out (the regression check's own new runs, so they are never their own baseline)."""
+    picked: dict[tuple[str, str], dict[str, Any]] = {}
+    rows = [r for r in list_runs(store) if r["status"] == "done" and r["id"] not in exclude]  # newest first
+    pinned = [r for r in rows if PIN in r["tags"]]
+    for row in pinned + [r for r in rows if PIN not in r["tags"] and as_live(r["params"], live)]:
+        key = (row["set"], "search" if row["search"] else "answers")
+        if key not in picked:
+            picked[key] = score_row(store, row)
+    return {kind: [picked[k] for k in sorted(picked) if k[1] == want]
+            for kind, want in (("answers", "answers"), ("search", "search"))}
+
+
+def scores_markdown(card: dict[str, Any]) -> str:
+    """The scorecard as a page to share."""
+    def pct(v: Any) -> str:
+        return "–" if v is None else f"{v * 100:.0f}%"
+
+    def day(t: float) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(t))
+
+    lines = [f"# Scorecard ({time.strftime('%Y-%m-%d')})", "", "## Answers", "",
+             "| Question set | Right | Citations correct | Statements cited | Median time | Cost per answer "
+             "| Model · instructions | Run (date) |", "|---|---|---|---|---|---|---|---|"]
+    for a in card["answers"]:
+        right = f"{pct(a['accuracy'])} of {a['graded']}" + (f" ({a['not_graded']} not graded)" if a["not_graded"]
+                                                            else "")
+        cost = "–" if a["cost_per_answer"] is None else f"${a['cost_per_answer']:.4f}"
+        lines.append(f"| {a['set']} | {right} | {pct(a['citation_precision'])} | {pct(a['citation_recall'])} "
+                     f"| {a['seconds_median']:.1f} s | {cost} | {a['model']} · {a['prompt']} "
+                     f"| {a['label']} ({day(a['created'])}) |")
+    lines += ["", "## Search (the right passage among what the assistant is given)", "",
+              "| Question set | First result right | In the top 5 | MRR | Run (date) |", "|---|---|---|---|---|"]
+    for x in card["search"]:
+        mrr = "–" if x.get("mrr") is None else f"{x['mrr']:.2f}"
+        lines.append(f"| {x['set']} | {pct(x.get('hit@1'))} | {pct(x.get('hit@5'))} | {mrr} "
+                     f"| {x['label']} ({day(x['created'])}) |")
+    lines += ["", "Also proven on every code change, without a model: the permission matrix (nobody reaches another "
+              "person's private files), the failure drills, backup and restore, and the dependency scan."]
+    return "\n".join(lines) + "\n"
 
 
 def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | None) -> dict[str, Any]:

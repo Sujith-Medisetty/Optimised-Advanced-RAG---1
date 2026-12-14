@@ -26,6 +26,7 @@ from rag.api.db import AppDB, new_id
 from rag.app import App, doc_id_for, index_one
 from rag.discovery.classify import classify
 from rag.eval import parse_check
+from rag.index.base import SEARCH_DB_DOWN, unreachable
 from rag.ingest.trace import Plan, StageTrace
 from rag.store.manifest import DocMeta
 
@@ -66,6 +67,11 @@ def safe_filename(name: str) -> str:
 def tidy(message: str) -> str:
     """Drop the technical class name our own plain-language errors carry."""
     return re.sub(r"^(EmbeddingError|ParserError|RerankError): ", "", message)
+
+
+def failure_note(exc: Exception) -> str:
+    """What a person reads when their file failed."""
+    return SEARCH_DB_DOWN if unreachable(exc) else tidy(f"{type(exc).__name__}: {exc}")
 
 
 class UploadManager:
@@ -416,9 +422,9 @@ class UploadManager:
                                  force=force)
         except Exception as exc:
             trace.finish("an earlier step failed")
-            self.db.set_upload(upload_id, "failed", tidy(f"{type(exc).__name__}: {exc}"))
+            self.db.set_upload(upload_id, "failed", failure_note(exc))
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
-                               summary={"outcome": "failed", "error": tidy(f"{type(exc).__name__}: {exc}")[:300]})
+                               summary={"outcome": "failed", "error": failure_note(exc)[:300]})
             return
         if not irun.failed:
             try:

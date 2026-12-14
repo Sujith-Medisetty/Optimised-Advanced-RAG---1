@@ -185,6 +185,7 @@ USER = {
     "context_budget": (9000, lambda s: s.context_budget == 9000),
     "price_in": (3.5, lambda s: s.price_in == 3.5),
     "price_out": (15.0, lambda s: s.price_out == 15.0),
+    "cost_alert_usd": (0.05, lambda s: s.cost_alert_usd == 0.05),
 }
 NO_MODEL_SETUP_FIELD = {"api_key", "base_url", "voyage_api_key", "llamaparse_api_key",
                         "judge_provider", "judge_api_key", "judge_model_name", "judge_base_url",
@@ -221,6 +222,28 @@ def test_the_personal_limits_really_limit_the_conversation(stack: Any) -> None:
     assert (setup.max_tool_calls, setup.answer_style, setup.max_output_tokens, setup.context_budget) == (2, "concise", 777, 5000)
     opts = ctx.agent._options(setup)  # noqa: SLF001 - what the loop is actually run with
     assert (opts.max_tool_calls, opts.context_budget, opts.max_output_tokens) == (2, 5000, 777)
+
+
+def test_an_answer_over_the_cost_limit_is_flagged_and_logged(stack: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """Scripted turns use 100 input and 20 output tokens per model call (see test_api.Scripted)."""
+    _, ctx = stack
+    ctx.agent.factory = lambda setup, name: Scripted([says("Physical goods: 45 days [none]")])
+    bob = as_user(stack, "bob")
+    put(bob, "user", api_key="sk-" "ant-api03-FAKE-KEY-123456", model_name="m", price_in=1000, price_out=1000)
+    cheap = next(e for e in events(bob.post("/api/chat", json={"message": "hi"})) if e["type"] == "final")
+    assert cheap["usage"]["cost_usd"] > 0 and "cost_alert" not in cheap["usage"]  # no limit set: never flagged
+    limit = cheap["usage"]["cost_usd"] / 2
+    assert put(bob, "user", cost_alert_usd=limit).status_code == 200
+    with caplog.at_level("WARNING"):
+        dear = next(e for e in events(bob.post("/api/chat", json={"message": "hi again"})) if e["type"] == "final")
+    assert dear["usage"]["cost_alert"] == {"limit": limit, "cost": dear["usage"]["cost_usd"]}
+    assert "over its $" in caplog.text
+    cid = next(c for c in bob.get("/api/conversations").json()["conversations"])["id"]
+    saved = bob.get(f"/api/conversations/{cid}").json()["messages"][-1]
+    assert saved["usage"]["cost_alert"]["limit"] == limit  # reopening the chat shows it too
+    assert put(bob, "user", cost_alert_usd=50).status_code == 200  # far above this answer's cost (at most 100)
+    fine = next(e for e in events(bob.post("/api/chat", json={"message": "and again"})) if e["type"] == "final")
+    assert "cost_alert" not in fine["usage"]
 
 
 def test_bad_values_are_refused_and_the_old_value_stays(stack: Any) -> None:
