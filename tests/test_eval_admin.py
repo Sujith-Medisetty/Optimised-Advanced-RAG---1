@@ -959,7 +959,12 @@ def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
     store = AdminStore(path)
     try:
         assert sum(t for t, _ in store.spend_rows("ragas")) > 0, "RAGAS's tokens count in the day's spend"
-        store.delete_run(run_id)
+        from rag.eval.jobs import forget_run, ledger, spend_of
+
+        before, own = ledger(store)["today"]["tokens"], spend_of(store.answers(run_id))["tokens"]
+        forget_run(store, run_id)
+        assert ledger(store)["today"]["tokens"] == before > 0, "deleting today's run does not free today's limit"
+        assert own == 0 or any(r["kind"] == "deleted run" and r["tokens"] == own for r in store.spends())
         assert store.ragas(run_id) == (None, {}), "deleting a run deletes its RAGAS scores"
     finally:
         store.close()

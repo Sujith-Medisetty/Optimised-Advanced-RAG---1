@@ -126,6 +126,18 @@ def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
             "rerank_tokens": sum(r.rerank_tokens for r in records), "usd": usd, "answers": len(records)}
 
 
+def forget_run(store: AdminStore, run_id: str) -> None:
+    """Delete a run, keeping what its answers cost in the spend record (dated when the run was made): deleting
+    today's run must not free today's limit."""
+    run = store.run(run_id)
+    if run is not None:
+        spent = spend_of(store.answers(run_id))
+        if spent["tokens"] or spent["usd"]:
+            store.add_spend("deleted run", run_id, spent["tokens"], spent["usd"], {"label": run.get("label", "")},
+                            at=run["created"])
+    store.delete_run(run_id)
+
+
 def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
     """Spend today, from the stored answers and the recorded judge and drafting calls (never an estimate). Only
     today's runs are read: this is asked before every job starts."""

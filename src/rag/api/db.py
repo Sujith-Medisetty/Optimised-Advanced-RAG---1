@@ -335,6 +335,10 @@ class AppDB:
         if sets:
             self._run(f"UPDATE runs SET {', '.join(sets)} WHERE id=?", (*args, rid))
 
+    def fail_unfinished_runs(self) -> None:
+        """Every pipeline run still queued or running, however old: the app stopped before it finished."""
+        self._run("UPDATE runs SET status='failed', finished=? WHERE status IN ('queued', 'running')", (time.time(),))
+
     @staticmethod
     def _run_row(r: sqlite3.Row) -> dict[str, Any]:
         d = dict(r)

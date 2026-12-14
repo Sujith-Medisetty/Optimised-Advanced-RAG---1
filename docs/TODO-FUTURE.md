@@ -530,11 +530,11 @@ reviewer, P = plausible (not fully verified).
 - [x] A1 (fixed 2026-12-14) (C) `uploads._index`: an error after the file is marked "indexing" (manifest read, final writes) is only
   logged: the file stays "indexing" until a restart and cannot be deleted or retried.
 - [x] A2 (fixed 2026-12-14) (C) `memory._row`: a note that cannot be decrypted (settings key changed) gives a 500 on every chat open.
-- [ ] A3 (C) `uploads.stop()`: the stop marker goes to the end of the queue, so shutdown indexes the whole backlog.
-- [ ] A4 (C) `uploads.start()`: only the newest 500 runs are marked interrupted; older queued ones stay queued.
+- [x] A3 (fixed 2026-12-14) (C) `uploads.stop()`: the stop marker goes to the end of the queue, so shutdown indexes the whole backlog.
+- [x] A4 (fixed 2026-12-14) (C) `uploads.start()`: only the newest 500 runs are marked interrupted; older queued ones stay queued.
 - [x] A5 (fixed 2026-12-14) (C) settings: `NaN` as a number gives a 500, not a 400.
 - [x] A6 (fixed 2026-12-14) (C) settings: a value under 0.0001 is stored as "5e-05" and read back as 0.
-- [ ] A7 (C) "Add person" skips the e-mail format check and allows a blank name.
+- [x] A7 (fixed 2026-12-14) (C) "Add person" skips the e-mail format check and allows a blank name.
 - [ ] A8 (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
 - [ ] A9 (P) A queued "Read again" loses its force flag at a restart.
 - [ ] A10 (C) `_wipe` leaves an empty folder per deleted file.
@@ -657,7 +657,7 @@ reviewer, P = plausible (not fully verified).
 - [x] E1 (fixed 2026-12-14) (C) `estimate()` averages over the last 12 runs without skipping search-only runs (0 tokens): after a
   search-only run, an answers run is estimated at about 0 tokens and the limit checks pass on that.
 - [ ] E2 (C) Spend of failed answers is dropped (their model and Voyage tokens count as 0 in limits and ledger).
-- [ ] E3 (C) Deleting a run made today removes its spend from today's total: run $18, delete, run $18 again
+- [x] E3 (fixed 2026-12-14 with a test) (C) Deleting a run made today removes its spend from today's total: run $18, delete, run $18 again
   under a $20 daily limit.
 - [x] E4 (fixed 2026-12-14) (C) A stopped citation check books all planned answers, so later estimates are far too low.
 - [ ] E5 (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.

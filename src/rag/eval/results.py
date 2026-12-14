@@ -252,9 +252,9 @@ class ResultStore:
 
     # ---- model tokens spent outside the answers (the judge, drafting questions): the ledger counts them too
     def add_spend(self, kind: str, run_id: str, tokens: int, usd: float | None = None,
-                  detail: dict[str, Any] | None = None) -> None:
+                  detail: dict[str, Any] | None = None, at: float | None = None) -> None:
         self._db.execute("INSERT INTO spend (at, kind, run_id, tokens, usd, detail) VALUES (?,?,?,?,?,?)",
-                         (time.time(), kind, run_id, int(tokens), usd, json.dumps(detail or {})))
+                         (time.time() if at is None else at, kind, run_id, int(tokens), usd, json.dumps(detail or {})))
         self._db.commit()
 
     def spend_rows(self, kind: str) -> list[tuple[int, dict[str, Any]]]:

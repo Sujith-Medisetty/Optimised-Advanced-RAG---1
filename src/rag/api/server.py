@@ -46,6 +46,7 @@ from rag.eval.jobs import (
     add_citation_estimate,
     add_ragas_estimate,
     document_questions,
+    forget_run,
     judge_repeats,
     ledger,
     over,
@@ -250,7 +251,7 @@ class PersonBody(BaseModel):
 
 class NewUserBody(BaseModel):
     email: str = Field(max_length=200)
-    name: str = Field(max_length=100)
+    name: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=auth.MIN_PASSWORD, max_length=200)
     role: str = "user"
 
@@ -1892,7 +1893,7 @@ def register(api: FastAPI) -> None:
             if missing := [i for i, r in runs.items() if r is None]:
                 raise HTTPException(404, f"Unknown run: {missing[0]}.")
             for i, r in runs.items():
-                store.delete_run(i)
+                forget_run(store, i)
                 store.add_audit(user.name, "run deleted", {"run": i, "label": r["label"] if r else ""})
             return {"ok": True, "deleted": len(runs)}
         finally:
@@ -1937,6 +1938,8 @@ def register(api: FastAPI) -> None:
         c = ctx_of(request)
         if body.role not in ("admin", "user"):
             raise HTTPException(400, "Role must be admin or user.")
+        if not valid_email(body.email.strip()) or not body.name.strip():
+            raise HTTPException(400, "Enter a real email address and a name.")
         if c.db.user_by_email(body.email):
             raise HTTPException(409, "That email already has an account.")
         if (req := c.db.signup_request_for(body.email)):

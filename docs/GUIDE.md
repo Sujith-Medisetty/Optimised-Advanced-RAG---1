@@ -1180,6 +1180,8 @@ checks, two per answer ("14 of 20 checks done" for 10 answers), and an answer th
 - **On the command line:** the owner's time-limited yes is needed (`rag eval-allow`, 6 hours by default, 24 at most);
   an estimate is shown first; five errors in a row stop the run; tokens can be capped.
 - **Limits:** $5 per run and $20 per day, a second confirmation above $1. Token limits are off unless set (0 = none).
+  Deleting a run keeps what it cost in the day's spend (a "deleted run" row in the ledger): deleting does not free
+  the day's limit.
   They are checked before the run and before every answer and judge call. Drafting is checked against the per-run
   token limit before it starts, and its tokens count in the day's spend.
 

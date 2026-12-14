@@ -94,17 +94,18 @@ class UploadManager:
         (self.root / ".incoming").mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------------------------- lifecycle
+    _stopping = False
+
     def start(self) -> None:
         """Re-apply access rules for known uploads, and finish whatever was queued when the app last stopped."""
-        for r in self.db.runs(500):
-            if r["status"] in ("queued", "running"):
-                self.db.update_run(r["id"], status="failed")  # the app stopped before it finished
+        self.db.fail_unfinished_runs()
         for u in self.db.uploads():
             if u["status"] in BUSY:
                 self._enqueue(u["id"], u["filename"], u["size"], user_id=self._payer(u))
         self._thread.start()
 
     def stop(self) -> None:
+        self._stopping = True  # the file being indexed finishes; the rest stay queued and resume at the next start
         self._queue.put(None)
         if self._thread.is_alive():
             self._thread.join(timeout=30)
@@ -378,7 +379,7 @@ class UploadManager:
         while True:
             item = self._queue.get()
             try:
-                if item is None:
+                if item is None or self._stopping:
                     return
                 self._index(*item)
             except Exception:
