@@ -227,7 +227,8 @@ PARSER_FORCE (path rule) → PARSER_BY_EXT (extension rule) → plain text forma
   → if a parser fails, try PARSER_FALLBACK in order
 ```
 
-`rag route` shows the decision for every file without parsing anything. A parser whose credentials are missing is
+`rag route` shows the decision for every document without parsing anything (with the workspace's settings, as
+`rag index` uses them; tables are not listed, they are read directly). A parser whose credentials are missing is
 not registered and shows up as a warning. In the web app the router is overridden to LlamaParse only, and admins set
 its **mode** (Fast, Cost effective, Agentic, Agentic Plus) and a **page limit** in Settings.
 

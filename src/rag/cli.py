@@ -130,7 +130,7 @@ def cmd_route(args: argparse.Namespace) -> int:
     from rag.discovery.scanner import walk
     from rag.parsing.factory import build_router
 
-    s = load_settings()
+    s = workspace_settings()  # as `rag index` does: the workspace's parser choice, not only the file's
     roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
     if not roots:
         print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
@@ -142,8 +142,8 @@ def cmd_route(args: argparse.Namespace) -> int:
     managed_pages = 0
     shown = 0
     for rec in walk(roots, s.ragignore_path):
-        if rec.kind not in ("doc", "data"):
-            continue  # code, config and excluded files are never indexed
+        if rec.kind != "doc":
+            continue  # only documents go to a parser: tables are read directly, the rest is never indexed
         decision = router.decide(Path(rec.path))
         counts[decision.parser if decision.chain else "(none)"] += 1
         if decision.parser in MANAGED:
@@ -850,14 +850,24 @@ def cmd_tool(args: argparse.Namespace) -> int:
     from rag.tools import Tools
 
     s = workspace_settings()
-    app = build_app(s)
+    try:
+        app = build_app(s)
+    except ValueError as exc:  # the workspace searches with Voyage and the command line has no VOYAGE_API_KEY
+        print(f"cannot start: {exc}", file=sys.stderr)
+        return 2
     try:
         tools = Tools(app, groups_from_setting(s.tool_acl_groups), viewer=s.tool_user, trusted=s.tool_trusted)
         fn = getattr(tools, args.name, None)
-        if fn is None or args.name.startswith("_"):
+        if not callable(fn) or args.name.startswith("_"):
             print(f"unknown tool {args.name!r}", file=sys.stderr)
             return 2
-        print(json.dumps(fn(**json.loads(args.args)), indent=2, default=str))
+        try:
+            given = json.loads(args.args)
+            result = fn(**given)
+        except (ValueError, TypeError) as exc:  # not JSON, not an object, or an argument the tool does not take
+            print(f"bad arguments for {args.name}: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2, default=str))
     finally:
         app.close()
     return 0
@@ -866,11 +876,15 @@ def cmd_tool(args: argparse.Namespace) -> int:
 def cmd_backup(args: argparse.Namespace) -> int:
     from rag.backup import backup, verify
 
-    if args.verify:
-        problems = verify(Path(args.dest))
-        print("\n".join(problems) if problems else "the backup is intact: every file matches its checksum")
-        return 1 if problems else 0
-    info = backup(load_settings(), Path(args.dest))
+    try:
+        if args.verify:
+            problems = verify(Path(args.dest))
+            print("\n".join(problems) if problems else "the backup is intact: every file matches its checksum")
+            return 1 if problems else 0
+        info = backup(load_settings(), Path(args.dest))
+    except (FileExistsError, ValueError, OSError) as exc:  # an existing folder, no backup there, a full disk
+        print(f"not done: {exc}", file=sys.stderr)
+        return 1
     print(f"backed up {len(info['files'])} files ({info['bytes'] / 1e6:.1f} MB): {', '.join(info['items'])}")
     print("  it holds your saved keys and people's files: keep it as private as the data folder")
     for n in info["notes"]:
@@ -881,7 +895,12 @@ def cmd_backup(args: argparse.Namespace) -> int:
 def cmd_restore(args: argparse.Namespace) -> int:
     from rag.backup import restore
 
-    info = restore(load_settings(), Path(args.src), force=args.force)
+    try:
+        info = restore(load_settings(), Path(args.src), force=args.force)
+    except (FileExistsError, ValueError, OSError) as exc:  # state already here, a damaged or missing backup
+        hint = "" if args.force else " (to replace what is here, add --force)"
+        print(f"not restored: {exc}{hint}", file=sys.stderr)
+        return 1
     print(f"restored the backup from {info['created']}: {', '.join(info.get('items') or info['files'])}")
     if info.get("replaced"):
         print(f"  the state it replaced was moved to {info['replaced']} (delete it once all is well)")

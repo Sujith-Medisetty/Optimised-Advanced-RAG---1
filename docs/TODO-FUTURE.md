@@ -591,11 +591,11 @@ reviewer, P = plausible (not fully verified).
 - [x] P4 (fixed 2026-12-14) (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
 - [x] P5 (fixed 2026-12-14) (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
 - [ ] P6 (C) An .xlsx first sheet is cached under two keys: the upload-time copy is never used by the default path.
-- [ ] P7 (C) `rag route` lists data files and uses the file settings, not the workspace's (as do `parse`, `chunks`,
+- [ ] P7 (`rag route` fixed 2026-12-14; `parse`, `chunks`, `diff` still use the file settings) (C) `rag route` lists data files and uses the file settings, not the workspace's (as do `parse`, `chunks`,
   `diff`): the dry run names parsers `rag index` will not use.
 - [x] P8 (fixed 2026-12-14) (C) `VOYAGE_BASE_URL` reaches the embedder but not the reranker.
 - [ ] P9 (C) `voyage_batch_size` above 32 changes nothing when indexing; GUIDE 367 says rounds of 128 / 64.
-- [ ] P10 (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
+- [x] P10 (fixed 2026-12-14; `rag chunks` / `diff` still show a parser error as a traceback) (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
 - [ ] P11 (P) Search neighbours are not filtered by `saved()`; `_split_code` assumes a closing fence; `parse-check`
   and `parse-twice` ignore a Postgres manifest.
 - [ ] P12 waste (C): `_in_use()` decodes every chunk of the library per removed file (prune of M files = M scans);
