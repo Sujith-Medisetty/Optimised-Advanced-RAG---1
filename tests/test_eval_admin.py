@@ -625,6 +625,43 @@ def test_a_run_of_table_questions_leaves_the_citation_check_and_ragas_out_and_th
                   headers=H).json()["citations"]["answers"] == 1, "only the document question is citation-checked"
 
 
+def test_old_citation_and_ragas_results_on_table_questions_are_shown_and_counted_nowhere(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs before 2026-12-14 citation-checked a refusal to a table question. Results (the run and each answer), the
+    scorecard, the comparison and the command-line report all read stored checks without the table questions'."""
+    from rag.eval import qsets
+    from rag.eval.report import format_summary
+
+    _, ctx = stack
+    fake_live(monkeypatch, lambda q: Answer(text="It is 42.", usage={"input_tokens": 1000}, sources=[]))
+    c = admin(stack)
+    make_set(c, questions=[{**FACT, "id": "t1", "source": "orders.csv"}, {**FACT, "id": "d1"}])
+    assert start(c).status_code == 200
+    job = wait_job(ctx)
+    rid = job["run_id"]
+    store = ctx.evals.store()
+    try:
+        check = {"version": 1, "error": "", "scores": {"claims": 1, "unsupported": 1, "citations": 0},
+                 "statements": [{"text": "It is 42.", "refs": [], "label": "unsupported", "helps": {}}]}
+        for qid in ("t1", "d1"):
+            store.put_citations(rid, qid, 1, "judge-model", check)
+            store.put_ragas(rid, qid, 1, "judge-model", {"faithfulness": 0.0})
+        tables = qsets.table_question_ids(store, "mine")
+        report = format_summary(store.run(rid), store.answers(rid), tables=tables)
+    finally:
+        store.close()
+    assert tables == {"t1"}
+    run = c.get(f"/api/evals/{rid}").json()
+    by_q = {a["qid"]: a for a in run["answers"]}
+    assert by_q["t1"]["citations"] is None and by_q["t1"]["ragas"] is None and by_q["t1"]["numbers_not_found"] == []
+    assert by_q["d1"]["citations"] is not None and by_q["d1"]["ragas"] is not None
+    assert run["tables"] == {"questions": 2, "table_questions": 1}
+    assert run["citations"]["summary"]["answers"] == 1, "the run's citation figures count the document question only"
+    assert "citation accuracy" in report, "a mixed run keeps its citation lines"
+    card = c.get("/api/evals/scorecard").json()
+    assert [a["citation_recall"] for a in card["answers"] if a["set"] == "mine"] == [0.0]
+
+
 def test_stop_during_the_citation_check_ends_the_job_stopped_not_failed() -> None:
     from rag.eval import citations, permission
 

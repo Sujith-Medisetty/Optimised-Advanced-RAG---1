@@ -257,8 +257,8 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         actions={<>
           <a href={`/api/evals/${id}/export?format=csv`} aria-label="Download answers as a spreadsheet (CSV)" className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface hover:bg-surface2"><Download className="size-4" /></a>
           {!search && <Button size="icon" aria-label={busy ? "Judge this run again (wait: a job is running)" : "Judge this run again"} disabled={busy} onClick={openJudge}><Gavel className="size-4" /></Button>}
-          {!search && d.ragas?.available && <Button size="icon" aria-label={busy ? "Score with RAGAS (wait: a job is running)" : d.ragas.summary ? "Score with RAGAS again" : "Score with RAGAS"} disabled={busy} onClick={openRagas}><Sparkles className="size-4" /></Button>}
-          {!search && <Button size="icon" aria-label={busy ? "Check citations (wait: a job is running)" : d.citations?.summary ? "Check citations again" : "Check citations"} disabled={busy} onClick={openCites}><BookCheck className="size-4" /></Button>}
+          {!search && !tablesOnly && d.ragas?.available && <Button size="icon" aria-label={busy ? "Score with RAGAS (wait: a job is running)" : d.ragas.summary ? "Score with RAGAS again" : "Score with RAGAS"} disabled={busy} onClick={openRagas}><Sparkles className="size-4" /></Button>}
+          {!search && !tablesOnly && <Button size="icon" aria-label={busy ? "Check citations (wait: a job is running)" : d.citations?.summary ? "Check citations again" : "Check citations"} disabled={busy} onClick={openCites}><BookCheck className="size-4" /></Button>}
           <Button size="icon" aria-label="Rename, add a note or tags, archive" onClick={() => { fill(d); setEdit(true); /* cancelled typing is not kept */ }}><Pencil className="size-4" /></Button>
           <Button size="icon" variant="danger" aria-label="Delete this run" onClick={() => setDel(true)}><Trash2 className="size-4" /></Button>
         </>} />

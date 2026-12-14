@@ -546,6 +546,7 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
     """Run the whole assistant over a question set and store accuracy, time and cost per question."""
     from rag.eval import permission
     from rag.eval.agent_eval import estimate, missing_files, open_live, run_eval
+    from rag.eval.agent_metrics import is_table_question
     from rag.eval.questions import load_questions, load_requires, pick, spread
     from rag.eval.report import format_summary
     from rag.eval.results import ResultStore, summarize
@@ -603,7 +604,9 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
             live.close()
         run = store.run(run_id)
         if run is not None:
-            print(format_summary(run, store.answers(run_id)))
+            requires = load_requires(args.questions)
+            print(format_summary(run, store.answers(run_id),
+                                 tables={q.id for q in chosen if is_table_question(q, requires)}))
             print(f"every answer is graded by the judge model: rag eval-judge {run_id}")
         return 0
     finally:
@@ -612,10 +615,11 @@ def cmd_agent_eval(args: argparse.Namespace) -> int:
 
 def cmd_eval_report(args: argparse.Namespace) -> int:
     """List stored evaluation runs, show one, or compare two (before, after)."""
+    from rag.eval import qsets
     from rag.eval.report import format_compare, format_summary
-    from rag.eval.results import ResultStore, apply_judgments, compare
+    from rag.eval.results import AdminStore, apply_judgments, compare
 
-    store = ResultStore(eval_store_path(load_settings()))
+    store = AdminStore(eval_store_path(load_settings()))  # the Evals page's sets say which questions are tables
 
     def scored(run_id: str) -> tuple[list[Any], str | None]:
         """The run's answers, with judge-type answers scored by the judge when one has scored the run."""
@@ -639,7 +643,8 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
                 print("unknown run id", file=sys.stderr)
                 return 2
             records, jid = scored(run["id"])
-            print(format_summary(run, records, args.failures, judge=judge_line(store, jid)))
+            print(format_summary(run, records, args.failures, judge=judge_line(store, jid),
+                                 tables=qsets.table_question_ids(store, run["set"])))
         else:
             for r in store.runs():
                 print(f"{r['id']}  {r['label']:<24} {r['status']:<8} {r['set']}  model {r['fingerprint'].get('model')}")

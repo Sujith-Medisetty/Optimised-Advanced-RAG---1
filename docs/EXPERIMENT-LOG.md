@@ -725,3 +725,6 @@ median, 89 s slowest 5% (Sonnet answers documents in about 6 s).
 answer's sources (the refusal cited nothing, so it was checked); a run of table questions only does not offer,
 estimate or run them, and Results explains why. RAGAS 0.4.4's two SQL metrics (DataCompyScore, LLMSQLEquivalence)
 compare queries, not answers, so they are not used.
+Then every place that reads stored checks leaves table questions out the same way: the 20-question run had 5
+citation results on table questions from before the change, which each answer's details and the scorecard still
+showed.

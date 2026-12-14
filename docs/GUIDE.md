@@ -1793,6 +1793,13 @@ the answer cites only query results): their numbers are checked by the judge aga
 and whether they cite the right files is counted for free (section 13.11). The run's message says how many were left
 out; a run of table questions only is not offered the check at all, and Results explains it in their place.
 
+The same rule holds wherever stored checks are read (`evals_view.document_checks`): Results (the run's figures and
+each answer's details, where a table answer also has no "Numbers not in the cited text"), the scorecard and the
+regression check, a comparison of two runs, and `rag eval-report` (a table-only run prints how its answers are
+checked instead of citation lines). Checks stored on table questions before 2026-12-14 (a refusal, which cites
+nothing, was still checked) are kept in the database but shown and counted nowhere. A table-only run has no "Score
+with RAGAS" or "Check citations" button.
+
 Checks that an answer's citations back what it says (`src/rag/eval/citations.py`), with the industry standard:
 **ALCE citation recall and precision** (Gao et al., 2023, "Enabling Large Language Models to Generate Text with
 Citations"). RAGAS, TruLens and DeepEval have no citation metric of their own: RAGAS faithfulness checks claims against

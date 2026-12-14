@@ -57,7 +57,9 @@ def format_evidence(card: dict[str, Any] | None) -> list[str]:
 
 
 def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_failures: int = 10,
-                   judge: str = "") -> str:
+                   judge: str = "", tables: frozenset[str] | set[str] = frozenset()) -> str:
+    """`tables`: the set's table questions (qsets.table_question_ids). A run of only those has no citation lines:
+    its answers are checked against the answers their queries computed."""
     s = summarize(records)
     voyage_cost = voyage_cost_text(s)
     fp = run["fingerprint"]
@@ -71,11 +73,13 @@ def format_summary(run: dict[str, Any], records: Sequence[AnswerRecord], show_fa
              f"judge could not grade, {s['flaky_questions']} flaky)",
              "  by split: " + ", ".join(f"{k} {pct(v['accuracy'])} ({v['questions']} questions)"
                                         for k, v in s["by_split"].items()),
-             f"  citation accuracy: {pct(s['citation_accuracy'])} of {s['citation_questions']} questions with expected "
-             f"pages (a cited source of at most 3 pages includes one)" if s["citation_questions"] else
-             "  citation accuracy: - (no question of this run has expected pages)",
-             f"  cited page overlap: {pct(s['cited_page_overlap'])} of answers (any cited range touches an expected "
-             "page; loose)",
+             *(["  table questions only: each answer is checked against the answer its query computed; no citation "
+                "check or RAGAS"] if records and {r.qid for r in records} <= tables else [
+               f"  citation accuracy: {pct(s['citation_accuracy'])} of {s['citation_questions']} questions with "
+               f"expected pages (a cited source of at most 3 pages includes one)" if s["citation_questions"] else
+               "  citation accuracy: - (no question of this run has expected pages)",
+               f"  cited page overlap: {pct(s['cited_page_overlap'])} of answers (any cited range touches an "
+               "expected page; loose)"]),
              *([f"  {judge}"] if judge else []),
              *(["  the judge is the same model that wrote these answers: NOT independent (it may favour its own "
                 "answers)"] if judge and _judge_model(judge) == str(fp.get("model", "")) else []),

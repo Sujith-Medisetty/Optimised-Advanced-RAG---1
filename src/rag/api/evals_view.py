@@ -183,6 +183,24 @@ def as_live(params: dict[str, Any], live: Settings) -> bool:
 IndexNow = Callable[[list[str]], str]  # the index state of these files today (agent_eval.index_state)
 
 
+Checked = dict[tuple[str, int], dict[str, Any]]
+
+
+def document_checks(store: AdminStore, run_id: str) -> tuple[tuple[str | None, Checked], tuple[str | None, Checked]]:
+    """A run's stored RAGAS scores and citation checks, (grader, by answer) each, without its table questions'
+    (qsets.table_question_ids): those are checked against their computed answer, and results stored before
+    2026-12-14, when a refusal to a table question was still citation-checked, are not shown or counted anywhere."""
+    run = store.run(run_id)
+    tables = qsets.table_question_ids(store, run["set"]) if run else set()
+
+    def keep(found: tuple[str | None, Checked]) -> tuple[str | None, Checked]:
+        grader, rows = found
+        kept = {k: v for k, v in rows.items() if k[0] not in tables}
+        return (grader if kept else None), kept
+
+    return keep(store.ragas(run_id)), keep(store.citations(run_id))
+
+
 def score_row(store: AdminStore, row: dict[str, Any], index_now: IndexNow | None = None) -> dict[str, Any]:
     """One run's line on the scorecard (`row` from list_runs): its search numbers for a search-only run, else its
     answer numbers. The regression check (eval/gate.py) compares two of these. `index_changed`: its files were read
@@ -195,7 +213,7 @@ def score_row(store: AdminStore, row: dict[str, Any], index_now: IndexNow | None
     if row["search"]:
         return {**base, "kind": "search", **row["search"]}
     s = row["summary"]
-    _, cites = store.citations(row["id"])
+    _, (_, cites) = document_checks(store, row["id"])
     c = citations.summarize(cites) if cites else None
     priced = [v for v in (s.get("cost_usd_mean"), s.get("voyage_cost_usd_mean")) if v is not None]
     return {**base, "kind": "answers", "questions": s["questions"], "graded": s["scored_questions"],
@@ -302,20 +320,22 @@ def run_detail(store: AdminStore, run_id: str, judge: str | None = None) -> dict
     judged = store.judgments(run_id, jid) if jid else {}
     qs = questions_of(store, run["set"])
     meta = store.meta(run_id)
-    grader, rg = store.ragas(run_id)
-    cgrader, cites = store.citations(run_id)
+    (grader, rg), (cgrader, cites) = document_checks(store, run_id)
+    tables = qsets.table_question_ids(store, run["set"])
     return {"run": {**run, "tags": meta["tags"], "archived": meta["archived"], "params": _params(run)},
             "ragas": ragas_view(grader, rg, store.ragas_graders(run_id)),
             "citations": {"grader": cgrader, "summary": citations.summarize(cites) if cites else None},
             "judge": judge_status(store, jid), "summary": summarize(records),
             # questions about spreadsheets: checked against their computed answer, not citation-checked or RAGAS-scored
             "tables": {"questions": len({r.qid for r in records}),
-                       "table_questions": len({r.qid for r in records} & qsets.table_question_ids(store, run["set"]))},
+                       "table_questions": len({r.qid for r in records} & tables)},
             "judge_warning": independence(run, jid),
             "spend": spend_of(records), "evidence": scorecard(records), "retrieval": retrieval.summarize(records),
             "agent": agent_metrics.summarize(records, qs, required_of(store, run["set"])),
             "answers": [{**_answer_json(r, judged.get((r.qid, r.repeat)), qs.get(r.qid)),
-                         "ragas": rg.get((r.qid, r.repeat)), "citations": cites.get((r.qid, r.repeat))}
+                         "ragas": rg.get((r.qid, r.repeat)), "citations": cites.get((r.qid, r.repeat)),
+                         # the number check reads cited passages; a table answer's numbers are checked by the judge
+                         **({"numbers_not_found": []} if r.qid in tables else {})}
                         for r in records]}
 
 
@@ -415,8 +435,8 @@ def compare_ragas(store: AdminStore, before: str, after: str) -> dict[str, Any] 
     different grader (another model, effort or RAGAS version) is said, not blocked: RAGAS is a second opinion."""
     from rag.eval.ragas_eval import LABELS, METRICS
 
-    ga, sa = store.ragas(before)
-    gb, sb = store.ragas(after)
+    (ga, sa), _ = document_checks(store, before)
+    (gb, sb), _ = document_checks(store, after)
     if not sa or not sb:
         return None
 
