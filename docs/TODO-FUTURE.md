@@ -527,7 +527,7 @@ reviewer, P = plausible (not fully verified).
 
 ### Web API layer (reviewer 1)
 
-- [ ] A1 (C) `uploads._index`: an error after the file is marked "indexing" (manifest read, final writes) is only
+- [x] A1 (fixed 2026-12-14) (C) `uploads._index`: an error after the file is marked "indexing" (manifest read, final writes) is only
   logged: the file stays "indexing" until a restart and cannot be deleted or retried.
 - [x] A2 (fixed 2026-12-14) (C) `memory._row`: a note that cannot be decrypted (settings key changed) gives a 500 on every chat open.
 - [ ] A3 (C) `uploads.stop()`: the stop marker goes to the end of the queue, so shutdown indexes the whole backlog.
@@ -612,7 +612,7 @@ reviewer, P = plausible (not fully verified).
 
 - [x] G1 (fixed 2026-12-14 with a test) (C) Update notices: a second notice lists only the newly stale answer but still says "every other earlier
   answer is still valid", so an answer made stale by the first change is called valid.
-- [ ] G2 (C) A tool result cut at the size cap loses its `ref` number and its "quoted content" notice (both are
+- [x] G2 (fixed 2026-12-14 with a test) (C) A tool result cut at the size cap loses its `ref` number and its "quoted content" notice (both are
   the last JSON keys): text the model cannot cite, and the notice missing on exactly the longest results. A
   default 8-passage search is about 16,000 characters, over the 14,000 cap.
 - [ ] G3 (C) `path_prefix` can never match in chat (the model sees relative paths, the index stores absolute).
@@ -695,9 +695,9 @@ reviewer, P = plausible (not fully verified).
   wrong page.
 - [ ] Q6 (C) A "join" draft whose query uses one table keeps kind "join" and both files as its source, so a right
   one-table answer fails "cited the right files".
-- [ ] Q7 (C) Importing a set: a lone string for `rubric`, `mistakes`, `never` or `pages` is split into letters.
+- [x] Q7 (fixed 2026-12-14 with a test) (C) Importing a set: a lone string for `rubric`, `mistakes`, `never` or `pages` is split into letters.
 - [ ] Q8 (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".
-- [ ] Q9 (C) `open_judge` leaks the app database when the model cannot be built, and the user sees "drafting stopped
+- [x] Q9 (fixed 2026-12-14) (C) `open_judge` leaks the app database when the model cannot be built, and the user sees "drafting stopped
   unexpectedly (LLMError)".
 - [ ] Q10 (P) `parse_json_list` strips thinking its own way; temperature 0 dropped for the whole job on one error
   (same as E8); the RAGAS writer's embedding tokens are counted nowhere; the parse check removes every short numeric

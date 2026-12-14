@@ -671,7 +671,8 @@ ignored.
 
 Every tool runs **as the asking person** and sees only what they may see. Each result is cut at 14,000 characters (and to
 the room left), and all tool output in one answer is capped at 120,000 characters (about 30,000 tokens); a cut result
-says so, and once the 120,000 are used (or the lookups are used up) further calls are not run and the model is told to
+says so and keeps its reference number and its quoted-content notice (when a result is cut, its short fields are
+written before its long text), and once the 120,000 are used (or the lookups are used up) further calls are not run and the model is told to
 answer with what it has. A failing tool returns an error to the model instead of ending the answer.
 
 ### 8.3 The prompt
@@ -803,7 +804,8 @@ OUT OF DATE: the answers to these earlier questions used the old content (or fou
 
 Up to 6 questions are listed (each cut to 70 characters); file names are cleaned with `safe_name`. If an out-of-date
 answer has been folded into the summary, the note adds that the summary's figures must not be trusted either. The same
-change is never announced twice.
+change is never announced twice. A later change brings a new note, and that note lists every answer that is out of
+date then, also one an earlier note already named (it says every other answer is still valid).
 
 **A worked timeline** (tested end to end, and live with the real model):
 

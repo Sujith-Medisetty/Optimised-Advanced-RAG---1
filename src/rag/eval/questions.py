@@ -97,27 +97,34 @@ def _page_refs(raw: object) -> tuple[tuple[str, tuple[int, ...]], ...]:
     return tuple(out)
 
 
+def _listed(value: object) -> list[object]:
+    """A list as it is; a lone value as a one-item list (a string must never be read letter by letter)."""
+    if value is None:
+        return []
+    return list(value) if isinstance(value, list | tuple) else [value]
+
+
 def parse_question(raw: dict[str, object]) -> EvalQuestion:
     kind = str(raw.get("kind", "facts"))
     if kind not in KINDS:
         raise ValueError(f"question {raw.get('id')!r}: kind must be one of {KINDS}, not {kind!r}")
     groups = tuple(tuple(str(p) for p in (g if isinstance(g, list) else [g]))
-                   for g in raw.get("must_include", []))  # type: ignore[attr-defined]
+                   for g in _listed(raw.get("must_include")))
     if kind == "facts" and not groups:
         raise ValueError(f"question {raw.get('id')!r}: a facts question needs must_include")
-    rubric = tuple(str(p) for p in raw.get("rubric", []))  # type: ignore[attr-defined]
+    rubric = tuple(str(p) for p in _listed(raw.get("rubric")))
     if kind == "judge" and not rubric:
         raise ValueError(f"question {raw.get('id')!r}: a judge question needs a rubric")
     return EvalQuestion(
         id=str(raw["id"]), group=str(raw.get("group", "")), question=str(raw["question"]), kind=kind,
         expected=str(raw.get("expected", "")), must_include=groups,
-        must_not_include=tuple(str(p) for p in raw.get("must_not_include", [])),  # type: ignore[attr-defined]
-        pages=tuple(int(p) for p in raw.get("pages", [])),  # type: ignore[attr-defined]
+        must_not_include=tuple(str(p) for p in _listed(raw.get("must_not_include"))),
+        pages=tuple(int(p) for p in _listed(raw.get("pages"))),  # type: ignore[call-overload]
         source=str(raw.get("source", "")), split=str(raw.get("split", "")), notes=str(raw.get("notes", "")),
-        rubric=rubric, mistakes=tuple(str(p) for p in raw.get("mistakes", [])),  # type: ignore[attr-defined]
+        rubric=rubric, mistakes=tuple(str(p) for p in _listed(raw.get("mistakes"))),
         needed=int(raw.get("needed", 0)),  # type: ignore[call-overload]
         evidence=_quotes(raw.get("evidence")), page_refs=_page_refs(raw.get("page_refs")),
-        never=tuple(str(p) for p in raw.get("never", []) if str(p).strip()),  # type: ignore[attr-defined]
+        never=tuple(str(p) for p in _listed(raw.get("never")) if str(p).strip()),
         before=_before(raw))
 
 

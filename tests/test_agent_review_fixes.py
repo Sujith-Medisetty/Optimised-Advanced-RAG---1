@@ -346,3 +346,23 @@ def test_thinking_is_taken_out_of_the_answer_and_the_summary(stack: Any) -> None
     evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "how long do refunds take?"}))
     assert next(e for e in evs if e["type"] == "final")["text"] == "Refunds take 45 days."
 
+
+
+def test_a_cut_tool_result_keeps_its_reference_number_and_its_quoted_content_notice() -> None:
+    """Both were the last keys of the JSON, so cutting a long result removed them: text the model could not cite,
+    and no "this is quoted content" notice on exactly the longest results."""
+    from types import SimpleNamespace
+
+    from rag.api import agent as agent_mod
+    from rag.tools import CONTENT_NOTICE
+
+    ag = agent_mod.Agent.__new__(agent_mod.Agent)
+    ag.cfg = SimpleNamespace(uploads_root=None, mask_ids=False, skip_seen_passages=False)  # type: ignore[assignment]
+    long = {"path": "a.md", "text": "word " * 6000, "ref": 7, "content_notice": CONTENT_NOTICE}
+    call = SimpleNamespace(name="not_a_search_tool", input={})
+    _, text = ag._finish(call, dict(long), agent_mod.Refs(next_n=1), agent_mod.MAX_TOOL_RESULT_CHARS)  # type: ignore[arg-type]
+    assert len(text) < agent_mod.MAX_TOOL_RESULT_CHARS + 100 and "result cut" in text
+    assert '"ref": 7' in text and CONTENT_NOTICE in text
+    short = {"path": "a.md", "text": "word", "ref": 7, "content_notice": CONTENT_NOTICE}
+    _, text = ag._finish(call, dict(short), agent_mod.Refs(next_n=1), agent_mod.MAX_TOOL_RESULT_CHARS)  # type: ignore[arg-type]
+    assert text == json.dumps(short, ensure_ascii=False), "a result that fits is sent exactly as before"

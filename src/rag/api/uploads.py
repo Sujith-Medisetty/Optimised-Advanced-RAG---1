@@ -412,6 +412,20 @@ class UploadManager:
             trace.finish("the stored file is missing")
             self.db.update_run(run_id, status="failed", stages=trace.snapshot())
             return
+        try:
+            self._index_marked(upload_id, run_id, rec, row, path, trace)
+        except Exception as exc:  # outside the indexing itself (the manifest, the last writes): never left "indexing"
+            log.exception("indexing %s stopped", upload_id)
+            now, run = self.db.upload(upload_id), self.db.run(run_id)
+            if now is not None and now["status"] == "indexing":
+                self.db.set_upload(upload_id, "failed", failure_note(exc))
+            if run is not None and run["status"] == "running":
+                trace.finish("an earlier step failed")
+                self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
+                                   summary={"outcome": "failed", "error": failure_note(exc)[:300]})
+
+    def _index_marked(self, upload_id: str, run_id: str, rec: dict[str, Any], row: dict[str, Any], path: Path,
+                      trace: StageTrace) -> None:
         self.db.set_upload(upload_id, "indexing")
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()

@@ -62,25 +62,28 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     from rag.api.vault import load_box
 
     db = AppDB(settings.data_dir / "app.db")
-    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    prefs.set_policy(settings.model_copy(update=prefs.workspace_overrides()))
-    if email:
-        found = db.user_by_email(email)
-        user = found[0] if found else None
-    else:
-        user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
-    active = user is not None and not user.disabled
-    own = prefs.user_model(user) if active and user is not None else None
-    separate = prefs.judge_model(user) if active and user is not None and model is None and use_separate else None
-    setup = separate or own
-    if setup is None:
+    try:
+        prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+        prefs.set_policy(settings.model_copy(update=prefs.workspace_overrides()))
+        if email:
+            found = db.user_by_email(email)
+            user = found[0] if found else None
+        else:
+            user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
+        active = user is not None and not user.disabled
+        own = prefs.user_model(user) if active and user is not None else None
+        separate = prefs.judge_model(user) if active and user is not None and model is None and use_separate else None
+        setup = separate or own
+        if setup is None:
+            raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
+        assert user is not None
+        effort = effort or prefs.judge_effort(user)
+        setup = replace(setup, thinking_effort=effort)
+        # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
+        chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
+    except BaseException:  # no account, or the model could not be built: the database is not left open
         db.close()
-        raise ValueError("no active account with a chat model saved (Settings page; or use --user EMAIL)")
-    assert user is not None
-    effort = effort or prefs.judge_effort(user)
-    setup = replace(setup, thinking_effort=effort)
-    # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
-    chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
+        raise
     patient = chat.bind(timeout=JUDGE_TIMEOUT)  # a reasoning model may think for minutes before it answers
     cold = patient.bind(temperature=0)  # the same answer for the same input, where the provider allows it
     state = {"fixed": True}

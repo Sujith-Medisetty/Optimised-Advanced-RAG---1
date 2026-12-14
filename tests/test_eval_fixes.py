@@ -151,3 +151,14 @@ def test_a_job_whose_worker_ended_is_never_reported_as_running(tmp_path: Path) -
     jobs._thread = worker
     st = jobs.status() or {}
     assert st["active"] is False and st["status"] == "failed"
+
+
+def test_a_lone_string_in_an_imported_question_is_one_item_not_its_letters() -> None:
+    from rag.eval.questions import parse_question
+
+    q = parse_question({"id": "x", "question": "What is the refund window?", "kind": "judge",
+                        "rubric": "Covers the refund window", "mistakes": "Says 60 days", "pages": "12",
+                        "never": "sixty"})
+    assert q.rubric == ("Covers the refund window",) and q.mistakes == ("Says 60 days",)
+    assert q.pages == (12,) and q.never == ("sixty",)
+

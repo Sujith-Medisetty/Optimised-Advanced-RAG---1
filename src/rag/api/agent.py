@@ -59,6 +59,7 @@ FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (provider rate limits)
 # what the next lookup is addressed by: masked, a file called "Account 2024-2025.xlsx" could not be opened again
 LOOKUP_KEYS = frozenset({"path", "source_path", "source_paths", "chunk_id", "chunk_ids", "doc_id"})
+BULKY_KEYS = ("text", "rows", "results", "chunks", "sample")  # the long part of a tool result
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
 SNIPPET_CHARS = 320
@@ -460,6 +461,11 @@ class Agent:
         text = json.dumps(result, default=str, ensure_ascii=False)
         limit = max(0, min(MAX_TOOL_RESULT_CHARS, room))
         if len(text) > limit:
+            # the short keys first (the reference number, the quoted-content notice, notes): the cut then takes the
+            # end of the long text, never what the model needs to cite it and to treat it as content
+            short = {k: v for k, v in result.items() if k not in BULKY_KEYS}
+            text = json.dumps({**short, **{k: result[k] for k in result if k in BULKY_KEYS}}, default=str,
+                              ensure_ascii=False)
             text = text[:limit] + ('… [result cut: narrow the request]' if limit == MAX_TOOL_RESULT_CHARS else
                                    '… [result cut: the lookups for this question have filled the space allowed; '
                                    'answer with what you have]')
