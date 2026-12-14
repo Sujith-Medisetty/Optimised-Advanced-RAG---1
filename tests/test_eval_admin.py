@@ -427,6 +427,58 @@ def test_the_citation_check_runs_after_the_answers_by_default(stack: Any, monkey
     assert judge.calls == 2
 
 
+def test_answers_are_judged_and_checked_while_the_next_answers_are_written(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    from rag.eval import live_judge
+
+    _, ctx = stack
+    events: list[str] = []
+    lock = threading.Lock()
+
+    def answer(q: str) -> Answer:
+        time.sleep(0.3)  # a slow answering model: the checks of earlier answers run meanwhile
+        with lock:
+            events.append("answer")
+        return Answer(text="It is 42 [1].", usage={"input_tokens": 1000},
+                      sources=[{"n": 1, "path": "a.md", "passage": "It is 42.", "snippet": "x"}])
+
+    class Both(FakeJudge):
+        def ask(self, system: str, prompt: str) -> str:
+            with lock:
+                self.calls += 1
+                events.append("check")
+            if "Passages the answer cites" in prompt:
+                return json.dumps({"statements": [{"text": "It is 42", "refs": [1], "label": "supported",
+                                                   "helps": {"1": True}}]})
+            return super().ask(system, prompt)
+
+    judge = Both()
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: judge)
+    fake_live(monkeypatch, answer)
+    c = admin(stack)
+    make_set(c, questions=[{**FACT, "id": f"q{i}"} for i in range(4)])
+    assert start(c, judge={"mode": "saved"}, citations=True).status_code == 200
+    job = wait_job(ctx)
+    assert job["status"] == "done" and events.count("check") == 8, "every answer judged and checked once"
+    assert events.index("check") < len(events) - 1 - events[::-1].index("answer"), \
+        "checks started before the last answer was written"
+    run = c.get(f"/api/evals/{job['run_id']}").json()
+    assert run["judge"]["answers_judged"] == 4 and run["citations"]["summary"]["recall"] == 1.0
+    assert all(a["verdict"] == "pass" for a in run["answers"])
+
+
+def test_stop_during_the_citation_check_ends_the_job_stopped_not_failed() -> None:
+    from rag.eval import citations, permission
+
+    def guard() -> None:
+        raise permission.EvalPermissionError("You stopped the run.")
+
+    assert citations.check_run([("q", 1, "Q?", "A [1].", {1: "A."})], lambda prompt: "{}", guard=guard) == {}
+
+
 def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
         stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from rag.eval import live_judge

@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
 
+from rag.eval import permission
 from rag.thinking import strip_thinking
 
 # the grader id carries it (other versions' scores are kept apart); 3: the judge splits and labels itself; 4: what the
@@ -142,7 +143,10 @@ def check_run(todo: Sequence[tuple[str, int, str, str, dict[int, str]]], ask: As
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = {}
         for qid, repeat, question, answer, passages in todo:
-            if guard and guard():
+            try:
+                if guard and guard():
+                    break
+            except permission.EvalPermissionError:  # Stop, the permission or a limit: the rest is not checked
                 break
             futures[pool.submit(check_answer, ask, question, answer, passages)] = (qid, repeat)
         for fut in as_completed(futures):

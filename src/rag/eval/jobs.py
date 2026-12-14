@@ -11,6 +11,7 @@ One job runs at a time. A run can be stopped; answers already started finish and
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -19,6 +20,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -193,7 +196,10 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
                            "split": {"input": int(tokens * in_share), "output": int(tokens * (1 - in_share)),
                                      "cached": int(answers * per_cached)},
                            "rerank_tokens": int(answers * per_rerank)}
-    minutes = answers * per_seconds / max(1, workers) / 60 + judged * 6 / 60 / 4
+    # the judge's calls run beside the answers (Alongside): the run takes the longer of the two, plus the last checks
+    answering = answers * per_seconds / max(1, workers) / 60
+    checking = judged * 6 / 60 / Alongside.WORKERS
+    minutes = max(answering, checking) + (1.0 if judged else 0.0)
     out["minutes"] = {"low": round(minutes * 0.7, 1), "mid": round(minutes, 1), "high": round(minutes * 1.5, 1)}
     usd: float | None = None
     if price_in is not None and price_out is not None:
@@ -398,6 +404,117 @@ def select_questions(questions: list[EvalQuestion], req: RunRequest) -> list[Eva
     if req.spread:
         chosen = spread(chosen, req.spread)
     return chosen[:req.limit] if req.limit else chosen
+
+
+class Alongside:
+    """Judge and check the citations of each answer as soon as it is saved, while the next answers are written, so a
+    run ends soon after its last answer instead of judging and checking everything afterwards. Only the model calls
+    run in the background; every read and write of the stores stays on the job's own thread (`add`, `finish`)."""
+
+    WORKERS = 2  # checks at once, beside the answers at once: about as many calls as the judging step alone made
+
+    def __init__(self, jobs: EvalJobs, state: JobState, store: AdminStore, set_name: str, judge: dict[str, Any] | None,
+                 cite: dict[str, Any] | None, email: str, check_permission: bool) -> None:
+        self.state = state
+        self.questions = qsets.questions_by_id(store, set_name) if judge else {}
+        self.repeats = judge_repeats(judge) if judge else 1
+        self.lj = jobs._open_judge(state, judge, email, check_permission, "The judge could not start") if judge \
+            else None
+        self.lc = jobs._open_judge(state, cite, email, check_permission, "The citation check could not start") \
+            if cite else None
+        self.find: Callable[[str], list[tuple[int, int, str]]] | None = None
+        self._close_find: Callable[[], None] | None = None
+        if self.lc is not None:
+            self.find, self._close_find = jobs._passage_finder()
+        self.guard = jobs._guard(state, self.tokens)
+        self.pool = ThreadPoolExecutor(max_workers=self.WORKERS)
+        self.judged: dict[tuple[str, int], Any] = {}
+        self.checked: dict[tuple[str, int], citations.CitationCheck] = {}
+        self.futures: list[Future[None]] = []
+        self.asked_judge = 0
+        self.stopped = ""
+        self._lock = threading.Lock()
+
+    def tokens(self) -> int:
+        """What the judge and the citation check have spent so far (not yet in the job's count)."""
+        return sum(int(getattr(x, "tokens", 0) or 0) for x in (self.lj, self.lc) if x is not None)
+
+    def add(self, rec: AnswerRecord) -> None:
+        """Queue the checks of an answer just saved."""
+        if self.stopped:
+            return
+        if self.lj is not None and to_judge([rec], self.questions):
+            self.asked_judge += 1
+            self.futures.append(self.pool.submit(self._judge_one, rec))
+        if self.lc is not None and self.find is not None and rec.answer.strip() and rec.verdict != "error":
+            item = (rec.qid, rec.repeat, rec.question, rec.answer, citations.passages_of(rec.sources, self.find))
+            self.futures.append(self.pool.submit(self._check_one, item))
+
+    def _allowed(self) -> bool:
+        """The permission, Stop and the token and cost limits, checked before each call is sent."""
+        if self.stopped:
+            return False
+        try:
+            self.guard()
+        except permission.EvalPermissionError as exc:
+            self.stopped = str(exc)
+            return False
+        return True
+
+    def _judge_one(self, rec: AnswerRecord) -> None:
+        from rag.eval.judge import judge_answer
+
+        if self._allowed() and self.lj is not None:
+            with contextlib.suppress(permission.EvalPermissionError):  # stopped mid-answer: not judged
+                got = judge_answer(self.lj.ask, self.questions[rec.qid], rec, self.repeats)
+                with self._lock:
+                    self.judged[(rec.qid, rec.repeat)] = got
+
+    def _check_one(self, item: tuple[str, int, str, str, dict[int, str]]) -> None:
+        if self._allowed() and self.lc is not None:
+            lc = self.lc
+            got = citations.check_answer(lambda prompt: lc.ask(citations.SYSTEM, prompt), item[2], item[3], item[4])
+            with self._lock:
+                self.checked[(item[0], item[1])] = got
+
+    def finish(self, jobs: EvalJobs, store: AdminStore, run_id: str) -> None:
+        """Wait for the checks still running (the job shows how many), then store them and say what was found."""
+        state = self.state
+        try:
+            pending = [f for f in self.futures if not f.done()]
+            if pending:
+                state.status = "judging" if self.lj is not None else "citing"
+                saved = (state.total, state.done)
+                state.total, state.done = len(self.futures), len(self.futures) - len(pending)
+                for _ in as_completed(pending):
+                    state.done += 1
+                if state.kind == "run":
+                    state.total, state.done = saved
+        finally:
+            self.close()
+        notes = []
+        if self.lj is not None:
+            jobs._book(state, store, run_id, self.lj, "judge")
+            if self.asked_judge:
+                notes.append(jobs._keep_judgments(store, run_id, self.lj, self.judged, self.asked_judge))
+        if self.lc is not None:
+            jobs._book(state, store, run_id, self.lc, "citations", {"answers": len(self.checked)})
+            if self.checked:
+                notes.append(jobs._keep_citations(store, run_id, self.lc, self.checked))
+        if self.stopped:
+            notes.append(f"Checks stopped: {self.stopped}")
+        if notes:
+            state.message = " ".join(notes)
+
+    def close(self) -> None:
+        """Stop the background checks (those not started are dropped) and close the judges."""
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        for lj in (self.lj, self.lc):
+            if lj is not None:
+                lj.close()
+        if self._close_find is not None:
+            self._close_find()
+            self._close_find = None
 
 
 class EvalJobs:
@@ -608,13 +725,21 @@ class EvalJobs:
         try:
             state.status = "running"
             final = "done"
+            judging = req.judge.get("mode", "none") != "none"
             for plan in plans:
                 if state.cancel.is_set():
                     final = "stopped"
                     break
                 before = state.done
+                # in an answer test the judge and the citation check follow the answers (Alongside); a search test has
+                # neither, so the sequential steps below find nothing to do
+                along = Alongside(self, state, store, plan.name, req.judge if judging else None,
+                                  (req.judge if judging else {"mode": "saved"}) if req.citations else None, email,
+                                  req.check_permission) \
+                    if req.mode != "search" and (judging or req.citations) else None
 
-                def progress(done: int, total: int, rec: AnswerRecord, base: int = before) -> None:
+                def progress(done: int, total: int, rec: AnswerRecord, base: int = before,
+                             follow: Alongside | None = along) -> None:
                     state.done = base + done
                     state.errors += rec.verdict == "error"
                     state.tokens += tokens_of(rec)
@@ -629,6 +754,8 @@ class EvalJobs:
                             state.usd = None
                         else:
                             state.usd += (rec.cost_usd or 0) + (rec.voyage_cost_usd or 0)
+                    if follow is not None:
+                        follow.add(rec)
 
                 def started(run_id: str) -> None:
                     state.run_id = run_id
@@ -639,18 +766,29 @@ class EvalJobs:
                     "repeats": req.repeats, "overrides": overrides,
                     "files": len(req.scope_files), "judge": req.judge.get("mode", "none"), "mode": req.mode}}
                 label = state.label if len(plans) == 1 else f"{state.label} · {plan.name}"
-                run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,
-                                  fingerprint=fingerprint, repeats=req.repeats,
-                                  max_tokens=max(1, state.cap_tokens - state.tokens) if state.cap_tokens else None,
-                                  guard=self._guard(state),
-                                  progress=progress, rerank_candidates=live.rerank_candidates, workers=req.workers,
-                                  locate=live.locate if isinstance(live, LiveAgent) else None,
-                                  record=live.record if isinstance(live, LiveSearch) else None,
-                                  on_start=started, tokens_per_answer=state.per_answer_tokens)
+                try:
+                    run_id = run_eval(plan.questions, live.answer, store, label=label, set_name=plan.name,
+                                      fingerprint=fingerprint, repeats=req.repeats,
+                                      max_tokens=max(1, state.cap_tokens - state.tokens) if state.cap_tokens else None,
+                                      guard=self._guard(state, along.tokens if along is not None else None),
+                                      progress=progress, rerank_candidates=live.rerank_candidates,
+                                      workers=req.workers, locate=live.locate if isinstance(live, LiveAgent) else None,
+                                      record=live.record if isinstance(live, LiveSearch) else None,
+                                      on_start=started, tokens_per_answer=state.per_answer_tokens)
+                except BaseException:
+                    if along is not None:
+                        along.close()
+                    raise
                 run = store.run(run_id) or {}
                 status = str(run.get("status", "done"))
                 state.message = str(run.get("note", ""))
-                if status == "done" and req.judge.get("mode", "none") != "none" and not state.cancel.is_set():
+                if along is not None:  # answers already paid for are judged and checked, even if the run stopped
+                    along.finish(self, store, run_id)
+                    state.status = "running"
+                    if state.cancel.is_set():
+                        final = "stopped"
+                        break
+                if along is None and status == "done" and judging and not state.cancel.is_set():
                     judged_before = state.done
                     self._judge(state, store, run_id, req.judge, email, plan.name, req.check_permission)
                     state.done = judged_before
@@ -667,7 +805,7 @@ class EvalJobs:
                     if state.cancel.is_set():
                         final = "stopped"
                         break
-                if status == "done" and req.citations and not state.cancel.is_set():
+                if along is None and status == "done" and req.citations and not state.cancel.is_set():
                     checked_before = state.done
                     judge = req.judge if req.judge.get("mode", "none") != "none" else {"mode": "saved"}
                     self._citations(state, store, run_id, judge, email, req.check_permission)
@@ -696,8 +834,7 @@ class EvalJobs:
 
     def _judge(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                set_name: str, check_permission: bool = False) -> None:
-        from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json
-        from rag.eval.live_judge import open_judge
+        from rag.eval.judge import judge_run
 
         questions = qsets.questions_by_id(store, set_name)
         todo = to_judge(store.answers(run_id), questions)
@@ -706,16 +843,12 @@ class EvalJobs:
         state.status = "judging"
         saved = (state.total, state.done)
         state.total, state.done = len(todo), 0
-        mode = str(judge.get("mode", "saved"))
-        model = str(judge.get("model", "")).strip() or None if mode == "model" else None
-        try:
-            # the judge thinks at its own effort (Settings, medium by default), never at the run's
-            lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
-                            check_permission=check_permission, effort=judge_effort(judge))
-        except (ValueError, permission.EvalPermissionError) as exc:
-            state.message = f"The judge could not start: {str(exc)[:200]}"
+        # the judge thinks at its own effort (Settings, medium by default), never at the run's
+        lj = self._open_judge(state, judge, email, check_permission, "The judge could not start")
+        if lj is None:
             state.total, state.done = saved if state.kind == "run" else (state.total, state.done)
             return
+
         def judge_tokens() -> int:
             return int(getattr(lj, "tokens", 0) or 0)
 
@@ -727,11 +860,40 @@ class EvalJobs:
             lj.close()
             if state.kind == "run":
                 state.total, state.done = saved
-            spent = judge_tokens()
-            state.tokens += spent
-            state.judge_tokens += spent
-            if spent:
-                store.add_spend("judge", run_id, spent, None, dict(getattr(lj, "used", {}) or {}))
+            self._book(state, store, run_id, lj, "judge")
+        state.message = self._keep_judgments(store, run_id, lj, results, len(todo))
+
+    def _open_judge(self, state: JobState, judge: dict[str, Any], email: str, check_permission: bool,
+                    failed: str) -> Any:
+        """The judge model for this job (Settings, or the model the run names), or None with `failed` and the reason
+        in the job's message."""
+        from rag.eval.live_judge import open_judge
+
+        mode = str(judge.get("mode", "saved"))
+        model = str(judge.get("model", "")).strip() or None if mode == "model" else None
+        try:
+            return open_judge(self.settings, email, model, use_separate=mode == "saved",
+                              check_permission=check_permission, effort=judge_effort(judge))
+        except (ValueError, permission.EvalPermissionError) as exc:
+            state.message = f"{failed}: {str(exc)[:200]}"
+            return None
+
+    @staticmethod
+    def _book(state: JobState, store: AdminStore, run_id: str, lj: Any, kind: str,
+              extra: dict[str, Any] | None = None) -> None:
+        """Count what a judge spent in the job and in the run's spend ledger."""
+        spent = int(getattr(lj, "tokens", 0) or 0)
+        state.tokens += spent
+        state.judge_tokens += spent
+        if spent:
+            store.add_spend(kind, run_id, spent, None, {**dict(getattr(lj, "used", {}) or {}), **(extra or {})})
+
+    @staticmethod
+    def _keep_judgments(store: AdminStore, run_id: str, lj: Any, results: dict[tuple[str, int], Any],
+                        asked: int) -> str:
+        """Store the judge's verdicts and say what happened."""
+        from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judgment_json
+
         # the id names the model AND its effort: the same model judging at another effort is another judge
         name = getattr(lj, "judge_id_name", None) or f"{lj.name}@{getattr(lj, 'effort', 'medium')}"
         jid = f"{name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
@@ -741,12 +903,12 @@ class EvalJobs:
                 continue  # judging again with the same judge: a call that failed now keeps the earlier verdict
             store.add_judgment(run_id, qid, repeat, jid, judgment_json(j))
         errors = sum(j.verdict == "error" for j in results.values())
-        missed = len(todo) - len(results)
-        state.message = (f"Judged {len(results)} answers with {name}"
-                         + (f" ({errors} could not be scored)" if errors else "")
-                         + (f"; {missed} not judged (stopped)" if missed else "")
-                         + (". Answers the judge could not grade stay ungraded (never counted right or wrong): judge "
-                            "the run again to grade them." if errors or missed else "."))
+        missed = asked - len(results)
+        return (f"Judged {len(results)} answers with {name}"
+                + (f" ({errors} could not be scored)" if errors else "")
+                + (f"; {missed} not judged (stopped)" if missed else "")
+                + (". Answers the judge could not grade stay ungraded (never counted right or wrong): judge "
+                   "the run again to grade them." if errors or missed else "."))
 
     def start_drafting(self, name: str, units: list[Any], opts: Any, email: str, who: str, calls: int,
                        versions: dict[str, str] | None = None, est_tokens: int = 0,
@@ -1072,38 +1234,19 @@ class EvalJobs:
     def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                    check_permission: bool = False) -> None:
         """ALCE citation recall and precision of each answer (eval/citations.py), one judge call per answer."""
-        from rag.app import doc_id_for
-        from rag.eval.live_judge import open_judge
-        from rag.store.manifest import SqliteStore
-
         records = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
         if not records:
             return
-        man = SqliteStore(self.settings.store_path or self.settings.data_dir / "store.sqlite")
-        uploads = self.settings.data_dir / "uploads"
-        cache: dict[str, list[tuple[int, int, str]]] = {}
-
-        def find(path: str) -> list[tuple[int, int, str]]:
-            if path not in cache:
-                doc = doc_id_for(uploads / path if not Path(path).is_absolute() else Path(path))
-                cache[path] = [(c.page_start or 0, c.page_end or c.page_start or 0, c.text)
-                               for c in man.manifest.chunks(doc)]
-            return cache[path]
-
+        find, close_find = self._passage_finder()
         try:
             todo = [(r.qid, r.repeat, r.question, r.answer, citations.passages_of(r.sources, find)) for r in records]
         finally:
-            man.close()
+            close_find()
         state.status = "citing"
         saved = (state.total, state.done)
         state.total, state.done = len(todo), 0
-        mode = str(judge.get("mode", "saved"))
-        model = str(judge.get("model", "")).strip() or None if mode == "model" else None
-        try:
-            lj = open_judge(self.settings, email, model, use_separate=mode == "saved",
-                            check_permission=check_permission, effort=judge_effort(judge))
-        except (ValueError, permission.EvalPermissionError) as exc:
-            state.message = f"The citation check could not start: {str(exc)[:200]}"
+        lj = self._open_judge(state, judge, email, check_permission, "The citation check could not start")
+        if lj is None:
             state.total, state.done = saved if state.kind == "run" else (state.total, state.done)
             return
 
@@ -1118,21 +1261,41 @@ class EvalJobs:
             lj.close()
             if state.kind == "run":
                 state.total, state.done = saved
-            spent = used()
-            state.tokens += spent
-            state.judge_tokens += spent
-            if spent:
-                store.add_spend("citations", run_id, spent, None,
-                                {**dict(getattr(lj, "used", {}) or {}), "answers": len(todo)})
+            self._book(state, store, run_id, lj, "citations", {"answers": len(todo)})
+        state.message = self._keep_citations(store, run_id, lj, results)
+
+    def _passage_finder(self) -> tuple[Callable[[str], list[tuple[int, int, str]]], Callable[[], None]]:
+        """A file's indexed passages as (first page, last page, text), for answers stored without their passages'
+        text (citations.passages_of), and a function that closes the store."""
+        from rag.app import doc_id_for
+        from rag.store.manifest import SqliteStore
+
+        man = SqliteStore(self.settings.store_path or self.settings.data_dir / "store.sqlite")
+        uploads = self.settings.data_dir / "uploads"
+        cache: dict[str, list[tuple[int, int, str]]] = {}
+
+        def find(path: str) -> list[tuple[int, int, str]]:
+            if path not in cache:
+                doc = doc_id_for(uploads / path if not Path(path).is_absolute() else Path(path))
+                cache[path] = [(c.page_start or 0, c.page_end or c.page_start or 0, c.text)
+                               for c in man.manifest.chunks(doc)]
+            return cache[path]
+
+        return find, man.close
+
+    @staticmethod
+    def _keep_citations(store: AdminStore, run_id: str, lj: Any,
+                        results: dict[tuple[str, int], citations.CitationCheck]) -> str:
+        """Store each answer's citation check and say what the run scored."""
         name = getattr(lj, "judge_id_name", None) or f"{lj.name}@{getattr(lj, 'effort', 'medium')}"
         grader = f"{name}|cite{citations.VERSION}"
         for (qid, repeat), check in results.items():
             store.put_citations(run_id, qid, repeat, grader, check.as_json())
         summary = citations.summarize({k: v.as_json() for k, v in results.items()})
-        state.message = (f"Checked the citations of {len(results)} answers: recall "
-                         f"{summary['recall'] if summary['recall'] is not None else '–'}, precision "
-                         f"{summary['precision'] if summary['precision'] is not None else '–'}"
-                         + (f" ({summary['errors']} could not be checked)" if summary["errors"] else "") + ".")
+        return (f"Checked the citations of {len(results)} answers: recall "
+                f"{summary['recall'] if summary['recall'] is not None else '–'}, precision "
+                f"{summary['precision'] if summary['precision'] is not None else '–'}"
+                + (f" ({summary['errors']} could not be checked)" if summary["errors"] else "") + ".")
 
     def start_citations(self, run_id: str, judge: dict[str, Any], email: str, who: str,
                         check_permission: bool = False) -> dict[str, Any]:

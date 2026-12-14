@@ -1046,6 +1046,16 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 Kept in the backend but not on the page: the audit log (`GET /api/evals/audit`) of who started, stopped, judged and deleted what.
 
+**Checks run beside the answers.** In an answer test, each answer is judged and its citations checked as soon as it
+is saved (two such calls at once, `jobs.Alongside`), while the next answers are being written. The run ends a minute
+or so after its last answer instead of judging and checking everything afterwards (a 50-question Golden-v1 run took
+13 minutes, 6 of them judging and checking after the last answer; not yet timed with this change). The token cost is
+the same. Sets still run one after another, and "answers at once"
+(2 by default, up to 8) is the other speed setting: the model provider's rate limit is what caps both (4 judge
+calls at once had 21 of 33 rate-limited on 2026-12-13; every judge call now waits and retries, section 13.4).
+Answers already paid for are judged and checked even when a run is stopped or hits a limit; Stop also ends the
+checks that have not started.
+
 **Working on the page:**
 
 - *Run this set* on a question set opens Run a test with the set and its documents already ticked. A set is offered
@@ -1643,7 +1653,8 @@ code; version 3 scored statements about the assistant itself; every version's sc
 #### Where to see it and what it costs
 
 - **Run a test → "Also check citations",** ticked by default for answer tests (search-only runs have no citations).
-  It runs after the answers (and after the judge), with the judge chosen for the run (the saved judge when none).
+  It runs beside the answers (each one checked as soon as it is saved, section 13.2), with the judge chosen for the
+  run (the saved judge when none); "Check citations" on a finished run checks it afterwards.
 - **A finished run:** the book button ("Check citations") checks it later, without asking anything again of the
   tested model.
 - **Results:** a "Citations (ALCE)" card with recall and precision, and in each answer the statements its sources do
