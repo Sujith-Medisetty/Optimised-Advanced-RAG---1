@@ -12,6 +12,7 @@ their owner clicks the eye icon (`reveal`).
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -297,7 +298,8 @@ class SettingsService:
 
     def _parse(self, spec: Spec, raw: str) -> Any:
         if spec.kind == "number":
-            return float(raw) if "." in raw and not spec.integer else int(float(raw))
+            # a tiny value is stored in exponent form ("5e-05"), with no "." in it: still a decimal, not 0
+            return float(raw) if ("." in raw or "e" in raw.lower()) and not spec.integer else int(float(raw))
         if spec.kind == "bool":
             return raw == "true"
         return raw
@@ -371,6 +373,8 @@ class SettingsService:
                 num = float(value)
             except (TypeError, ValueError) as exc:
                 raise SettingsError(f"{label} must be a number.") from exc
+            if not math.isfinite(num):  # "NaN" and "Infinity" parse as numbers and pass every range check
+                raise SettingsError(f"{label} must be a number.")
             if (spec.lo is not None and num < spec.lo) or (spec.hi is not None and num > spec.hi):
                 raise SettingsError(f"{label} must be between {spec.lo:g} and {spec.hi:g}.")
             if spec.integer and num != int(num):

@@ -529,11 +529,11 @@ reviewer, P = plausible (not fully verified).
 
 - [ ] A1 (C) `uploads._index`: an error after the file is marked "indexing" (manifest read, final writes) is only
   logged: the file stays "indexing" until a restart and cannot be deleted or retried.
-- [ ] A2 (C) `memory._row`: a note that cannot be decrypted (settings key changed) gives a 500 on every chat open.
+- [x] A2 (fixed 2026-12-14) (C) `memory._row`: a note that cannot be decrypted (settings key changed) gives a 500 on every chat open.
 - [ ] A3 (C) `uploads.stop()`: the stop marker goes to the end of the queue, so shutdown indexes the whole backlog.
 - [ ] A4 (C) `uploads.start()`: only the newest 500 runs are marked interrupted; older queued ones stay queued.
-- [ ] A5 (C) settings: `NaN` as a number gives a 500, not a 400.
-- [ ] A6 (C) settings: a value under 0.0001 is stored as "5e-05" and read back as 0.
+- [x] A5 (fixed 2026-12-14) (C) settings: `NaN` as a number gives a 500, not a 400.
+- [x] A6 (fixed 2026-12-14) (C) settings: a value under 0.0001 is stored as "5e-05" and read back as 0.
 - [ ] A7 (C) "Add person" skips the e-mail format check and allows a blank name.
 - [ ] A8 (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
 - [ ] A9 (P) A queued "Read again" loses its force flag at a restart.
@@ -586,12 +586,12 @@ reviewer, P = plausible (not fully verified).
   already indexed count as unchanged and keep their plain credentials searchable.
 - [ ] P3 (C) Command line: `rag index` / `rag watch` removing a deleted file leave its parsed text and Parquet copy
   on disk (the web path deletes both).
-- [ ] P4 (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
-- [ ] P5 (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
+- [x] P4 (fixed 2026-12-14) (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
+- [x] P5 (fixed 2026-12-14) (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
 - [ ] P6 (C) An .xlsx first sheet is cached under two keys: the upload-time copy is never used by the default path.
 - [ ] P7 (C) `rag route` lists data files and uses the file settings, not the workspace's (as do `parse`, `chunks`,
   `diff`): the dry run names parsers `rag index` will not use.
-- [ ] P8 (C) `VOYAGE_BASE_URL` reaches the embedder but not the reranker.
+- [x] P8 (fixed 2026-12-14) (C) `VOYAGE_BASE_URL` reaches the embedder but not the reranker.
 - [ ] P9 (C) `voyage_batch_size` above 32 changes nothing when indexing; GUIDE 367 says rounds of 128 / 64.
 - [ ] P10 (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
 - [ ] P11 (P) Search neighbours are not filtered by `saved()`; `_split_code` assumes a closing fence; `parse-check`
@@ -610,7 +610,7 @@ reviewer, P = plausible (not fully verified).
 
 ### Chat agent, tools and security (reviewer 2)
 
-- [ ] G1 (C) Update notices: a second notice lists only the newly stale answer but still says "every other earlier
+- [x] G1 (fixed 2026-12-14 with a test) (C) Update notices: a second notice lists only the newly stale answer but still says "every other earlier
   answer is still valid", so an answer made stale by the first change is called valid.
 - [ ] G2 (C) A tool result cut at the size cap loses its `ref` number and its "quoted content" notice (both are
   the last JSON keys): text the model cannot cite, and the notice missing on exactly the longest results. A
@@ -623,7 +623,7 @@ reviewer, P = plausible (not fully verified).
 - [ ] G6 (C) Masking also changes `name` and `section` values the model must send back (same class as the fixed
   path bug).
 - [ ] G7 (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
-- [ ] G8 (C) Update notice on screen always says "was" for several files.
+- [x] G8 (fixed 2026-12-14) (C) Update notice on screen always says "was" for several files.
 - [ ] G9 (C) Cost: summary-model tokens priced at the main model's price; the title call and a timed-out citation
   check are not counted.
 - [ ] G10 (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
@@ -654,12 +654,12 @@ reviewer, P = plausible (not fully verified).
 
 ### Test runner and scoring (reviewer 3)
 
-- [ ] E1 (C) `estimate()` averages over the last 12 runs without skipping search-only runs (0 tokens): after a
+- [x] E1 (fixed 2026-12-14) (C) `estimate()` averages over the last 12 runs without skipping search-only runs (0 tokens): after a
   search-only run, an answers run is estimated at about 0 tokens and the limit checks pass on that.
 - [ ] E2 (C) Spend of failed answers is dropped (their model and Voyage tokens count as 0 in limits and ledger).
 - [ ] E3 (C) Deleting a run made today removes its spend from today's total: run $18, delete, run $18 again
   under a $20 daily limit.
-- [ ] E4 (C) A stopped citation check books all planned answers, so later estimates are far too low.
+- [x] E4 (fixed 2026-12-14) (C) A stopped citation check books all planned answers, so later estimates are far too low.
 - [ ] E5 (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.
 - [ ] E6 (C) A judge choice of mode "model" is dropped for RAGAS (it grades with the chat model).
 - [ ] E7 (C) A RAGAS process that dies outside its two try blocks ends "done: scored 0 of N" with no reason.

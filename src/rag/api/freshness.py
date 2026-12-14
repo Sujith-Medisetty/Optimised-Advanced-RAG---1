@@ -130,21 +130,24 @@ def build_notice(stale: Sequence[Stale], messages: Sequence[Mapping[str, Any]],
     parts: list[str] = []  # for the model: names cleaned like everywhere else a file name reaches the prompt
     ui: list[str] = []  # for the screen: the names as the person wrote them
 
+    def verb(files: list[str]) -> str:
+        return "was" if len(set(files)) == 1 else "were"
+
     def said(files: list[str]) -> str:
-        return f"{_names([safe_name(f) for f in files])} {'was' if len(set(files)) == 1 else 'were'}"
+        return f"{_names([safe_name(f) for f in files])} {verb(files)}"
 
     if changed or removed:
         both = []
         if changed:
             both.append(f"{said(changed)} replaced")
-            ui.append(f"{_names(changed)} was updated")
+            ui.append(f"{_names(changed)} {verb(changed)} updated")
         if removed:
             both.append(f"{said(removed)} removed")
-            ui.append(f"{_names(removed)} was removed")
+            ui.append(f"{_names(removed)} {verb(removed)} removed")
         parts.append(" and ".join(both))
     if added:
         parts.append(f"{said(added)} added or changed")
-        ui.append(f"{_names(added)} was added or changed")
+        ui.append(f"{_names(added)} {verb(added)} added or changed")
     asked = [q for s in stale if (q := _question_before(messages, s.message_id))]
     listed = "\n".join(f'  - "{q}"' for q in asked[:MAX_NAMED])
     listed += f"\n  - and {len(asked) - MAX_NAMED} more earlier questions" if len(asked) > MAX_NAMED else ""

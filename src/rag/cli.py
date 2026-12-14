@@ -734,7 +734,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     from rag.ingest.hashing import embedding_text
 
     s = workspace_settings()
-    app = build_app(s)
+    app = build_app(s, deferred=True)  # counts only: no service key is needed
     try:
         ids = app.manifest.doc_ids()
         lengths: list[int] = []

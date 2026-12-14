@@ -299,7 +299,8 @@ def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: 
     _, ctx = stack
     admin = as_user(stack, "admin")
     for bad in ({"search_top_k": 0}, {"search_top_k": 2.5}, {"llamaparse_tier": "turbo"},
-                {"azure_docintel_endpoint": "ftp://x"}, {"parser_default": "azure"}):
+                {"azure_docintel_endpoint": "ftp://x"}, {"parser_default": "azure"}, {"search_top_k": "nan"},
+                {"search_min_rerank_score": "inf"}):
         assert put(admin, "workspace", **bad).status_code == 400, bad
     before = items(admin.get("/api/settings").json(), "workspace")["embedder"]["value"]
     r = admin.put("/api/settings/workspace", json={"values": {"embedder": "voyage"}, "confirm_reindex": True})
@@ -309,6 +310,9 @@ def test_bad_workspace_values_are_refused_and_nothing_is_left_half_saved(stack: 
     assert ctx.rag.settings.embedder == "hashing" and not ctx.rag.reindex_pending  # the running app was not touched
     assert put(admin, "workspace", llamaparse_tier="fast").status_code == 200
     assert ctx.rag.settings.llamaparse_tier == "fast"
+    # a tiny decimal is stored in exponent form ("5e-05"): it must come back as that number, not as 0
+    assert put(admin, "workspace", search_min_rerank_score=0.00005).status_code == 200
+    assert ctx.rag.settings.search_min_rerank_score == 0.00005
 
 
 def test_changing_the_embedding_model_asks_first_then_re_embeds_every_file(stack: Any) -> None:

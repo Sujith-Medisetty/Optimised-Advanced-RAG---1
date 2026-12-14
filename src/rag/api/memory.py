@@ -20,7 +20,7 @@ import time
 from typing import Any
 
 from rag.api.db import AppDB, new_id
-from rag.api.vault import SecretBox
+from rag.api.vault import SecretBox, VaultError
 from rag.security.secrets import scan
 
 MAX_NOTE_CHARS = 200
@@ -110,7 +110,13 @@ class MemoryService:
                 "updated": r["updated"]}
 
     def notes(self, user_id: str) -> list[dict[str, Any]]:
-        return [self._row(r) for r in self._db.user_notes(user_id)]
+        out = []
+        for r in self._db.user_notes(user_id):
+            try:
+                out.append(self._row(r))
+            except VaultError:  # written under another settings key: unreadable, so left out (not a 500)
+                continue
+        return out
 
     def _check(self, user_id: str, text: str, exclude: str = "") -> str:
         text = " ".join(text.split())

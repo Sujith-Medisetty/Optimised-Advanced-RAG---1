@@ -294,3 +294,23 @@ def test_reading_a_file_again_with_the_same_words_does_not_flag_earlier_answers(
     assert "[Update:" not in str(fake.seen[-1][-1]["content"])
     assert replace(admin, ctx, doc["id"], "refunds.md", POLICY.replace("45 days", "30 days")).status_code == 202
     assert alice.get(f"/api/conversations/{cid}").json()["messages"][1]["changed_files"] == ["refunds.md"]
+
+
+def test_a_second_notice_built_from_every_stale_answer_also_names_the_one_an_earlier_notice_named() -> None:
+    """Two files change one after the other. The second notice says "every other earlier answer is still valid", so
+    it has to be built from every stale answer (as the chat does), not only from the ones no notice has named."""
+    f2 = "f2"
+    uploads = {F1: up(F1, "refunds.md", 0.0), f2: up(f2, "budget.csv", 0.0)}
+    msgs: list[dict[str, Any]] = [ask(1, "q1"), ans(2, [(F1, "refunds.md")], 10.0),
+                                  ask(3, "q2"), ans(4, [(f2, "budget.csv")], 20.0)]
+    uploads[F1]["content_at"] = 30.0
+    first = build_notice(stale_answers(msgs, uploads, ALWAYS, only_unnotified=True), msgs)
+    assert first is not None and first.message_ids == [2]
+    msgs += [ask(5, "q3", notice=first.text, notice_for=first.message_ids, notice_at=40.0),
+             ans(6, [(f2, "budget.csv")], 40.0)]
+    uploads[f2]["content_at"] = 50.0
+    fresh = stale_answers(msgs, uploads, ALWAYS, only_unnotified=True)
+    assert [s.message_id for s in fresh] == [4, 6], "only the answers no notice has named"
+    second = build_notice(stale_answers(msgs, uploads, ALWAYS, only_unnotified=False), msgs)
+    assert second is not None and second.message_ids == [2, 4, 6]
+

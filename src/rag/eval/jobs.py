@@ -161,9 +161,10 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
     history: list[AnswerRecord] = []
     same: list[AnswerRecord] = []
     for run in store.runs()[:12]:
-        if run["status"] not in ("done", "stopped"):
+        # a search-only run and a failed answer used no model tokens: averaging them in estimates a real run at ~0
+        if run["status"] not in ("done", "stopped") or run["fingerprint"].get("mode") == "search":
             continue
-        recs = store.answers(run["id"])
+        recs = [r for r in store.answers(run["id"]) if not r.error]
         history += recs
         if run["set"] == set_name:
             same += recs
@@ -1293,6 +1294,7 @@ class EvalJobs:
         def used() -> int:
             return _tokens(lj)
 
+        results: dict[Any, Any] = {}
         try:
             results = citations.check_run(todo, lambda prompt: lj.ask(citations.SYSTEM, prompt), workers=4,
                                           guard=self._guard(state, used),
@@ -1301,7 +1303,8 @@ class EvalJobs:
             lj.close()
             if state.kind == "run":
                 state.total, state.done = saved
-            self._book(state, store, run_id, lj, "citations", {"answers": len(todo)})
+            # what was checked, not what was planned: a stopped check must not make later estimates too low
+            self._book(state, store, run_id, lj, "citations", {"answers": len(results)})
         state.message = self._keep_citations(store, run_id, lj, results)
 
     def _passage_finder(self) -> tuple[Callable[[str], list[tuple[int, int, str]]], Callable[[], None]]:

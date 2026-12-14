@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 CODE_PYTHON = {".py", ".pyi"}
-DOC = {".pdf", ".docx", ".pptx", ".html", ".htm", ".md", ".markdown", ".rst", ".txt", ".eml"}
+DOC = {".pdf", ".docx", ".pptx", ".html", ".htm", ".md", ".markdown", ".rst", ".txt"}
 DATA = {".csv", ".tsv", ".xlsx", ".xls"}
 CONFIG = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
 # Other source code: recognised so it can be left out (code files are never indexed).

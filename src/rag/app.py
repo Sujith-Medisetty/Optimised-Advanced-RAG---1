@@ -164,7 +164,8 @@ def build_reranker(s: Settings, deferred: bool = False) -> Reranker | None:
     if s.reranker == "voyage":  # command line without a key: rank with the offline reranker instead of failing
         if not s.voyage_api_key and not deferred:
             return LexicalReranker()
-        return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model, defer_key=deferred)
+        return VoyageReranker(s.voyage_api_key, s.voyage_rerank_model, base_url=s.voyage_base_url,
+                              defer_key=deferred)
     if s.reranker == "cohere":  # command line only: the web app offers Voyage
         return CohereReranker(s.cohere_api_key, s.cohere_rerank_model) if s.cohere_api_key else LexicalReranker()
     raise ValueError(f"unknown RERANKER {s.reranker!r} (use lexical, voyage, cohere or none)")

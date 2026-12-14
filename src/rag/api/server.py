@@ -1071,9 +1071,13 @@ def register(api: FastAPI) -> None:
                             for r in (c.db.upload(i) for i in body.attachments) if r]
                 # earlier answers built on files that changed since: ONE notice, saved with this question so it stays in
                 # the history (nothing already sent is edited, so the model's cache is kept)
+                # A new notice says "every other earlier answer is still valid", so it must list EVERY answer that is
+                # out of date now, also one an earlier notice already named.
+                by_id = {r["id"]: r for r in c.db.uploads()}
+                fresh = stale_answers(prior, by_id, lambda r: can_see(r, user), only_unnotified=True)
                 notice = build_notice(
-                    stale_answers(prior, {r["id"]: r for r in c.db.uploads()}, lambda r: can_see(r, user),
-                                  only_unnotified=True), prior, upto)
+                    stale_answers(prior, by_id, lambda r: can_see(r, user), only_unnotified=False) if fresh else [],
+                    prior, upto)
                 c.db.add_message(conv, "user", {
                     "text": body.message, "attachments": attached,
                     **({"notice": notice.text, "notice_ui": notice.ui, "notice_for": notice.message_ids,
