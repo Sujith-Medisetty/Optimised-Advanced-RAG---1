@@ -1589,6 +1589,9 @@ may be wrong.*
 3. **Write.**
    - Each call gets the **actual text** (never a summary: summaries bend exact numbers and conditions) and must give
      each answer with an **evidence quote copied exactly**. It sees the last 12 questions to avoid repeats.
+   - Two code rules about numbers: a key fact or quote that starts or ends with a number must match it whole in the
+     text ("5 days" is not found in "45 days"), and two questions whose numbers differ ("in 2023?", "in 2024?") are
+     never treated as duplicates, however alike the rest is.
    - Questions are asked **the way a user would type them**: in the model's own words, with the context a user would
      know (subject, organisation, year) rather than section or table numbers, in varied forms.
    - A question that copies the text's wording makes search look better than it is with real users, so code enforces

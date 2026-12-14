@@ -403,3 +403,16 @@ def test_the_answer_back_compares_by_meaning_so_other_words_survive_and_a_wrong_
     two = {5: "UNCLEAR: the 2023 figure or the 2024 figure"}
     assert survives("facts", 5, two, {5: True}) == UNCLEAR and survives("abstain", 5, two, {}) == UNCLEAR
     assert "UNCLEAR" in _CHECK and "more than one way" in _CHECK
+
+
+def test_a_number_is_matched_whole_and_questions_that_differ_in_a_number_are_not_duplicates() -> None:
+    from rag.eval.draft import contains
+    from rag.eval.questions import _quotes
+
+    assert contains("Refunds take 45 days.", "45 days") and not contains("Refunds take 45 days.", "5 days")
+    assert not contains("Founded in 2012.", "12") and not contains("It costs 12.5 dollars.", "12")
+    assert contains("It costs 12.5 dollars.", "12.5") and contains("The total is $1,859 for the year.", "$1,859")
+    assert not similar("How many orders were placed in 2023?", "How many orders were placed in 2024?")
+    assert similar("How many orders were placed in 2023?", "how many orders were placed in  2023?")
+    assert _quotes(["a quote", None]) == ("a quote",)
+

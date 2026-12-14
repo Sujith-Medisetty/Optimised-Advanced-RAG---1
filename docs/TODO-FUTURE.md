@@ -686,18 +686,18 @@ reviewer, P = plausible (not fully verified).
 
 - [ ] Q1 (C) A draft kept because its check reply could not be read is still stored as "answer-back checked" /
   "this query, checked" (the note is built from the option, not from what happened).
-- [ ] Q2 (C) Duplicate test: two questions that differ only in a number ("in 2023?" / "in 2024?") count as the same
+- [x] Q2 (fixed 2026-12-14 with a test) (C) Duplicate test: two questions that differ only in a number ("in 2023?" / "in 2024?") count as the same
   and the second is dropped.
 - [ ] Q3 (C) Where questions are drafted from: slots are shifted half a step, so the first passages of a file are
   never drafted from and the last is over-picked.
-- [ ] Q4 (C) A facts draft stores the model's quote without checking it is in the text; a `null` in the quote list
+- [ ] Q4 (the `null` quote stored as "None" was fixed 2026-12-14; the unchecked quote is still open) A facts draft stores the model's quote without checking it is in the text; a `null` in the quote list
   is stored as the quote "None".
 - [ ] Q5 (C/P) A two-quote answer keeps only the first quote's pages, so citing the second quote's page is marked a
   wrong page.
 - [ ] Q6 (C) A "join" draft whose query uses one table keeps kind "join" and both files as its source, so a right
   one-table answer fails "cited the right files".
 - [x] Q7 (fixed 2026-12-14 with a test) (C) Importing a set: a lone string for `rubric`, `mistakes`, `never` or `pages` is split into letters.
-- [ ] Q8 (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".
+- [x] Q8 (fixed 2026-12-14 with a test) (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".
 - [x] Q9 (fixed 2026-12-14) (C) `open_judge` leaks the app database when the model cannot be built, and the user sees "drafting stopped
   unexpectedly (LLMError)".
 - [ ] Q10 (P) `parse_json_list` strips thinking its own way; temperature 0 dropped for the whole job on one error

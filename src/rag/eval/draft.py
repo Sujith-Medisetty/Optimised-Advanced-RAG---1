@@ -111,14 +111,34 @@ def norm(text: str, footnotes: bool = True) -> str:
 def contains(text: str, quote: str) -> bool:
     """`quote` is in `text` word for word, or with only its formatting different (spacing, punctuation, symbols, table
     marks: `textnorm.loose`). Too-short quotes need the exact form (loosely they would match almost anything)."""
-    if norm(quote) in norm(text):
+    if _within(norm(text), norm(quote)):
         return True
     lq = loose(quote)
-    return len(lq) >= 12 and lq in loose(text)
+    return len(lq) >= 12 and _within(loose(text), lq)
+
+
+def _within(text: str, needle: str) -> bool:
+    """`needle` is in `text`, and a number at either end of it is a whole number there: "5 days" is not in "45 days",
+    "12" is not in "2012" or "12.5"."""
+    if not needle or needle not in text:
+        return not needle
+    if not (needle[0].isdigit() or needle[-1].isdigit()):
+        return True
+    pattern = (r"(?<![\d.,])" if needle[0].isdigit() else "") + re.escape(needle) \
+        + (r"(?!\d|[.,]\d)" if needle[-1].isdigit() else "")
+    return re.search(pattern, text) is not None
+
+
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 def similar(a: str, b: str) -> bool:
-    x, y = set(norm(a).split()), set(norm(b).split())
+    """Two questions that say the same thing. Never when their numbers differ: "in 2023?" and "in 2024?" share every
+    other word and are different questions."""
+    na, nb = norm(a), norm(b)
+    if set(_NUMBER.findall(na)) != set(_NUMBER.findall(nb)):
+        return False
+    x, y = set(na.split()), set(nb.split())
     return bool(x and y) and len(x & y) / len(x | y) >= 0.75
 
 

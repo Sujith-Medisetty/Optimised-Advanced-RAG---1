@@ -85,7 +85,7 @@ def split_of(question_id: str) -> str:
 def _quotes(raw: object) -> tuple[str, ...]:
     """`evidence` as a list of quotes: one string, a list of strings, or nothing."""
     items = raw if isinstance(raw, list) else [raw] if raw else []
-    return tuple(s for s in (str(x).strip() for x in items) if s)
+    return tuple(s for s in (str(x).strip() for x in items if x is not None) if s)
 
 
 def _page_refs(raw: object) -> tuple[tuple[str, tuple[int, ...]], ...]:
