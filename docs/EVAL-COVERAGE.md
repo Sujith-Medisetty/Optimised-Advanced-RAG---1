@@ -298,7 +298,8 @@ Rule: adopt a tool where it already does the job and the standard name helps; bu
 | Parsing, chunk, embedding benchmarks | **Follow the published methods** (OmniDocBench, Chroma, MTEB) on our own documents | Methods, not products |
 
 ### How Langfuse is used (decided 2026-12-08)
-Langfuse is for **tracing and monitoring**, plus three extras. It is not the evaluation system.
+Langfuse is for **tracing and monitoring**, plus three extras. It is not the evaluation system. It is connected through
+its own LangChain plug-in (decided 2026-12-14), not hand-written tracing.
 | Use | Notes |
 |---|---|
 | Tracing: each request, stage by stage, with input, output, time and tokens (O6, S2, S9) | Core |

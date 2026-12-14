@@ -623,7 +623,9 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
 - **compact:** if the conversation is over the person's context budget (*Shorten the chat after*, 24,000 tokens by
   default), older messages are folded into a running summary by the summary model; the last 4 stay word for word. If
   the summary cannot be made, the oldest messages are left out until the rest fits. The summary is stored with the
-  chat and reused, and it is told that its figures come from earlier answers and may be out of date. The chat shows
+  chat and reused, and it is told that its figures come from earlier answers and may be out of date. (LangChain's
+  `SummarizationMiddleware` does the same, but only for its ready-made agent; ours is kept, decided 2026-12-14.) The
+  chat shows
   the tokens used so far (in, re-read from cache, out) and how full the conversation is against this budget.
 - **model:** one call with the tools bound and the system prompt (the prompt version, plus the person's memory block,
   identical on every call of a turn so the provider can cache it).
