@@ -6,7 +6,7 @@ How it works, and why it is built this way:
     covered. With fewer questions than units, units are picked at even steps; a repeat draft starts elsewhere.
   * REAL TEXT, NEVER SUMMARIES. Every call is given the actual passages of one unit (or two distant units, for
     "hard" questions that need both). A summary would lose or bend the numbers and wording an answer key depends on.
-  * KINDS. Exact facts (checked by rules), explanations (checked by a judge against a rubric) and "the document does
+  * KINDS. Exact facts and explanations (both checked by the judge against the points written) and "the document does
     not say" questions (to catch invented answers).
   * TWO CHECKS. (1) Grounding, in code: the facts and quotes the model gives must appear word for word in the text.
     (2) Answer-back, by a second model call: the question is answered from the text alone and dropped when that answer

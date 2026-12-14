@@ -409,13 +409,13 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     from rag.api.settings import SettingsService
     from rag.api.vault import load_box
     from rag.app import build_app
+    from rag.eval import setups
     from rag.tools import Tools
 
+    # checked before the database is opened: a refused option leaves nothing open
+    over_settings, over_setup, prompt_version = setups.split(setups.validate(overrides or {}))
     db = AppDB(settings.data_dir / "app.db")
     prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    from rag.eval import setups
-
-    over_settings, over_setup, prompt_version = setups.split(setups.validate(overrides or {}))
     prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
                                 ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
     effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
@@ -446,7 +446,11 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                         price_out=price_out if price_out is not None else setup.price_out)
     if over_setup:
         setup = replace(setup, **over_setup)
-    rag = build_app(effective, deferred=True)
+    try:
+        rag = build_app(effective, deferred=True)
+    except BaseException:
+        db.close()
+        raise
     only_docs: frozenset[str] | None = None
     if scope_files:
         wanted = [f"/{fid}/" for fid in scope_files]
@@ -578,9 +582,11 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
     from rag.eval import retrieval, setups
     from rag.tools import Tools
 
+    over_settings, _, _ = setups.split(setups.validate(overrides or {}))  # before the database is opened
+    if index_copy and index_copy.get("qdrant_collection") == settings.qdrant_collection:
+        raise ValueError("an index copy cannot use the live collection")
     db = AppDB(settings.data_dir / "app.db")
     prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    over_settings, _, _ = setups.split(setups.validate(overrides or {}))
     prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
                                 ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
     effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
@@ -591,10 +597,12 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
         db.close()
         raise ValueError("no such active account to search as")
     if index_copy:
-        if index_copy.get("qdrant_collection") == settings.qdrant_collection:
-            raise ValueError("an index copy cannot use the live collection")
         effective = effective.model_copy(update=index_copy)
-    rag = build_app(effective, deferred=True)
+    try:
+        rag = build_app(effective, deferred=True)
+    except BaseException:
+        db.close()
+        raise
     try:
         only_docs = _scoped_docs(rag, scope_files)
     except ValueError:

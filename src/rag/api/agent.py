@@ -1,11 +1,12 @@
 """The chat agent, built on LangChain (chat models, messages, tools) and LangGraph (the loop).
 
-The graph has three nodes:
+The graph has four nodes:
 
-    compact  ->  model  <->  tools  ->  (end)
+    compact  ->  (seed ->)  model  <->  tools  ->  (end)
 
 * `compact` folds the older part of a long conversation into a short running summary (made by a smaller model if the
   person chose one), so context stays small and cheap however long the chat gets.
+* `seed` (when the first-search setting is on) makes the first search itself, saving the model one round trip.
 * `model` streams the answer token by token. It may ask for tools (search, read, query tables, find or replace files).
 * `tools` runs each requested tool AS THE CALLER (permissions apply exactly as everywhere else); results come back
   numbered ("ref"), and the model answers with [n] markers that the UI turns into source cards.

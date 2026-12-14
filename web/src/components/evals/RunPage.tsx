@@ -110,7 +110,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     return out;
   }, [over, effort]);
   const body = () => ({
-    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: mode === "search" ? 1 : tries, workers, overrides, answer_with: answerWith, mode, setup_name: "", scope_files: docs,
+    set_names: picked, label: "", split: null, groups: [], spread: size === "quick" ? 20 : null, repeats: mode === "search" ? 1 : tries, workers, overrides, answer_with: answerWith, mode, scope_files: docs,
     judge: mode === "search" ? { mode: "none" } : judge, price_in: numOrNull(prices.price_in), price_out: numOrNull(prices.price_out), voyage_rerank_price: numOrNull(prices.voyage_rerank), voyage_embed_price: numOrNull(prices.voyage_embed),
     acknowledged: ack, confirmed_high: confirmHigh,
     ragas: mode === "answers" && ragasOn && !onlyTables ? { metrics: ragasMetrics ?? o?.ragas?.defaults ?? [] } : null,

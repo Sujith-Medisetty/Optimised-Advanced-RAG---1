@@ -434,7 +434,9 @@ Fourth batch, same day:
 
 Open (bugs):
 
-- [ ] Not verified either way: `open_judge` / `open_search` may leave the app database open on a failure path.
+- [x] Fixed 2026-12-14 (sixth batch): a test run refused for a bad option, a live-collection index copy or a
+  search index that cannot be opened left the app database open (`open_live`, `open_search`): the options are now
+  checked before it is opened, and it is closed when the index cannot be built.
 - [ ] After the number changes of 2026-12-14 (tables and data notes), run csv-stress once (keyed) to confirm the
   table answers did not move.
 
@@ -446,15 +448,14 @@ Open, tidying (no behaviour change):
 - [ ] `server.py`: `Ctx.memory` / `evals` / `signup_limiter` are never None (dead 503 branches); several parameters
   never passed.
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
-  already disagree on an unreadable check reply); `ragas_draft` `cached()` / `where()` unused.
+  already disagree on an unreadable check reply). (`ragas_draft` `cached()` / `where()` are used: not dead.)
 - [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
   `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`, `ParsedDocument.meta`, `_Block.page`,
   `PipeTable.columns`, `ModelSetup.source`, `App.refresh(ephemeral=)`, `recall@all`.
-- [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", `setup_name` in the run request,
-  the `/api/source` fallback, the `indeterminate` checkbox styles.
+- [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", the `/api/source` fallback.
+  (Removed 2026-12-14: `setup_name` in the run request, the `indeterminate` checkbox styles.)
 - [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`).
-- [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `draft.py` "checked by rules", `agent.py`
-  "three nodes".
+- [x] Stale comments corrected 2026-12-14: `ingest/sync.py`, `draft.py`, `agent.py` (four nodes, with `seed`).
 - [x] Merged 2026-12-14 (fifth batch, one helper or constant in place of each set of copies): which parsers are
   paid (`router.MANAGED`), the file hash (`scanner.sha256_file`), where the results database is
   (`results.store_path`), job ids and judge tokens in `jobs.py` (`_job_id`, `_tokens`), the "still being processed"

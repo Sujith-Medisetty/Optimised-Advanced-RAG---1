@@ -1,7 +1,7 @@
 """Step 4c: apply a document update to an index, writing only what changed.
 
 `sync_document` is the reference implementation of the update logic, run against an in-memory index. The
-same logic is what the Postgres/Qdrant writer will perform. Because the final result is always exactly the
+same logic is what the real writer (ingest/writer.py) performs. Because the final result is always exactly the
 chunk list the chunker produced, the diff and cache can only skip WORK, never change the OUTCOME.
 `rebuild_document` is the from-scratch path; tests assert the two always agree.
 
