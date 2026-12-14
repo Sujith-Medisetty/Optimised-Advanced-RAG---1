@@ -146,20 +146,25 @@ def check_answer(ask: Ask, question: str, answer: str, passages: dict[int, str])
 def check_run(todo: Sequence[tuple[str, int, str, str, dict[int, str]]], ask: Ask, *, workers: int = 4,
               guard: Callable[[], str | None] | None = None,
               progress: Callable[[int, int], None] | None = None) -> dict[tuple[str, int], CitationCheck]:
-    """Check many answers: (qid, repeat, question, answer, passages by reference number). `guard` returns a reason
-    to stop (a token cap), or None."""
+    """Check many answers: (qid, repeat, question, answer, passages by reference number). `guard` raises, or returns
+    a reason, once the job must stop (Stop, the permission, a limit): answers not started by then stay unchecked."""
+    def one(question: str, answer: str, passages: dict[int, str]) -> CitationCheck | None:
+        # asked here, just before the call, not when the answer is queued: everything is queued in the first
+        # milliseconds, before a token is spent or Stop can be pressed
+        try:
+            if guard and guard():
+                return None
+        except permission.EvalPermissionError:
+            return None
+        return check_answer(ask, question, answer, passages)
+
     out: dict[tuple[str, int], CitationCheck] = {}
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {}
-        for qid, repeat, question, answer, passages in todo:
-            try:
-                if guard and guard():
-                    break
-            except permission.EvalPermissionError:  # Stop, the permission or a limit: the rest is not checked
-                break
-            futures[pool.submit(check_answer, ask, question, answer, passages)] = (qid, repeat)
+        futures = {pool.submit(one, question, answer, passages): (qid, repeat)
+                   for qid, repeat, question, answer, passages in todo}
         for fut in as_completed(futures):
-            out[futures[fut]] = fut.result()
+            if (got := fut.result()) is not None:
+                out[futures[fut]] = got
             if progress:
                 progress(len(out), len(futures))
     return out

@@ -332,7 +332,9 @@ def _filter_from_args(args: argparse.Namespace):  # type: ignore[no-untyped-def]
         return tuple(x.strip() for x in v.split(",") if x.strip()) if v else None
 
     flt = SearchFilter(products=tup(args.product), doc_versions=tup(args.doc_version), doc_types=tup(args.doc_type),
-                       path_prefix=args.path_prefix, acl_groups=tup(args.groups) if args.groups is not None else None)
+                       path_prefix=args.path_prefix,
+                       # --groups '' = nobody's groups (anonymous), never "no restriction"
+                       acl_groups=(tup(args.groups) or ()) if args.groups is not None else None)
     return None if flt.is_empty() else flt
 
 

@@ -675,7 +675,9 @@ class Turn:
 
     def call_model(self, state: GraphState) -> dict[str, Any]:
         write = get_stream_writer()
-        allow = state["calls_made"] < self.opts.max_tool_calls
+        # no more lookups once either limit is reached: with the size budget spent every call would be refused, and
+        # a model that kept asking would loop until the graph gave up without an answer
+        allow = state["calls_made"] < self.opts.max_tool_calls and state["tool_chars"] < MAX_TURN_TOOL_CHARS
         extra = f"\n\n{self.memory}" if self.memory else ""  # the person's own notes: the same on every call
         extra += f"\n\nEarlier in this conversation (summary):\n{state['summary']}" if state["summary"] else ""
         prompt = [self.system_message(extra), *state["messages"][state["keep_from"]:]]

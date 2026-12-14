@@ -74,6 +74,9 @@ PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked 
 PROFILE_TIMEOUT_SECONDS = 1800.0
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
 
+# Python's csv refuses a cell over 131,072 characters by default: one long note must not stop an upload
+csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
+
 
 def _lit(text: str) -> str:
     """A SQL string literal."""

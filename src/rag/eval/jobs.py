@@ -1381,7 +1381,7 @@ class EvalJobs:
                 st = self.store()
                 try:
                     self._citations(state, st, run_id, judge, email, check_permission)
-                    state.status = "done"
+                    state.status = "stopped" if state.cancel.is_set() else "done"
                 except Exception as exc:
                     state.status, state.message = "failed", f"the citation check stopped ({type(exc).__name__})"
                 finally:
@@ -1436,7 +1436,7 @@ class EvalJobs:
                 try:
                     state.status = "judging"
                     self._judge(state, st, run_id, judge, email, run["set"], check_permission)
-                    state.status = "done"
+                    state.status = "stopped" if state.cancel.is_set() else "done"
                 except Exception as exc:
                     state.status, state.message = "failed", f"the judge stopped unexpectedly ({type(exc).__name__})"
                 finally:

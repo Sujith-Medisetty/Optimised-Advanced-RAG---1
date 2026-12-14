@@ -392,34 +392,34 @@ Fixed the same day (each verified in the code before the change):
   loaded; a finished background job wiped what was being typed in "Edit this run"; "Create a question set" opened
   nothing while a set's page was open; the estimate did not refresh when a ticked set's questions changed; a failed
   "clear all chats" still said "All chats cleared"; approving questions then "Run this set" said none were approved.
+- [x] Second batch, same day: Stop and the limits now work in "check citations of a stored run" (every answer used
+  to be queued at once), and a stopped citation check or re-judge says "stopped", not "done"; the assistant is told
+  to answer once the size budget for lookups is spent (before, every further call was refused and nothing ended
+  the loop); a CSV cell over 131,072 characters no longer stops an upload; `rag search --groups ''` means "no
+  groups", not "no restriction"; a golden question's filter no longer maps a field the search filter lacks. Page:
+  two chats' messages crossing on quick clicks, the sidebar "New chat" during an answer leaving Stop, a loaded
+  passage carried to another answer's source, a partly failed upload re-uploading the files that succeeded, a
+  stale scorecard, a failed "Add person" closing the dialog.
 - [x] Removed: six functions nothing used (`find_set`, `read_token`, `best_quote`, `Retrieval.from_json`,
   `Agent._run_tool`, `citations.BACKED`) and 58 leftover lint comments.
 
 Open, most valuable first (bugs, each with the reviewer's failing case):
 
-- [ ] Citations check of a stored run: Stop and the token limits do nothing (every answer is queued at once), and the
-  job says "done" when stopped (`citations.py` check_run, `jobs.py` start_citations / start_judging).
 - [ ] Chat: a call that already ran is reported to the model as "Not run" when an earlier result of the same step
-  fills the size budget (matters for the replace-file tool); once the size budget is spent nothing forces an
-  answer; after a summary the kept part of a chat can start on an assistant message (`agent.py`).
+  fills the size budget (matters for the replace-file tool); after a summary the kept part of a chat can start on
+  an assistant message (`agent.py`).
 - [ ] Number masking also rewrites file names and table names in tool results, so the next lookup by that name fails
   (owner's call: leaving names unmasked lets a number in a file name reach the model).
 - [ ] Tables: a decimal comma ("12,50") is read as 1250 (`tables.py` `_typed_select`, `_number`,
-  `tables_profile.CLEAN`); a cell over 131,072 characters stops a CSV upload (`csv.field_size_limit`).
-- [ ] `rag search --groups ''` is documented as "anonymous" but turns the access check off (`cli.py`
-  `_filter_from_args`).
+  `tables_profile.CLEAN`); the fix changes how columns are typed, so it needs a cache-version bump and a table run.
 - [ ] A stopped answer gets "interrupted because the app restarted" added at the next restart; "Retry failed"
   stops at the first file missing a key after restarting earlier ones; sign-in does more work for an unknown email
   than a known one (the comment says the opposite).
 - [ ] Question writer: a table "abstain" draft whose check reply is missing is kept as "checked"; a RAGAS draft's
   progress bar cannot reach the end with the double-check on; a facts draft's evidence quote is never checked yet
-  decides its pages; the "text is short" note is wrong when tables take the remainder; `golden.filter_from` maps a
-  `languages` field the search filter no longer has.
-- [ ] Page: quick clicks between two chats can show one chat's messages under the other; the sidebar "New chat"
-  during an answer leaves Stop showing; a loaded passage carries over to another answer's source [1]; a partly
-  failed upload re-uploads the files that succeeded; the scorecard and the "files not searchable" banner go stale;
-  a failed "Add person" still closes the dialog; the parse-quality rows never highlight; the "memory refused" and
-  "compacted" notes are never shown.
+  decides its pages; the "text is short" note is wrong when tables take the remainder.
+- [ ] Page: the "files not searchable" banner and its sidebar badge lag behind the file list; the parse-quality
+  rows never highlight; the "memory refused" and "compacted" notes are never shown.
 
 Open, tidying (no behaviour change):
 

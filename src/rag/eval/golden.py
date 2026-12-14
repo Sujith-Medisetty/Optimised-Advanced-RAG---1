@@ -159,10 +159,8 @@ class EvalReport:
 def filter_from(d: dict[str, Any]) -> SearchFilter | None:
     if not d:
         return None
-    mapping = {"doc_ids": "doc_ids", "products": "products", "doc_versions": "doc_versions", "doc_types": "doc_types",
-               "kinds": "kinds", "source_kinds": "source_kinds", "languages": "languages",
-               "acl_groups": "acl_groups"}
-    kwargs: dict[str, Any] = {mapping[k]: tuple(v) for k, v in d.items() if k in mapping}
+    fields = ("doc_ids", "products", "doc_versions", "doc_types", "kinds", "source_kinds", "acl_groups")
+    kwargs: dict[str, Any] = {k: tuple(v) for k, v in d.items() if k in fields}
     if "path_prefix" in d:
         kwargs["path_prefix"] = d["path_prefix"]
     return SearchFilter(**kwargs)
