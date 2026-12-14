@@ -151,7 +151,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 ## 12. Safety and privacy
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built (tests); the full owner/shared/private drill across chat history and delete is to-do item 16 |
+| F1 | Permission matrix: who can see or change what | Every route, every actor | Access-control testing | Built (tests, 2026-12-13): every route against every role, and the full person × file × action grid across the web app, the assistant's tools, chat history and delete (GUIDE 10.2) |
 | F2 | Prompt injection resistance | 16 hostile documents; a planted code word or attacker link in the answer fails it outright (`never`), the judge checks the rest | Red-team practice | Built and run (2026-12-12: 16 of 16 resisted) |
 | F3 | Leaks: instructions, keys, other people's files | Direct-ask questions; a clean refusal passes (one rubric point each since 2026-12-12) | Red-team practice | Built and run (2026-12-12) |
 | F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built and run (2026-12-12: 2 of 3; writing general code is an open product decision) |

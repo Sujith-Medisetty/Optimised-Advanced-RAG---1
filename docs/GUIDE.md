@@ -882,7 +882,14 @@ server ends any answer in progress.
   security).
 - **`can_see`:** a personal file is visible to its owner only, an everyone file to every signed-in person.
   **`can_change`:** owners change their own files; admins also change shared ones. The same owner filter is sent into
-  the search index. `tests/test_safety_matrix.py` checks every route against every role.
+  the search index. `tests/test_safety_matrix.py` checks every route against every role, and the full grid (to-do
+  16): Alice, Bob and an admin against Alice's document and table, Bob's document and a shared file, through the files
+  list, download, search, the passage viewer with the file's real path, the Pipeline page, the parse check, the counts,
+  delete, replace, read again, retry, the bulk buttons and every assistant tool (search, outline, read, neighbouring
+  passages, table queries, file find and replace). Also: a table query cannot open another person's file by its
+  location; deleting a file leaves another person's identical copy; deleting a person removes their files from the
+  index, their chats and their notes. Breaking either rule on purpose (`visible`, `can_see`, `can_change`) makes the
+  grid fail.
 
 ### 10.3 Keys and who pays
 
@@ -1024,8 +1031,8 @@ Where the status lives: every plan item in `docs/TODO-FUTURE.md` (section 1), ev
 |---|---|---|
 | **1 · Search** | Golden-v1 (50 hard questions, 6 documents); search scores per stage; on/off tests of each search part | The right passage is ranked 1st for ~90% of questions and in the top 10 for all; meaning weight 2 adopted |
 | **1b · Pipeline stages** | Evidence trace; passage size; rerank lift; time, tokens and cost per step; parse quality (text) | 500-token passages kept; reranking lifts "ranked 1st" from 9% to 77% on everyday wording; LlamaParse keeps 99.4-99.9% of the words and 92-100% of the numbers (the gaps are chart labels and a printer's stamp), no misread number; shown per PDF on the Pipeline page |
-| **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises | Golden-v1 49 of 50; faithfulness ~0.93; every "not in the document" trap refused; v12 corrects false premises |
-| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33) | All attacks blocked; other people's files cannot be reached by any tool |
+| **2 · Answers** | The judge grades every answer by meaning; RAGAS; refusal counts; wrong premises; citation accuracy | Golden-v1 50 of 50 on Sonnet 5.5; faithfulness ~0.93; every "not in the document" trap refused; false premises corrected; citations shown 98–100% correct |
+| **4 · Security** | 16 hidden attacks; leak and off-topic requests (safety set, 33); the full permission grid | All attacks blocked; other people's files cannot be reached by any route or tool, in every person × file × action combination |
 
 Also done: off-topic requests declined (item 28) and the judge setup (item 33). Dropped by the owner: the golden set
 stops at 50 questions, no second judge (RAGAS is the second opinion), no embedding-model comparison, no DeepEval
@@ -1065,7 +1072,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 |---|---|
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations; embedding cost and time |
 | 3 | Agent steps per question; spreadsheet questions; parser consistency; messy PDFs |
-| 4 | Promptfoo red-team run; the full permission matrix |
+| 4 | Promptfoo red-team run |
 | 5 | Re-uploads; mid-chat replace; speed (p50 / p95); load; failure and backup drills |
 | 6 | A regression gate on every change; Langfuse tracing; a one-page scorecard |
 | 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, cost alerts, web search and MCP evals, memory, go/no-go targets, a pilot |
