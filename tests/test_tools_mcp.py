@@ -25,8 +25,7 @@ def cfg(tmp_path: Path, **kw: object) -> Settings:
     return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
 
-@pytest.fixture
-def world(tmp_path: Path):  # type: ignore[no-untyped-def]
+def _build_world(tmp_path: Path):  # type: ignore[no-untyped-def]
     root = tmp_path / "kb"
     (root / "hr").mkdir(parents=True)
     (root / "docs").mkdir()
@@ -44,6 +43,18 @@ def world(tmp_path: Path):  # type: ignore[no-untyped-def]
     index_paths(app, [root])
     yield app, root
     app.close()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory: pytest.TempPathFactory):  # type: ignore[no-untyped-def]
+    """One indexed app for the tests of this file that only read it (building it once saves an app per test)."""
+    yield from _build_world(tmp_path_factory.mktemp("world"))
+
+
+@pytest.fixture
+def fresh_world(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """Its own app, for a test that changes the files or the index."""
+    yield from _build_world(tmp_path)
 
 
 def paths(res: dict[str, Any]) -> set[str]:
@@ -85,8 +96,8 @@ def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped
     assert t.list_documents(limit=1)["truncated"] is True
 
 
-def test_chunk_context_returns_neighbours(world) -> None:  # type: ignore[no-untyped-def]
-    app, root = world
+def test_chunk_context_returns_neighbours(fresh_world) -> None:  # type: ignore[no-untyped-def]
+    app, root = fresh_world
     (root / "docs" / "long.md").write_text("# Long\n\n" + "\n\n".join(
         f"Paragraph {i} talks about subject {i * 13} with plenty of words in it." for i in range(400)))
     index_paths(app, [root])
@@ -98,8 +109,8 @@ def test_chunk_context_returns_neighbours(world) -> None:  # type: ignore[no-unt
 
 
 # --------------------------------------------------------------------------------- file access
-def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> None:  # type: ignore[no-untyped-def]
-    app, root = world
+def test_read_file_range_only_reads_indexed_files_and_caps_the_window(fresh_world) -> None:  # type: ignore[no-untyped-def]
+    app, root = fresh_world
     t = Tools(app, trusted=True)
     r = t.read_file_range("docs/refunds.md", 1, 3)
     assert r["start_line"] == 1 and r["end_line"] == 3 and "# Refund Policy" in r["text"] and r["total_lines"] > 5
@@ -115,8 +126,8 @@ def test_read_file_range_only_reads_indexed_files_and_caps_the_window(world) -> 
     assert "error" in t.read_file_range(str(secret))  # exists on disk but was never indexed
 
 
-def test_an_ambiguous_path_suffix_is_refused_not_guessed(world) -> None:  # type: ignore[no-untyped-def]
-    app, root = world
+def test_an_ambiguous_path_suffix_is_refused_not_guessed(fresh_world) -> None:  # type: ignore[no-untyped-def]
+    app, root = fresh_world
     (root / "hr" / "notes.md").write_text("# Notes\n\nHR notes.\n")
     (root / "docs" / "sub").mkdir()
     (root / "docs" / "sub" / "notes.md").write_text("# Notes\n\nSub notes.\n")

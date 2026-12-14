@@ -513,7 +513,8 @@ reviewer, P = plausible (not fully verified).
 
 - [x] S1 (fixed 2026-12-14) (C) `scripts/live_freshness_check.py` opens the saved chat-model key with no `permission.require`, and
   imports a pytest helper that calls `pytest.skip` outside pytest.
-- [ ] S2 (P) `scripts/regression_gate.py --with-models` uses 8 workers (the docs' own numbers say 4).
+- [x] S2 (checked 2026-12-14, nothing to change) `scripts/regression_gate.py --with-models` uses 8 workers: that is
+  inside the range a run allows (1 to 8, the server's own limit of answers at once), and no doc states another number.
 - [x] S3 (fixed 2026-12-14) (C) `scripts/chunk_experiment.py clean` fails when a set's file was deleted (it loads the sets first).
 - [x] S4 (fixed 2026-12-14) (C) Scripts import `store_path` from `rag.api.evals_view` (the re-export); move all users to
   `rag.eval.results` and drop the re-export.
@@ -524,8 +525,10 @@ reviewer, P = plausible (not fully verified).
   `__all__` in `tests/stack.py`. Stale docstrings: `test_experiment2.py`, `qdrant_env.py`.
 - [x] S7 (2026-12-14) `test_guide.py` now checks the "Who" column from the syntax tree. (Two older tests
   still cannot fail while the appendix test passes.)
-- [ ] S8 (P) Read-only tests rebuild a whole app each (`world` fixtures, `grid`, `files`): module scope would save
-  about 30 app builds.
+- [x] S8 (2026-12-14, as far as it is safe) The read-only tests of `test_isolation.py` (7) and `test_tools_mcp.py` (8)
+  share one app per file; the 4 tests that change files or the index get their own (`fresh_world`). Left as they
+  were, on purpose: `test_hardening.py` (its tests affect each other when they share an app: tried, 2 failed),
+  `test_safety_matrix.py` (`files` and `grid` hang on the per-test `stack`), `test_backup_drill.py` (it restores).
 
 ### Web API layer (reviewer 1)
 

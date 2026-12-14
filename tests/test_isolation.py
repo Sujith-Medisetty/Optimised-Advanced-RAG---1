@@ -27,8 +27,7 @@ def cfg(tmp_path: Path, **kw: object) -> Settings:
     return Settings(_env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
 
-@pytest.fixture
-def world(tmp_path: Path):  # type: ignore[no-untyped-def]
+def _build_world(tmp_path: Path):  # type: ignore[no-untyped-def]
     root = tmp_path / "kb"
     for d in ("shared", "hr", "pub", "alice", "bob"):
         (root / d).mkdir(parents=True)
@@ -43,6 +42,18 @@ def world(tmp_path: Path):  # type: ignore[no-untyped-def]
     index_paths(app, [root / "bob"], owner_id="bob")
     yield app, root
     app.close()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory: pytest.TempPathFactory):  # type: ignore[no-untyped-def]
+    """One indexed app for the tests of this file that only read it (building it once saves an app per test)."""
+    yield from _build_world(tmp_path_factory.mktemp("world"))
+
+
+@pytest.fixture
+def fresh_world(tmp_path: Path):  # type: ignore[no-untyped-def]
+    """Its own app, for a test that changes the files or the index."""
+    yield from _build_world(tmp_path)
 
 
 def names(res: dict[str, Any]) -> set[str]:
@@ -100,8 +111,8 @@ def test_chunk_context_cannot_cross_owners(world) -> None:  # type: ignore[no-un
     assert "error" not in Tools(app, groups=(), viewer="bob").get_chunk_context(bob_hit["chunk_id"])
 
 
-def test_chunk_without_a_manifest_entry_is_not_served(world) -> None:  # type: ignore[no-untyped-def]
-    app, root = world
+def test_chunk_without_a_manifest_entry_is_not_served(fresh_world) -> None:  # type: ignore[no-untyped-def]
+    app, root = fresh_world
     hit = Tools(app, groups=()).search_docs("returns policy", top_k=3)["results"][0]
     doc_id = app.index.get([hit["chunk_id"]])[0].doc_id
     app.manifest.remove(doc_id)  # an orphan: still in the index, unknown to the manifest
