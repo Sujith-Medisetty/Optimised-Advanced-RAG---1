@@ -63,7 +63,6 @@ class Unit:
     part: int  # which prose part of the answer it is in
     line: int  # which line of the answer it is on (sentences of one line share citation groups)
     start: int
-    end: int  # after its closing punctuation and any group written right after it
     words_end: int  # after its last word, before its closing punctuation: where a citation is written
     text: str  # its words: no citations or Markdown marks
     groups: list[Group] = field(default_factory=list)
@@ -119,14 +118,13 @@ def units(answer: str) -> list[Unit]:
                 lead = a + (len(flat[a:b]) - len(flat[a:b].lstrip()))
                 close = lead + len(flat[lead:b].rstrip())
                 words_end = close - (len(words) - len(words.rstrip(".!?\"”’')*_:;,")))
-                line_units.append(Unit(pi, (pi << 20) + li, base + lead, base + close, base + words_end,
+                line_units.append(Unit(pi, (pi << 20) + li, base + lead, base + words_end,
                                        _plain(line[lead:close])))
             for g in groups:  # a group belongs to the sentence it sits in, or to the one just before it
-                owner = next((u for u in reversed(line_units) if u.start <= g.start + (g.end - g.start)), None)
+                owner = next((u for u in reversed(line_units) if u.start <= g.end), None)
                 owner = owner or (line_units[0] if line_units else None)
                 if owner is not None:
                     owner.groups.append(g)
-                    owner.end = max(owner.end, g.end)
             for i, u in enumerate(line_units):
                 u.refs = list(dict.fromkeys(n for g in u.groups for n in g.refs))
                 if not u.refs:  # covered by the next group on its line

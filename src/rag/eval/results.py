@@ -455,7 +455,7 @@ def summarize(records: Sequence[AnswerRecord]) -> dict[str, Any]:
         # most 3 pages includes an expected page. None when no question of the run has expected pages.
         "citation_accuracy": (sum(cited) / len(cited)) if cited else None,
         "citation_questions": len(cited),
-        "seconds_median": percentile(secs, 0.5), "seconds_p95": percentile(secs, 0.95), "seconds_mean": _mean(secs),
+        "seconds_median": percentile(secs, 0.5), "seconds_p95": percentile(secs, 0.95),
         # how long until the answer's first words appeared (None: no answer of the run timed it)
         "first_words_median": percentile(first, 0.5) if first else None,
         "first_words_p95": percentile(first, 0.95) if first else None,

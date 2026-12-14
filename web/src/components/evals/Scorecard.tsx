@@ -66,12 +66,12 @@ export function Scorecard({ open, reloadKey, active }: { open: (id: string) => v
               <tr key={a.set} className="border-t border-line">
                 <td className={cx(td, "font-medium")}>{a.set}</td>
                 <td className={cx(td, onTarget(a, "accuracy").cls)} data-tip={onTarget(a, "accuracy").tip}>{pct(a.accuracy)} <span className="text-muted">of {a.graded}{a.not_graded ? `, ${a.not_graded} not graded` : ""}</span></td>
-                <td className={td}>{a.citation_precision == null ? "–" : pct(a.citation_precision)}</td>
-                <td className={cx(td, onTarget(a, "citation_recall").cls)} data-tip={onTarget(a, "citation_recall").tip}>{a.citation_recall == null ? "–" : pct(a.citation_recall)}</td>
+                <td className={td}>{pct(a.citation_precision)}</td>
+                <td className={cx(td, onTarget(a, "citation_recall").cls)} data-tip={onTarget(a, "citation_recall").tip}>{pct(a.citation_recall)}</td>
                 <td className={cx(td, onTarget(a, "faithfulness").cls)} data-tip={onTarget(a, "faithfulness").tip}>{a.faithfulness == null ? "–" : a.faithfulness.toFixed(2)}</td>
                 <td className={td}>{a.seconds_median.toFixed(1)} s</td>
                 <td className={cx(td, onTarget(a, "seconds_p95").cls)} data-tip={onTarget(a, "seconds_p95").tip}>{a.seconds_p95 == null ? "–" : `${a.seconds_p95.toFixed(1)} s`}</td>
-                <td className={td}>{a.cost_per_answer == null ? "–" : usd(a.cost_per_answer)}</td>
+                <td className={td}>{usd(a.cost_per_answer)}</td>
                 <td className={cx(td, RESULT[a.targets.result])}>{a.targets.result}</td>
                 <td className={cx(td, "text-muted")}>{a.model} · {a.prompt?.replace("answer.", "")}</td>
                 <td className={td}><From r={a} open={open} /></td>

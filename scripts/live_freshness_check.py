@@ -5,7 +5,7 @@ collection, offline embeddings: no Voyage) with one small budget file. The owner
 is used in-process and never printed). For each turn it records whether the model searched, and whether the answer
 has the current figure and none of the old ones.
 
-Usage: PYTHONPATH=src:tests python scripts/live_freshness_check.py [--prompts v12] [--repeats 3]
+Usage: PYTHONPATH=src:tests python scripts/live_freshness_check.py [--prompts v17] [--repeats 3]
 Spends the owner's model tokens: run only with their yes.
 """
 

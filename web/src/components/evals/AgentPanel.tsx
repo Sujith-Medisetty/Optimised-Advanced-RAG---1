@@ -48,7 +48,7 @@ export function AgentPanel({ a }: { a: AgentRun | null | undefined }) {
         <Row label="Answered without looking anything up" value={String(a.no_lookup.length)} tip="Right for refusals and off-topic requests. For a question about the documents, the answer did not come from them." />
         {a.right_tool && <Row label="Table questions answered with a table tool" value={`${a.right_tool.used} of ${a.right_tool.of}`} bad={a.right_tool.used < a.right_tool.of} tip="A table question should be answered by a query over the table, not from passages about it." />}
         {a.right_files && <Row label="Table answers citing the right file" value={`${a.right_files.cited} of ${a.right_files.of}`} bad={a.right_files.cited < a.right_files.of} tip="The answer's sources include every spreadsheet its question names (a worksheet counts as its workbook). Counted for questions that name their files and expect an answer." />}
-        <Row label="Cost per answer" value={a.cost_per_answer == null ? "–" : usd(a.cost_per_answer)} tip="The model's cost per answer (set the model's prices in Settings to see dollars)." />
+        <Row label="Cost per answer" value={usd(a.cost_per_answer)} tip="The model's cost per answer (set the model's prices in Settings to see dollars)." />
       </div>
       <div className="text-xs text-muted mt-2 space-y-0.5">
         {a.tools && <div>Tools used: {Object.entries(a.tools).map(([t, n]) => `${t} ${n}`).join(" · ")}</div>}

@@ -105,7 +105,10 @@ class LoginLimiter:
 
     def _recent(self, key: str, now: float) -> list[float]:
         fresh = [t for t in self._fails.get(key, []) if now - t < self.window]
-        self._fails[key] = fresh
+        if fresh:
+            self._fails[key] = fresh
+        else:
+            self._fails.pop(key, None)  # nothing recent: the address is forgotten, not kept with an empty list
         return fresh
 
     def blocked(self, key: str, now: float | None = None) -> bool:
@@ -113,8 +116,11 @@ class LoginLimiter:
             return len(self._recent(key, now or time.time())) >= self.limit
 
     def fail(self, key: str, now: float | None = None) -> None:
+        t = now or time.time()
         with self._lock:
-            self._recent(key, now or time.time()).append(now or time.time())
+            if len(self._fails) > 10_000:  # many addresses tried once and never again: drop those past the window
+                self._fails = {k: v for k, v in self._fails.items() if t - v[-1] < self.window}
+            self._fails[key] = [*self._recent(key, t), t]
 
     def clear(self, key: str) -> None:
         with self._lock:

@@ -45,6 +45,7 @@ from typing import Any
 import duckdb
 
 from rag.security import secrets
+from rag.tables_profile import GROUPED
 
 MAX_QUERY_ROWS = 200
 QUERY_TIMEOUT_SECONDS = 10.0
@@ -69,7 +70,7 @@ SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?
                            r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
 PROFILER = Path(__file__).with_name("tables_profile.py")
-PROFILE_VERSION = 1  # bump when tables_profile.py measures something new: profiles are then worked out again
+PROFILE_VERSION = 2  # bump when tables_profile.py measures something new: profiles are then worked out again
 PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked at 0.9 GB with this limit
 PROFILE_TIMEOUT_SECONDS = 1800.0
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
@@ -190,11 +191,6 @@ def _clean_columns(header: list[str]) -> list[str]:
         seen[name] = seen.get(name, 0) + 1
         out.append(name if seen[name] == 1 else f"{name}_{seen[name]}")
     return out
-
-
-# commas that group digits (1,234 / 1,234.5 / 1,00,000): only these are removed before a number is read. A decimal
-# comma ("12,50") is left alone, so that column stays text instead of silently becoming 1250
-GROUPED = r"^\s*[+-]?\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?\s*$"
 
 
 def _ungrouped(q: str) -> str:

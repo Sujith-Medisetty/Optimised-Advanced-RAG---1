@@ -385,7 +385,6 @@ class JobState:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
-    judge_tokens: int = 0  # the judge's tokens so far (also in `tokens`)
     usd: float | None = 0.0
     started: float = field(default_factory=time.time)
     finished: float = 0.0
@@ -408,7 +407,7 @@ class JobState:
                 "errors": self.errors, "drafted": self.drafted, "target": self.target,
                 "tokens": self.tokens, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
                 "cache_read_tokens": self.cache_read_tokens, "cache_write_tokens": self.cache_write_tokens,
-                "judge_tokens": self.judge_tokens, "usd": self.usd, "started": self.started,
+                "usd": self.usd, "started": self.started,
                 "finished": self.finished,
                 "message": self.message, "cap_tokens": self.cap_tokens, "cap_usd": self.cap_usd,
                 "workers": self.workers, "eta_seconds": eta,
@@ -918,7 +917,6 @@ class EvalJobs:
         """Count what a judge spent in the job and in the run's spend ledger."""
         spent = int(getattr(lj, "tokens", 0) or 0)
         state.tokens += spent
-        state.judge_tokens += spent
         if spent:
             store.add_spend(kind, run_id, spent, None, {**dict(getattr(lj, "used", {}) or {}), **(extra or {})})
 
@@ -1200,7 +1198,6 @@ class EvalJobs:
                 proc.kill()
             spent = live["tokens"]
             state.tokens += spent
-            state.judge_tokens += spent
             if spent:
                 store.add_spend("ragas", run_id, spent, None, {"answers": graded})
             if state.kind == "run":

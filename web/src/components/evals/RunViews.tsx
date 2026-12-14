@@ -272,7 +272,7 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
         <Stat label="Median time" value={secs(s.seconds_median)} note={`slowest 5%: ${secs(s.seconds_p95)}${num(s.first_words_median) != null ? ` · first words after ${secs(s.first_words_median)} (slowest 5%: ${secs(s.first_words_p95)})` : ""} · model ${secs(s.model_seconds_mean)}, tools ${secs(s.tool_seconds_mean)}`} />
         <Stat label="Tokens in, per answer" value={fmtTok(num(s.input_tokens_mean) ?? 0)} note={`${fmtTok(num(s.cache_write_tokens_mean) ?? 0)} written to cache, ${fmtTok(num(s.cache_read_tokens_mean) ?? 0)} re-read from cache`} />
         <Stat label="Tokens out, per answer" value={fmtTok(num(s.output_tokens_mean) ?? 0)} note="the answer and any thinking" />
-        <Stat label="Cost of this run" value={d.spend.usd == null ? "–" : usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
+        <Stat label="Cost of this run" value={usd(d.spend.usd)} note={`whole run: ${tokenLine({ input: d.spend.input_tokens, cached: d.spend.cache_read_tokens, written: d.spend.cache_write_tokens, output: d.spend.output_tokens })} · ${fmtTok(d.spend.rerank_tokens)} rerank${d.spend.usd == null ? " · set prices to see dollars" : ""}`} />
       </div>
       {tablesOnly ? <div className="text-[13px] text-muted mt-3">Table questions: each answer is checked against the answer its question's query computed, and for citing the right files (below). The citation check and RAGAS read passages, so they are not used.</div> : <>
       {tableQs > 0 && <div className="text-[13px] text-muted mt-3">{tableQs} of {d.tables?.questions} questions are about tables: checked against their computed answers, and left out of the citation figures and RAGAS.</div>}
@@ -355,7 +355,7 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
           <div className="text-2xl font-semibold tabular">{pct(c.accuracy_before)} → {pct(c.accuracy_after)}</div>
           {Object.entries((c.by_split ?? {}) as SplitRow).map(([k, v]) => <div key={k} className="text-xs text-muted mt-1">{k}: {pct(v.before)} → {pct(v.after)} ({v.questions} questions)</div>)}
           <div className="text-xs text-muted mt-1">{ci ? `Likely change between ${(ci[0] * 100).toFixed(1)}% and ${(ci[1] * 100).toFixed(1)}%` : "No questions in common"} · {String(c.questions_compared)} questions compared</div>
-          <div className="text-xs text-muted mt-2">Cost of the run: {d.before.spend.usd == null ? "–" : usd(d.before.spend.usd)} → {d.after.spend.usd == null ? "–" : usd(d.after.spend.usd)}</div>
+          <div className="text-xs text-muted mt-2">Cost of the run: {usd(d.before.spend.usd)} → {usd(d.after.spend.usd)}</div>
           <div className="text-xs text-muted mt-1">Tokens, before: {tokenLine({ input: d.before.spend.input_tokens, cached: d.before.spend.cache_read_tokens, written: d.before.spend.cache_write_tokens, output: d.before.spend.output_tokens })}</div>
           <div className="text-xs text-muted">Tokens, after: {tokenLine({ input: d.after.spend.input_tokens, cached: d.after.spend.cache_read_tokens, written: d.after.spend.cache_write_tokens, output: d.after.spend.output_tokens })}</div></Card>
         <Card className="p-4 space-y-1.5"><div className="text-[13px] text-muted mb-1">Change (lower is better)</div>

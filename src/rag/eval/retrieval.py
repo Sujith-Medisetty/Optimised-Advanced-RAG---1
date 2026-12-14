@@ -178,7 +178,7 @@ def summarize(records: Iterable[Any]) -> dict[str, Any] | None:
         lift = {m: lists["reranked"][m] - lists["fused"][m] for m in ("hit@1", "hit@5", "mrr", f"ndcg@{NDCG_K}")}
     return {"version": METRICS_VERSION, "questions": len(recs), "scored": len(scored), "abstain": len(abstain),
             "unplaced": unplaced, "not_parsed": not_parsed, "lists": lists, "labels": LIST_LABELS,
-            "order": list(LISTS), "ks": list(KS), "by_group": groups, "misses": misses, "rerank_lift": lift,
+            "order": list(LISTS), "by_group": groups, "misses": misses, "rerank_lift": lift,
             "sweep": threshold_sweep(found, absent) if absent and found else None,
             "best_score": {"answerable_median": statistics.median(found) if found else None,
                            "absent_median": statistics.median(absent) if absent else None}}

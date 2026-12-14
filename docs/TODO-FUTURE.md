@@ -420,14 +420,23 @@ Third batch, same day (the bugs that were still open):
 - [x] Page: the "files not searchable" banner and badge follow the file list; parse-quality rows highlight and
   close; "not saved as a note" is shown as a toast.
 
+Fourth batch, same day:
+
+- [x] A table's data notes read numbers the way the table is typed (`tables_profile.number`, sharing `GROUPED`): a
+  decimal-comma value is "not a number", no longer a number "written with separators" (profile version 2: notes are
+  worked out again on first use).
+- [x] "Older messages were summarised" is shown (a toast: the note it was put in is no longer drawn by then).
+- [x] The sign-in limiter forgets addresses with no recent failure; a re-index run's Upload step says "embedding
+  again with the new setup", not "resumed after a restart".
+- [x] Removed: `sentences.Unit.end`, `JobState.judge_tokens`, `seconds_mean`, the `ks` list of a search summary, and
+  the `x == null ? "–" : pct(x)` guards that `pct` and `usd` already cover. Kept: `Spec.reindex` (the reviewer was
+  wrong: the Settings page reads it).
+
 Open (bugs):
 
-- [ ] The data notes of a table (`tables_profile.CLEAN`) still count a decimal-comma value as a number "written with
-  separators": align them with `tables.GROUPED`, then run csv-stress (keyed) to confirm nothing moved.
-- [ ] The "older messages were summarised" note is never shown in a chat (the event arrives when the note is no
-  longer drawn).
-- [ ] From the reviewers' "seen, not verified" lists: `LoginLimiter` never forgets old addresses; `open_judge` /
-  `open_search` may leave the app database open on a failure; re-index runs are labelled "resumed after a restart".
+- [ ] Not verified either way: `open_judge` / `open_search` may leave the app database open on a failure path.
+- [ ] After the number changes of 2026-12-14 (tables and data notes), run csv-stress once (keyed) to confirm the
+  table answers did not move.
 
 Open, tidying (no behaviour change):
 
@@ -438,12 +447,11 @@ Open, tidying (no behaviour change):
   never passed; the busy statuses, the client address and the JobError mapping written out several times.
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
   already disagree on an unreadable check reply); `ragas_draft` `cached()` / `where()` unused.
-- [ ] Dead fields and parameters: `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`,
-  `ParsedDocument.meta`, `_Block.page`, `PipeTable.columns`, `sentences.Unit.end`, `Spec.reindex`,
-  `ModelSetup.source`, `App.refresh(ephemeral=)`, `JobState.judge_tokens`, `seconds_mean`, `recall@all`.
+- [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
+  `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`, `ParsedDocument.meta`, `_Block.page`,
+  `PipeTable.columns`, `ModelSetup.source`, `App.refresh(ephemeral=)`, `recall@all`.
 - [ ] Page: `Judge` fields the server no longer sends, `JudgeChoice` mode "model", `setup_name` in the run request,
-  the `/api/source` fallback, the `indeterminate` checkbox styles, 13 `x == null ? "–" : pct(x)` guards that `pct`
-  already covers, three identical openers and starters in `RunViews.tsx`.
+  the `/api/source` fallback, the `indeterminate` checkbox styles, three identical openers and starters in `RunViews.tsx`.
 - [ ] Tool names listed three times (`agent.py`, `tools.py`, `mcp_server.py`); "which parsers are paid" three times.
 - [ ] Stale comments: `ingest/sync.py` (the writer "will" exist), `cli.py --prompt` example v12,
   `draft.py` "checked by rules", `agent.py` "three nodes".

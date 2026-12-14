@@ -481,7 +481,8 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
 - **Data notes** (`tables_profile.py`, its own process like a query: 600 MB DuckDB limit, killed past 1.5 GB). The first
   rows hide most of what makes a table hard, so every row is read once and what a correct query must handle is kept
   beside the Parquet copy: numbers stored as text and how many are written with separators ("4,618.44") or are not
-  numbers ("N/A"); dates as text and every format used ("2019-01-02", "31/12/2025", "Sep 30, 2025"); empty cells;
+  numbers ("N/A", or a decimal comma such as "12,50");
+  dates as text and every format used ("2019-01-02", "31/12/2025", "Sep 30, 2025"); empty cells;
   ids in the first column that repeat; the values of columns with at most 30 of them (statuses, currencies, with a
   warning that different currencies cannot be added). Worked out at upload, or on the first `describe_table` for a
   file uploaded before 2026-12-14; 21M rows took 20 s and 0.9 GB, a 1.5M-row file 1 s. A file that cannot be

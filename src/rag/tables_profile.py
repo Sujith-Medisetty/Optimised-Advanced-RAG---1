@@ -29,7 +29,17 @@ MOSTLY = 0.8  # share of a text column's filled values that must read as numbers
 HALF = 0.5  # share that must read as dates (the rest are usually the same dates written another way)
 FORMATS = 5
 EXAMPLES = 3
-CLEAN = r"[,\s$€£¥₹]"  # thousands separators, spaces and currency signs, removed before reading a number
+SIGNS = r"[\s$€£¥₹]"  # spaces and currency signs, removed before reading a number
+# commas that group digits (1,234 / 1,234.5 / 1,00,000): only these are removed before a number is read. A decimal
+# comma ("12,50") is left alone, so that value is not a number here and the column stays text in the table
+GROUPED = r"^\s*[+-]?\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?\s*$"
+
+
+def number(c: str) -> str:
+    """SQL: column `c` read as a number, or NULL (signs and spaces dropped, then digit-grouping commas)."""
+    bare = f"regexp_replace({c}, {lit(SIGNS)}, '', 'g')"
+    grouped = f"regexp_matches({bare}, {lit(GROUPED)})"
+    return f"try_cast(CASE WHEN {grouped} THEN replace({bare}, ',', '') ELSE {bare} END AS DOUBLE)"
 
 
 def q(name: str) -> str:
@@ -68,7 +78,7 @@ def profile(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         for n in text:
             c = q(n)
             parts += [f"count(nullif(trim({c}), ''))",
-                      f"count(try_cast(regexp_replace({c}, {lit(CLEAN)}, '', 'g') AS DOUBLE))",
+                      f"count({number(c)})",
                       f"count(try_cast({c} AS TIMESTAMP))"]
         got = con.execute(f"SELECT {', '.join(parts)} FROM (SELECT * FROM t USING SAMPLE {SAMPLE} ROWS)").fetchall()[0]
         for i, n in enumerate(text):
@@ -88,7 +98,7 @@ def profile(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             keys.append((n, "empty"))
         if kind.get(n) == "number":
             parts += [f"count(try_cast({c} AS DOUBLE))",
-                      f"count(try_cast(regexp_replace({c}, {lit(CLEAN)}, '', 'g') AS DOUBLE))"]
+                      f"count({number(c)})"]
             keys += [(n, "plain_numbers"), (n, "numbers")]
         elif kind.get(n) == "date":
             parts += [f"count(try_cast({c} AS TIMESTAMP))", f"min(try_cast({c} AS TIMESTAMP))",
@@ -109,13 +119,13 @@ def profile(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             col["kind"] = kind[n]
         if kind.get(n) == "number":
             col["written_with_separators"] = [[plain(v), k] for v, k in con.execute(
-                f"SELECT {c}, count(*) k FROM t WHERE try_cast({c} AS DOUBLE) IS NULL AND try_cast(regexp_replace("
-                f"{c}, {lit(CLEAN)}, '', 'g') AS DOUBLE) IS NOT NULL GROUP BY 1 ORDER BY k DESC LIMIT {EXAMPLES}"
+                f"SELECT {c}, count(*) k FROM t WHERE try_cast({c} AS DOUBLE) IS NULL AND {number(c)} IS NOT NULL "
+                f"GROUP BY 1 ORDER BY k DESC LIMIT {EXAMPLES}"
             ).fetchall()]
         if kind.get(n) == "number":
             col["unreadable"] = [[plain(v), k] for v, k in con.execute(
-                f"SELECT {c}, count(*) k FROM t WHERE trim({c}) <> '' AND try_cast(regexp_replace({c}, {lit(CLEAN)}, "
-                f"'', 'g') AS DOUBLE) IS NULL GROUP BY 1 ORDER BY k DESC LIMIT {EXAMPLES}").fetchall()]
+                f"SELECT {c}, count(*) k FROM t WHERE trim({c}) <> '' AND {number(c)} IS NULL "
+                f"GROUP BY 1 ORDER BY k DESC LIMIT {EXAMPLES}").fetchall()]
         if kind.get(n) == "date":  # how the dates are written: digits as 9, words as a ("Jul 06, 2024" is "a 99, 9999")
             shape = f"regexp_replace(regexp_replace({c}, '[0-9]', '9', 'g'), '[A-Za-z]+', 'a', 'g')"
             col["formats"] = [[plain(v), k] for _, k, v in con.execute(

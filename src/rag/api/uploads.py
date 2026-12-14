@@ -298,7 +298,8 @@ class UploadManager:
                 continue
             self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))  # forget what the old setup indexed
             self.db.set_upload(rec["id"], "queued", "embedding again with the new setup")
-            self._enqueue(rec["id"], rec["filename"], rec["size"], user_id=self._payer(rec))
+            self._enqueue(rec["id"], rec["filename"], rec["size"], user_id=self._payer(rec),
+                          skip_note="embedding again with the new setup")
             count += 1
         self.app.reindex_pending = False
         return count

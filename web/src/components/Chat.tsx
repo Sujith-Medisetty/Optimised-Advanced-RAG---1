@@ -116,7 +116,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
         case "processing": patch(aid, (m) => ({ ...m, pending: e.files, note: e.waiting && e.files.length ? `Waiting for ${e.files.map((f) => f.filename).join(", ")} to finish being read…` : m.note })); break;
         case "failed_files": patch(aid, (m) => ({ ...m, failedFiles: e.files })); break;
         case "model_call": { const { type: _t, ...rest } = e; patch(aid, (m) => ({ ...m, text: e.action === "tools" ? "" : m.text, timeline: [...(m.timeline ?? []), { kind: "model", ...rest }] })); break; }
-        case "compacted": patch(aid, (m) => ({ ...m, note: "Older messages were summarised to keep this chat fast." })); break;
+        case "compacted": toast("ok", "Older messages were summarised to keep this chat fast."); break;
         case "tool": patch(aid, (m) => ({ ...m, tools: [...(m.tools ?? []), { id: e.id, name: e.name, input: e.input }], timeline: [...(m.timeline ?? []), { kind: "tool", id: e.id, name: e.name }] })); break;
         case "tool_result": patch(aid, (m) => ({ ...m,
           tools: (m.tools ?? []).map((s) => (s.id === e.id ? { ...s, ok: e.ok, ms: e.ms, summary: e.summary, trace: e.trace } : s)),
