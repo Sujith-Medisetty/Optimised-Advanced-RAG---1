@@ -183,6 +183,18 @@ def test_lookups_run_at_the_same_time_still_count_their_voyage_tokens_and_search
     assert spent["rerank_tokens"] == 21 and spent["search_rerank_ms"] == 15, spent
 
 
+def test_a_failed_lookup_keeps_its_error_and_a_long_one_its_whole_input(stack: Any) -> None:
+    """A test answer must show why a query failed and let it be run again: the activity line keeps 160 characters."""
+    _, ctx = stack
+    sql = "SELECT " + ", ".join(f"col_{i}" for i in range(60)) + " FROM t"
+    ctx.agent.llm = Scripted([calls(ToolCall("q1", "query_table", {"path": "company/nope.csv", "sql": sql})),
+                              says("It could not be computed.")])
+    evs = events(as_user(stack, "alice").post("/api/chat", json={"message": "what is the total of that table?"}))
+    step = next(e for e in next(e for e in evs if e["type"] == "final")["usage"]["timeline"] if e["kind"] == "tool")
+    assert step["ok"] is False and "not an indexed data file" in step["error"]
+    assert len(step["args"]) == 160 and sql in step["input"]
+
+
 def test_the_time_until_the_first_words_leaves_hidden_thinking_out(stack: Any) -> None:
     from rag.thinking import shown_so_far
 

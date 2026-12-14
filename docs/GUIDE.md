@@ -1939,6 +1939,11 @@ log keeps each call's input and a fingerprint of it (`call_input` in `api/agent.
 before then show "not recorded" for repeats, failed calls and tools used. Time, tokens, searches and model calls per
 answer stay in the run's summary above.
 
+Since 2026-12-14 a step also keeps **why it failed** (the error, up to 500 characters) and, when its input is longer than
+the 160 characters the line shows, its **whole input** (up to 4,000 characters, `STEP_INPUT_CHARS`): open "Whole
+query" under the step to read a table query's SQL as written, and run it again to see what it returns. Before then a
+long query was kept cut short and its error not at all, so the csv-stress failures (to-do 10b) could not be replayed.
+
 **Measured on the stored Sonnet 5.5 runs (2026-12-13):** 2 steps in the middle on Golden-v1, FinanceBench-6 and
 NovelHopQA-Pride (at most 4–5), 4 on Multi-Questions (at most 6–7); no answer hit the lookup limit; 0–2% of searches
 brought nothing new; every answer given without a lookup was a leak or off-topic request in the safety set.

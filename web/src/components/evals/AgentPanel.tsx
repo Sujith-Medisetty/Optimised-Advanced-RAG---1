@@ -10,7 +10,19 @@ export type AgentRun = {
   nothing_new: { searches: number; of: number }; lookup_limit: string[]; no_lookup: string[];
   right_tool: { used: number; of: number; missed: string[] } | null; right_files: { cited: number; of: number; wrong: string[] } | null; cost_per_answer: number | null;
 };
-export type AgentStep = { tool: string; args: string; ok: boolean };
+export type AgentStep = { tool: string; args: string; ok: boolean; input?: string; error?: string };
+
+/** A step's whole input for reading: a query's SQL as written, anything else as indented JSON. */
+function wholeInput(input: string): string {
+  try {
+    const v = JSON.parse(input) as Record<string, unknown>;
+    if (typeof v.sql === "string") {
+      const on = v.files ?? v.path;
+      return `${on ? `-- ${Array.isArray(on) ? on.join(", ") : String(on)}\n` : ""}${v.sql}`;
+    }
+    return JSON.stringify(v, null, 2);
+  } catch { return input; }  // cut at its size limit: shown as kept
+}
 
 const NOT_KEPT = "not recorded: this run was made before each call's input was kept (13 Dec 2026)";
 
@@ -57,7 +69,10 @@ export function AgentSteps({ steps }: { steps: AgentStep[] | null | undefined })
   return (
     <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Steps</div>
       <ol className="space-y-0.5">{steps.map((s, i) => (
-        <li key={i} className={s.ok ? "" : "text-warn"}><span className="text-muted tabular">{i + 1}.</span> {s.tool} <span className="text-muted break-all">{s.args}</span>{s.ok ? "" : " (failed)"}</li>
+        <li key={i} className={s.ok ? "" : "text-warn"}><span className="text-muted tabular">{i + 1}.</span> {s.tool} <span className="text-muted break-all">{s.args}</span>{s.ok ? "" : " (failed)"}
+          {s.error && <div className="ml-5 break-all">Error: {s.error}</div>}
+          {s.input && <details className="ml-5 text-fg"><summary className="text-muted cursor-pointer text-xs">Whole {s.tool.startsWith("query_") ? "query" : "input"}</summary><pre className="mt-1 whitespace-pre-wrap break-all text-xs bg-surface2 rounded-lg p-2">{wholeInput(s.input)}</pre></details>}
+        </li>
       ))}</ol>
     </div>
   );

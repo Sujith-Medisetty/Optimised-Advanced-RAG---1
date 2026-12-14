@@ -29,7 +29,10 @@ def test_two_calls_asking_exactly_the_same_share_one_fingerprint() -> None:
     d = call_input(ToolCall("4", "read_section", {"query": "refund window", "top_k": 8}))  # same input, other tool
     assert a[1] == b[1] and len({a[1], c[1], d[1]}) == 3
     assert a[0] == '{"query": "refund window", "top_k": 8}'
-    assert len(call_input(ToolCall("5", "query_table", {"sql": "SELECT " + "x, " * 200}))[0]) == 160
+    long_sql = "SELECT " + "x, " * 200
+    shown, _, whole = call_input(ToolCall("5", "query_table", {"sql": long_sql}))
+    assert len(shown) == 160 and long_sql in whole, "a long query is kept whole beside its short form"
+    assert a[2] == "", "a short input is not kept twice"
 
 
 def test_repeats_failed_calls_and_searches_that_brought_nothing_new() -> None:
@@ -106,9 +109,11 @@ def test_a_test_answer_keeps_each_tool_call_in_order() -> None:
     usage = {"timeline": [{"kind": "model", "ms": 10},
                           {"kind": "tool", "name": "search_docs", "ms": 5, "ok": True, "args": '{"query": "x"}',
                            "key": "k1"},
-                          {"kind": "tool", "name": "query_table", "ms": 5, "ok": False, "args": "{}", "key": "k2"}],
+                          {"kind": "tool", "name": "query_table", "ms": 5, "ok": False, "args": "{}", "key": "k2",
+                           "input": '{"sql": "SELECT month FROM t"}', "error": "column month not found"}],
              "lookup_limit_reached": True}
     r = agent_eval.record_of(EvalQuestion(id="q", group="g", question="?"), 1, agent_eval.Answer("x", usage=usage), 1.0, 40)
     assert r.steps == [{"tool": "search_docs", "args": '{"query": "x"}', "key": "k1", "ok": True, "ms": 5},
-                       {"tool": "query_table", "args": "{}", "key": "k2", "ok": False, "ms": 5}]
+                       {"tool": "query_table", "args": "{}", "key": "k2", "ok": False, "ms": 5,
+                        "input": '{"sql": "SELECT month FROM t"}', "error": "column month not found"}]
     assert r.lookup_limit is True

@@ -322,11 +322,17 @@ class ToolCall:
     input: dict[str, Any]
 
 
-def call_input(call: ToolCall) -> tuple[str, str]:
-    """A tool call's input shortened for the activity log, and a fingerprint of the whole of it with the tool's name:
-    two calls with the same fingerprint asked exactly the same (eval/agent_metrics.py counts them as repeats)."""
+STEP_INPUT_CHARS = 4000  # a step keeps its whole input up to this (a long SQL query), to be read and run again
+STEP_ERROR_CHARS = 500
+
+
+def call_input(call: ToolCall) -> tuple[str, str, str]:
+    """A tool call's input shortened for the activity log, a fingerprint of the whole of it with the tool's name (two
+    calls with the same fingerprint asked exactly the same: eval/agent_metrics.py counts them as repeats), and the
+    whole input when the short one leaves part of it out ("" otherwise)."""
     full = json.dumps(call.input, sort_keys=True, ensure_ascii=False, default=str)
-    return full[:160], hashlib.sha1(f"{call.name}\n{full}".encode()).hexdigest()[:12]
+    whole = full[:STEP_INPUT_CHARS] if len(full) > 160 else ""
+    return full[:160], hashlib.sha1(f"{call.name}\n{full}".encode()).hexdigest()[:12], whole
 
 
 @dataclass
@@ -771,9 +777,12 @@ class Turn:
             result, payload = (result, "") if failed else self.agent._finish(call, result, self.refs,
                                                                                MAX_TURN_TOOL_CHARS - used)
             ok = "error" not in result
-            asked_for, key = call_input(call)
+            asked_for, key, whole = call_input(call)
             self.timeline.append({"kind": "tool", "id": call.id, "name": call.name, "ms": ms, "ok": ok,
-                                  "args": asked_for, "key": key})
+                                  "args": asked_for, "key": key,
+                                  # what a test answer needs to see why a lookup failed, and to run it again
+                                  **({"input": whole} if whole else {}),
+                                  **({} if ok else {"error": str(result["error"])[:STEP_ERROR_CHARS]})})
             event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "ms": ms,
                      "summary": summarize_result(call.name, result)}
             if call.name == "search_docs" and ok and (shown := search_trace(trace)):

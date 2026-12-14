@@ -288,7 +288,9 @@ def _answer_json(r: AnswerRecord, j: dict[str, Any] | None, q: EvalQuestion | No
                       "stages": {**r.trace.get("stages", {}), "correct": r.verdict == "pass"
                                  if r.verdict in ("pass", "fail") else None}} if r.trace else None),
             "rerank_tokens": r.rerank_tokens, "error": r.error, "search_ms": r.search_ms,
-            "steps": [{"tool": x["tool"], "args": x["args"], "ok": x["ok"]} for x in r.steps] if r.steps else None,
+            # a failed step's error and a long step's whole input (its SQL), since 2026-12-14
+            "steps": [{"tool": x["tool"], "args": x["args"], "ok": x["ok"],
+                       **{k: x[k] for k in ("input", "error") if x.get(k)}} for x in r.steps] if r.steps else None,
             # search-only runs: the first right rank in each list, and how the right passages were placed
             "search": ({"ranks": {k: v["first"] for k, v in r.search["ranks"].items()},
                         "pieces": {k: v["pieces"] for k, v in r.search["ranks"].items()},

@@ -116,7 +116,8 @@ def record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, rerank_
         voyage_cost_usd=u.get("voyage_cost_usd"), trace=traced,
         citation_check=u.get("citation_check"),
         steps=[{"tool": e.get("name", ""), "args": e.get("args", ""), "key": e.get("key", ""), "ok": e.get("ok", True),
-                "ms": e.get("ms")} for e in u.get("timeline", []) if e.get("kind") == "tool"],
+                "ms": e.get("ms"), **{k: e[k] for k in ("input", "error") if e.get(k)}}
+               for e in u.get("timeline", []) if e.get("kind") == "tool"],
         lookup_limit=bool(u.get("lookup_limit_reached")), first_words_ms=u.get("first_words_ms"),
         retrieval=ans.retrieval.to_json() if ans.retrieval is not None else None)
 
