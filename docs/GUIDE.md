@@ -638,7 +638,11 @@ personal files; default Off), *Use links in search* (default off), *Linked passa
   on and off on the same questions (13.3).
 
 **Status of a file's links:** built (current), out of date (its passages changed and links are not rebuilt on upload),
-failed, or none. A file whose passages changed is rebuilt automatically when building on upload is on.
+failed (the build failed, or some passages could not be read: building again retries only those), or none. Search
+uses a file's links only when they are built (a file with some unread passages uses the links it has); out-of-date
+and failed files are searched as files without links. A file whose passages changed is rebuilt automatically when
+building on upload is on. A restart during a build marks that step "stopped"; build links again on the Pipeline page.
+Names are found in a question whatever punctuation surrounds them ("(Garuda)", "Garuda.", "U.S. Senate").
 
 ---
 

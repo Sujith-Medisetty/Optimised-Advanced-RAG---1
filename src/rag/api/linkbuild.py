@@ -78,10 +78,18 @@ class LinkBuilder:
                 if status == "building":  # the app stopped during a build: it can be built again
                     info = self.store.status(doc_id) or {}
                     self.store.set_status(doc_id, "failed", {**info, "error": "stopped before it finished"})
-        for r in self.db.runs(500):  # a link run the app stopped in the middle of
-            if r["status"] in ("queued", "running") and [s["key"] for s in r["stages"]] == [STAGE[0]]:
-                self.db.update_run(r["id"], status="failed", summary={"outcome": "failed",
-                                                                      "error": "stopped before it finished"})
+        for r in self.db.runs(500):  # links the app stopped in the middle of: no step is left waiting forever
+            step = next((s for s in r["stages"] if s["key"] == STAGE[0]), None)
+            if step is None or step["status"] not in ("pending", "running"):
+                continue
+            stages = [{**s, "status": "skipped", "detail": {"reason": "stopped before it finished; build links "
+                                                                      "again on the Pipeline page"}}
+                      if s["key"] == STAGE[0] else s for s in r["stages"]]
+            if [s["key"] for s in r["stages"]] == [STAGE[0]]:  # a run of its own
+                self.db.update_run(r["id"], status="failed", stages=stages,
+                                   summary={"outcome": "failed", "error": "stopped before it finished"})
+            else:
+                self.db.update_run(r["id"], stages=stages)
         self._thread.start()
 
     def stop(self) -> None:
@@ -131,23 +139,26 @@ class LinkBuilder:
             return
         if self.wanted({**rec, "status": "ready"}):
             row = self.db.run(run_id)
-            if row is not None and not any(s["key"] == STAGE[0] for s in row["stages"]):
+            if row is None or not self._claim(rec["id"]):
+                return  # already queued: that build reads the file's passages as they are when it runs
+            if not any(s["key"] == STAGE[0] for s in row["stages"]):
                 stages = [*row["stages"], {"key": STAGE[0], "label": STAGE[1], "status": "pending", "ms": None,
                                            "detail": {}}]
                 self.db.update_run(run_id, stages=stages)
-            self._enqueue(rec["id"], run_id, payer)
+            self._queue.put((rec["id"], run_id, payer))
             return
         old = self.store.status(doc_id)
         if old is not None and old["status"] == "built":
             info = {k: v for k, v in old.items() if k not in ("status", "updated")}
             self.store.set_status(doc_id, "stale", {**info, "note": "the file changed after its links were built"})
 
-    def _enqueue(self, upload_id: str, run_id: str, payer: str) -> None:
+    def _claim(self, upload_id: str) -> bool:
+        """Mark a file as queued; False when it already is."""
         with self._lock:
             if upload_id in self._pending:
-                return
+                return False
             self._pending.add(upload_id)
-        self._queue.put((upload_id, run_id, payer))
+            return True
 
     def candidates(self, scope: str) -> list[dict[str, Any]]:
         """Ready document files in `scope` whose links are missing, out of date, failed or incomplete."""
@@ -181,10 +192,12 @@ class LinkBuilder:
             raise LinkBuildError("Links are not available in this setup.")
         plan = self.estimate(scope)
         for rec in self.candidates(scope):
+            if not self._claim(rec["id"]):
+                continue
             payer = str(rec["owner_id"]) if rec["space"] == "personal" else admin_id
             stages = StageTrace([STAGE]).snapshot()
             run_id = self.db.new_run(rec["id"], rec["filename"], "document", stages, payer)
-            self._enqueue(rec["id"], run_id, payer)
+            self._queue.put((rec["id"], run_id, payer))
         return plan
 
     def overview(self) -> dict[str, Any]:
@@ -200,11 +213,14 @@ class LinkBuilder:
             doc_id = doc_id_for(Path(rec["stored_path"]))
             status = statuses.get(doc_id)
             if status == "built":
-                if self.current(doc_id):
+                st = self.store.status(doc_id) or {}
+                if st.get("failed_passages"):
+                    failed += 1  # some passages could not be read: building again retries them
+                elif self.current(doc_id):
                     built += 1
                 else:
                     stale += 1
-            elif status in ("stale",):
+            elif status == "stale":
                 stale += 1
             elif status == "failed":
                 failed += 1
@@ -289,10 +305,10 @@ class LinkBuilder:
                 self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
                                    summary={"outcome": "failed", "error": message[:300]})
             return
+        store.set_status(doc_id, "built", info)
         if self.app.manifest.get_doc(doc_id) is None:  # the file was deleted while its links were built
             store.forget(doc_id)
             return
-        store.set_status(doc_id, "built", info)
         if own_run:
             self.db.update_run(run_id, status="success", stages=trace.snapshot(),
                                summary={"outcome": "links", **{k: info[k] for k in ("links", "passages", "read",

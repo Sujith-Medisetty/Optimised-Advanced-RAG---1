@@ -83,6 +83,14 @@ def test_names_are_matched_across_small_spelling_differences() -> None:
     assert not same("Rama", "Ravana")
 
 
+def test_names_are_found_in_a_question_whatever_punctuation_is_around_them() -> None:
+    gr = links.build_graph([("d", "c1", [("Garuda", "freed", "Rama"), ("U.S. Senate", "has", "Article 8(5)")])])
+    assert links.names_in("Tell me about Garuda. Who freed Rama?", gr) == ["garuda", "rama"]
+    assert links.names_in("the eagle (Garuda) and Rama", gr) == ["garuda", "rama"]
+    assert links.names_in("Ask the U.S. Senate.", gr) == ["u.s. senate"]
+    assert links.names_in("(see Article 8(5)), then", gr) == ["article 8(5)"]
+
+
 # ------------------------------------------------------------------------------------------------ building
 def _story_stack() -> Any:
     s = make_stack("memory")
@@ -184,6 +192,13 @@ def test_links_never_reach_a_file_the_person_cannot_see() -> None:
     assert any("Garuda" in r.text for r in alice.results if r.signals.get("linked"))
 
 
+def test_a_signed_in_member_gets_links_from_company_files() -> None:
+    s, store = _linked_stack()  # the story is a company file (no owner, no groups)
+    q = "After Indrajit trapped Rama with magic darts, how did Rama get free?"
+    resp = _searcher(s, store, 2).search(q, flt=SearchFilter(acl_groups=(), viewer="bob"))
+    assert any("Garuda" in r.text for r in resp.results if r.signals.get("linked"))
+
+
 def test_a_broken_link_store_never_breaks_search() -> None:
     s, store = _linked_stack()
 
@@ -232,6 +247,46 @@ def test_an_upload_builds_links_with_the_uploaders_model_and_delete_removes_them
     assert r.status_code in (200, 204), r.text
     ctx.uploads.wait_idle()
     assert ctx.rag.links.status(doc_id) is None
+
+
+def test_a_file_already_queued_gets_no_second_waiting_step_and_a_restart_leaves_none(stack: Any) -> None:
+    from rag.api.linkbuild import LinkBuilder
+    from test_api import as_user, upload
+
+    _, ctx = stack
+    rec = upload(as_user(stack, "admin"), ctx, "story.md", STORY, space="company")
+    run = next(r for r in ctx.db.runs() if r["upload_id"] == rec["id"])
+    lb = ctx.links
+    lb._policy = lambda: ctx.settings.model_copy(update={"links_build": "company"})
+    lb._pending.add(rec["id"])  # a build of this file is already queued
+    lb.after_index(ctx.db.upload(rec["id"]), run["id"], "someone")
+    assert all(x["key"] != "link" for x in ctx.db.run(run["id"])["stages"])
+    lb._pending.discard(rec["id"])
+
+    stages = [*run["stages"], {"key": "link", "label": "Build link graph", "status": "running", "ms": None, "detail": {}}]
+    ctx.db.update_run(run["id"], stages=stages)  # as if the app stopped mid-build
+    fresh = LinkBuilder(ctx.rag, ctx.db, lambda uid: None, lambda: ctx.settings)
+    fresh.start()
+    fresh.stop()
+    step = next(x for x in ctx.db.run(run["id"])["stages"] if x["key"] == "link")
+    assert step["status"] == "skipped" and "stopped" in step["detail"]["reason"]
+    assert ctx.db.run(run["id"])["status"] == "success"  # the file itself was fine
+
+
+def test_passages_the_model_could_not_read_count_as_failed(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.api import linkbuild
+    from rag.api.settings import ModelSetup
+    from test_api import as_user, upload
+
+    _, ctx = stack
+    monkeypatch.setattr(linkbuild, "_asker", lambda setup: (FakeModel(fail_on="sandals"), "fake-model"))
+    ctx.links._models = lambda uid: ModelSetup("openai", "m", "k", "") if uid else None
+    ctx.links._policy = lambda: ctx.settings.model_copy(update={"links_build": "company"})
+    upload(as_user(stack, "admin"), ctx, "story.md", STORY, space="company")
+    ctx.links.wait_idle()
+    view = ctx.links.overview()
+    assert view["failed"] == 1 and view["built"] == 0  # building again retries the passage
+    assert ctx.links.estimate("company")["files"] == 1
 
 
 def test_build_for_existing_files_estimates_first_and_needs_an_admin(

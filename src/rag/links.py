@@ -158,6 +158,19 @@ def same_word(a: str, b: str) -> bool:
             and not any(ch.isdigit() for ch in short[-1:]))
 
 
+def _word(w: str) -> str:
+    """One word of a name or question, without the punctuation around it ("garuda." "(garuda)" "u.s." -> "garuda",
+    "garuda", "u.s"); punctuation inside stays ("8(5)")."""
+    w = w.strip(".,;:!?-/")
+    while w.startswith("(") and w.count("(") > w.count(")"):  # an opening bracket closed in a later word
+        w = w[1:]
+    while w.endswith(")") and w.count(")") > w.count("("):
+        w = w[:-1]
+    if w.startswith("(") and w.endswith(")"):  # a word in brackets: "(garuda)"
+        w = w[1:-1]
+    return w.strip(".,;:!?-/")
+
+
 def same_name(a: str, b: str) -> bool:
     wa, wb = a.split(), b.split()
     return len(wa) == len(wb) and all(same_word(x, y) for x, y in zip(wa, wb, strict=True))
@@ -425,8 +438,9 @@ def build_graph(rows: Sequence[tuple[str, str, list[Fact]]]) -> _Graph:
     step = w / total[src] if len(w) else w
     by_prefix: dict[str, list[tuple[str, list[str]]]] = defaultdict(list)
     for k in mentions:
-        words = k.split()
-        by_prefix[words[0][:4]].append((k, words))
+        words = [_word(w) for w in k.split()]
+        if words and words[0]:
+            by_prefix[words[0][:4]].append((k, words))
     shown = {k: c.most_common(1)[0][0] for k, c in spelled.items()}
     return _Graph(nodes, index, src, dst, step, shown, dict(by_prefix), dict(mentions), names_of)
 
@@ -458,7 +472,7 @@ def personalized_pagerank(gr: _Graph, seeds: Mapping[str, float], damping: float
 
 def names_in(text: str, gr: _Graph) -> list[str]:
     """The graph's names that appear in a piece of text (a question), whole words, spelling variants allowed."""
-    words = key(text).split()
+    words = [w for w in (_word(x) for x in key(text).split()) if w]
     found: list[str] = []
     for i, w in enumerate(words):
         for k, parts in gr.by_prefix.get(w[:4], []):

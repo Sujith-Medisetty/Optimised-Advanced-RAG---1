@@ -312,11 +312,12 @@ function LinksBar({ live }: { live: boolean }) {
         <div className="font-medium">Link graph: {v.built} of {v.files} file{v.files === 1 ? "" : "s"} have links{v.building ? ` · ${v.building} being built` : ""}</div>
         <div className="text-xs text-muted mt-0.5">{v.use ? "Search uses them" : "Search ignores them (Settings → Link graph)"} · built on upload: {v.build === "all" ? "company and personal files" : v.build === "company" ? "company files" : "off"}{v.stale ? ` · ${v.stale} out of date` : ""}{v.failed ? ` · ${v.failed} failed` : ""}</div>
       </div>
-      <Button size="sm" onClick={() => { setAsk(true); void load(scope); }} disabled={!e || e.files === 0} data-tip={e && e.files === 0 ? "Every file in scope already has up-to-date links" : "Read the passages of files without links, once"}>Build links for existing files</Button>
+      <Button size="sm" onClick={() => { setAsk(true); void load(scope); }} disabled={!e} data-tip="Read the passages of files without up-to-date links, once (you see the estimate first)">Build links for existing files</Button>
       <Dialog open={ask} onClose={() => setAsk(false)} title="Build links for existing files">
         <div className="space-y-3 text-sm">
           <Segmented label="Files" value={scope} onChange={(x) => { setScope(x); void load(x); }} items={[{ id: "company", label: "Company files" }, { id: "all", label: "Company and personal" }]} />
-          {e && <div className="rounded-lg border border-line bg-surface2/50 p-3 tabular space-y-1">
+          {e && e.files === 0 && <div className="text-sm text-muted">Every file here already has up-to-date links.</div>}
+          {e && e.files > 0 && <div className="rounded-lg border border-line bg-surface2/50 p-3 tabular space-y-1">
             <div>{fmtNum(e.files)} file{e.files === 1 ? "" : "s"} · {fmtNum(e.passages)} passages</div>
             <div>{fmtNum(e.new_passages)} passages to read (the rest are already known) · about <span className="font-medium">{fmtNum(e.tokens)} tokens</span></div>
           </div>}
