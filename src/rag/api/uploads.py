@@ -84,7 +84,6 @@ class UploadManager:
         was uploaded for, never with anyone else's."""
         self.app, self.db = app, db
         self._creds = creds or (lambda _uid: {})
-        self._force: set[str] = set()  # files being read again even though they look unchanged
         self.quota_mb = 0
         self.root = root.resolve()
         self.max_bytes = max_mb * 1024 * 1024
@@ -274,7 +273,7 @@ class UploadManager:
             raise UploadError("This file is being processed right now.", 409)
         if not Path(rec["stored_path"]).exists():
             raise UploadError("The stored file is gone. Upload it again.", 410)
-        self._force.add(upload_id)
+        self.db.set_force_read(upload_id, True)  # in the database: a restart before it is read keeps it
         self.db.set_upload(upload_id, "queued", "reading it again")
         payer = self._payer(rec) if rec["space"] == "personal" else user_id
         self._enqueue(upload_id, rec["filename"], rec["size"], user_id=payer or user_id, skip_note="read again")
@@ -435,8 +434,7 @@ class UploadManager:
         self.db.set_upload(upload_id, "indexing")
         self.db.update_run(run_id, status="running")
         began = time.perf_counter()
-        force = upload_id in self._force
-        self._force.discard(upload_id)
+        force = bool((self.db.upload(upload_id) or {}).get("force_read"))  # read again even if it looks unchanged
         doc_id = doc_id_for(path)
         before = self.app.manifest.get_doc(doc_id)
         try:
@@ -444,11 +442,13 @@ class UploadManager:
                 irun = index_one(self.app, path, owner_id=rec["owner_id"], trace=trace,
                                  force=force)
         except Exception as exc:
+            self.db.set_force_read(upload_id, False)  # read (and failed): a later retry is an ordinary one
             trace.finish("an earlier step failed")
             self.db.set_upload(upload_id, "failed", failure_note(exc))
             self.db.update_run(run_id, status="failed", stages=trace.snapshot(),
                                summary={"outcome": "failed", "error": failure_note(exc)[:300]})
             return
+        self.db.set_force_read(upload_id, False)  # it has been read again
         if not irun.failed:
             try:
                 self._forget_old_parse(doc_id, before[0] if before else None)

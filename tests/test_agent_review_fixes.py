@@ -407,3 +407,35 @@ def test_an_answer_that_fails_after_a_model_call_reports_what_it_used(stack: Any
     err = next(e for e in evs if e["type"] == "error")
     assert err["usage"]["input_tokens"] == 100 and err["usage"]["output_tokens"] == 20
     assert err["usage"]["model_calls"] == 1 and err["usage"]["tool_calls"] == 1
+
+
+def test_a_stop_and_the_answer_are_never_both_written() -> None:
+    """A8: the answer is checked and written in one step, under the same lock as Stop."""
+    from rag.api.live import LiveRun
+
+    written: list[str] = []
+    run = LiveRun("u1")
+    assert run.reply(lambda: written.append("answer")) is True
+    run.cancel(lambda: written.append("stopped"))
+    assert written == ["answer", "stopped"]  # Stop after the answer: close_unanswered then finds it answered
+
+    written.clear()
+    late = LiveRun("u1")
+    late.cancel(lambda: written.append("stopped"))
+    assert late.reply(lambda: written.append("answer")) is False and written == ["stopped"]
+
+
+def test_read_again_is_kept_in_the_database_until_the_file_is_read(stack: Any) -> None:
+    """A9: a queued Read again survives a restart (it is in the database, not only in memory), and is cleared once read."""
+    from test_api import upload
+
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    fid = upload(alice, ctx, "notes.md", "# Notes\n\nSome notes.\n")["id"]
+    user_id = ctx.db.upload(fid)["owner_id"]
+    ctx.uploads.reread(fid, user_id)
+    ctx.uploads.wait_idle()
+    assert ctx.db.upload(fid)["force_read"] == 0, "cleared once it has been read again"
+    ctx.uploads.stop()  # as if the app stopped with the request still queued
+    ctx.uploads.reread(fid, user_id)
+    assert ctx.db.upload(fid)["force_read"] == 1, "what the next start finds and re-queues, still forced"

@@ -988,10 +988,9 @@ def register(api: FastAPI) -> None:
         c = ctx_of(request)
         live = c.runs.get(cid, user.id)
         if live is not None and not live.finished:
-            live.cancel()
             # the question now has a reply: without one, the next restart would call this answer "interrupted
-            # because the app restarted"
-            c.db.close_unanswered(STOPPED, cid)
+            # because the app restarted". Written under the run's lock, so the answer cannot also be written.
+            live.cancel(lambda: c.db.close_unanswered(STOPPED, cid))
         return {"ok": True}
 
     @api.patch("/api/conversations/{cid}")
@@ -1114,16 +1113,15 @@ def register(api: FastAPI) -> None:
                              or [("suggest", t) for t in style_suggestions(body.message)])
                     yield from memory_events(c, user, body.message, marks)
                 if final:
-                    answered = True
-                    c.db.add_message(conv, "assistant", {
-                        "text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
-                        "usage": final["usage"], "mode": final["mode"],
-                        **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
-                        "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)})
+                    reply = {"text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
+                             "usage": final["usage"], "mode": final["mode"],
+                             **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
+                             "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)}
                 elif got.failure:
-                    answered = True
-                    c.db.add_message(conv, "assistant", {"text": "", "error": got.failure,
-                                                         "tools": list(got.trace.values())})
+                    reply = {"text": "", "error": got.failure, "tools": list(got.trace.values())}
+                if (final or got.failure) and not live.reply(lambda: c.db.add_message(conv, "assistant", reply)):
+                    return  # stopped, or the chat deleted, while the answer was being finished
+                answered = bool(final or got.failure)
                 yield sse({"type": "done"})
             except Exception as exc:  # never leave the browser hanging on a broken stream
                 log.exception("chat answer failed")

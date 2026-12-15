@@ -84,7 +84,7 @@ asker's key for a question, and the file's owner's key while a file is read and 
 | **Qdrant server** | One collection per embedding setup (`chunks`, or `chunks_<hash>` after a model change): dense and sparse vectors, the passage text and filterable metadata | Server only, deliberately no embedded mode. Rebuildable from the manifest and cache with `rag reconcile`, without paying for embeddings again. |
 | `data/uploads/` | The files: `company/<file id>/<name>`, `personal/<person>/<file id>/<name>` | Each upload has its own folder, so equal names never collide. |
 | `data/parse_cache/` | Parsed Markdown per file, keyed by `sha256(file hash, parser, parser version)` | Lets a retry or re-read skip the paid parser. Deleted with its file unless another file has the same content. |
-| `data/tables/` | Parquet copies of tables, plus a small JSON note each | Disposable: rebuilt on the next query if deleted. |
+| `data/tables/` | Parquet copies of tables (one per sheet; a workbook's first sheet has one copy whether a query names it or not), plus a small JSON note each | Disposable: rebuilt on the next query if deleted. |
 | `data/.embedding.json` | Which embedding setup the index was built with, and its collection | Read at start-up to notice a model change. |
 | `data/locks/` | One OS lock file per document being written | Keeps two writers off the same document. |
 | `data/eval/results.sqlite` | Evaluation runs and answers, judge verdicts, RAGAS scores, custom question sets, limits, the spend ledger, an audit log | Written by `rag eval-*` and by the Evals page. |
@@ -365,8 +365,9 @@ For every added chunk, and every kept chunk whose title or section changed:
 1. Look up its embedding key in the **cache**. Found: reuse the vector, zero cost. This covers moved and duplicated
    paragraphs that stay under the same heading, and identical text in another file with the same title and section
    path.
-2. Not found: embed. Texts go in rounds of up to 128 (Voyage requests carry 64 by default, `VOYAGE_BATCH_SIZE`), and
-   **vectors are saved after every round**, so a failure part-way loses nothing already paid for.
+2. Not found: embed. Texts go to Voyage in requests of `VOYAGE_BATCH_SIZE` passages (32 by default, up to 128),
+   smaller once the account's limits are learned, and **vectors are saved after every request**, so a failure
+   part-way loses nothing already paid for.
 3. **Rate limits.** An optional requests-per-minute cap (`EMBED_MAX_RPM`) paces calls. On HTTP 429 the embedder reads
    the limits from the error, spaces its calls, sends smaller rounds and waits instead of failing; the Pipeline page
    says why it is waiting. Failed calls are retried.
@@ -418,7 +419,8 @@ Each indexed document stores the **pipeline version** it was made with. That ver
 
 If the current version differs, the file is **stale**: the Sources page shows the blue bar "N files were read by an
 older version. Read again". Pressing it (`POST /api/documents/reread-stale`, or the per-file re-read) queues those
-files again with a forced run:
+files again with a forced run (the request is kept in the database, `uploads.force_read`, so a restart before the file
+is read keeps it forced):
 
 - the **parse cache is reused**, so the parser is not paid again;
 - the new chunks are diffed against the old, so only chunks whose text changed are embedded (with the payer's key);
@@ -883,7 +885,9 @@ The agent does not run inside the HTTP request:
 ```
 
 The browser is only a viewer. Deleting the chat or the person cancels its run, and the thread never writes into a chat
-that no longer exists. A finished run stays replayable for two minutes, then the saved messages are the record. An
+that no longer exists. Writing the answer and Stop share one lock (`LiveRun.reply` / `cancel`): a Stop that lands
+while the answer is being saved leaves either the answer or "stopped", never both, and a deleted chat gets no stray
+message. A finished run stays replayable for two minutes, then the saved messages are the record. An
 idle stream sends a comment every 15 seconds so proxies keep it open. **Limit:** runs live in memory, so restarting the
 server ends any answer in progress.
 
@@ -2343,7 +2347,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Voyage embedding model | `voyage_embed_model` | admin | none | For example voyage-3.5 or voyage-3-large. |
 | Vector size (Voyage) | `voyage_output_dimension` | admin | none | Optional. Smaller vectors are cheaper to store and search; empty = the model's default. |
 | Vector size (offline stand-in) | `hashing_dimension` | admin | 512 | Only used when the provider above is the offline stand-in (for tests without a key). |
-| Passages per embedding request | `voyage_batch_size` | admin | 64 | How many passages go to Voyage in one request while a file is added. Lower it if your plan's limits refuse large requests. |
+| Passages per embedding request | `voyage_batch_size` | admin | 32 | How many passages go to Voyage in one request while a file is added (up to 128); the vectors are saved after each request, so a failure loses little. Lower it if your plan's limits refuse large requests. |
 | Embedding requests per minute | `embed_max_rpm` | admin | 0 | A cap that protects your plan's rate limit. 0 = no cap. |
 | **Reranking** (admins) | | | | |
 | Reranker | `reranker` | admin | lexical | Re-orders the best matches before the assistant reads them. “None” skips it. |

@@ -441,3 +441,27 @@ def test_a_column_of_codes_with_an_underscore_stays_text(tmp_path: Path) -> None
     assert sum(r[1] for r in out["rows"]) == 60, "the real numbers are still numbers"
     assert tables._number("2024_01") is None and tables._number("1,234") == 1234.0
 
+
+
+def test_an_xlsx_first_sheet_has_one_copy_whether_it_is_named_or_not(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    from rag import tables
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sales"
+    ws.append(["region", "amount"])
+    ws.append(["north", 10])
+    wb.create_sheet("Costs").append(["item", "cost"])
+    f = tmp_path / "book.xlsx"
+    wb.save(f)
+    c = tmp_path / "c"
+    assert tables._cache_file(f, "Sales", True, c) == tables._cache_file(f, None, True, c)
+    assert tables._cache_file(f, "Costs", True, c) != tables._cache_file(f, None, True, c)
+    made = tables.prepare(f, True, c)
+    before = set(c.glob("*.parquet"))
+    assert made == len(before) >= 1
+    tables.query(f, "SELECT count(*) FROM t", cache_dir=c)  # the default path finds the copy the upload made
+    tables.query(f, "SELECT count(*) FROM t", sheet="Sales", cache_dir=c)  # and so does naming the first sheet
+    assert set(c.glob("*.parquet")) == before, "no second copy of the first sheet"

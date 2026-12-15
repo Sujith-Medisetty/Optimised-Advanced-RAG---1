@@ -540,8 +540,8 @@ reviewer, P = plausible (not fully verified).
 - [x] A5 (fixed 2026-12-14) (C) settings: `NaN` as a number gives a 500, not a 400.
 - [x] A6 (fixed 2026-12-14) (C) settings: a value under 0.0001 is stored as "5e-05" and read back as 0.
 - [x] A7 (fixed 2026-12-14) (C) "Add person" skips the e-mail format check and allows a blank name.
-- [ ] A8 (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
-- [ ] A9 (P) A queued "Read again" loses its force flag at a restart.
+- [x] A8 (fixed 2026-12-15 with a test: one lock for the answer and Stop) (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
+- [x] A9 (fixed 2026-12-15 with a test: `uploads.force_read`) (P) A queued "Read again" loses its force flag at a restart.
 - [x] A10 (fixed 2026-12-14) (C) `_wipe` leaves an empty folder per deleted file.
 - [ ] A11 dead (C): `AppDB.settings(scope)`; `memory_events(message)`; never-passed `chat_limit_note(now)`,
   `names(limit)`, `bad(status)`, `apply_workspace` fallback; `create_app(llm="auto")`; `UploadManager(creds=None)`,
@@ -593,11 +593,11 @@ reviewer, P = plausible (not fully verified).
   on disk (the web path deletes both).
 - [x] P4 (fixed 2026-12-14) (C) `rag status` (and three more commands) build the app non-deferred and crash without a Voyage key.
 - [x] P5 (fixed 2026-12-14) (C) `.eml` is classed a document but no parser reads it: every `rag index` fails on it, 20 abort the run.
-- [ ] P6 (C) An .xlsx first sheet is cached under two keys: the upload-time copy is never used by the default path.
+- [x] P6 (fixed 2026-12-15 with a test: the first sheet has one key, named or not) (C) An .xlsx first sheet is cached under two keys: the upload-time copy is never used by the default path.
 - [ ] P7 (`rag route` fixed 2026-12-14; `parse`, `chunks`, `diff` still use the file settings) (C) `rag route` lists data files and uses the file settings, not the workspace's (as do `parse`, `chunks`,
   `diff`): the dry run names parsers `rag index` will not use.
 - [x] P8 (fixed 2026-12-14) (C) `VOYAGE_BASE_URL` reaches the embedder but not the reranker.
-- [ ] P9 (C) `voyage_batch_size` above 32 changes nothing when indexing; GUIDE 367 says rounds of 128 / 64.
+- [x] P9 (fixed 2026-12-15: the setting is the request and round size, default 32 as before, up to 128) (C) `voyage_batch_size` above 32 changes nothing when indexing; GUIDE 367 says rounds of 128 / 64.
 - [x] P10 (fixed 2026-12-14; `rag chunks` / `diff` still show a parser error as a traceback) (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
 - [ ] P11 (P) Search neighbours are not filtered by `saved()`; `_split_code` assumes a closing fence; `parse-check`
   and `parse-twice` ignore a Postgres manifest.

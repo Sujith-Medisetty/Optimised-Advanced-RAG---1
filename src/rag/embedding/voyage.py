@@ -19,7 +19,6 @@ from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
 
 LIMITS_FORGOTTEN_AFTER = 120.0  # seconds without a refusal before the learned limits are dropped and tested again
-ROUND_SIZE = 32  # passages per round the caller stores and reports on, so progress is saved and visible
 MAX_RATE_RETRIES = 8  # waits between tries are 5 s, 10 s, ... up to a minute: a few minutes in all
 QUERY_RATE_RETRIES = 2  # a person is waiting for an answer: do not hold them for minutes
 _RPM = re.compile(r"(\d+)\s*RPM", re.I)
@@ -54,7 +53,7 @@ class VoyageEmbedder:
         dimension: int | None = None,
         output_dimension: int | None = None,
         base_url: str = "https://api.voyageai.com/v1",
-        batch_size: int = 64,
+        batch_size: int = 32,
         max_retries: int = 4,
         timeout_seconds: float = 60.0,
         client: httpx.Client | None = None,
@@ -136,12 +135,12 @@ class VoyageEmbedder:
 
     @property
     def preferred_batch(self) -> int:
-        """How many passages one round should hold: small once the account's limits are known, so a failure only
-        costs a little (the caller stores vectors after every round)."""
+        """How many passages one round should hold: one request's worth (the batch size), and smaller once the
+        account's limits are known, so a failure only costs a little (the caller stores vectors after every round)."""
         self._forget_stale_limits()
         if self._max_batch_tokens is None:
-            return min(self._batch, ROUND_SIZE)
-        return max(1, min(self._batch, ROUND_SIZE, self._max_batch_tokens // max(1, self._avg_tokens)))
+            return self._batch
+        return max(1, min(self._batch, self._max_batch_tokens // max(1, self._avg_tokens)))
 
     def _next_batch(self, texts: Sequence[str], start: int) -> list[str]:
         self._forget_stale_limits()

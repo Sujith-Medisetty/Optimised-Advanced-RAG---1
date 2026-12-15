@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     voyage_embed_model: str = ""
     voyage_output_dimension: int | None = None
     voyage_base_url: str = "https://api.voyageai.com/v1"
-    voyage_batch_size: int = 64
+    voyage_batch_size: int = 32  # passages per embedding request and per saved round (up to 128)
 
     # --- reranking ---------------------------------------------------------------------------
     # "lexical" = offline stand-in; "voyage" | "cohere" = managed cross-encoders; "none" = skip reranking.

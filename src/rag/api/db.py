@@ -99,6 +99,9 @@ class AppDB:
                 # it with the time an answer was written to know whether that answer used an older version
                 self._conn.execute("ALTER TABLE uploads ADD COLUMN content_at REAL NOT NULL DEFAULT 0")
                 self._conn.execute("UPDATE uploads SET content_at = updated")
+            if "force_read" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(uploads)")}:
+                # "Read again" asked for this file: kept in the database, so a restart before it is read keeps it
+                self._conn.execute("ALTER TABLE uploads ADD COLUMN force_read INTEGER NOT NULL DEFAULT 0")
             if "user_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(runs)")}:
                 self._conn.execute("ALTER TABLE runs ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")  # whose keys it uses
         path.chmod(0o600)
@@ -255,6 +258,9 @@ class AppDB:
     def upload(self, upload_id: str) -> dict[str, Any] | None:
         r = self._one("SELECT * FROM uploads WHERE id = ?", (upload_id,))
         return dict(r) if r else None
+
+    def set_force_read(self, upload_id: str, on: bool) -> None:
+        self._run("UPDATE uploads SET force_read=? WHERE id=?", (int(on), upload_id))
 
     def set_upload(self, upload_id: str, status: str, note: str = "", chunks: int | None = None) -> None:
         self._run("UPDATE uploads SET status=?, note=?, chunks=COALESCE(?, chunks), updated=? WHERE id=?",

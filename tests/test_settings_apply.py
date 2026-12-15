@@ -48,7 +48,7 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
     "voyage_rerank_price_per_mtok": (0.05, lambda c: c.rag.settings.voyage_rerank_price_per_mtok == 0.05),
     "voyage_embed_price_per_mtok": (0.06, lambda c: c.rag.settings.voyage_embed_price_per_mtok == 0.06
                                     and c.rag.writer.embed_price_per_mtok == 0.06),  # uploads show their cost too
-    "voyage_batch_size": (32, lambda c: c.rag.settings.voyage_batch_size == 32),  # used when the embedder is Voyage
+    "voyage_batch_size": (16, lambda c: c.rag.settings.voyage_batch_size == 16),  # used when the embedder is Voyage
     "member_storage_mb": (7, lambda c: c.uploads.quota_mb == 7),
     "signup_mode": ("open", lambda c: c.prefs.workspace_value("signup_mode") == "open"),
     "member_questions_per_day": (3, lambda c: c.prefs.workspace_value("member_questions_per_day") == 3),

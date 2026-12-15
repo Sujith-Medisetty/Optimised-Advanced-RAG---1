@@ -286,6 +286,8 @@ def _describe(path: Path, sheet: str | None, level: str, scrub: bool, found: lis
 
 # ---------------------------------------------------------------------------------- the cache
 def _cache_file(path: Path, sheet: str | None, scrub: bool, cache_dir: Path) -> Path:
+    if sheet is not None and sheet_names(path)[:1] == [sheet]:
+        sheet = None  # the first sheet named or not is one table: one copy, not two (the upload builds it named)
     st = path.stat()
     who = hashlib.sha256(f"{path.resolve()}|{sheet or ''}".encode()).hexdigest()[:16]
     state = hashlib.sha256(f"{CACHE_VERSION}|{int(scrub)}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:12]

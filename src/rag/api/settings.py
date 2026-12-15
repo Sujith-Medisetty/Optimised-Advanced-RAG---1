@@ -134,8 +134,9 @@ SPECS: list[Spec] = [
          "Only used when the provider above is the offline stand-in (for tests without a key).", "Embeddings", lo=64,
          hi=4096, integer=True, reindex=True, config=True),
     Spec("voyage_batch_size", "workspace", "number", "Passages per embedding request",
-         "How many passages go to Voyage in one request while a file is added. Lower it if your plan's limits "
-         "refuse large requests.", "Embeddings", lo=1, hi=1000, integer=True, config=True),
+         "How many passages go to Voyage in one request while a file is added (up to 128); the vectors are saved "
+         "after each request, so a failure loses little. Lower it if your plan's limits refuse large requests.",
+         "Embeddings", lo=1, hi=128, integer=True, config=True),
     Spec("embed_max_rpm", "workspace", "number", "Embedding requests per minute",
          "A cap that protects your plan's rate limit. 0 = no cap.", "Embeddings", lo=0, hi=100000, integer=True,
          config=True),

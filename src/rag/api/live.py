@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 KEEP_FINISHED_S = 120  # a finished run stays replayable for a short while (a refresh right at the end)
 BEAT_S = 15  # an idle stream sends a comment this often so proxies do not close it
@@ -22,6 +22,7 @@ class LiveRun:
         self.cancelled = False
         self.ended = 0.0
         self._cond = threading.Condition()
+        self._reply = threading.Lock()  # a reply is written, or the run is stopped: never both
 
     def push(self, line: str) -> None:
         with self._cond:
@@ -34,8 +35,21 @@ class LiveRun:
             self.ended = time.monotonic()
             self._cond.notify_all()
 
-    def cancel(self) -> None:
-        self.cancelled = True
+    def cancel(self, then: Callable[[], object] | None = None) -> None:
+        """Stop the run; `then` (writing "stopped" as its reply) runs at once, before any answer can be written."""
+        with self._reply:
+            self.cancelled = True
+            if then is not None:
+                then()
+
+    def reply(self, write: Callable[[], object]) -> bool:
+        """Write the answer unless the run was stopped or its chat deleted: checked and written in one step, so a Stop
+        landing in between cannot leave both texts, and a deleted chat gets no stray message."""
+        with self._reply:
+            if self.cancelled:
+                return False
+            write()
+            return True
 
     def follow(self) -> Iterator[str]:
         """Everything so far, then each new event as it happens, until the run ends."""
