@@ -7,6 +7,8 @@ import re
 from collections import Counter
 from typing import Any
 
+import pytest
+
 from rag.eval.draft import (
     MAX_QUESTIONS,
     Job,
@@ -355,6 +357,7 @@ def test_ragas_questions_are_turned_into_ours_and_pass_our_checks() -> None:
     assert res.dropped == Counter({"no clear answer in its passages": 1, "not found word for word in the text": 1,
                                    "its passages were not found in the chosen files": 1})
     assert any("1 of the 2 kept need more than one passage" in n for n in res.notes)
+    assert calls["x"] == len(samples), "every sample moves the bar, also the one whose passages are not found (Q11)"
 
 
 def test_ragas_questions_failing_the_answer_back_or_over_the_count_are_left_out() -> None:
@@ -476,3 +479,32 @@ def test_a_drafts_stored_quotes_are_in_the_text_and_its_pages_cover_every_quote(
     assert q["evidence"] == ["The delivery limit for orchids is 45 days",
                              "Late orchid deliveries are refunded within 10 days"]
     assert q["source"] == "rules.pdf" and 3 in q["pages"] and 9 in q["pages"]
+
+
+def test_a_reply_is_read_after_the_thinking_even_when_the_server_dropped_its_opening_tag() -> None:
+    """Q10: the writers' reader removed thinking its own way; a list written while thinking was read as the reply."""
+    from rag.eval.draft import parse_json_list
+
+    reply = 'Let me draft: [{"question": "draft one"}]</think>[{"question": "final one"}]'
+    assert parse_json_list(reply) == [{"question": "final one"}]
+    assert parse_json_list('<think>[{"question": "thinking"}]</think>\n[{"question": "final"}]') == [
+        {"question": "final"}]
+    with pytest.raises(ValueError):
+        parse_json_list('<think>[{"question": "cut off while thinking"}]')
+
+
+def test_a_ragas_question_whose_check_reply_cannot_be_read_is_kept_and_labelled_as_in_our_writers() -> None:
+    """Q12: our two writers kept such a question, labelled not double-checked; the RAGAS path dropped it."""
+    from rag.eval.draft import from_ragas
+
+    units = ragas_units()
+    a = units[0].pieces[0].text
+
+    def unreadable_back(system: str, prompt: str) -> str:
+        return "Sorry, I cannot help with that." if "NOT STATED" in system else converter(system, prompt)
+    res = from_ragas(unreadable_back, [ragas_sample("How long do I have to send something back after it arrives?",
+                                                    [a])], units, Options(n=5, check=True), [])
+    assert len(res.drafted) == 1 and "not double-checked (the check could not be read)" in res.drafted[0]["notes"]
+    checked = from_ragas(converter, [ragas_sample("How long do I have to send something back after it arrives?", [a])],
+                         units, Options(n=5, check=True), [])
+    assert "answer-back checked" in checked.drafted[0]["notes"]

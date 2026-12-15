@@ -4,7 +4,7 @@ import { Card, cx } from "../../ui";
 // RAGAS scores of a run (eval/ragas_eval.py): a second opinion from an outside library, beside our own scores.
 export type RagasScores = { version: number; scores: Record<string, number | null>; skipped: Record<string, string>; failed: Record<string, string>; contexts?: number; claims?: number; unsupported?: { claim: string; why: string }[]; missing?: { claim: string; why: string }[]; expected_facts?: number };
 export type RagasRun = {
-  available: boolean; grader: string | null; graders: string[]; metrics: string[]; defaults: string[]; labels: Record<string, string>;
+  available: boolean; grader: string | null; metrics: string[]; defaults: string[]; labels: Record<string, string>;
   summary: { answers: number; order: string[]; metrics: Record<string, { mean: number | null; n: number; failed: number; label: string }> } | null;
 };
 type RagasAns = { qid: string; repeat: number; question: string; verdict: string; ragas?: RagasScores | null };

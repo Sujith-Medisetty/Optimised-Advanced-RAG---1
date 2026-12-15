@@ -106,6 +106,13 @@ def test_a_check_slower_than_the_limit_keeps_every_citation(stack: Any, monkeypa
     final, _ = chat(stack, slow)
     assert final["text"] == ANSWER and "no reply within" in final["usage"]["citation_check"]["error"]
     assert time.monotonic() - started < 10
+    # G9: the late reply is not waited for, but its tokens still reach the person's daily count when it comes
+    _, ctx = stack
+    alice = next(u.id for u in ctx.db.users() if u.email.startswith("alice"))
+    deadline = time.time() + 8
+    while ctx.db.chat_use(alice, 0)[1] < 120 + 180 + 460 and time.time() < deadline:
+        time.sleep(0.05)
+    assert ctx.db.chat_use(alice, 0)[1] == 120 + 180 + 460  # the search call, the answer, the late check
 
 
 def test_with_the_setting_off_there_is_no_extra_call(stack: Any) -> None:

@@ -856,8 +856,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 def cmd_tool(args: argparse.Namespace) -> int:
     """Call one agent tool by name (what an agent would see). Example: rag tool search_docs '{"query": "refund"}'"""
     from rag.app import build_app
-    from rag.mcp_server import groups_from_setting
-    from rag.tools import Tools
+    from rag.mcp_server import groups_from_setting, uploads_root
+    from rag.tools import Tools, as_shown
 
     s = workspace_settings()
     try:
@@ -873,7 +873,7 @@ def cmd_tool(args: argparse.Namespace) -> int:
             return 2
         try:
             given = json.loads(args.args)
-            result = fn(**given)
+            result = as_shown(fn, uploads_root(app), s.mask_personal_ids)(**given)
         except (ValueError, TypeError) as exc:  # not JSON, not an object, or an argument the tool does not take
             print(f"bad arguments for {args.name}: {exc}", file=sys.stderr)
             return 2

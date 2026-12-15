@@ -24,7 +24,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   const [given, setGiven] = useState<string | null>(null); // the temporary password, shown once
   const [form, setForm] = useState({ email: "", name: "", password: "", role: "user" });
   const load = () => api<Listing>("/api/users").then(setData).catch((e) => toast("bad", e.message));
-  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, []);
 
   async function act(fn: () => Promise<unknown>, done: string): Promise<boolean> {
     try { await fn(); toast("ok", done); await load(); onChanged(); return true; }
@@ -34,8 +34,12 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (!await act(() => call("POST", "/api/users", form), `Added ${form.name}`)) return;  // the form stays to be corrected
-    setAdding(false); setForm({ email: "", name: "", password: "", role: "user" });
+    if (busy) return;  // a second click while the first is on its way adds nothing twice
+    setBusy(true);
+    try {
+      if (!await act(() => call("POST", "/api/users", form), `Added ${form.name}`)) return;  // the form stays to be corrected
+      setAdding(false); setForm({ email: "", name: "", password: "", role: "user" });
+    } finally { setBusy(false); }
   }
   async function setMode(mode: SignupMode) {
     await act(() => call("PUT", "/api/settings/workspace", { values: { signup_mode: mode } }), "Sign-up rule saved");
@@ -142,7 +146,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
           <label className="block text-xs text-muted">Password (8+ characters)<input required minLength={8} type="password" autoComplete="new-password" className={field} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
           <label className="block text-xs text-muted">Role<select className={field} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="user">Member: asks questions, keeps private files</option><option value="admin">Admin: also adds files for everyone and manages people</option></select></label>
           <p className="text-xs text-muted">They add their own model and service keys in Settings after signing in.</p>
-          <div className="pt-2 flex justify-end gap-2"><Button type="button" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" variant="primary">Add person</Button></div>
+          <div className="pt-2 flex justify-end gap-2"><Button type="button" disabled={busy} onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>Add person</Button></div>
         </form>
       </Dialog>
 
@@ -151,7 +155,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
           <div className="space-y-3">
             <p className="text-sm text-muted">Give this to <span className="text-fg font-medium">{resetting.name}</span> in person or over a channel you trust. It is shown only now. They must choose their own password when they sign in, and every device they were signed in on is signed out.</p>
             <div className="flex items-center gap-2"><code className="flex-1 rounded-lg border border-line bg-surface2 px-3 py-2 text-sm font-mono select-all break-all">{given}</code>
-              <Button size="icon" variant="outline" title="Copy" aria-label="Copy the password" onClick={() => { void navigator.clipboard?.writeText(given); toast("ok", "Copied"); }}><Copy className="size-4" /></Button></div>
+              <Button size="icon" variant="outline" title="Copy" aria-label="Copy the password" onClick={() => { const fail = () => toast("bad", "Could not copy here: select the password and copy it."); if (!navigator.clipboard) fail(); else navigator.clipboard.writeText(given).then(() => toast("ok", "Copied"), fail); }}><Copy className="size-4" /></Button></div>
             <div className="pt-1 flex justify-end"><Button variant="primary" onClick={closeReset}>Done</Button></div>
           </div>
         ) : (

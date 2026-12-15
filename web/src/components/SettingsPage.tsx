@@ -145,14 +145,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     if (listedFor.current.answer === answerSig) return;  // saving something else does not load the list again
     const t = setTimeout(() => { listedFor.current.answer = answerSig; void fetchModels("answer", conn.answer.body); }, 600);
     return () => clearTimeout(t);
-  }, [view, answerSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, answerSig]);
   useEffect(() => {
     if (!view) return;
     if (!judgeSig) { listedFor.current.judge = ""; setModels((m) => ({ ...m, judge: EMPTY_LIST })); return; }
     if (listedFor.current.judge === judgeSig) return;
     const t = setTimeout(() => { listedFor.current.judge = judgeSig; void fetchModels("judge", conn.judge.body); }, 600);
     return () => clearTimeout(t);
-  }, [view, judgeSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, judgeSig]);
 
   // one box per model: a list of what the key can use, or a text box (no list yet, or "type another id")
   function modelControl(i: SettingItem, v: unknown) {

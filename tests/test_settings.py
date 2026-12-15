@@ -131,6 +131,24 @@ def test_a_persons_preferences_reach_the_agent(stack: Any) -> None:
     assert final["usage"]["cost_usd"] is not None
 
 
+def test_a_summary_by_the_summary_model_makes_the_answers_cost_unknown(stack: Any) -> None:
+    """G9: the prices set are the main model's; a summary written by the summary model was priced at them."""
+    _, ctx = stack
+    ctx.agent.factory = lambda setup, name: Scripted([says("the summary" if name == "small" else "an answer")])
+    bob = as_user(stack, "bob")
+    put(bob, "user", api_key=SECRET, model_name="main", compaction_model="small", context_budget=4000,
+        price_in=3, price_out=15)
+    cid, costs, folded = None, [], []
+    for i in range(1, 5):
+        evs = events(bob.post("/api/chat", json={"message": f"q{i} " + "x" * 7000, "conversation_id": cid}))
+        cid = evs[0]["id"]
+        costs.append(next(e for e in evs if e["type"] == "final")["usage"]["cost_usd"])
+        folded.append(any(e["type"] == "compacted" for e in evs))
+    first = folded.index(True)
+    assert all(c is not None for c in costs[:first]), "answers without a summary keep their cost"
+    assert costs[first] is None, "a summary by another model, whose price is not known, makes the cost unknown"
+
+
 def test_a_rejected_key_is_reported_without_leaking_it(stack: Any) -> None:
     _, ctx = stack
 

@@ -5,7 +5,7 @@ import { Card } from "../../ui";
 import { usd } from "./shared";
 
 export type AgentRun = {
-  answers: number; steps: { median: number; p95: number; max: number }; tools: Record<string, number> | null; inputs_kept: number;
+  answers: number; steps: { median: number; p95: number; max: number }; tools: Record<string, number> | null;
   repeated: { answers: number; calls: number; qids: string[] } | null; failed: { calls: number; qids: string[] } | null;
   nothing_new: { searches: number; of: number }; lookup_limit: string[]; no_lookup: string[];
   right_tool: { used: number; of: number; missed: string[] } | null; right_files: { cited: number; of: number; wrong: string[] } | null; cost_per_answer: number | null;

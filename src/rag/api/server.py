@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from rag import credentials, tables, usage
 from rag.api import auth, evals_view, prompts
-from rag.api.agent import Agent, AgentConfig, Refs, annotate, relativize
+from rag.api.agent import Agent, AgentConfig, Refs, annotate
 from rag.api.db import AppDB, User
 from rag.api.filetools import FileTools, can_change, can_see
 from rag.api.freshness import answer_tag, build_notice, stale_answers
@@ -59,7 +60,7 @@ from rag.eval.questions import parse_question, question_dict
 from rag.eval.results import store_path as eval_store_path
 from rag.interfaces import EmbeddingError
 from rag.store.manifest import DocMeta
-from rag.tools import Tools
+from rag.tools import Tools, relativize
 from rag.usage import voyage_fields
 
 log = logging.getLogger(__name__)
@@ -1047,7 +1048,7 @@ def register(api: FastAPI) -> None:
 
         namer: list[threading.Thread] = []  # the thread writing this chat's name, if it needs one
 
-        def start_naming(prior: list[dict[str, Any]]) -> Iterator[str]:
+        def start_naming(prior: list[dict[str, Any]], use_id: int) -> Iterator[str]:
             """A chat still called by its first line (new, or from before names were written) gets its name NOW,
             alongside the answer, from the first question (and the first answer if there already is one)."""
             asked = next((m["text"] for m in prior if m["role"] == "user" and m.get("text")), body.message)
@@ -1059,7 +1060,7 @@ def register(api: FastAPI) -> None:
                 first_answer = next((m["text"] for m in prior if m["role"] == "assistant" and m.get("text")), "")
                 yield sse({"type": "naming", "id": conv})
                 namer.append(threading.Thread(target=name_chat, name=f"naming-{conv}", daemon=True,
-                                              args=(asked, first_answer, placeholder, name_setup)))
+                                              args=(asked, first_answer, placeholder, name_setup, use_id)))
                 namer[0].start()
 
         def stream() -> Iterator[str]:
@@ -1090,7 +1091,7 @@ def register(api: FastAPI) -> None:
                 asked = True
                 use_id = c.db.count_question(user.id)
                 yield sse({"type": "conversation", "id": conv})
-                yield from start_naming(prior)
+                yield from start_naming(prior, use_id)
                 yield from wait_for_files(c, user, body.attachments)
                 events, note = unready_files_note(c, user, body.attachments, attached, notice)
                 yield from events
@@ -1101,7 +1102,8 @@ def register(api: FastAPI) -> None:
                 memory = c.memory.prompt_block(user.id)
                 with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
                     for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
-                                          summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory):
+                                          summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory,
+                                          late_tokens=partial(c.db.add_chat_tokens, use_id)):
                         yield sse(got.take(ev, c, conv, spent))
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
@@ -1152,12 +1154,15 @@ def register(api: FastAPI) -> None:
                     t.join(8)
                 live.finish()
 
-        def name_chat(asked: str, answered: str, placeholder: str, setup: Any) -> None:
+        def name_chat(asked: str, answered: str, placeholder: str, setup: Any, use_id: int) -> None:
             """A short name for the chat, written while the answer is being written. A name the person typed meanwhile
-            is left alone. The browser is told when it is ready (`title`), or that there will be none."""
+            is left alone. The browser is told when it is ready (`title`), or that there will be none. The call's
+            tokens count in the person's daily limit, with the question that started it."""
             name = ""
             try:
-                name = c.agent.title(asked, answered, setup)
+                name, tokens = c.agent.title(asked, answered, setup)
+                if tokens:
+                    c.db.add_chat_tokens(use_id, tokens)
                 if name and not c.db.name_conversation(conv, user.id, placeholder, name):
                     name = ""  # renamed by the person, or the chat is gone
                 if name:

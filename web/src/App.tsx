@@ -67,7 +67,7 @@ export default function App() {
   const loadOverview = useCallback(() => api<Overview>("/api/overview").then(setOverview).catch(() => {}), []);
   useEffect(() => { if (me) { void loadConvs(); void loadOverview(); } }, [me, loadConvs, loadOverview]);
   useEffect(() => { if (!me) return; const t = setTimeout(preloadPages, 800); return () => clearTimeout(t); }, [me]);
-  useEffect(() => { if (me && (route.view === "chat" || route.view === "sources")) void loadOverview(); }, [route.view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (me && (route.view === "chat" || route.view === "sources")) void loadOverview(); }, [route.view]);
 
   const go = (view: View, arg?: string | null) => { location.hash = arg ? `#/${view}/${arg}` : `#/${view}`; };
   async function logout() { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); setMe(null); setConvs([]); setOverview(null); location.hash = ""; }

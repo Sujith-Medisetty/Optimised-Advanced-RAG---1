@@ -46,25 +46,31 @@ export function GuidePage() {
   const [toggled, setToggled] = useState<Record<string, boolean>>({}); // sections opened or closed by hand
   const scroller = useRef<HTMLDivElement>(null);
   const jumping = useRef(0); // while a jump lands, the scroll position does not move the highlight
-  useEffect(() => { api<{ markdown: string }>("/api/guide").then((r) => setMd(r.markdown)).catch((e) => { toast("bad", e.message); setMd(""); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api<{ markdown: string }>("/api/guide").then((r) => setMd(r.markdown)).catch((e) => { toast("bad", e.message); setMd(""); }); }, []);
   const toc = useMemo(() => (md ? headingsOf(md) : []), [md]);
 
   // highlight the section being read
   useEffect(() => {
     const root = scroller.current;
     if (!root || !md) return;
-    const onScroll = () => {
+    // the headings are found once, measured at most once a frame, and only until the first one below the line
+    const heads = toc.flatMap((h) => { const el = root.querySelector<HTMLElement>(`[id="${h.id}"]`); return el ? [[h.id, el] as const] : []; });
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
       if (Date.now() < jumping.current) return;
+      const top = root.getBoundingClientRect().top;
       let current = "";
-      for (const h of toc) {
-        const el = root.querySelector<HTMLElement>(`[id="${h.id}"]`);
-        if (el && el.getBoundingClientRect().top - root.getBoundingClientRect().top < 120) current = h.id;
+      for (const [id, el] of heads) {
+        if (el.getBoundingClientRect().top - top >= 120) break;  // in reading order: the rest are lower still
+        current = id;
       }
       setActive(current);
     };
-    onScroll();
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
     root.addEventListener("scroll", onScroll, { passive: true });
-    return () => root.removeEventListener("scroll", onScroll);
+    return () => { root.removeEventListener("scroll", onScroll); cancelAnimationFrame(frame); };
   }, [md, toc]);
 
   // the section being read: subsections show only under it, so the list stays short

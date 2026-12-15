@@ -2,7 +2,7 @@ import { ArrowUp, FileText, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
-import type { ChatMsg, Me, Overview } from "../types";
+import type { ChatMsg, FailedFile, Me, Overview } from "../types";
 import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, tokenLine, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
@@ -88,26 +88,28 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       })
       .catch((e) => { if (current) { setMsgs([]); toast("bad", `This chat could not be opened: ${e.message}`); } });  // never the last chat's messages under this one's name
     return () => { current = false; };
-  }, [convId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [convId]);
 
   // follow the answer while it streams (instant, so it never fights the text), glide when a new message starts
   const last = msgs[msgs.length - 1];
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTo({ top: el.scrollHeight, behavior: last?.streaming && last.text ? "auto" : "smooth" });
-  }, [msgs.length, last?.text, last?.tools?.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [msgs.length, last?.text, last?.tools?.length]);
   useEffect(() => { const el = area.current; if (el) { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 200) + "px"; } }, [input]);
   useEffect(() => () => abort.current?.abort(), []);
 
   const patch = useCallback((id: string, fn: (m: ChatMsg) => ChatMsg) => setMsgs((all) => all.map((m) => (m.id === id ? fn(m) : m))), []);
 
-  async function retryFile(msgId: string, fileId: string) {
+  // stable (patch and toast never change), so every message's memo holds while the person types
+  const retryFile = useCallback(async (msgId: string, f: FailedFile) => {
+    const fileId = f.id;
     try {
       await api(`/api/documents/${fileId}/retry`, { method: "POST" });
       patch(msgId, (m) => ({ ...m, failedFiles: m.failedFiles?.map((f) => (f.id === fileId ? { ...f, retried: true } : f)) }));
       toast("ok", "Trying again. Follow it on the Sources page, then ask your question again.");
     } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not retry"); }
-  }
+  }, [patch, toast]);
 
   const eventHandler = (aid: string) => (e: ChatEvent) => {
       switch (e.type) {
@@ -181,7 +183,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); }
   };
   const stop = () => { if (convId) void api(`/api/conversations/${convId}/stop`, { method: "POST" }).catch(() => {}); abort.current?.abort(); };
-  const cite = (m: ChatMsg, n: number) => setPanel({ id: m.id, active: n });
+  const cite = useCallback((m: ChatMsg, n: number) => setPanel({ id: m.id, active: n }), []);
   const panelSources = panel ? (msgs.find((m) => m.id === panel.id)?.sources ?? []) : [];  // fills in as the answer streams
   const empty = msgs.length === 0;
 
@@ -218,7 +220,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
               </motion.div>
             </div>
           ) : (
-            <div key={shown} className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8 fade-in">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={(f) => void retryFile(m.id, f.id)} />)}</div>
+            <div key={shown} className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8 fade-in">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={retryFile} />)}</div>
           )}
         </div>
 

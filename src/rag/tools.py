@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -25,7 +26,7 @@ from rag.discovery.scanner import sha256_file
 from rag.index.base import SEARCH_DB_DOWN, SearchFilter, unreachable, visible
 from rag.ingest.headings import clean_heading
 from rag.search.searcher import Citation, SearchResponse
-from rag.security import secrets
+from rag.security import personal, secrets
 from rag.security.personal import mask_text
 from rag.store.manifest import DocMeta
 
@@ -310,3 +311,46 @@ READ_TOOLS = ("search_docs", "get_chunk_context", "read_section", "get_document_
               "list_documents", "describe_table", "query_table", "query_tables")
 for _name in READ_TOOLS:
     setattr(Tools, _name, _guarded(getattr(Tools, _name)))
+
+# the names a later lookup is addressed by: never masked (a masked path would no longer find its file)
+LOOKUP_KEYS = frozenset({"path", "source_path", "source_paths", "chunk_id", "chunk_ids", "doc_id"})
+
+
+def relativize(value: Any, root: str) -> Any:
+    """Show uploads as `company/handbook.pdf`, not an absolute server path: shorter for the model, nothing leaked."""
+    if isinstance(value, str):
+        return value.replace(root, "")
+    if isinstance(value, list):
+        return [relativize(v, root) for v in value]
+    if isinstance(value, dict):
+        return {k: relativize(v, root) for k, v in value.items()}
+    return value
+
+
+def with_root(args: dict[str, Any], root: str) -> dict[str, Any]:
+    """A lookup's arguments with the uploads root put back in front of a folder filter given as it is shown
+    (`company/policies`): the caller only ever sees paths without it (relativize). A path is found by its ending."""
+    prefix = args.get("path_prefix")
+    if root and isinstance(prefix, str) and prefix and not prefix.startswith("/"):
+        return {**args, "path_prefix": root.rstrip("/") + "/" + prefix.removeprefix("./")}
+    return args
+
+
+def as_shown(fn: Callable[..., dict[str, Any]], root: str, mask_ids: bool) -> Callable[..., dict[str, Any]]:
+    """A tool as a caller outside the app sees it (MCP, `rag tool`), the same as the assistant: paths without the
+    uploads root, and card, national ID and bank numbers masked when the workspace masks them."""
+    @functools.wraps(fn)
+    def call(**args: Any) -> dict[str, Any]:
+        result = relativize(fn(**with_root(args, root)), root) if root else fn(**args)
+        if not mask_ids:
+            return result
+        found: Counter[str] = Counter()
+        result = personal.mask(result, found, keep=LOOKUP_KEYS)
+        return {**result, "masked": masked_note(found)} if found and isinstance(result, dict) else result
+    return call
+
+
+def masked_note(found: Counter[str]) -> str:
+    """What a caller is told when numbers in a result were masked, so it does not guess them."""
+    return (f"{sum(found.values())} card, ID or bank number(s) are shown as •••• and their last 4 characters. The "
+            "full numbers are hidden from you on purpose: never guess them.")

@@ -8,15 +8,21 @@ export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn;
 
 const HEADERS = { "X-Requested-With": "rag-ui" };
 
-async function fail(r: Response): Promise<never> {
-  let detail = r.statusText, code = "";
+/** The message and code of a server error reply: a text, a {message, code} object, or a list of field errors (422). */
+function readError(text: string, fallback: string): { detail: string; code: string } {
   try {
-    const j = await r.json();
-    if (j.detail && typeof j.detail === "object" && !Array.isArray(j.detail) && typeof j.detail.message === "string") { detail = j.detail.message; code = String(j.detail.code ?? ""); }
-    else detail = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map((d: { msg: string }) => d.msg).join("; ") : detail;
+    const d = JSON.parse(text)?.detail;
+    if (d && typeof d === "object" && !Array.isArray(d) && typeof d.message === "string") return { detail: d.message, code: String(d.code ?? "") };
+    if (typeof d === "string" && d) return { detail: d, code: "" };
+    if (Array.isArray(d) && d.length) return { detail: d.map((x: { msg?: string }) => x.msg ?? "").filter(Boolean).join("; ") || fallback, code: "" };
   } catch { /* not JSON */ }
+  return { detail: fallback, code: "" };
+}
+
+async function fail(r: Response): Promise<never> {
+  const { detail, code } = readError(await r.text().catch(() => ""), r.statusText || `Request failed (${r.status})`);
   if (r.status === 401 && !r.url.endsWith("/api/auth/login") && !r.url.endsWith("/api/me")) onUnauthorized();
-  throw new ApiError(r.status, detail || `Request failed (${r.status})`, code);
+  throw new ApiError(r.status, detail, code);
 }
 
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
@@ -94,10 +100,9 @@ function sendFile(url: string, file: File, fields: Record<string, string>, onPro
       if (xhr.status >= 200 && xhr.status < 300) {
         try { return resolve(JSON.parse(xhr.responseText).document as Doc); } catch { return reject(new ApiError(xhr.status, "Unexpected reply from the server")); }
       }
-      let msg = `Upload failed (${xhr.status})`;
-      try { const j = JSON.parse(xhr.responseText); if (typeof j.detail === "string") msg = j.detail; } catch { /* keep default */ }
+      const { detail, code } = readError(xhr.responseText, `Upload failed (${xhr.status})`);
       if (xhr.status === 401) onUnauthorized();
-      reject(new ApiError(xhr.status, msg));
+      reject(new ApiError(xhr.status, detail, code));
     };
     xhr.onerror = () => reject(new ApiError(0, "Network error during upload"));
     const form = new FormData();

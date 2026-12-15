@@ -112,7 +112,10 @@ def test_stop_ends_the_answer_and_saves_nothing_more(stack: Any) -> None:
     gate.set()
     asked.join(15)
     wait_for(lambda: bob.get(f"/api/conversations/{chat['id']}").json()["running"] is False)
-    assert [m["role"] for m in bob.get(f"/api/conversations/{chat['id']}").json()["messages"]] == ["user"]
+    msgs = bob.get(f"/api/conversations/{chat['id']}").json()["messages"]
+    # the only reply is the note that it was stopped (since 2026-12-14: a restart no longer calls it "interrupted")
+    assert [(m["role"], m["text"], m.get("error")) for m in msgs] == [("user", "stop me", None),
+                                                                      ("assistant", "", "You stopped this answer.")]
     assert ctx.chat_slots.acquire(blocking=False)  # the assistant slot was given back
     ctx.chat_slots.release()
 

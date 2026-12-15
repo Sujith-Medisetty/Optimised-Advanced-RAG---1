@@ -21,7 +21,7 @@ export type Run = {
   created: number; started: number | null; finished: number | null; space: "company" | "personal";
 };
 export type ParseCheckSummary = {
-  file: string; unit: "page" | "slide" | "document"; pages_in_file: number; pages_checked: number; no_text_layer: number[];
+  file: string; unit: "page" | "slide" | "document"; pages_in_file: number; no_text_layer: number[];
   word_recall: number | null; word_precision: number | null; words_moved: number; numbers: number; number_recall: number | null;
   possible_misreads: { page: number; file: string; parse: string }[];
   headings_not_on_page: { page: number; headings: string[] }[];
@@ -61,7 +61,7 @@ export type Usage = {
   input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; tool_calls: number; seconds: number;
   total_ms?: number; model_ms?: number; tool_ms?: number; model_calls?: number; timeline?: TimelineItem[];
   model: string | null; prompt: string | null; cost_usd: number | null;
-  rerank_tokens?: number; embed_tokens?: number; voyage_cost_usd?: number | null; cost_alert?: { limit: number; cost: number } | null;
+  rerank_tokens?: number; voyage_cost_usd?: number | null; cost_alert?: { limit: number; cost: number } | null;
   /** the answer's own citation check (Settings: Check citations before showing an answer) */
   citation_check?: { removed: number; error?: string };
 };
@@ -78,7 +78,7 @@ export type SearchHit = {
   chunk_id: string; score: number; text: string; ref: number;
   citation: { source_path: string; doc_title: string; section: string; page_start: number | null; start_line: number | null; end_line: number | null };
 };
-export type SearchResult = { query: string; abstained: boolean; reason: string | null; results: SearchHit[]; ms: number };
+export type SearchResult = { query: string; reason: string | null; results: SearchHit[]; ms: number };
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
 /** Section names from older chats can carry formatting from the parser (`<u>**1.2 Title**</u>`): show them as text. */
 export function tidy(text: string | null | undefined): string {

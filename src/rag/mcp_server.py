@@ -12,7 +12,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from rag.app import App
-from rag.tools import Tools
+from rag.tools import Tools, as_shown
 
 INSTRUCTIONS = (
     "Answer from a private knowledge base. For documents and tables start with search_docs, then read around a hit "
@@ -26,13 +26,22 @@ INSTRUCTIONS = (
 
 def build_server(app: App, groups: tuple[str, ...] | None = None, *, viewer: str | None = None,
                  trusted: bool = False) -> MCPServer[Any]:
+    """The toolbox as an MCP server. Results are shown as the assistant sees them (tools.as_shown): paths without the
+    uploads folder, and card, national ID and bank numbers masked when the workspace masks them."""
     tools = Tools(app, groups, viewer=viewer, trusted=trusted)
+    root = uploads_root(app)
     server: MCPServer[Any] = MCPServer("rag-knowledge-base", instructions=INSTRUCTIONS)
     for fn in (tools.search_docs, tools.get_document_outline,
                tools.read_section, tools.list_documents, tools.get_chunk_context, tools.read_file_range,
                tools.describe_table, tools.query_table, tools.query_tables):
-        server.add_tool(fn, name=fn.__name__, description=(fn.__doc__ or "").strip())
+        server.add_tool(as_shown(fn, root, app.settings.mask_personal_ids), name=fn.__name__,
+                        description=(fn.__doc__ or "").strip())
     return server
+
+
+def uploads_root(app: App) -> str:
+    """The folder uploaded files are kept in, as it starts their stored paths (hidden from callers)."""
+    return str((app.settings.data_dir / "uploads").resolve()) + "/"
 
 
 def groups_from_setting(value: str | None) -> tuple[str, ...] | None:

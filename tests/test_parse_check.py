@@ -231,3 +231,16 @@ def test_an_html_pages_text_leaves_out_scripts_and_styles(tmp_path: Any) -> None
     unit, texts = file_text(path)
     assert unit == "document" and "Costs" in texts[0] and LINE1 in texts[0]
     assert "42" not in texts[0] and "color" not in texts[0]
+
+
+def test_a_column_of_figures_inside_a_page_stays_in_the_reference() -> None:
+    """Q10: every number-only line was dropped, so a table's figures left the file's own text."""
+    figures = [(41, 57, 63), (38, 72, 90), (12, 25, 66)]  # a different column of figures on each page
+    crops = ["wheat on clay", "barley near the coast", "maize after the drought"]
+    pages = [f"Trial report\nYields of {crop} were\n{a}\n{b}\n{c}\nin tonnes per hectare\n{n}"
+             for n, (crop, (a, b, c)) in enumerate(zip(crops, figures, strict=True), start=1)]
+    out = strip_running_lines(pages)
+    for n, (page, (a, b, c)) in enumerate(zip(out, figures, strict=True), start=1):
+        lines = page.splitlines()
+        assert [str(a), str(b), str(c)] == lines[-3:], page  # the figures stay, in order
+        assert str(n) not in lines, "the page number at the bottom is still taken out"

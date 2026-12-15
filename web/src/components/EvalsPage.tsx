@@ -48,8 +48,12 @@ export function EvalsPage() {
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["run"]));  // a tab stays mounted once shown, so switching back is instant
   useEffect(() => { setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab))); }, [tab]);
 
-  const loadRuns = useCallback(() => api<{ runs: RunRow[] }>(`/api/evals?archived=${archived}`).then((r) => setRuns(r.runs)).catch((e) => toast("bad", e.message)), [archived]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadSets = useCallback(() => api<{ sets: SetInfo[] }>("/api/evals/sets").then((r) => setSets(r.sets)).catch((e) => toast("bad", e.message)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const runsAsked = useRef(0);  // the newest request for the list wins: an older reply that comes late is dropped
+  const loadRuns = useCallback(() => {
+    const n = ++runsAsked.current;
+    return api<{ runs: RunRow[] }>(`/api/evals?archived=${archived}`).then((r) => { if (n === runsAsked.current) setRuns(r.runs); }).catch((e) => toast("bad", e.message));
+  }, [archived]);
+  const loadSets = useCallback(() => api<{ sets: SetInfo[] }>("/api/evals/sets").then((r) => setSets(r.sets)).catch((e) => toast("bad", e.message)), []);
   const reloadAll = () => { loadRuns(); loadSets(); };
 
   useEffect(() => { if (tab === "results") loadRuns(); }, [tab, archived, loadRuns]);
@@ -64,7 +68,7 @@ export function EvalsPage() {
     ended.current = job.id;
     reloadAll();
     setFinished((n) => n + 1);
-  }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job?.id, job?.active]);
 
   const stop = async () => { try { await api("/api/evals/job/stop", { method: "POST" }); refresh(); } catch (e) { toast("bad", (e as Error).message); } };
   // Opening a result starts at its top; going back returns to where the list was.
@@ -86,7 +90,7 @@ export function EvalsPage() {
   // a finished result is shown in the page where it was seen finishing; once shown it counts as seen for later loads
   useEffect(() => {
     if (showJob && job && !job.active && seen !== job.id) { try { localStorage.setItem("evals.seenJob", job.id); } catch { /* private mode */ } }
-  }, [showJob, job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showJob, job?.id, job?.active]);
   const jobPanel = showJob && <div><JobPanel job={job!} stop={stop} open={openRun} />{!job!.active && <button className="text-xs text-muted underline cursor-pointer -mt-3 mb-4" onClick={() => setSeen(job!.id)}>Dismiss</button>}</div>;
 
   return (

@@ -3,15 +3,23 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { fieldCls, Card, fmtCost, usePoll } from "../../ui";
 
+let optionsAsked: Promise<unknown> | null = null;
+/** The Evals page's options (files, models, judge, limits): parts of the page that ask at the same moment share one
+ *  request; each later ask gets a fresh answer. */
+export function evalOptions<T>(): Promise<T> {
+  if (!optionsAsked) optionsAsked = api<unknown>("/api/evals/options").finally(() => { optionsAsked = null; });
+  return optionsAsked as Promise<T>;
+}
+
 export type Summary = Record<string, number | null | Record<string, { questions: number; accuracy: number }>>;
-export type Judge = { id: string; model: string; effort?: string; same_as_answerer: boolean; answers_judged: number } | null;
-export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; skip_seen?: boolean; thinking_effort?: string; workers?: number; set_version?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number; mode?: "answers" | "search"; top_k?: number };
+export type Judge = { id: string; model: string; effort?: string; same_as_answerer: boolean } | null;
+export type Params = { model?: string; prompt?: string; reranker?: string; rerank_candidates?: number; thinking_effort?: string; workers?: number; split?: string | null; setup?: string; overrides?: Record<string, unknown>; files?: number; repeats?: number; mode?: "answers" | "search"; top_k?: number };
 export type Spend = { tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; rerank_tokens: number; usd: number | null; answers: number };
 export type RunRow = { id: string; created: number; label: string; set: string; repeats: number; status: string; note: string; judge: string | null; tags: string[]; archived: boolean; params: Params; spend: Spend; summary: Summary; search?: { "hit@1": number; "hit@5": number; mrr: number } | null };
-export type Job = { id: string; kind: string; label: string; set: string; status: string; run_id: string; run_ids: string[]; total: number; done: number; errors: number; drafted?: number; target?: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
+export type Job = { id: string; kind: string; label: string; set: string; status: string; run_ids: string[]; total: number; done: number; errors: number; drafted?: number; target?: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number; usd: number | null; started: number; finished: number; message: string; cap_tokens: number; cap_usd: number | null; workers: number; eta_seconds: number | null; active: boolean };
 export type Limits = { values: Record<string, number>; defaults: Record<string, number>; labels: Record<string, string> };
-export type SetInfo = { name: string; source: string; version: number; hash?: string; with_pages?: number; tables?: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean; changed?: boolean }[]; small: boolean; test_runs: number; created?: number | null; updated?: number | null };
-export type Field = { key: string; label: string; kind: "int" | "float" | "bool" | "choice" | "text"; help: string; lo: number | null; hi: number | null; choices: string[]; workspace: boolean; nullable: boolean };
+export type SetInfo = { name: string; source: string; version: number; hash?: string; with_pages?: number; tables?: number; questions: number; pending: number; kinds: Record<string, number>; groups: Record<string, number>; dev: number; test: number; requires: { name: string; ready: boolean; changed?: boolean }[]; small: boolean; created?: number | null; updated?: number | null };
+export type Field = { key: string; label: string; kind: "int" | "float" | "bool" | "choice" | "text"; help: string; lo: number | null; hi: number | null; choices: string[]; workspace: boolean };
 
 /** "09 Dec, 09:13" from a Unix time in seconds. */
 export const fmtWhen = (t: number) => new Date(t * 1000).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });

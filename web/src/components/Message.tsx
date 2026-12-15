@@ -199,7 +199,8 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
   );
 }
 
-export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (f: FailedFile) => void }) {
+// memo: typing in the composer redraws no message, as long as onCite and onRetry stay the same functions (Chat)
+export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (msgId: string, f: FailedFile) => void }) {
   const text = useMemo(() => withCitations(m.text), [m.text]);
   const [openSteps, setOpenSteps] = useState(false);
   const live = !!m.streaming;
@@ -234,7 +235,7 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
         {(m.failedFiles?.length ?? 0) > 0 && <div className="mb-2 space-y-1.5">{m.failedFiles!.map((f) => (
           <div key={f.id} role="alert" className="flex flex-wrap gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />
             <span className="min-w-0 flex-1"><span className="font-medium">{f.filename} could not be read.</span> {f.note}</span>
-            {f.can_retry && (f.retried ? <Badge tone="accent">Trying again…</Badge> : <Button size="sm" onClick={() => onRetry(f)}><RefreshCw className="size-3.5" /> Retry</Button>)}
+            {f.can_retry && (f.retried ? <Badge tone="accent">Trying again…</Badge> : <Button size="sm" onClick={() => onRetry(m.id, f)}><RefreshCw className="size-3.5" /> Retry</Button>)}
           </div>))}</div>}
         {m.error && <div role="alert" className="flex gap-2 items-start rounded-xl bg-badsoft text-bad px-3.5 py-2.5 text-sm"><AlertTriangle className="size-4 mt-0.5 shrink-0" />{m.error}</div>}
         {m.text ? (
@@ -270,10 +271,14 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
 function NoteOffers({ m }: { m: ChatMsg }) {
   const toast = useToast();
   const [done, setDone] = useState<Record<string, "saved" | "dismissed">>({});
+  const [saving, setSaving] = useState<string | null>(null);  // a double click saves the note once
   const offers = (m.suggested_notes ?? []).filter((n) => !n.saved && !done[n.text]);
   async function save(text: string) {
+    if (saving) return;
+    setSaving(text);
     try { await api("/api/memory", { method: "POST", json: { text, suggested: true } }); setDone((d) => ({ ...d, [text]: "saved" })); toast("ok", "Saved to your notes"); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not save"); }
+    finally { setSaving(null); }
   }
   return (
     <>
@@ -281,7 +286,7 @@ function NoteOffers({ m }: { m: ChatMsg }) {
       {offers.map((n) => (
         <div key={n.text} className="mb-2 flex flex-wrap gap-2 items-center rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm">
           <BookMarked className="size-4 text-accent shrink-0" /><span className="min-w-0 flex-1">Remember this about you? <span className="font-medium">{n.text}</span></span>
-          <Button size="sm" variant="primary" onClick={() => void save(n.text)}>Save</Button>
+          <Button size="sm" variant="primary" disabled={saving !== null} onClick={() => void save(n.text)}>Save</Button>
           <Button size="sm" variant="ghost" onClick={() => setDone((d) => ({ ...d, [n.text]: "dismissed" }))}>Not now</Button>
         </div>
       ))}

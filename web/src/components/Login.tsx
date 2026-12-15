@@ -33,12 +33,12 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
     }
   }
 
-  async function submit(e?: FormEvent, creds?: { email: string; password: string }) {
+  async function submit(e?: FormEvent) {
     e?.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ user: User }>("/api/auth/login", { method: "POST", json: creds ?? { email, password } });
+      const r = await api<{ user: User }>("/api/auth/login", { method: "POST", json: { email, password } });
       onLogin(r.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");

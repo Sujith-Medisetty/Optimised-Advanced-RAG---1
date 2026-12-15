@@ -260,3 +260,36 @@ def test_chunk_context_leaves_out_a_neighbour_of_an_unfinished_update(  # type: 
     monkeypatch.setattr(app.manifest, "saved", lambda pairs: real(pairs) - {after})
     got = t.get_chunk_context(hit["chunk_id"], before=1, after=1)["chunks"]
     assert after not in [c["chunk_id"] for c in got] and len(got) == 2
+
+
+def test_mcp_callers_see_paths_and_numbers_as_the_assistant_does(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """G12: the chat hides the uploads folder and masks card, ID and bank numbers; MCP and `rag tool` callers got
+    absolute server paths and the full numbers."""
+    import rag.mcp_server as mcp_mod
+
+    uploads = (tmp_path / "uploads").resolve()  # indexed here: index_paths never reads the app's own data folder
+    monkeypatch.setattr(mcp_mod, "uploads_root", lambda app: str(uploads) + "/")
+    app = build_app(cfg(tmp_path))
+    try:
+        folder = uploads / "company" / "billing"
+        folder.mkdir(parents=True)
+        (folder / "cards.md").write_text("# Company card\n\nThe travel card number is 4111 1111 1111 1111 for flights.\n")
+        index_paths(app, [folder])
+        server = build_server(app, trusted=True)
+        schema = next(t for t in asyncio.run(server.list_tools()) if t.name == "search_docs").input_schema
+        assert "query" in schema["properties"] and "path_prefix" in schema["properties"]  # the tool's own arguments
+        text = asyncio.run(server.call_tool("search_docs", {"query": "travel card number flights"})).content[0].text
+        data = json.loads(text)
+        assert data["results"][0]["citation"]["source_path"] == "company/billing/cards.md"
+        assert str(uploads) not in text and "4111 1111 1111 1111" not in text
+        assert "•••• 1111" in text and "never guess them" in data["masked"]
+        # a folder filter given as shown still finds the file, and a path as shown still reads it
+        kept = json.loads(asyncio.run(server.call_tool(
+            "search_docs", {"query": "travel card", "path_prefix": "company/billing"})).content[0].text)
+        assert kept["results"] and kept["results"][0]["citation"]["source_path"] == "company/billing/cards.md"
+        outline = json.loads(asyncio.run(server.call_tool(
+            "get_document_outline", {"path": "company/billing/cards.md"})).content[0].text)
+        assert "error" not in outline, outline
+    finally:
+        app.close()

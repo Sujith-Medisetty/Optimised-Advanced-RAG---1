@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowLeft, Check, CheckCheck, Pencil, Plus, Sparkles, Tr
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, useToast } from "../../ui";
-import { Field2, NumberBox, SearchBox, type SetInfo, fmtWhen, inputCls, matches } from "./shared";
+import { Field2, NumberBox, SearchBox, type SetInfo, evalOptions, fmtWhen, inputCls, matches } from "./shared";
 
 type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; evidence?: string[]; before?: string[]; status?: string; split?: string; notes?: string; table?: boolean };
 type Detail = SetInfo & { editable: boolean; items: Q[] };
@@ -10,11 +10,11 @@ type Draft = { files: { id: string; filename: string }[]; chosen: string[]; n: n
 type DraftEstimate = { calls: number; questions: number; sections: number; tables?: number; tokens: { low: number; mid: number; high: number }; minutes: { low: number; high: number }; notes: string[] };
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-const blank = { id: "", group: "", question: "", kind: "facts", expected: "", must_include: "", must_not_include: "", rubric: "", mistakes: "", needed: "", source: "", evidence: "", before: "" };
+const blank = { id: "", group: "", question: "", kind: "facts", expected: "", must_include: "", must_not_include: "", rubric: "", mistakes: "", evidence: "", before: "" };
 
 function QuestionForm({ set, initial, taken, close, saved }: { set: string; initial: Q | null; taken: string[]; close: () => void; saved: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState(initial ? { id: initial.id, group: initial.group ?? "", question: initial.question, kind: initial.kind ?? "facts", expected: initial.expected ?? "", must_include: (initial.must_include ?? []).map((g) => g.join(" | ")).join("\n"), must_not_include: (initial.must_not_include ?? []).join("\n"), rubric: (initial.rubric ?? []).join("\n"), mistakes: (initial.mistakes ?? []).join("\n"), needed: initial.needed ? String(initial.needed) : "", source: initial.source ?? "", evidence: (initial.evidence ?? []).join("\n"), before: (initial.before ?? []).join("\n") } : blank);
+  const [f, setF] = useState(initial ? { id: initial.id, group: initial.group ?? "", question: initial.question, kind: initial.kind ?? "facts", expected: initial.expected ?? "", must_include: (initial.must_include ?? []).map((g) => g.join(" | ")).join("\n"), must_not_include: (initial.must_not_include ?? []).join("\n"), rubric: (initial.rubric ?? []).join("\n"), mistakes: (initial.mistakes ?? []).join("\n"), evidence: (initial.evidence ?? []).join("\n"), before: (initial.before ?? []).join("\n") } : blank);
   const save = async () => {
     // a new question must not reuse an id: saving would silently replace the question that has it
     if (!initial && taken.includes(f.id.trim())) { toast("bad", `“${f.id.trim()}” is already used in this set. Choose another short id.`); return; }
@@ -22,9 +22,9 @@ function QuestionForm({ set, initial, taken, close, saved }: { set: string; init
     const { status: _s, split: _sp, ...kept } = initial ?? ({} as Partial<Q>);
     const question = {
       ...kept,
-      id: f.id.trim(), group: f.group.trim() || "general", question: f.question.trim(), kind: f.kind, expected: f.expected.trim(), source: f.source.trim(),
+      id: f.id.trim(), group: f.group.trim() || "general", question: f.question.trim(), kind: f.kind, expected: f.expected.trim(),
       must_include: lines(f.must_include).map((l) => l.split("|").map((x) => x.trim()).filter(Boolean)), must_not_include: lines(f.must_not_include),
-      rubric: lines(f.rubric), mistakes: lines(f.mistakes), needed: Number(f.needed) || 0,
+      rubric: lines(f.rubric), mistakes: lines(f.mistakes),
       evidence: f.kind === "abstain" ? [] : lines(f.evidence), before: lines(f.before),
     };
     try { await api(`/api/evals/sets/${encodeURIComponent(set)}/questions`, { method: "PUT", json: { question, approve: true } }); toast("ok", "Question saved"); saved(); close(); } catch (e) { toast("bad", (e as Error).message); }
@@ -85,7 +85,7 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
   const [approveAll, setApproveAll] = useState(false);
   const [delQ, setDelQ] = useState<string | null>(null);  // a question waiting for "Delete" to be confirmed
   const load = () => api<Detail>(`/api/evals/sets/${encodeURIComponent(name)}`).then(setD).catch((e) => toast("bad", e.message));
-  useEffect(() => { load(); }, [name, jobKey]); // eslint-disable-line react-hooks/exhaustive-deps  (a drafting job writes batches while it runs)
+  useEffect(() => { load(); }, [name, jobKey]);  // a drafting job writes batches while it runs
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast("ok", ok); await load(); changed(); } catch (e) { toast("bad", (e as Error).message); } };
   const url = `/api/evals/sets/${encodeURIComponent(name)}`;
   const importJson = () => act(async () => {
@@ -95,12 +95,12 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
     if (!questions) throw new Error("No questions found: paste a list of questions, or a file with a “questions” list.");
     await api(`${url}/import`, { method: "POST", json: { questions } }); setImp(null); }, "Imported");
   const openDraft = async () => {
-    const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options").catch((e) => { toast("bad", (e as Error).message); return null; });
+    const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", (e as Error).message); return null; });
     if (!o) return;
     setEst(null); setEstErr(""); setDraft({ files: o.files, chosen: d?.requires.length ? o.files.filter((f) => d.requires.some((r) => r.name.toLowerCase() === f.filename.toLowerCase())).map((f) => f.id) : [], n: 20, complexity: "mixed", kinds: ["facts", "judge", "abstain"], check: true, instructions: "", ack: false, source: "ours" });
   };
   const [docs, setDocs] = useState<{ files: { id: string; filename: string }[]; chosen: string[] } | null>(null);
-  const openDocs = async () => { const o = await api<{ files: { id: string; filename: string }[] }>("/api/evals/options").catch((e) => { toast("bad", (e as Error).message); return null; }); if (!o) return; setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
+  const openDocs = async () => { const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", (e as Error).message); return null; }); if (!o) return; setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
   const saveDocs = () => act(async () => { await api(url, { method: "PATCH", json: { requires: docs?.chosen ?? [] } }); setDocs(null); }, "Documents saved");
   const draftBody = (x: Draft) => ({ file_ids: x.chosen, n: x.n, complexity: x.complexity, kinds: x.kinds, check: x.check, instructions: x.instructions, acknowledged: x.ack, source: x.source });
   const draftKey = draft ? JSON.stringify([draft.chosen, draft.n, draft.complexity, draft.kinds, draft.check, draft.source]) : "";
@@ -113,7 +113,7 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
         .then((r) => { if (live) setEst(r); }).catch((e) => { if (live) setEstErr(e.message); });
     }, 350);
     return () => { live = false; clearTimeout(t); };
-  }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftKey]);
   const runDraft = async () => {
     if (!draft) return; setBusy(true);
     try { await api(`${url}/draft`, { method: "POST", json: draftBody(draft) }); toast("ok", "Drafting started. Follow it at the top of the page; drafts appear here as they are written."); setDraft(null); onDrafting(); }
@@ -192,9 +192,9 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");  // (a hook: above the early return below)
-  const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch((e) => { toast("bad", `The file list could not be loaded: ${e instanceof Error ? e.message : "no reply"}`); return { files: [] as DocFile[] }; }); setMake({ name: "", docs, files: o.files }); };
-  useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (startNew) { setOpen(null); begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  const begin = async (docs: string[]) => { const o = await evalOptions<{ files: DocFile[] }>().catch((e) => { toast("bad", `The file list could not be loaded: ${e instanceof Error ? e.message : "no reply"}`); return { files: [] as DocFile[] }; }); setMake({ name: "", docs, files: o.files }); };
+  useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]);
+  useEffect(() => { if (startNew) { setOpen(null); begin(startNew); clearStartNew(); } }, [startNew]);
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
   const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
   if (open) return <SetDetail key={open} name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} onDrafting={onDrafting} jobKey={jobKey} />;

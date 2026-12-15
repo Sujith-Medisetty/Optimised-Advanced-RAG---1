@@ -321,8 +321,24 @@ def emit(**fields: Any) -> None:
     print(json.dumps(fields), flush=True)
 
 
-def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]], list[list[float]]], Any]:
-    """(the app's embedder as texts -> vectors, with the person's own saved Voyage key; the database to close)."""
+class CountingEmbed:
+    """The app's embedder as texts -> vectors, with the person's own saved Voyage key, counting the Voyage tokens it
+    uses (`tokens`): they are reported with the process's model tokens and booked in the spend ledger's detail."""
+
+    def __init__(self, embed: Callable[[list[str]], list[list[float]]]) -> None:
+        self._embed, self._lock, self.tokens = embed, threading.Lock(), 0
+
+    def __call__(self, texts: list[str]) -> list[list[float]]:
+        from rag import usage
+
+        with self._lock, usage.collecting() as used:
+            out = self._embed(texts)
+        self.tokens += int(used.get("embed_tokens", 0))
+        return out
+
+
+def open_embedder(settings: Any, email: str | None) -> tuple[CountingEmbed, Any]:
+    """(the app's embedder, counting its tokens, with the person's own saved Voyage key; the database to close)."""
     from rag import credentials
     from rag.api.db import AppDB
     from rag.api.settings import SettingsService
@@ -338,12 +354,11 @@ def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]
         raise ValueError("no such active account to embed as")
     creds = prefs.service_credentials(user.id)
     embedder = build_embedder(effective, deferred=True)
-    lock = threading.Lock()
 
     def embed_texts(texts: list[str]) -> list[list[float]]:
-        with lock, credentials.using(creds):
+        with credentials.using(creds):
             return [list(v) for v in embedder.embed_documents(texts)]
-    return embed_texts, db
+    return CountingEmbed(embed_texts), db
 
 
 def run(args: dict[str, Any]) -> int:
@@ -419,6 +434,7 @@ def run(args: dict[str, Any]) -> int:
             store.put_ragas(run_id, rec.qid, rec.repeat, grader, data)
             state["done"] += 1
             emit(type="progress", done=state["done"], total=len(todo), tokens=lj.tokens,
+                 embed_tokens=embed_fn.tokens if embed_fn else 0,
                  input_tokens=lj.used["input_tokens"], output_tokens=lj.used["output_tokens"])
 
     async def main() -> None:
@@ -432,7 +448,8 @@ def run(args: dict[str, Any]) -> int:
             emit(type="error", kind="key", text=state["stop"])
             code = 1
         else:
-            emit(type="done", done=state["done"], total=len(todo), tokens=lj.tokens, grader=grader)
+            emit(type="done", done=state["done"], total=len(todo), tokens=lj.tokens, grader=grader,
+                 embed_tokens=embed_fn.tokens if embed_fn else 0)
     except Exception as exc:
         emit(type="error", kind=explain(exc).kind, text=explain(exc).text)
         code = 1

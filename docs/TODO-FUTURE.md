@@ -571,14 +571,14 @@ reviewer, P = plausible (not fully verified).
 - [x] W11 (fixed 2026-12-15) (C) Settings: every save re-fetches both model lists and flickers the dropdowns; no stale guard.
 - [x] W12 (fixed 2026-12-14) (C) Settings: the section being edited closes on Save.
 - [x] W13 (fixed 2026-12-14) (C) "Sign out everywhere" hides a failed request.
-- [ ] W14 (P) "Copied" toast without a clipboard; 420/440 px source panel; `loadRuns` stale guard; double clicks
+- [x] W14 (fixed 2026-12-15, page; type-checked) (P) "Copied" toast without a clipboard; 420/440 px source panel; `loadRuns` stale guard; double clicks
   (memory note, save note, delete, add person); upload 422 message; focus-ring cascade.
 - [x] W15 (fixed 2026-12-15) (C) Silent failures: first load of Sources and Pipeline, a failed chat delete, options in Sets.
 - [x] W16 (fixed 2026-12-15) (C) Pipeline auto-open ignores the focused file; chat B shows A's messages if B fails to load.
 - [x] W17 (fixed 2026-12-15: `PageGuard`) (C) No error boundary: one render error blanks the app.
-- [ ] W18 waste (C): `Message` memo never skips (every keystroke re-renders every message); polls never pause in a
+- [x] W18 (fixed 2026-12-15, page; type-checked and built: memo holds, polls pause, one shared options request, one measure a frame) waste (C): `Message` memo never skips (every keystroke re-renders every message); polls never pause in a
   hidden tab; `/api/evals/options` fetched 5 times for small parts; Guide scroll handler.
-- [ ] W19 dead (C): `Login.submit(creds)`; `QuestionForm` `needed` / `source`; Pipeline `first`; a no-op
+- [x] W19 (fixed 2026-12-15, page: the listed items, 26 ESLint comments, 15 type fields nothing reads) dead (C): `Login.submit(creds)`; `QuestionForm` `needed` / `source`; Pipeline `first`; a no-op
   `AnimatePresence`; 26 eslint comments with no ESLint; about 20 type fields never read; small leftovers.
 - [ ] W20 repeat (C): four request-toast-reload helpers and three error-text idioms; `pct` three times; `field` =
   `inputCls`; repeated markup (error line, section labels, RAGAS blocks); sign-out statements twice.
@@ -629,11 +629,12 @@ reviewer, P = plausible (not fully verified).
   path bug).
 - [ ] G7 (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
 - [x] G8 (fixed 2026-12-14) (C) Update notice on screen always says "was" for several files.
-- [ ] G9 (C) Cost: summary-model tokens priced at the main model's price; the title call and a timed-out citation
-  check are not counted.
+- [x] G9 (fixed 2026-12-15 with tests: a summary by the summary model makes the cost unknown; the naming call and a
+  late citation check count in the daily limit) (C) Cost: summary-model tokens priced at the main model's price; the
+  title call and a timed-out citation check are not counted.
 - [x] G10 (fixed 2026-12-14) (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
 - [x] G11 (fixed 2026-12-14) (P) `out_of_lookups` is false when the size budget (not the count) ended the lookups.
-- [ ] G12 (C) Number masking and path hiding are not applied to MCP and `rag tool` callers.
+- [x] G12 (fixed 2026-12-15 with a test: `tools.as_shown`, shared with the chat) (C) Number masking and path hiding are not applied to MCP and `rag tool` callers.
 - [ ] G13 dead (C): `full` in `run_tools` and a condition at 809 can never be true; unreachable `else` in
   `title()`; `Turn(started=None)` and `final_event(started)`; `system_prompt(name)`; `first_chunk_ordinal` and
   `untrusted_content` sent to the model and read by nothing; `evidence` on source cards (old answers only);
@@ -705,11 +706,11 @@ reviewer, P = plausible (not fully verified).
 - [x] Q8 (fixed 2026-12-14 with a test) (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".
 - [x] Q9 (fixed 2026-12-14) (C) `open_judge` leaks the app database when the model cannot be built, and the user sees "drafting stopped
   unexpectedly (LLMError)".
-- [ ] Q10 (P) `parse_json_list` strips thinking its own way; temperature 0 dropped for the whole job on one error
+- [x] Q10 (fixed 2026-12-15 with tests: shared thinking rules; temperature 0 via E8; RAGAS Voyage tokens booked as `embed_tokens`; only edge number lines are page numbers, check version 3) (P) `parse_json_list` strips thinking its own way; temperature 0 dropped for the whole job on one error
   (same as E8); the RAGAS writer's embedding tokens are counted nowhere; the parse check removes every short numeric
   line, not only page numbers.
-- [ ] Q11 (C) RAGAS check progress bar stops short when a sample's passages are not found.
-- [ ] Q12 (C, decision) An unreadable check reply: our two writers keep the question unchecked; `check_ragas` drops
+- [x] Q11 (fixed 2026-12-15 with a test: every sample moves the bar) (C) RAGAS check progress bar stops short when a sample's passages are not found.
+- [x] Q12 (fixed 2026-12-15 with a test: kept and labelled not double-checked in all three, as Q1 chose) (C, decision) An unreadable check reply: our two writers keep the question unchecked; `check_ragas` drops
   it. The merge of the two writers (map ready: `first_pass` and `numbered` helpers) forces one rule.
 - [ ] Q13 dead (C): a no-op clamp and an always-true test in `plan`; `must_include` on judge drafts; `PageCheck.right`
   (= `kept`) and the stored per-page list nothing reads; `golden.Question.notes`, `recall_at(outcomes=)`;

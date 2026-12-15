@@ -2,14 +2,14 @@ import { AlertTriangle, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, fmtTok, useToast } from "../../ui";
-import { type Field, Field2, NumberBox, SearchBox, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, usd } from "./shared";
+import { type Field, Field2, NumberBox, SearchBox, evalOptions, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, usd } from "./shared";
 
 type Doc = { id: string; filename: string; space: string; size: number };
 type Options = { sets: SetInfo[]; fields: Field[]; current: Record<string, unknown>; files: Doc[]; judge: JudgeInfo; prices: { price_in: number | null; price_out: number | null; voyage_rerank: number | null; voyage_embed: number | null }; limits: Limits; job: Job | null; ragas?: RagasOptions };
 type RagasOptions = { available: boolean; metrics: string[]; defaults: string[]; labels: Record<string, string> };
 type Estimate = {
-  answers: number; judge_calls: number; assumed: boolean; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; split: { input: number; output: number; cached: number }; minutes: { low: number; mid: number; high: number };
-  usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>; rerank_tokens?: number; search_only?: boolean;
+  answers: number; judge_calls: number; questions: number; sets: Record<string, number>; tokens: { low: number; mid: number; high: number }; split: { input: number; output: number; cached: number }; minutes: { low: number; mid: number; high: number };
+  usd: { low: number; mid: number; high: number } | null; notes: string[]; blocked: string[]; missing_files: string[]; needs_confirm: boolean; limits: Record<string, number>; rerank_tokens?: number;
 };
 
 const numOrNull = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
@@ -51,7 +51,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
   const loaded = useRef(false);
   // The tab stays mounted while hidden, so its sets and files are fetched again each time it is opened: a set made
   // or drafted on the Sets tab, or a file uploaded since, is offered at once. Your choices here are kept.
-  const load = useCallback(() => api<Options>("/api/evals/options").then((r) => {
+  const load = useCallback(() => evalOptions<Options>().then((r) => {
     setO(r);
     if (!loaded.current) {  // the first time only: later reloads must not undo what you changed
       loaded.current = true;
@@ -60,14 +60,14 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
       setPrices({ price_in: r.prices.price_in?.toString() ?? "", price_out: r.prices.price_out?.toString() ?? "", voyage_rerank: r.prices.voyage_rerank?.toString() ?? "", voyage_embed: r.prices.voyage_embed?.toString() ?? "" });
     }
     return r;
-  }).catch((e) => { toast("bad", e.message); return null; }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  }).catch((e) => { toast("bad", e.message); return null; }), []);
   useEffect(() => { if (active) void load(); }, [active, load]);
 
   // "Run" was pressed on a question set: tick that set and the documents it is made for (a set for any documents: all of them)
   // The set is filled in only after a fresh fetch: the list this tab holds is from before the set was made, drafted
   // or approved on the Sets tab (it would say "no approved questions" about questions approved a moment ago).
   const [wanted, setWanted] = useState<string | null>(null);
-  useEffect(() => { if (prefill) { onPrefillUsed(); void load().then(() => setWanted(prefill)); } }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (prefill) { onPrefillUsed(); void load().then(() => setWanted(prefill)); } }, [prefill]);
   useEffect(() => {
     if (!o || !wanted) return;
     setWanted(null);
@@ -81,7 +81,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     if (s.questions === 0) toast("bad", `“${s.name}” has no approved questions yet${s.pending ? `: ${s.pending} drafts are waiting for your approval` : ""}.`);
     else if (missing.length === 0 && ids.length > 0) setPicked([s.name]);
     else toast("bad", missing.length ? `“${s.name}” needs ${missing.join(", ")}, which is not uploaded. Add it on the Sources page.` : "There are no documents yet. Add some on the Sources page.");
-  }, [o, wanted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [o, wanted]);
 
   const chosenNames = useMemo(() => new Set((o?.files ?? []).filter((f) => docs.includes(f.id)).map((f) => low(f.filename))), [o, docs]);
   // a set is offered when at least one of its documents is ticked (or it is for any documents)
@@ -130,12 +130,12 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
         .catch((e) => { if (mine === asked.current) setEstErr(e.message); });
     }, 350);
     return () => clearTimeout(timer.current);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key]);
 
   // (above the early return: every hook runs on every render)
   // the job running now was started from this page: say so, instead of warning about "another" test
   const [mine, setMine] = useState(false);
-  useEffect(() => { if (job && !job.active) setMine(false); }, [job?.id, job?.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (job && !job.active) setMine(false); }, [job?.id, job?.active]);
   if (!o) return <Skeleton className="h-60" />;
   const toggle = (list: string[], set: (v: string[]) => void, v: string) => set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const togglePick = (s: SetInfo) => {

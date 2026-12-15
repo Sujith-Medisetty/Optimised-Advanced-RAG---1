@@ -71,7 +71,7 @@ function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: bool
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setFiles(initial); setPending([]); setFailedWhy(new Map()); setBusy(false); setSpace(isAdmin ? "company" : "personal"); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setFiles(initial); setPending([]); setFailedWhy(new Map()); setBusy(false); setSpace(isAdmin ? "company" : "personal"); } }, [open]);
   const add = (list: FileList | File[]) => {
     const picked = Array.from(list);  // copy now: the input is cleared right after, which empties a live FileList
     setFiles((f) => [...f, ...picked]);
@@ -143,7 +143,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   // the "not searchable" banner and the sidebar badge count failed and skipped files, which change while this page
   // polls (a file fails later, a retry succeeds): fetch them again whenever that count changes
   const troubled = (docs ?? []).filter((d) => d.status === "failed" || d.status === "skipped").length;
-  useEffect(() => { if (docs) reloadOverview(); }, [troubled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (docs) reloadOverview(); }, [troubled]);
   const [tab, setTab] = useState<Tab>("all");
   const [space, setSpace] = useState<"all" | "company" | "personal">("all");
   const [q, setQ] = useState("");

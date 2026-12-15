@@ -1073,7 +1073,8 @@ class EvalJobs:
                         spent = _tokens(lj) + extra["ragas"]
                         state.tokens = spent
                         if spent:  # drafting is paid for with the same key: the day's ledger counts it
-                            st.add_spend("draft", "", spent, None, {"set": name, **(getattr(lj, "used", {}) or {})})
+                            st.add_spend("draft", "", spent, None, {"set": name, **(getattr(lj, "used", {}) or {}),
+                                                                   "embed_tokens": extra.get("ragas_embed", 0)})
                     dropped = sum(res.dropped.values())
                     why = "; ".join(f"{n} {k}" for k, n in res.dropped.most_common())
                     state.message = (f"Drafted {len(res.drafted)} of {res.asked} asked ("
@@ -1145,6 +1146,8 @@ class EvalJobs:
                 if "tokens" in msg:
                     used["ragas"] = int(msg["tokens"])
                     state.tokens = used["ragas"]
+                if "embed_tokens" in msg:  # Voyage tokens RAGAS used to build its map of the text
+                    used["ragas_embed"] = int(msg["embed_tokens"])
                 if kind == "start":
                     state.message = (f"RAGAS is reading {msg.get('passages')} passages and building its map of the "
                                      f"text, then writes about {msg.get('asked')} questions. This takes minutes.")
@@ -1186,7 +1189,7 @@ class EvalJobs:
                           "effort": judge_effort(opts.get("judge") or {})},
                 "metrics": ragas_eval.check_metrics(opts.get("metrics") or []), "workers": 3,
                 "check_permission": check_permission}
-        live = {"tokens": 0}
+        live = {"tokens": 0, "embed_tokens": 0}  # model tokens, and Voyage tokens (answer relevancy embeds)
         guard = self._guard(state, lambda: live["tokens"])
         proc = self._spawn(args)
         done = threading.Event()
@@ -1207,6 +1210,7 @@ class EvalJobs:
                 except ValueError:
                     continue
                 kind = msg.get("type")
+                live["embed_tokens"] = int(msg.get("embed_tokens", live["embed_tokens"]))
                 if kind == "progress":
                     graded = int(msg.get("done", graded))
                     state.done = graded
@@ -1232,7 +1236,7 @@ class EvalJobs:
             spent = live["tokens"]
             state.tokens += spent
             if spent:
-                store.add_spend("ragas", run_id, spent, None, {"answers": graded})
+                store.add_spend("ragas", run_id, spent, None, {"answers": graded, "embed_tokens": live["embed_tokens"]})
             if state.kind == "run":
                 state.total, state.done = saved
         stopped = state.cancel.is_set()

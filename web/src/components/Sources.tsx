@@ -110,7 +110,7 @@ export function Sources({ sources, active, onClose }: { sources: Source[]; activ
     return [...by.entries()].map(([path, items]) => ({ path, items, ...prettyPath(path) }));
   }, [sources]);
   return (
-    <aside className="w-full lg:w-[440px] h-full border-l border-line bg-surface2/30 flex flex-col min-h-0" aria-label="Sources">
+    <aside className="w-full h-full border-l border-line bg-surface2/30 flex flex-col min-h-0" aria-label="Sources">
       <header className="h-14 px-4 flex items-center justify-between border-b border-line shrink-0 bg-bg">
         <h2 className="font-semibold text-sm">Sources <span className="text-muted font-normal">· {sources.length} cited from {groups.length} file{groups.length === 1 ? "" : "s"}</span></h2>
         <button onClick={onClose} className="text-muted hover:text-fg cursor-pointer" aria-label="Close sources"><X className="size-4" /></button>

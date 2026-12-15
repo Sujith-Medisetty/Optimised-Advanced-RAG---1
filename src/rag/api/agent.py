@@ -50,7 +50,7 @@ from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
 from rag.security import personal
 from rag.thinking import shown_so_far, strip_thinking
-from rag.tools import READ_TOOLS, Tools
+from rag.tools import LOOKUP_KEYS, READ_TOOLS, Tools, masked_note, relativize, with_root
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,6 @@ TOOL_NAMES = list(READ_TOOLS)
 FILE_TOOLS = ["find_uploaded_files", "replace_uploaded_file"]
 MAX_PARALLEL_LOOKUPS = 4  # lookups of one step run at once, at most this many (provider rate limits)
 # what the next lookup is addressed by: masked, a file called "Account 2024-2025.xlsx" could not be opened again
-LOOKUP_KEYS = frozenset({"path", "source_path", "source_paths", "chunk_id", "chunk_ids", "doc_id"})
 BULKY_KEYS = ("text", "rows", "results", "chunks", "sample")  # the long part of a tool result
 MAX_TOOL_RESULT_CHARS = 14_000
 MAX_TURN_TOOL_CHARS = 120_000  # all tool output one answer may add to the model's input (about 30,000 tokens)
@@ -263,17 +262,6 @@ def mark_shown(tool: str, result: dict[str, Any], refs: Refs) -> None:
         refs.shown.update(r["ref"] for r in result.get("results", []) if "ref" in r and not r.get("already_shown"))
 
 
-def relativize(value: Any, root: str) -> Any:
-    """Show uploads as `company/handbook.pdf`, not an absolute server path: shorter for the model, nothing leaked."""
-    if isinstance(value, str):
-        return value.replace(root, "")
-    if isinstance(value, list):
-        return [relativize(v, root) for v in value]
-    if isinstance(value, dict):
-        return {k: relativize(v, root) for k, v in value.items()}
-    return value
-
-
 def search_trace(resp: Any) -> dict[str, Any] | None:
     """How one search found its passages, for the activity view: what each of the two searches returned, and where each
     returned passage ranked in them and with the reranker. None when there is nothing to show."""
@@ -439,11 +427,7 @@ class Agent:
         if call.name not in self._names(files):
             return {"error": f"unknown tool {call.name!r}"}, True
         fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
-        args = dict(call.input)
-        prefix = args.get("path_prefix")
-        if self.cfg.uploads_root and isinstance(prefix, str) and prefix and not prefix.startswith("/"):
-            # the model only ever sees paths without the uploads root (relativize): put it back for the filter
-            args["path_prefix"] = self.cfg.uploads_root.rstrip("/") + "/" + prefix.removeprefix("./")
+        args = with_root(dict(call.input), self.cfg.uploads_root)
         try:
             return fn(**args), False
         except TypeError as exc:  # the model sent wrong arguments
@@ -461,8 +445,7 @@ class Agent:
             result = personal.mask(result, found, keep=LOOKUP_KEYS)
         annotate(call.name, result, refs, self.cfg.skip_seen_passages, call.input)
         if found:
-            result["masked"] = (f"{sum(found.values())} card, ID or bank number(s) are shown as •••• and their last 4 "
-                                "characters. The full numbers are hidden from you on purpose: never guess them.")
+            result["masked"] = masked_note(found)
         text = json.dumps(result, default=str, ensure_ascii=False)
         limit = max(0, min(MAX_TOOL_RESULT_CHARS, room))
         if len(text) > limit:
@@ -488,33 +471,37 @@ class Agent:
         return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
                           setup.price_out, small, setup.max_output_tokens)
 
-    def title(self, question: str, answer: str, setup: ModelSetup | None) -> str:
-        """A short name for a new conversation, written by the person's small model (or their main one). Empty when
-        no model is available or the call fails: the caller keeps the first line of the question as the name."""
+    def title(self, question: str, answer: str, setup: ModelSetup | None) -> tuple[str, int]:
+        """A short name for a new conversation, written by the person's small model (or their main one), and the model
+        tokens the call used (they count in the person's daily limit). The name is empty when no model is available
+        or the call fails: the caller keeps the first line of the question as the name."""
         if not self.cfg.auto_title or (setup is None and self.llm is None):
-            return ""
+            return "", 0
         try:
             if self.llm is not None:
                 model = self.llm
-            elif setup is not None:
+            else:  # setup is set (checked above)
+                assert setup is not None
                 model = self.factory(setup, setup.compaction_model or None)
-            else:
-                return ""
             asked = f"Question: {question[:600]}" + (f"\n\nAnswer: {answer[:900]}" if answer else "")
             out = model.invoke([SystemMessage(TITLE_PROMPT), HumanMessage(asked)])
         except Exception:
             log.warning("could not name the chat", exc_info=True)
-            return ""
+            return "", 0
+        used = normalize_usage(out)
         name = tidy_title(str(out.text))
         if not name:
             log.warning("the model returned no usable chat name: %r", str(out.text)[:120])
-        return name
+        return name, used["input_tokens"] + used["output_tokens"]
 
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
-            summary: str = "", creds: Mapping[str, str] | None = None, memory: str = "") -> Iterator[dict[str, Any]]:
+            summary: str = "", creds: Mapping[str, str] | None = None, memory: str = "",
+            late_tokens: Callable[[int], None] | None = None) -> Iterator[dict[str, Any]]:
         """`creds`: the asking person's own service keys (Voyage ...), used only while their tools run.
-        `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event)."""
+        `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event).
+        `late_tokens` is told the model tokens of a call that ended after the answer (a citation check past its time
+        limit), so the person's daily count still has them."""
         started = time.monotonic()
         try:
             host = endpoint_host(setup.provider, setup.base_url) if setup else ""
@@ -528,6 +515,7 @@ class Agent:
             return
         turn = Turn(self, model, opts, host, question=question, history=history, tools=tools, refs=refs, files=files,
                     creds=creds, memory=memory, started=started)
+        turn.late_tokens = late_tokens
         past = [to_message(m) for m in history if m.get("text")]
         initial: GraphState = {"messages": [*past, HumanMessage(question + note)], "history_len": len(past),
                                "summary": summary, "keep_from": 0, "calls_made": 0, "tool_chars": 0}
@@ -607,6 +595,8 @@ class Turn:
         self.bound = model.bind_tools(specs)
         self.no_tools = without_tools(model, specs)  # the last call, once the lookups are used up
         self.small = opts.compaction_model or model
+        self.unpriced = False  # a summary was written by the summary model, whose price is not known: cost unknown
+        self.late_tokens: Callable[[int], None] | None = None  # see Agent.run
         self.cacheable = getattr(model, "_llm_type", "") == "anthropic-chat"
         self.timeline: list[dict[str, Any]] = []
         self.totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
@@ -684,6 +674,7 @@ class Turn:
                 log.warning("the chat summary came back empty: older messages are left out instead")
             return {"keep_from": self.drop_to_fit(state)}
         write = get_stream_writer()
+        self.unpriced = self.unpriced or self.small is not self.model  # the prices set are the main model's
         write(self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(out),
                            "action": "summary", "tools": []}))
         last_id = self.history[upto - 1].get("id") if 0 < upto <= len(self.history) else None
@@ -857,14 +848,18 @@ class Turn:
 
         t0 = time.monotonic()
         pool = ThreadPoolExecutor(max_workers=1)
+        job = pool.submit(citations.check_answer, ask, self.question, self.text, {n: self.refs.texts[n] for n in used})
         try:
-            check = pool.submit(citations.check_answer, ask, self.question, self.text,
-                                {n: self.refs.texts[n] for n in used}).result(timeout=CITATION_CHECK_SECONDS)
+            check = job.result(timeout=CITATION_CHECK_SECONDS)
         except Late:
             check = citations.CitationCheck(error=f"no reply within {CITATION_CHECK_SECONDS} s")
+            counted, late = len(replies), self.late_tokens
+            if late is not None:  # not waited for, but its tokens are still the person's when it ends
+                job.add_done_callback(lambda _: late(sum(
+                    u["input_tokens"] + u["output_tokens"] for u in map(normalize_usage, replies[counted:]))))
         finally:
             pool.shutdown(wait=False)  # a late reply is not waited for
-        for out in replies:
+        for out in list(replies):
             self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(out),
                          "action": "citation check", "tools": []})
         if check.error:
@@ -884,9 +879,14 @@ class Turn:
                                                       if k in ("claims", "citations", "helpful")}}
         return text
 
+    def cost(self) -> float | None:
+        """The turn's model cost in dollars at the main model's prices; unknown (None) without prices, or when a call
+        was made by the summary model, which has no price of its own."""
+        return None if self.unpriced else cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
+
     def spent(self) -> dict[str, Any]:
         """What the turn used before it failed: a failed answer still costs what its calls used."""
-        return {**self.totals, "cost_usd": cost_usd(self.totals, self.opts.price_in, self.opts.price_out),
+        return {**self.totals, "cost_usd": self.cost(),
                 "model_calls": sum(1 for e in self.timeline if e["kind"] == "model"),
                 "tool_calls": sum(1 for e in self.timeline if e["kind"] == "tool")}
 
@@ -909,7 +909,7 @@ class Turn:
                                  "model_calls": sum(1 for e in timeline if e["kind"] == "model"), "timeline": timeline,
                                  "model": getattr(self.model, "model_name", None) or getattr(self.model, "model", "?"),
                                  "prompt": self.prompt_version}
-        usage["cost_usd"] = cost_usd(self.totals, self.opts.price_in, self.opts.price_out)
+        usage["cost_usd"] = self.cost()
         usage["first_words_ms"] = self.first_words_ms
         # it used every lookup it was allowed (their number, or the space for what they return) and was told to answer
         # with what it had (the evaluation's evidence trace tells "ran out of lookups" apart from "found nothing")

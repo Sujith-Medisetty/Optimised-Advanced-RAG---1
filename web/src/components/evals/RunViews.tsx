@@ -9,7 +9,7 @@ import { type CiteCheck, type CiteRun, CitationsDetail, CitationsPanel } from ".
 import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
 import { SearchCompare, type SearchCompareData } from "./SearchCompare";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
-import { type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
+import { evalOptions, type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
@@ -122,7 +122,7 @@ function EvidenceTrace({ card }: { card: EvidenceCard | null }) {
 }
 type SplitRow = Record<string, { questions: number; accuracy?: number; before?: number; after?: number }>;
 type Compare = {
-  before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; same_judge: boolean;
+  before: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend }; after: { run: RunRow; summary: Summary; judge: Judge; params: Params; spend: Spend };
   comparison: Record<string, number | [number, number] | null | SplitRow>; verdict: { kind: string; why: string }; warnings: string[]; setup_differences: Record<string, unknown[]>;
   changed: { qid: string; question: string; before: number; after: number }[]; groups: { group: string; questions: number; before: number; after: number }[];
   ragas?: { before_grader: string; after_grader: string; same_grader: boolean; metrics: { metric: string; label: string; questions: number; before: number; after: number }[] } | null;
@@ -210,10 +210,10 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const fill = (r: Detail) => { setName(r.run.label); setNote(r.run.note ?? ""); setTags(r.run.tags.join(", ")); };
   const load = () => api<Detail>(`/api/evals/${id}`).then((r) => { setD(r); setFailed(""); }).catch((e) => { setFailed(e.message); toast("bad", e.message); });
   // again when a job ends (a re-judge of this run changes its verdicts)
-  useEffect(() => { load(); }, [id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [id, reloadKey]);
   // each dialog (judge again, RAGAS, citation check) opens on the judge the Settings page holds
   const withJudge = async (set: (f: (c: JudgeChoice) => JudgeChoice) => void) => {
-    const o = await api<{ judge: JudgeInfo }>("/api/evals/options").catch(() => null);
+    const o = await evalOptions<{ judge: JudgeInfo }>().catch(() => null);
     if (o) { setInfo(o.judge); set((c) => ({ ...c, mode: o.judge.saved_model ? "saved" : "answering", effort: o.judge.effort || "medium" })); }
   };
   const openJudge = async () => { await withJudge(setChoice); setJudging(true); };
@@ -321,7 +321,7 @@ export function CompareView({ a, b, back }: { a: string; b: string; back: () => 
   const toast = useToast();
   const [d, setD] = useState<Compare | null>(null);
   const [failed, setFailed] = useState("");
-  useEffect(() => { api<Compare>(`/api/evals/compare?a=${a}&b=${b}`).then(setD).catch((e) => { setFailed(e.message); toast("bad", e.message); }); }, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api<Compare>(`/api/evals/compare?a=${a}&b=${b}`).then(setD).catch((e) => { setFailed(e.message); toast("bad", e.message); }); }, [a, b]);
   if (!d) return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>

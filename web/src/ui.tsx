@@ -156,8 +156,11 @@ export function usePoll(fn: () => void, ms: number, active: boolean) {
   ref.current = fn;
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => ref.current(), ms);
-    return () => clearInterval(t);
+    // nothing is asked while the tab is hidden; it catches up at once when the tab is shown again
+    const tick = () => { if (!document.hidden) ref.current(); };
+    const t = setInterval(tick, ms);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [ms, active]);
 }
 

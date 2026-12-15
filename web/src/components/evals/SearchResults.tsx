@@ -8,7 +8,7 @@ type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: nu
 export type SearchSummary = {
   questions: number; scored: number; abstain: number; unplaced: { qid: string; why: string }[]; not_parsed: string[];
   lists: Record<string, ListMetrics>; labels: Record<string, string>; order: string[];
-  by_group: Record<string, ListMetrics>; misses: { qid: string; question: string; group: string; ranks: Record<string, number | null> }[];
+  by_group: Record<string, ListMetrics>;
   rerank_lift: Record<string, number> | null;
   sweep: { threshold: number; wrongly_refused: number | null; rightly_refused: number | null }[] | null;
   best_score: { answerable_median: number | null; absent_median: number | null };

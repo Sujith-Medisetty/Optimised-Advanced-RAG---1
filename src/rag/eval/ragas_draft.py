@@ -191,7 +191,7 @@ def run(args: dict[str, Any]) -> int:
         reply = model(system, user)
         calls["n"] += 1
         if calls["n"] % 5 == 0:
-            emit(type="progress", calls=calls["n"], tokens=lj.tokens)
+            emit(type="progress", calls=calls["n"], tokens=lj.tokens, embed_tokens=embed.tokens)
         return reply
 
     docs = [Document(page_content=str(p["text"]), metadata={"file": p.get("file", ""), "section": p.get("section", ""),
@@ -206,7 +206,7 @@ def run(args: dict[str, Any]) -> int:
         samples = samples_of(testset)
         for s in samples:
             emit(type="sample", **s)
-        emit(type="done", written=len(samples), tokens=lj.tokens, calls=calls["n"])
+        emit(type="done", written=len(samples), tokens=lj.tokens, calls=calls["n"], embed_tokens=embed.tokens)
     except Exception as exc:
         f = explain(exc)
         emit(type="error", kind=f.kind, text=f.text, tokens=lj.tokens, where=where(exc))

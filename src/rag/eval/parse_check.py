@@ -54,7 +54,7 @@ _HEADING = re.compile(r"^#{1,6}\s+(.*)$", re.M)
 MIN_LAYER_WORDS = 15  # fewer embedded words than this: the page is a scan or a figure, not checkable here
 LOW_RECALL = 0.9  # a page that keeps less than this share of its words is listed
 WEAK_ORDER = 0.8  # median order below this: the text layer itself is out of order (columns, OCR)
-CHECK_VERSION = 2  # a stored check made by another version is made again (its fields may differ)
+CHECK_VERSION = 3  # a stored check made by another version is made again (fields or reference rules differ)
 REPEATED_SHARE = 0.1  # a line on this share of the pages or more (and on 3 or more) is a running header or footer
 
 
@@ -94,15 +94,23 @@ def _shape(line: str) -> str:
     return re.sub(r"\d+", "#", " ".join(line.split()).lower())
 
 
+PAGE_NUMBER_LINES = 1  # with running headers and footers gone, a page number is the first or last line
+NUMBER_ONLY = re.compile(r"\s*[\d\W]{1,6}\s*")
+
+
 def strip_running_lines(pages: list[str]) -> list[str]:
     """Each page's text without its running headers and footers (a line, digits ignored, that is on a tenth of the
-    pages and on three or more) and without lines that are only a number (page numbers)."""
+    pages and on three or more) and without a line that is only a number at the top or bottom of the page (a page
+    number). A number-only line inside the page is content (a column of figures) and is kept: such lines are not
+    "running" either, since with digits ignored every two-digit figure looks the same."""
     seen = Counter(s for p in pages for s in {_shape(line) for line in p.splitlines() if line.strip()})
     limit = max(3, int(len(pages) * REPEATED_SHARE))
     out = []
     for p in pages:
         keep = [line for line in p.splitlines()
-                if line.strip() and seen[_shape(line)] < limit and not re.fullmatch(r"\s*[\d\W]{1,6}\s*", line)]
+                if line.strip() and (seen[_shape(line)] < limit or NUMBER_ONLY.fullmatch(line))]
+        edge = set(range(PAGE_NUMBER_LINES)) | set(range(len(keep) - PAGE_NUMBER_LINES, len(keep)))
+        keep = [line for i, line in enumerate(keep) if not (i in edge and NUMBER_ONLY.fullmatch(line))]
         out.append("\n".join(keep))
     return out
 

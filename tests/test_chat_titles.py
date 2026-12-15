@@ -74,7 +74,7 @@ def test_a_name_the_person_chose_is_not_overwritten(stack: Any) -> None:
     bob = ready(stack, ["An answer."], ["Machine name"])
     real = ctx.agent.title
 
-    def slow_title(q: str, a: str, setup: Any) -> str:
+    def slow_title(q: str, a: str, setup: Any) -> tuple[str, int]:
         cid = bob.get("/api/conversations").json()["conversations"][0]["id"]
         bob.patch(f"/api/conversations/{cid}", json={"title": "Mine"})  # the person renames it while it is being named
         return real(q, a, setup)
@@ -118,3 +118,17 @@ def test_title_cleaning() -> None:
     assert tidy_title("x" * 200) == "x" * 60
     assert tidy_title("") == "" and tidy_title("  \n ") == ""
     assert tidy_title("<think>I should name this</think>\nZebra stripes") == "Zebra stripes"  # reasoning models
+
+
+def test_the_naming_call_counts_in_the_persons_daily_tokens(stack: Any) -> None:
+    """G9: the call that names a chat is the person's too; it was left out of their daily count."""
+    import time
+
+    _, ctx = stack
+    bob = ready(stack, ["Zebras have unique stripes."], ["Zebra stripes explained"])
+    events(bob.post("/api/chat", json={"message": "zebras and their stripes?"}))
+    bob_id = next(u.id for u in ctx.db.users() if u.email.startswith("bob"))
+    deadline = time.time() + 5  # both are added just after they end
+    while ctx.db.chat_use(bob_id, 0)[1] < 120 + 35 and time.time() < deadline:
+        time.sleep(0.05)
+    assert ctx.db.chat_use(bob_id, 0)[1] == 120 + 35  # the answer (100 + 20) and the name (30 + 5)

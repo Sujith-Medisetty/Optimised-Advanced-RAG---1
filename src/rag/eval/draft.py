@@ -31,7 +31,7 @@ from typing import Any, Protocol
 from rag.eval.failures import Failure, explain
 from rag.eval.questions import parse_question, question_dict
 from rag.eval.textnorm import loose, unify, words
-from rag.thinking import strip_thinking
+from rag.thinking import shown_so_far, strip_thinking
 
 Ask = Callable[[str, str], str]
 
@@ -463,7 +463,7 @@ def agreement(ask: Ask, kind: str, items: Sequence[tuple[int, dict[str, Any], st
 def parse_json_list(reply: str) -> list[Any]:
     """The JSON list in a model's reply. Tolerates hidden reasoning, code fences, words or brackets around the list
     ("see [1]"), and a reply cut off mid-list (the complete items before the cut are kept)."""
-    reply = re.sub(r"<think(ing)?>.*?(</think(ing)?>|$)", " ", reply, flags=re.S | re.I)
+    reply = shown_so_far(reply)  # thinking removed as everywhere (rag.thinking); cut off inside it, no list is left
     reply = re.sub(r"```(?:json)?", " ", reply, flags=re.I)
     dec = json.JSONDecoder()
     best: list[Any] | None = None
@@ -966,10 +966,14 @@ def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tu
                 ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n1. {question}")) if isinstance(a, dict) and "n" in a}
         except (ValueError, TypeError):
             answers = {}
-        agrees = agreement(ask, kind, [(1, item, answers[1])]) \
-            if answers.get(1) and not _not_stated(answers[1]) and not _unclear(answers[1]) else {}
-        if why := survives(kind, 1, answers, agrees):
-            return None, why
+        if not answers:  # the answer-back reply could not be read: kept, labelled not double-checked (one rule, Q12)
+            item["_checked"] = False
+        else:
+            agrees = agreement(ask, kind, [(1, item, answers[1])]) \
+                if answers.get(1) and not _not_stated(answers[1]) and not _unclear(answers[1]) else {}
+            if why := survives(kind, 1, answers, agrees):
+                return None, why
+            item["_checked"] = agrees is not None  # confirmed only when the comparison was read
     return {"raw": item, "kind": kind}, ""
 
 
@@ -1009,23 +1013,24 @@ def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit
     fatal: list[Failure] = []
 
     def one(sample: dict[str, Any]) -> tuple[dict[str, Any], Job | None, dict[str, Any] | None, str]:
-        job = _ragas_job(sample, pieces)
-        if job is None:
-            return sample, None, None, "its passages were not found in the chosen files"
-        if fatal or (cancelled and cancelled()):
-            return sample, job, None, ""
-        try:
-            got, why = check_ragas(ask, sample, job, opts)
-        except Exception as exc:
-            f = explain(exc)
-            if not f.retry:
-                with lock:
-                    fatal.append(f)
-            got, why = None, "the model call failed"
+        try:  # every sample moves the bar, also one whose passages are not found or that a stop skips
+            job = _ragas_job(sample, pieces)
+            if job is None:
+                return sample, None, None, "its passages were not found in the chosen files"
+            if fatal or (cancelled and cancelled()):
+                return sample, job, None, ""
+            try:
+                got, why = check_ragas(ask, sample, job, opts)
+            except Exception as exc:
+                f = explain(exc)
+                if not f.retry:
+                    with lock:
+                        fatal.append(f)
+                got, why = None, "the model call failed"
+            return sample, job, got, why
         finally:
             with lock:
                 tick()
-        return sample, job, got, why
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for fut in as_completed([pool.submit(one, s) for s in samples]):

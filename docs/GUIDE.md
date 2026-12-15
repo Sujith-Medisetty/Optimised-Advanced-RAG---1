@@ -638,6 +638,8 @@ A LangGraph state machine over LangChain chat models (`api/agent.py`):
   the summary cannot be made, the oldest messages are left out until the rest fits. The summary is stored with the
   chat and reused, and it is told that its figures come from earlier answers and may be out of date. (LangChain's
   `SummarizationMiddleware` does the same, but only for its ready-made agent; ours is kept, decided 2026-12-14.) The
+  prices you set are the main model's: an answer whose summary the summary model wrote shows its cost as unknown,
+  since that model has no price of its own (its tokens still count). The
   chat shows
   the tokens used so far (in, re-read from cache, out) and how full the conversation is against this budget.
 - **model:** one call with the tools bound and the system prompt (the prompt version, plus the person's memory block,
@@ -863,7 +865,7 @@ same file also warns.
   in evaluations *written to cache*. The chat's Context bar fills against *Shorten the chat after*.
 - **Chat names.** While a chat is still called by its first line, a side thread asks the summary model for a 3–6 word
   title in parallel with the answer. It is applied only if the title is still the first line, so a typed name is
-  never overwritten.
+  never overwritten. The call's tokens count in the person's daily limit, with the question that started it.
 - **Thinking effort** is sent only to MiniMax models.
 - **No model configured:** the chat explains how to add one; search still works.
 
@@ -883,7 +885,8 @@ The agent does not run inside the HTTP request:
    GET /api/conversations/{id}/stream   → replay from the first event, then keep following
 
  POST /api/conversations/{id}/stop      → cancel flag; the thread stops after its next event,
-                                           writes nothing more and frees its slot
+                                           writes nothing more and frees its slot; the chat
+                                           keeps "You stopped this answer." as the reply
 ```
 
 The browser is only a viewer. Deleting the chat or the person cancels its run, and the thread never writes into a chat
@@ -991,7 +994,14 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   `ui.tsx`); the menu and the other pages keep working.
 - **Errors are shown, not swallowed:** a chat that fails to load is cleared (never the last chat's messages under its
   name); a failed chat delete, a failed first load of Sources or Pipeline (with Try again) and a failed file list in
-  Sets each say so.
+  Sets each say so. An upload the server refuses shows the server's reason (`readError` in `web/src/api.ts`, shared
+  with every other request); Copy says "Copied" only when the copy worked (there is no clipboard over plain http).
+- **One click, one change:** buttons that save or delete (notes on the Memory page, a suggested note under an answer,
+  Add person) are off while their request is on its way, so a double click acts once. On Evals, a late reply for the
+  list of runs (the Archived switch flipped meanwhile) never replaces the newer list.
+- **Light on the browser:** live lists (Sources, Pipeline, a running test) ask nothing while the tab is hidden and
+  catch up as soon as it is shown again (`usePoll` in `ui.tsx`); typing a question redraws no earlier message; the
+  guide's section highlight measures at most once a frame.
 - **Chat:** New chat also clears a chat whose first message failed (it has no address yet). A citation clicked while
   the answer is still being written opens the panel, which fills in as the sources arrive. When one attached file
   fails to upload, nothing is asked: the question and its files come back, and the ones that did upload are removed
@@ -1055,7 +1065,9 @@ new version.
   (Luhn), UK National Insurance numbers, IBANs (mod-97 check), and other account numbers only after "account",
   "acct" or "a/c". Names, emails and phone numbers stay visible: people need them at work. The files still open in
   full for whoever may see them, and a number typed into the question itself is not masked. Pattern-based like the
-  secret scan: a number written in an unusual way can get through. Tests: `test_personal_data.py`.
+  secret scan: a number written in an unusual way can get through. MCP clients and `rag tool` get the same view
+  (`tools.as_shown`): numbers masked under the same setting, with the same note, and paths without the uploads folder.
+  Tests: `test_personal_data.py`, `test_tools_mcp.py`.
 - **Prompt injection:** tool results are quoted data and the prompt says so; file names are cleaned (`safe_name`)
   before the model sees them; the assistant has no tool that can send data out, and the page's Content-Security-Policy
   blocks images and connections to other sites; replacing a file needs a file attached to that message and the right
@@ -1647,7 +1659,8 @@ may be wrong.*
    - Rubrics of 4 or more points need all but one covered; sensible rounding (63.4 → about 63) counts as the same value.
    - When a check reply cannot be read, the batch's questions are kept and the job says so. Each question's note says
      what happened to it: "answer-back checked" only when its check was read, else "not double-checked (the check
-     could not be read)". The table writer's notes follow the same rule.
+     could not be read)". The table writer's notes and questions written by RAGAS follow the same rule: such a
+     question is kept, labelled, never dropped (it waits for approval like every drafted question).
 5. **Dedupe** against the set and the new batch.
 6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. **Nothing counts
    until a person approves it.**
@@ -1763,7 +1776,8 @@ Draft with AI → **Drafted by: RAGAS** (`src/rag/eval/ragas_draft.py`, its own 
   its key by meaning.
 - Kept ones are pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table
   compares them), with "Drafted by RAGAS (…)" in their notes.
-- The model is the drafter's (the saved judge model when there is one); RAGAS's tokens and ours count in the day's
+- The model is the drafter's (the saved judge model when there is one); the Voyage tokens RAGAS uses to embed are
+  recorded in the spend entry's detail (`embed_tokens`), apart from model tokens, as for RAGAS scoring; RAGAS's tokens and ours count in the day's
   spend and the limits; Stop ends the RAGAS process. A RAGAS process that dies without a word (out of memory,
   killed) ends with "The RAGAS process ended before it finished (exit code …)" instead of a silent "scored 0".
 
@@ -1842,7 +1856,9 @@ below are PDFs only.
 
 For a PDF, its **own text layer** (the text embedded in the file, read with pypdf). It has no layout, so it says which words
 and numbers are on a page, not how they are arranged. Running headers, footers and page numbers are taken out of it
-first: a good parse drops them.
+first: a good parse drops them. A line that is only a number counts as a page number only as the first or last line
+of a page; inside the page it is content (a column of figures) and stays (check version 3; older stored checks are
+made again when next opened).
 
 #### What it measures, per page
 
@@ -2165,8 +2181,10 @@ a command (which would start the index over):
 
 **MCP.** `rag mcp` serves the toolbox to any MCP client. Deny-by-default: with nothing configured the caller is
 anonymous and sees only public shared documents. `TOOL_ACL_GROUPS` sets groups, `TOOL_USER` a person (their own
-files too), `TOOL_TRUSTED=true` removes filtering (local single-user use only). Authentication for a remote MCP server
-is not built.
+files too), `TOOL_TRUSTED=true` removes filtering (local single-user use only). Results are shown as the assistant sees them:
+paths start at the space (`company/handbook.pdf`, not the server's uploads folder; a folder filter or path given that
+way still works) and card, ID and bank numbers are masked when the workspace masks them. Authentication for a remote
+MCP server is not built.
 
 **Backups** (`src/rag/backup.py`). `rag backup DEST` copies, while the app runs:
 
@@ -2204,7 +2222,8 @@ shows a warning under it, and the server log records it.
 
 **Daily limits per member** (Settings → People, storage and limits; 0 = no limit, the default). *Questions each member
 may ask a day* and *Model tokens each member may use a day* count the last 24 hours per person, in their own table
-(`chat_use`), so deleting a chat gives nothing back; a stopped answer counts the tokens it used. A question past a
+(`chat_use`), so deleting a chat gives nothing back; a stopped answer counts the tokens it used, and so do the call
+that names the chat and a citation check that replied after its time limit (added when the reply comes). A question past a
 limit is refused (429) with when the next one is allowed. Admins have no limit. Together with the lookup limit per
 answer and the 8 answer slots, one person or a stuck loop cannot run up the bill.
 
