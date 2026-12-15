@@ -1432,8 +1432,9 @@ Runs scored by different scorer versions are not compared until the older one is
 
 #### How the evidence is located
 
-- A question can carry `evidence`: one or more short quotes copied from the document (AI-drafted questions keep the
-  quote their grounding check verified).
+- A question can carry `evidence`: one or more short quotes copied from the document (AI-drafted questions keep only
+  the quotes found word for word in the text, so a reworded quote is never followed and reported lost; a one-file
+  question keeps the pages of every quote).
 - Before the run, each quote is looked for in the indexed text of the run's files (chunks normalized and joined in
   order, at least 12 characters): the chunks its span touches are its evidence.
 - A question with no quote but a source file and pages uses every chunk on those pages instead (weaker: it cannot check
@@ -1603,7 +1604,7 @@ may be wrong.*
 2. **Plan** (no model, repeatable).
    - About one question per 600 characters, at most 50 per draft.
    - With at least as many questions as units, every unit gets one and the rest go to longer units in proportion to
-     the square root of their length; with fewer, units are taken at even steps through the file (a second draft starts
+     the square root of their length; with fewer, units are taken at even steps from the file's start (a second draft starts
      at a different offset when there are at least twice as many units as questions).
    - Kinds mix 60% facts, 30% explanations, 10% "not in the document".
    - Difficulty sets how many questions must combine two units: easy 0%, mixed 20%, hard 50%. The partner unit is the
@@ -1639,6 +1640,9 @@ may be wrong.*
      in more than one way, with a different answer for each". A test question must have one right answer; otherwise
      the key and the assistant can both be right and disagree. Questions RAGAS writes pass the same check.
    - Rubrics of 4 or more points need all but one covered; sensible rounding (63.4 → about 63) counts as the same value.
+   - When a check reply cannot be read, the batch's questions are kept and the job says so. Each question's note says
+     what happened to it: "answer-back checked" only when its check was read, else "not double-checked (the check
+     could not be read)". The table writer's notes follow the same rule.
 5. **Dedupe** against the set and the new batch.
 6. **Save as pending,** with the evidence pages (for citation scoring), the section and the settings. **Nothing counts
    until a person approves it.**
@@ -1681,7 +1685,7 @@ limits; `draft.draft_set` runs a `DocDrafter`, a `TableDrafter` or both through 
 | Kind (group) | What it needs | Share |
 |---|---|---|
 | One table (`drafted-table`) | One table | the rest |
-| Joined (`drafted-join`) | Two tables, or two sheets of one workbook, that share a column; the query joins them | 10 / 25 / 40% for easy / mixed / hard |
+| Joined (`drafted-join`) | Two tables, or two sheets of one workbook, that share a column; the query joins them (a join job's query that reads one table is filed as a one-table question on that table) | 10 / 25 / 40% for easy / mixed / hard |
 | Document and table (`drafted-doc-and-table`) | A value the document states (a limit, a period, a rate) used in the query; its words are quoted and found word for word in the passage; the question must not give the value away. With nothing natural in common, the model writes a table-only question instead | 30% when documents are chosen too |
 | Cannot answer (`drafted-not-in-table`) | A plausible question no chosen table can answer (a missing column or period) | 10% when "not in the document" is ticked |
 

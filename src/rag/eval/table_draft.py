@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -337,6 +338,8 @@ class TableDrafter:
             if seconds is None:
                 out.notes.append("The second query could not be read for one batch: those questions are kept "
                                  "unchecked.")
+                for it in kept:
+                    it["_checked"] = False
             else:
                 good = []
                 for n, it in enumerate(kept, 1):
@@ -377,6 +380,10 @@ class TableDrafter:
         if len(rows) > MAX_ROWS or len(cols) > MAX_COLS or res.get("truncated"):
             return "the answer has too many values to check"
         it.update(_sql=sql, _rows=rows, _cols=cols)
+        if job.kind == "join":  # a join question whose query reads one table is a one-table question on that table
+            used = [t for t in job.tables if re.search(rf"(?<!\w){re.escape(t.name)}(?!\w)", sql, re.IGNORECASE)]
+            if len(used) == 1:
+                it.update(_kind="table", _tables=used)
         return ""
 
     def _system(self, job: TableJob, opts: Options) -> str:
@@ -429,10 +436,11 @@ class TableDrafter:
 
     def finalize(self, raw: dict[str, Any], kind: str, job: TableJob, qid: str,
                  opts: Options) -> dict[str, Any] | None:
-        files = list(dict.fromkeys(t.file for t in job.tables))
+        used: list[Table] = raw.get("_tables") or list(job.tables)
+        files = list(dict.fromkeys(t.file for t in used))
         if kind == "mixed" and job.unit:  # (a "mixed" job's question on the table alone arrives as kind "table")
             files = [job.unit.file, *files]
-        labels = ", ".join(t.label for t in job.tables) + (f" + {job.unit.file} ({job.unit.label})"
+        labels = ", ".join(t.label for t in used) + (f" + {job.unit.file} ({job.unit.label})"
                                                          if kind == "mixed" and job.unit else "")
         base: dict[str, Any] = {"id": qid, "group": GROUPS[kind], "question": str(raw["question"]).strip()[:500],
                                 "source": " | ".join(files)[:240], "pages": [], "status": "pending"}
@@ -440,12 +448,12 @@ class TableDrafter:
             base |= {"kind": "abstain", "expected": ("The tables cannot answer this: "
                                                      + str(raw.get("missing", "")).strip())[:500],
                      "notes": f"Drafted from: {labels} ({opts.complexity}"
-                              + (", checked" if opts.check else ", not double-checked") + ")"}
+                              + f", {draft.checked_note(raw, opts, 'checked')})"}
         else:
             base |= {"kind": "facts", "expected": answer_text(raw["_cols"], raw["_rows"]),
                      "must_include": key_facts(raw["_rows"]),
                      "notes": (f"Drafted from: {labels} ({opts.complexity}; the answer was computed by running "
-                               + ("this query, checked" if opts.check else "this query, not double-checked")
+                               + f"this query, {draft.checked_note(raw, opts, 'checked')}"
                                + f"): {raw['_sql']}")[:2000]}
             if kind == "mixed":
                 base["evidence"] = draft._quotes(raw)

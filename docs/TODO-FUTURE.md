@@ -689,17 +689,17 @@ reviewer, P = plausible (not fully verified).
 
 ### Question writers, trace and parse check (reviewer 4)
 
-- [ ] Q1 (C) A draft kept because its check reply could not be read is still stored as "answer-back checked" /
+- [x] Q1 (fixed 2026-12-15 with a test: the note follows what happened) (C) A draft kept because its check reply could not be read is still stored as "answer-back checked" /
   "this query, checked" (the note is built from the option, not from what happened).
 - [x] Q2 (fixed 2026-12-14 with a test) (C) Duplicate test: two questions that differ only in a number ("in 2023?" / "in 2024?") count as the same
   and the second is dropped.
-- [ ] Q3 (C) Where questions are drafted from: slots are shifted half a step, so the first passages of a file are
+- [x] Q3 (fixed 2026-12-15 with a test: even steps from the start) (C) Where questions are drafted from: slots are shifted half a step, so the first passages of a file are
   never drafted from and the last is over-picked.
-- [ ] Q4 (the `null` quote stored as "None" was fixed 2026-12-14; the unchecked quote is still open) A facts draft stores the model's quote without checking it is in the text; a `null` in the quote list
+- [x] Q4 (the `null` quote stored as "None" was fixed 2026-12-14; the unchecked quote fixed 2026-12-15 with a test) A facts draft stores the model's quote without checking it is in the text; a `null` in the quote list
   is stored as the quote "None".
-- [ ] Q5 (C/P) A two-quote answer keeps only the first quote's pages, so citing the second quote's page is marked a
+- [x] Q5 (fixed 2026-12-15 with a test: every quote's pages) (C/P) A two-quote answer keeps only the first quote's pages, so citing the second quote's page is marked a
   wrong page.
-- [ ] Q6 (C) A "join" draft whose query uses one table keeps kind "join" and both files as its source, so a right
+- [x] Q6 (fixed 2026-12-15 with a test: filed as a one-table question) (C) A "join" draft whose query uses one table keeps kind "join" and both files as its source, so a right
   one-table answer fails "cited the right files".
 - [x] Q7 (fixed 2026-12-14 with a test) (C) Importing a set: a lone string for `rubric`, `mistakes`, `never` or `pages` is split into letters.
 - [x] Q8 (fixed 2026-12-14 with a test) (C) Grounding by plain substring: key fact "5 days" is found in "45 days", "12" in "2012".

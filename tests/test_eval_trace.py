@@ -139,20 +139,18 @@ def test_evidence_quotes_survive_saving_a_question() -> None:
     assert "evidence" not in question_dict(q())  # no empty field on questions that have none
 
 
-def test_a_drafted_question_keeps_the_quote_its_grounding_check_verified(monkeypatch: Any) -> None:
-    import rag.eval.draft as draft_mod
+def test_a_drafted_question_keeps_the_quote_its_grounding_check_verified() -> None:
+    from rag.eval.draft import Job, Options, Piece, Unit
 
-    class Job:
-        units = ()
-
-    class Opts:
-        complexity, check = "mixed", True
-
+    text = "Physical goods may be returned within 45 days of delivery for a full refund."
+    job = Job("facts", 1, [Unit("refunds-2026.md", "Returns", [Piece(text, 1, 1, "Returns")])])
     raw = {"question": "How long for physical goods?", "expected": "45 days", "must_include": [["45 days"]],
            "evidence": "returned within 45 days of delivery"}
-    monkeypatch.setattr(draft_mod, "_pages", lambda raw, job: ("refunds-2026.md", [1]))
-    out = finalize(raw, "facts", Job(), "d-1", Opts())  # type: ignore[arg-type]
+    out = finalize(raw, "facts", job, "d-1", Options(check=True))
     assert out is not None and out["evidence"] == ["returned within 45 days of delivery"]
+    raw["evidence"] = "sent back inside 45 days"  # reworded: not in the text, so not kept for the trace to follow
+    out = finalize(raw, "facts", job, "d-1", Options(check=True))
+    assert out is not None and not out.get("evidence")
 
 
 def test_lines_a_read_showed_map_to_the_chunks_that_hold_them() -> None:

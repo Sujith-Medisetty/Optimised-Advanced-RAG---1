@@ -209,8 +209,10 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
         counts = [1 + c for c in largest_remainder(n - len(units), [math.sqrt(len(u.text)) for u in units])]
         slots = [i for i, c in enumerate(counts) for _ in range(c)]
     else:
+        # one slot per even step, at the same offset in each step: the first passages can be picked, and no slot
+        # runs past the end (a half-step shift left the start out and piled the overflow on the last passage)
         start = opts.seed % max(1, len(units) // n)
-        slots = [min(len(units) - 1, int((i + 0.5) * len(units) / n) + start) for i in range(n)]
+        slots = [min(len(units) - 1, int(i * len(units) / n) + start) for i in range(n)]
     slots = [min(s, len(units) - 1) for s in slots]
     # 2. what kind of question each slot is
     per_kind = largest_remainder(len(slots), [SHARES[k] for k in kinds])
@@ -577,11 +579,15 @@ def _grounded(item: dict[str, Any], kind: str, text_n: str) -> bool:
     return bool(quotes) and all(contains(text_n, q) for q in quotes) and bool(item.get("rubric"))
 
 
+def _found_quotes(item: dict[str, Any], job: Job) -> list[str]:
+    """The model's quotes that really are in the text. A facts draft's quote is not checked when it is written, and
+    a reworded one would find no page and make the evidence trace report the evidence lost."""
+    return [q for q in _quotes(item) if any(contains(p.text, q) for u in job.units for p in u.pieces)]
+
+
 def _phrases(item: dict[str, Any], job: Job) -> list[str]:
-    """What the pages are looked up by: the quotes that really are in the text, else the required facts. A facts
-    draft's quote is not checked when it is written, and a reworded one would find no page at all."""
-    quotes = [q for q in _quotes(item) if any(contains(p.text, q) for u in job.units for p in u.pieces)]
-    return quotes or [g[0] for g in _groups(item) if g]
+    """What the pages are looked up by: the quotes that really are in the text, else the required facts."""
+    return _found_quotes(item, job) or [g[0] for g in _groups(item) if g]
 
 
 def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
@@ -689,10 +695,14 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
                 if why:
                     out.dropped[why] += 1
                 else:
+                    # confirmed only when the comparison was read (a "not in the document" item needs no comparison)
+                    it["_checked"] = job.kind == "abstain" or agrees is not None
                     good.append(it)
             kept = good
         else:
             out.notes.append("The answer-back check could not be read for one batch: those questions are unchecked.")
+            for it in kept:
+                it["_checked"] = False
     elif opts.check:
         step()
         step()
@@ -701,17 +711,26 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
     return out
 
 
+def checked_note(raw: dict[str, Any], opts: Options, done: str) -> str:
+    """What the note says about the check: what happened to this question, not what was asked for. A question kept
+    because the check reply could not be read is "not double-checked (the check could not be read)"."""
+    if not opts.check:
+        return "not double-checked"
+    return done if raw.get("_checked", True) else "not double-checked (the check could not be read)"
+
+
 def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) -> dict[str, Any] | None:
     """A drafted item as a pending question in the set's own format (None when it does not validate)."""
     file, pages = _pages(raw, job)
     refs = _refs(raw, job) if kind != "abstain" else []
+    if len(refs) == 1:  # one file: the pages of every quote, not only the first one's
+        file, pages = refs[0]
     section = " + ".join(dict.fromkeys(u.label for u in job.units))[:160]
     base: dict[str, Any] = {
         "id": qid, "group": GROUPS[kind], "question": str(raw["question"]).strip()[:500], "kind": kind,
         "expected": str(raw.get("expected", ""))[:500], "status": "pending", "source": file[:120], "pages": pages,
-        "evidence": raw.get("evidence", ""),  # the quote(s) the grounding check verified: the trace follows them
-        "notes": f"Drafted from: {section} ({opts.complexity}"
-                 + (", answer-back checked" if opts.check else ", not double-checked") + ")"}
+        "evidence": _found_quotes(raw, job),  # only quotes that are in the text: the evidence trace follows them
+        "notes": f"Drafted from: {section} ({opts.complexity}, {checked_note(raw, opts, 'answer-back checked')})"}
     if len(refs) > 1:  # an answer from several documents: name them all, with the pages in each
         base["source"] = " | ".join(f for f, _ in refs)[:240]
         base["page_refs"] = [{"source": f, "pages": p} for f, p in refs]
@@ -1034,7 +1053,7 @@ def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit
             q["group"] = RAGAS_GROUPS[hops]
             q["notes"] = (f"Drafted by RAGAS ({sample.get('synthesizer') or hops + '-hop'}) from: "
                           + " + ".join(dict.fromkeys(u.label for u in job.units))[:160]
-                          + (", answer-back checked" if opts.check else ", not double-checked"))[:500]
+                          + f", {checked_note(got['raw'], opts, 'answer-back checked')}")[:500]
             taken_ids.add(qid)
             texts.append(str(q["question"]))
             total.drafted.append(q)

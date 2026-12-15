@@ -119,7 +119,7 @@ def test_fewer_questions_than_sections_are_spread_evenly_and_a_repeat_draft_star
     first, _ = plan(units, Options(n=4, complexity="easy", kinds=("facts",), seed=0))
     again, _ = plan(units, Options(n=4, complexity="easy", kinds=("facts",), seed=1))
     pick = lambda jobs: sorted(units.index(j.units[0]) for j in jobs)  # noqa: E731
-    assert pick(first) == [1, 4, 7, 10] and pick(again) == [2, 5, 8, 11] and pick(first) != pick(again)
+    assert pick(first) == [0, 3, 6, 9] and pick(again) == [1, 4, 7, 10] and pick(first) != pick(again)
 
 
 def test_a_short_text_is_not_asked_for_more_than_it_can_support_and_the_cap_is_fifty() -> None:
@@ -416,3 +416,63 @@ def test_a_number_is_matched_whole_and_questions_that_differ_in_a_number_are_not
     assert similar("How many orders were placed in 2023?", "how many orders were placed in  2023?")
     assert _quotes(["a quote", None]) == ("a quote",)
 
+
+
+def test_drafting_slots_cover_the_start_of_a_file_and_never_pile_on_the_last_passage() -> None:
+    """Q3: with fewer questions than passages, the slots are even steps from the file's start."""
+    from rag.eval import draft
+
+    units = [draft.Unit("f.md", f"S{i}", [draft.Piece(f"Passage {i} " + "word " * 200, 1, 1, f"S{i}")])
+             for i in range(20)]
+    seen: set[int] = set()
+    for seed in range(8):
+        jobs, _ = draft.plan(units, draft.Options(n=5, seed=seed, complexity="easy", kinds=("facts",), check=False))
+        idx = sorted(units.index(j.units[0]) for j in jobs for _ in range(j.k))
+        assert len(idx) == 5
+        seen.update(idx)
+        assert idx.count(19) <= 1, f"seed {seed}: the last passage is picked more than once {idx}"
+    assert 0 in seen and 1 in seen, "the first passages of a file can be drafted from"
+
+
+def test_a_draft_kept_because_its_check_could_not_be_read_is_not_labelled_checked() -> None:
+    """Q1: the note says what happened to the question, not what was asked for."""
+    from rag.eval.draft import _CHECK, finalize
+
+    text = "The delivery limit for orchids is 45 days from the order date, as the supply rules say."
+    question = {"question": "How long can an orchid delivery take?", "expected": "45 days.",
+                "must_include": [["45 days"]], "evidence": "The delivery limit for orchids is 45 days"}
+
+    def run(check_reply: str) -> str:
+        def ask(system: str, prompt: str) -> str:
+            return check_reply if system == _CHECK else json.dumps([question])
+
+        job = Job("facts", 1, [Unit("f.pdf", "S", [Piece(text, 1, 1, "S")])])
+        res = process(ask, job, Options(check=True), [], lambda: None)
+        assert len(res.drafted) == 1, res.dropped
+        d = res.drafted[0]
+        q = finalize(d["raw"], d["kind"], d["job"], "q1", Options(check=True))
+        assert q is not None
+        return str(q["notes"])
+
+    assert "not double-checked (the check could not be read)" in run("this is not a list")
+    assert "answer-back checked" not in run("this is not a list")
+
+
+def test_a_drafts_stored_quotes_are_in_the_text_and_its_pages_cover_every_quote() -> None:
+    """Q4: a reworded quote is not stored (the evidence trace would call the evidence lost). Q5: a one-file answer
+    with two quotes keeps both quotes' pages, so citing the second quote's page is not a wrong page."""
+    from rag.eval.draft import finalize
+
+    p1 = Piece("The delivery limit for orchids is 45 days from the order date. " + FILLER, 3, 3, "A")
+    p2 = Piece("Late orchid deliveries are refunded within 10 days of the claim. " + FILLER, 9, 9, "B")
+    job = Job("facts", 1, [Unit("rules.pdf", "A", [p1]), Unit("rules.pdf", "B", [p2])])
+    raw = {"question": "How long can an orchid delivery take, and how fast is a late one refunded?",
+           "expected": "45 days; refunded within 10 days.", "must_include": [["45 days"], ["10 days"]],
+           "evidence": ["The delivery limit for orchids is 45 days",
+                        "Late orchid deliveries are refunded within 10 days",
+                        "orchids may take up to forty-five days"]}  # the last one is reworded: not in the text
+    q = finalize(raw, "facts", job, "q1", Options(check=False))
+    assert q is not None
+    assert q["evidence"] == ["The delivery limit for orchids is 45 days",
+                             "Late orchid deliveries are refunded within 10 days"]
+    assert q["source"] == "rules.pdf" and 3 in q["pages"] and 9 in q["pages"]

@@ -266,3 +266,22 @@ def test_documents_and_tables_chosen_together_share_the_questions_in_one_run(tmp
                                               (None, "none"), ("gold", "gold")])
 def test_result_values_are_written_the_way_an_answer_would(value: Any, shown: str) -> None:
     assert fmt(value) == shown
+
+
+def test_a_join_draft_whose_query_reads_one_table_is_a_one_table_question(tmp_path: Path) -> None:
+    """Q6: kept as a join it named both files, so a right one-table answer failed "cited the right files"."""
+    tabs = [by_name(make_tables(tmp_path), n) for n in ("orders", "customers")]
+    writer = Writer([{"question": "How many orders were paid in euros according to the orders file?",
+                      "sql": "SELECT count(*) FROM orders WHERE currency = 'EUR'"}])
+
+    def write(system: str, prompt: str) -> str:  # only the join job writes it (the prompt allows one table)
+        first = not system.startswith("You answer test questions about spreadsheets with SQL")
+        return "[]" if first and "needs BOTH tables" not in system else writer(system, prompt)
+
+    d = TableDrafter(tabs, runner(tmp_path))
+    opts = Options(n=2, complexity="hard", kinds=("facts",))
+    assert "join" in [j.kind for j in d.plan(opts)[0]]
+    res = draft_set(write, [], opts, [], drafter=d, workers=1)
+    one = [q for q in res.drafted if q["question"].startswith("How many orders were paid in euros")]
+    assert one and all(q["group"] == "drafted-table" and q["source"] == "orders.csv" for q in one)
+    assert not any(q["group"] == "drafted-join" for q in res.drafted)
