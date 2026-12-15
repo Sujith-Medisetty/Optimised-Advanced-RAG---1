@@ -761,3 +761,18 @@ def test_the_page_is_always_rechecked_so_a_new_version_shows_but_hashed_files_ar
     page = c.get("/")
     if page.status_code == 200 and "text/html" in page.headers["content-type"]:  # only when the web app is built
         assert page.headers["cache-control"] == "no-cache"
+
+
+def test_one_files_pipeline_runs_are_found_however_old(stack: Any) -> None:
+    """"See its pipeline" asks for one file's runs: they are found even when newer runs of other files fill the list."""
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    old_id = upload(alice, ctx, "old.md", "# Old\n\nThe old file.\n")["id"]
+    for i in range(3):
+        upload(alice, ctx, f"new{i}.md", f"# New {i}\n\nFile {i}.\n")
+    newest = alice.get("/api/pipeline/runs?limit=2").json()["runs"]
+    assert old_id not in {r["upload_id"] for r in newest}
+    own = alice.get(f"/api/pipeline/runs?limit=2&upload_id={old_id}").json()
+    assert own["runs"] and {r["upload_id"] for r in own["runs"]} == {old_id}
+    assert own["counts"]["running"] == 0, "the counts are still everyone's"
+    assert as_user(stack, "bob").get(f"/api/pipeline/runs?upload_id={old_id}").json()["runs"] == [], "never another's"

@@ -859,20 +859,23 @@ def register(api: FastAPI) -> None:
         return {"lanes": BLUEPRINT}
 
     @api.get("/api/pipeline/runs")
-    def pipeline_runs(request: Request, limit: int = 60, user: User = Depends(current_user)) -> dict[str, Any]:
+    def pipeline_runs(request: Request, limit: int = 60, upload_id: str | None = None,
+                      user: User = Depends(current_user)) -> dict[str, Any]:
+        """The newest runs the person may see (or one file's, however old: "See its pipeline"), and the counts."""
         c = ctx_of(request)
         visible_uploads = {r["id"]: r for r in c.db.uploads() if can_see(r, user)}
-        out = []
-        for r in c.db.runs(500):
-            up = visible_uploads.get(r["upload_id"])
-            if up is None:
-                continue
-            out.append({**r, "space": up["space"]})
+
+        def visible(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [{**r, "space": visible_uploads[r["upload_id"]]["space"]} for r in rows
+                    if r["upload_id"] in visible_uploads]
+
+        out = visible(c.db.runs(500))
         recent = [r for r in out if (r["created"] or 0) > time.time() - 86400]
         counts = {s: sum(r["status"] == s for r in out) for s in ("running", "queued")}
         counts["succeeded"] = sum(r["status"] == "success" for r in recent)
         counts["failed"] = sum(r["status"] == "failed" for r in recent)
-        return {"runs": out[: max(1, min(limit, 200))], "counts": counts}
+        listed = visible(c.db.runs(200, upload_id)) if upload_id else out
+        return {"runs": listed[: max(1, min(limit, 200))], "counts": counts}
 
     def checkable_doc(c: Ctx, upload_id: str, user: User) -> DocMeta:
         rec = c.db.upload(upload_id)

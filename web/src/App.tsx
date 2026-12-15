@@ -6,7 +6,7 @@ import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
 import type { Conversation, Me, Overview } from "./types";
-import { Button, Dialog, Spinner, cx, ease, spring, useToast } from "./ui";
+import { Button, Dialog, PageGuard, Spinner, cx, ease, spring, useToast } from "./ui";
 
 // Pages other than the chat are separate bundles, so the first screen arrives sooner. Once it is up, every page's code
 // is fetched in the background (preloadPages), so opening a page never waits for its code.
@@ -92,7 +92,8 @@ export default function App() {
     void loadConvs();
   }
   async function removeConv(c: Conversation) {
-    await api(`/api/conversations/${c.id}`, { method: "DELETE" }).catch(() => {});
+    try { await api(`/api/conversations/${c.id}`, { method: "DELETE" }); }
+    catch (e) { toast("bad", `The chat was not deleted: ${e instanceof Error ? e.message : "try again"}`); return; }
     if (route.view === "chat" && route.arg === c.id) go("chat");
     void loadConvs();
   }
@@ -198,6 +199,7 @@ export default function App() {
           <div className="flex-1 min-h-0 relative">
             <AnimatePresence initial={false}>
               <motion.div key={route.view} className="absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0 } }} transition={{ duration: 0.14, ease: "easeOut" }}>
+                <PageGuard key={route.view /* not the chat id: a new chat gets its id while its first answer streams */}>
                 <Suspense fallback={<div className="h-full grid place-items-center appear-late"><Spinner /></div>}>
                 {route.view === "chat" && <Chat me={me} overview={overview} convId={route.arg} title={convs.find((c) => c.id === route.arg)?.title ?? null} onConv={(id) => go("chat", id)} onNew={() => go("chat")} onDelete={() => { const c = convs.find((x) => x.id === route.arg); if (c) void removeConv(c); else go("chat"); }} onConvsChanged={() => void loadConvs()} onNaming={startNaming} onTitle={gotTitle} go={(v) => go(v)} />}
                 {route.view === "sources" && <SourcesPage me={me} overview={overview} reloadOverview={() => void loadOverview()} go={(v, a) => go(v, a)} />}
@@ -209,6 +211,7 @@ export default function App() {
                 {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={() => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; }} />}
                 {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
                 </Suspense>
+                </PageGuard>
               </motion.div>
             </AnimatePresence>
           </div>

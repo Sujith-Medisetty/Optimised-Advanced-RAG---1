@@ -346,8 +346,13 @@ class AppDB:
         d["summary"] = json.loads(d["summary"])
         return d
 
-    def runs(self, limit: int = 100) -> list[dict[str, Any]]:
-        return [self._run_row(r) for r in self._all("SELECT * FROM runs ORDER BY created DESC LIMIT ?", (limit,))]
+    def runs(self, limit: int = 100, upload_id: str | None = None) -> list[dict[str, Any]]:
+        """The newest runs, or the newest runs of one file."""
+        if upload_id is not None:
+            rows = self._all("SELECT * FROM runs WHERE upload_id = ? ORDER BY created DESC LIMIT ?", (upload_id, limit))
+        else:
+            rows = self._all("SELECT * FROM runs ORDER BY created DESC LIMIT ?", (limit,))
+        return [self._run_row(r) for r in rows]
 
     def run(self, rid: str) -> dict[str, Any] | None:
         r = self._one("SELECT * FROM runs WHERE id = ?", (rid,))

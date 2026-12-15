@@ -979,7 +979,22 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   colour only (no ring or glow); drawn checkboxes and radios with a short tick animation; on/off settings as sliding
   switches (`class "switch"`). Motion is off when the system asks for reduced motion.
 - **Row and toolbar actions** are icon-only buttons. A global `TooltipLayer` (`web/src/ui.tsx`) shows any `title`,
-  `data-tip` or icon button's `aria-label` at once on hover or focus.
+  `data-tip` or icon button's `aria-label` at once on hover or focus, on a disabled button too (it keeps the pointer,
+  with a not-allowed cursor and no hover look), so a tooltip can say why it is off.
+- **A page that fails to draw** shows "This page could not be shown" with a Try again button (`PageGuard` in
+  `ui.tsx`); the menu and the other pages keep working.
+- **Errors are shown, not swallowed:** a chat that fails to load is cleared (never the last chat's messages under its
+  name); a failed chat delete, a failed first load of Sources or Pipeline (with Try again) and a failed file list in
+  Sets each say so.
+- **Chat:** New chat also clears a chat whose first message failed (it has no address yet). A citation clicked while
+  the answer is still being written opens the panel, which fills in as the sources arrive. When one attached file
+  fails to upload, nothing is asked: the question and its files come back, and the ones that did upload are removed
+  again, so trying again makes no copies.
+- **Add files:** after a partly failed upload, the failed files go back to the list with why they failed (removable),
+  and files added then show beside them.
+- **Pipeline:** "See its pipeline" asks for that one file's runs (`GET /api/pipeline/runs?upload_id=…`), however old,
+  and opens its newest. **Settings** loads a model list only when its provider, key or server address changes, and
+  shows only the newest request's reply.
 - **The Guide page** lists each part and section in its sidebar. A section with subsections has an arrow that opens or
   closes them; the section being read opens by itself. A click jumps straight to the heading (no scrolling through the
   sections in between), and the highlight holds still while it lands.

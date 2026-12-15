@@ -66,11 +66,12 @@ function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: bool
   const [space, setSpace] = useState<"company" | "personal">("personal");
   const [files, setFiles] = useState<File[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
+  const [failedWhy, setFailedWhy] = useState<Map<File, string>>(() => new Map());  // files left after a failed upload
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setFiles(initial); setPending([]); setBusy(false); setSpace(isAdmin ? "company" : "personal"); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setFiles(initial); setPending([]); setFailedWhy(new Map()); setBusy(false); setSpace(isAdmin ? "company" : "personal"); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = (list: FileList | File[]) => {
     const picked = Array.from(list);  // copy now: the input is cleared right after, which empties a live FileList
     setFiles((f) => [...f, ...picked]);
@@ -79,21 +80,22 @@ function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: bool
   async function start() {
     setBusy(true);
     setPending(files.map((f) => ({ name: f.name, pct: 0 })));
-    const bad = new Set<number>();
+    const bad = new Map<number, string>();
     await Promise.all(files.map(async (f, i) => {
       try {
         await uploadFile(f, space, (pct) => setPending((p) => p.map((x, j) => (j === i ? { ...x, pct } : x))));
         setPending((p) => p.map((x, j) => (j === i ? { ...x, pct: 100, done: true } : x)));
       } catch (e) {
-        bad.add(i);
         const msg = e instanceof ApiError ? e.message : "Upload failed";
+        bad.set(i, msg);
         setPending((p) => p.map((x, j) => (j === i ? { ...x, error: msg } : x)));
       }
     }));
     setBusy(false);
     onDone();
     // only the failed ones stay for another try: the others are uploaded, and a second upload would duplicate them
-    if (bad.size) { setFiles((fs) => fs.filter((_, i) => bad.has(i))); setPending((p) => p.filter((_, i) => bad.has(i))); }
+    // they go back to the list (removable, and files added now show beside them), each with why it failed
+    if (bad.size) { setFiles(files.filter((_, i) => bad.has(i))); setFailedWhy(new Map(files.flatMap((f, i) => (bad.has(i) ? [[f, bad.get(i)!] as const] : [])))); setPending([]); }
     if (!bad.size) { toast("ok", `${files.length} file${files.length > 1 ? "s" : ""} added. Follow the steps on the Pipeline page.`); onClose(); }
   }
 
@@ -114,12 +116,13 @@ function AddFiles({ open, onClose, me, initial, existing, onDone }: { open: bool
         <input ref={input} type="file" multiple hidden onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
       </div>
       <AnimatePresence initial={false}>
-        {(pending.length ? pending : files.map((f): Pending => ({ name: f.name, pct: 0 }))).map((p, i) => (
+        {(pending.length ? pending : files.map((f): Pending => ({ name: f.name, pct: 0, error: failedWhy.get(f) }))).map((p, i) => (
           <motion.div key={p.name + i} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={ease} className="overflow-hidden">
             <div className="mt-2 rounded-lg border border-line px-3 py-2 text-sm">
               <div className="flex justify-between gap-3 items-center"><span className="truncate">{p.name}</span>
                 {pending.length === 0 ? <button onClick={() => setFiles((f) => f.filter((_, j) => j !== i))} className="text-muted hover:text-fg cursor-pointer" aria-label={`Remove ${p.name}`}><X className="size-3.5" /></button>
                   : <span className={cx("text-xs", p.error ? "text-bad" : "text-muted")}>{p.error ?? (p.done ? "Uploaded" : `${p.pct}%`)}</span>}</div>
+              {pending.length === 0 && p.error && <p className="mt-1 text-xs text-bad">Not uploaded: {p.error}. Upload again, or remove it.</p>}
               {pending.length === 0 && sameName(existing, p.name, space).length > 0 && (
                 <p className="mt-1 text-xs text-warn">You already have a file with this name. This one is added as a separate file. To change the existing one, use Replace on it instead.</p>
               )}
@@ -152,7 +155,9 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   const [repl, setRepl] = useState<Doc | null>(null);
   const drag = useRef(0);
 
-  const load = useCallback(() => api<{ documents: Doc[] }>("/api/documents").then((r) => setDocs(r.documents)).catch(() => {}), []);
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);  // the first load failed: say so, not an endless placeholder
+  const load = useCallback(() => api<{ documents: Doc[] }>("/api/documents").then((r) => { setDocs(r.documents); setLoadFailed(null); })
+    .catch((e) => setLoadFailed(e instanceof Error ? e.message : "no reply")), []);
   useEffect(() => { void load(); }, [load]);
   usePoll(load, 1500, !!docs?.some((d) => d.status === "queued" || d.status === "indexing"));
   const failedCount = (docs ?? []).filter((d) => d.status === "failed" && (d.space === "personal" || isAdmin)).length;
@@ -259,7 +264,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
         <section className="mt-6" aria-label="Files">
             <h2 className="text-sm font-semibold mb-2.5 flex items-center gap-2">{q.trim() ? "File names" : "Files"} <span className="text-muted font-normal text-xs">{docs ? shown.length : ""}</span></h2>
             <Card className="overflow-hidden">
-              {docs === null ? <div className="p-4 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div> : shown.length === 0 ? (
+              {docs === null && loadFailed ? <div className="p-4 text-sm text-bad">Your files could not be loaded: {loadFailed}. <button className="underline cursor-pointer" onClick={() => void load()}>Try again</button></div> : docs === null ? <div className="p-4 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div> : shown.length === 0 ? (
                 <Empty icon={<FolderOpen className="size-5" />} title={q.trim() ? "No file has that name" : "No files here yet"} hint={q.trim() ? "The text above searches inside files too." : "Add a document or a table to start asking questions about it."} action={!q.trim() && <Button variant="primary" onClick={() => setAdding({ open: true, files: [] })}><Plus className="size-4" /> Add files</Button>} />
               ) : (
                 <ul className="divide-y divide-line">

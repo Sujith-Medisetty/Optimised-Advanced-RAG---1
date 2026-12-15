@@ -281,13 +281,15 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
   const [openIds, setOpenIds] = useState<Set<string>>(() => new Set());  // any number of runs can be open at once
   const autoOpened = useRef<Set<string>>(new Set());  // runs opened for the person once; never forced open again
   const [first, setFirst] = useState(true);
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);  // shown while nothing has loaded yet
 
   const toast = useToast();
   async function retryRun(run: Run) {
     try { await api(`/api/documents/${run.upload_id}/retry`, { method: "POST" }); toast("ok", `Trying ${run.filename} again`); void load(); }
     catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
   }
-  const load = useCallback(() => api<RunsResponse>("/api/pipeline/runs?limit=80").then((r) => { setData(r); setFirst(false); }).catch(() => {}), []);
+  // one file in focus: its own runs, however old (the newest 80 of everyone's may not hold them)
+  const load = useCallback(() => api<RunsResponse>(`/api/pipeline/runs?limit=80${focus ? `&upload_id=${encodeURIComponent(focus)}` : ""}`).then((r) => { setData(r); setFirst(false); setLoadFailed(null); }).catch((e) => setLoadFailed(e instanceof Error ? e.message : "no reply")), [focus]);
   useEffect(() => { void load(); api<{ lanes: Lane[] }>("/api/pipeline/blueprint").then((r) => setLanes(r.lanes)).catch(() => {}); }, [load]);
   const live = !!data && (data.counts.running > 0 || data.counts.queued > 0);
   usePoll(load, live ? 800 : 4000, tab === "runs");
@@ -297,12 +299,13 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
   // is changed by the refresh
   useEffect(() => {
     if (!data) return;
-    const add = data.runs.filter((r) => r.status === "running" && !autoOpened.current.has(r.id)).map((r) => r.id);
-    if (autoOpened.current.size === 0 && add.length === 0 && runs[0]) add.push(runs[0].id);
+    const add = runs.filter((r) => r.status === "running" && !autoOpened.current.has(r.id)).map((r) => r.id);
+    // the newest run on the first visit, or the focused file's newest when one file is in focus
+    if (add.length === 0 && runs[0] && (autoOpened.current.size === 0 || focus) && !autoOpened.current.has(runs[0].id)) add.push(runs[0].id);
     if (add.length === 0) return;
     add.forEach((id) => autoOpened.current.add(id));
     setOpenIds((s) => new Set([...s, ...add]));
-  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (id: string) => setOpenIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const c = data?.counts;
@@ -328,7 +331,7 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
                 {focus && <button onClick={clearFocus} className="inline-flex items-center gap-1.5 text-xs rounded-full bg-accentsoft text-accent px-2.5 h-7 cursor-pointer">One file only <X className="size-3" /></button>}
                 {live && <span className="text-xs text-accent inline-flex items-center gap-1.5"><Loader2 className="size-3 spin" /> Live</span>}
               </div>
-              {first ? <div className="mt-5 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px]" />)}</div> : runs.length === 0 ? (
+              {first && loadFailed ? <div className="mt-5 text-sm text-bad">The runs could not be loaded: {loadFailed}. <button className="underline cursor-pointer" onClick={() => void load()}>Try again</button></div> : first ? <div className="mt-5 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px]" />)}</div> : runs.length === 0 ? (
                 <Card className="mt-5"><Empty icon={<AlertTriangle className="size-5" />} title="No runs yet" hint="Add a file on the Sources page and its steps will appear here as they happen." /></Card>
               ) : (
                 <ul className="mt-5 space-y-3"><AnimatePresence initial={false}>{runs.map((r) => <RunCard key={r.id} run={r} open={openIds.has(r.id)} onToggle={() => toggle(r.id)} onRetry={(run) => void retryRun(run)} />)}</AnimatePresence></ul>

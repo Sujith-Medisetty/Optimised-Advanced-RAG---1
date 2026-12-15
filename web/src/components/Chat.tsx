@@ -2,7 +2,7 @@ import { ArrowUp, FileText, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
-import type { ChatMsg, Me, Overview, Source } from "../types";
+import type { ChatMsg, Me, Overview } from "../types";
 import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, tokenLine, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
@@ -32,7 +32,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<{ id: string; sources: Source[]; active: number | null } | null>(null);
+  const [panel, setPanel] = useState<{ id: string; active: number | null } | null>(null);  // sources read live from the message
   const abort = useRef<AbortController | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -86,7 +86,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
           })
           .finally(() => { if (abort.current === ctl) { abort.current = null; setBusy(false); onConvsChanged(); } });
       })
-      .catch((e) => { if (current) toast("bad", e.message); });
+      .catch((e) => { if (current) { setMsgs([]); toast("bad", `This chat could not be opened: ${e.message}`); } });  // never the last chat's messages under this one's name
     return () => { current = false; };
   }, [convId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -151,7 +151,18 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       let ids: string[] = [];
       if (picked.length) {  // attached files are added to the person's own files first, then the question is asked
         patch(aid, (m) => ({ ...m, note: `Uploading ${picked.length > 1 ? `${picked.length} files` : picked[0].name}…` }));
-        const docs = await Promise.all(picked.map((f) => uploadFile(f, "personal", () => {})));
+        const got = await Promise.allSettled(picked.map((f) => uploadFile(f, "personal", () => {})));
+        const docs = got.flatMap((g) => (g.status === "fulfilled" ? [g.value] : []));
+        const failed = got.findIndex((g) => g.status === "rejected");
+        if (failed >= 0) {  // nothing is asked: the question and its files come back, so trying again makes no copies
+          await Promise.allSettled(docs.map((d) => api(`/api/documents/${d.id}`, { method: "DELETE" })));
+          setMsgs((all) => all.filter((m) => m.id !== uidMsg && m.id !== aid));
+          setInput(question);
+          setFiles(picked);
+          const why = (got[failed] as PromiseRejectedResult).reason;
+          toast("bad", `${picked[failed].name} could not be uploaded${why instanceof Error ? `: ${why.message}` : ""}. Nothing was asked.`);
+          return;
+        }
         ids = docs.map((d) => d.id);
         setMsgs((all) => all.map((m) => (m.id === uidMsg ? { ...m, attachments: docs.map((d) => ({ id: d.id, filename: d.filename })) } : m)));
       }
@@ -170,7 +181,8 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(input); }
   };
   const stop = () => { if (convId) void api(`/api/conversations/${convId}/stop`, { method: "POST" }).catch(() => {}); abort.current?.abort(); };
-  const cite = (m: ChatMsg, n: number) => setPanel({ id: m.id, sources: m.sources ?? [], active: n });
+  const cite = (m: ChatMsg, n: number) => setPanel({ id: m.id, active: n });
+  const panelSources = panel ? (msgs.find((m) => m.id === panel.id)?.sources ?? []) : [];  // fills in as the answer streams
   const empty = msgs.length === 0;
 
   return (
@@ -183,7 +195,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
                 <span className="text-sm text-muted truncate">{title ?? "New chat"}</span>
                 <div className="flex items-center gap-1 shrink-0">
                   <SessionMeter msgs={msgs} budget={me.context_budget} />
-                  <Button size="sm" variant="ghost" onClick={() => { abort.current?.abort(); onNew(); }}><Plus className="size-4" /> New chat</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { abort.current?.abort(); if (!convId) { setMsgs([]); setBusy(false); setPanel(null); } onNew(); }}><Plus className="size-4" /> New chat</Button>
                   {convId && <Button size="sm" variant="ghost" className="hover:!text-bad" onClick={() => { abort.current?.abort(); onDelete(); }} aria-label="Delete this chat"><Trash2 className="size-4" /> Delete chat</Button>}
                 </div>
               </div>
@@ -255,7 +267,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       <AnimatePresence initial={false}>
         {panel && (
           <motion.div key="panel" initial={{ width: 0, opacity: 0 }} animate={{ width: "min(420px, 100vw)", opacity: 1 }} exit={{ width: 0, opacity: 0 }} transition={spring} className="shrink-0 overflow-hidden max-lg:absolute max-lg:right-0 max-lg:inset-y-0 max-lg:z-20 max-lg:bg-bg">
-            <div className="w-[min(420px,100vw)] h-full"><Sources key={panel.id} sources={panel.sources} active={panel.active} onClose={() => setPanel(null)} /></div>
+            <div className="w-[min(420px,100vw)] h-full"><Sources key={panel.id} sources={panelSources} active={panel.active} onClose={() => setPanel(null)} /></div>
           </motion.div>
         )}
       </AnimatePresence>

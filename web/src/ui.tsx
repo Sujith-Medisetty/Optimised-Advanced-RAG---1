@@ -1,6 +1,6 @@
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.8 } as const;
@@ -38,15 +38,37 @@ export const fmtCost = (c: number | null | undefined) => (c == null ? null : c <
 
 type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart"> & { variant?: "primary" | "ghost" | "outline" | "danger"; size?: "sm" | "md" | "icon" };
 export function Button({ variant = "outline", size = "md", className, ...p }: BtnProps) {
-  const base = "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-150 disabled:opacity-45 disabled:pointer-events-none cursor-pointer select-none whitespace-nowrap";
+  const base = "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-150 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed select-none whitespace-nowrap";
   const sizes = { sm: "h-8 px-3 text-[13px]", md: "h-9 px-3.5 text-sm", icon: "size-8 text-sm" }[size];
   const v = {
-    primary: "bg-accent text-accentfg hover:brightness-110 shadow-sm",
-    outline: "border border-line bg-surface hover:bg-surface2 hover:border-linestrong",
-    ghost: "text-muted hover:bg-surface2 hover:text-fg",
-    danger: "border border-line bg-surface text-bad hover:bg-badsoft",
+    // hover only when enabled: a disabled button still gets the pointer, so its tooltip can say why it is off
+    primary: "bg-accent text-accentfg enabled:hover:brightness-110 shadow-sm",
+    outline: "border border-line bg-surface enabled:hover:bg-surface2 enabled:hover:border-linestrong",
+    ghost: "text-muted enabled:hover:bg-surface2 enabled:hover:text-fg",
+    danger: "border border-line bg-surface text-bad enabled:hover:bg-badsoft",
   }[variant];
-  return <motion.button whileTap={{ scale: 0.97 }} transition={{ duration: 0.1 }} className={cx(base, sizes, v, className)} {...p} />;
+  return <motion.button whileTap={p.disabled ? undefined : { scale: 0.97 }} transition={{ duration: 0.1 }} className={cx(base, sizes, v, className)} {...p} />;
+}
+
+/** Catches an error while drawing one page, so the rest of the app (menu, other pages) keeps working. Keyed by the
+ * page: moving to another page, or "Try again", draws it afresh. */
+export class PageGuard extends Component<{ children: ReactNode }, { failed: string | null }> {
+  state = { failed: null as string | null };
+  static getDerivedStateFromError(err: unknown) { return { failed: err instanceof Error ? err.message : String(err) }; }
+  componentDidCatch(err: unknown) { console.error("this page could not be shown", err); }
+  render() {
+    if (this.state.failed === null) return this.props.children;
+    return (
+      <div className="h-full grid place-items-center p-6">
+        <div className="max-w-md text-center space-y-3">
+          <AlertCircle className="size-6 text-bad mx-auto" />
+          <p className="text-sm">This page could not be shown. The rest of the app still works.</p>
+          <p className="text-xs text-muted break-words">{this.state.failed}</p>
+          <Button size="sm" onClick={() => this.setState({ failed: null })}>Try again</Button>
+        </div>
+      </div>
+    );
+  }
 }
 
 export function Spinner({ className }: { className?: string }) {

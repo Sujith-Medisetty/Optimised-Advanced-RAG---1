@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import type { Me, SettingItem, SettingsView } from "../types";
 import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
@@ -122,12 +122,17 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       sig: [judgeOwnKey, judgeProvider, typedKey("judge_api_key") ?? "", urlOf("judge_base_url"), provider, typedKey("api_key") ?? "", urlOf("base_url")].join("|"),
     },
   };
+  const asked = useRef<Record<Conn, number>>({ answer: 0, judge: 0 });  // only the newest request's reply is shown
+  const listedFor = useRef<Record<Conn, string>>({ answer: "", judge: "" });  // the connection each list was loaded for
   const fetchModels = useCallback(async (which: Conn, body: Record<string, unknown>) => {
+    const n = ++asked.current[which];
     setModels((m) => ({ ...m, [which]: { list: [], loading: true, error: "" } })); // never show the old list meanwhile
     try {
       const r = await api<{ models: string[] }>("/api/settings/models", { method: "POST", json: body });
+      if (asked.current[which] !== n) return;  // a slower reply for an earlier key or address
       setModels((m) => ({ ...m, [which]: { list: r.models, loading: false, error: r.models.length ? "" : "the provider listed no models" } }));
     } catch (e) {
+      if (asked.current[which] !== n) return;
       setModels((m) => ({ ...m, [which]: { list: [], loading: false, error: e instanceof Error ? e.message : "could not list them" } }));
     }
   }, []);
@@ -136,14 +141,16 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const judgeSig = conn.judge.ready ? conn.judge.sig : "";
   useEffect(() => {
     if (!view) return;
-    if (!answerSig) { setModels((m) => ({ ...m, answer: EMPTY_LIST })); return; } // no key or URL: no list
-    const t = setTimeout(() => void fetchModels("answer", conn.answer.body), 600);
+    if (!answerSig) { listedFor.current.answer = ""; setModels((m) => ({ ...m, answer: EMPTY_LIST })); return; } // no key or URL: no list
+    if (listedFor.current.answer === answerSig) return;  // saving something else does not load the list again
+    const t = setTimeout(() => { listedFor.current.answer = answerSig; void fetchModels("answer", conn.answer.body); }, 600);
     return () => clearTimeout(t);
   }, [view, answerSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!view) return;
-    if (!judgeSig) { setModels((m) => ({ ...m, judge: EMPTY_LIST })); return; }
-    const t = setTimeout(() => void fetchModels("judge", conn.judge.body), 600);
+    if (!judgeSig) { listedFor.current.judge = ""; setModels((m) => ({ ...m, judge: EMPTY_LIST })); return; }
+    if (listedFor.current.judge === judgeSig) return;
+    const t = setTimeout(() => { listedFor.current.judge = judgeSig; void fetchModels("judge", conn.judge.body); }, 600);
     return () => clearTimeout(t);
   }, [view, judgeSig]); // eslint-disable-line react-hooks/exhaustive-deps
 

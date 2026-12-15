@@ -192,7 +192,7 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");  // (a hook: above the early return below)
-  const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch(() => ({ files: [] as DocFile[] })); setMake({ name: "", docs, files: o.files }); };
+  const begin = async (docs: string[]) => { const o = await api<{ files: DocFile[] }>("/api/evals/options").catch((e) => { toast("bad", `The file list could not be loaded: ${e instanceof Error ? e.message : "no reply"}`); return { files: [] as DocFile[] }; }); setMake({ name: "", docs, files: o.files }); };
   useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (startNew) { setOpen(null); begin(startNew); clearStartNew(); } }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
