@@ -185,7 +185,8 @@ def search_config(s: Settings) -> SearchConfig:
     return SearchConfig(
         candidates=s.search_candidates, fuse_k=s.search_fuse_k, dense_weight=s.search_dense_weight,
         sparse_weight=s.search_sparse_weight, rerank_candidates=s.search_rerank_candidates, top_k=s.search_top_k,
-        expand=s.search_expand, group_duplicates=s.search_group_duplicates, min_rerank_score=s.search_min_rerank_score,
+        keep_share=s.search_keep_percent / 100, min_results=s.search_min_results, expand=s.search_expand,
+        group_duplicates=s.search_group_duplicates, min_rerank_score=s.search_min_rerank_score,
     )
 
 

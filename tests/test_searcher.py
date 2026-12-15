@@ -227,3 +227,39 @@ def test_a_neighbour_from_an_unfinished_update_is_not_attached_as_context(stack)
                       saved=lambda pairs: {c for _, c in pairs if c != nxt.chunk_id})
     again = hidden.search("Paragraph 20 talks about subject 220", top_k=1).results[0]
     assert again.chunk_id == hit.chunk_id and nxt.text not in again.context_after
+
+
+class _Scores:
+    """A reranker that gives the pool's passages fixed scores, in pool order (the rest score 0.01)."""
+
+    def __init__(self, scores: list[float]) -> None:
+        self.scores = scores
+
+    def rerank(self, query: str, candidates: list[str], top_n: int) -> list[tuple[int, float]]:
+        got = [(i, self.scores[i] if i < len(self.scores) else 0.01) for i in range(len(candidates))]
+        return sorted(got, key=lambda x: -x[1])[:top_n]
+
+
+def test_without_a_number_the_cut_on_the_scores_decides_how_many_passages(stack) -> None:  # type: ignore[no-untyped-def]
+    from rag.index.text import SparseEncoder
+    from rag.search.searcher import SearchConfig, Searcher
+
+    def search(scores: list[float], **cfg: object) -> object:
+        s = Searcher(stack.index, stack.embedder, SparseEncoder(), _Scores(scores),
+                     SearchConfig(expand=0, group_duplicates=False, **cfg))  # type: ignore[arg-type]
+        return s.search("minutes days units provider refund payment stock")
+
+    q = "minutes days units provider refund payment stock"
+    clear = search([0.9, 0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
+    assert len(clear.results) == 3, "one clear match: only the fewest (3)"
+    close = search([0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5, 0.4])
+    assert len(close.results) == 6, "keeps every score of at least 60% of the best (0.54): six"
+    assert [round(r.score, 2) for r in close.results] == [0.9, 0.85, 0.8, 0.75, 0.7, 0.6]
+    assert close.debug["cut"] == 0.54
+    many = search([0.9] * 12)
+    assert len(many.results) == 8, "never more than the most (8)"
+    assert len(search([0.9, 0.2], keep_share=0).results) == 8, "0 = always the most"
+    assert len(search([0.9, 0.2], min_results=1).results) == 1
+    exact = Searcher(stack.index, stack.embedder, SparseEncoder(), _Scores([0.9, 0.2]), SearchConfig(expand=0))
+    assert len(exact.search(q, top_k=5).results) == 5, "a caller asking for a number gets exactly that many"
+    assert "cut" not in exact.search(q, top_k=5).debug

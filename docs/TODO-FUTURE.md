@@ -623,7 +623,10 @@ reviewer, P = plausible (not fully verified).
   the last JSON keys): text the model cannot cite, and the notice missing on exactly the longest results. A
   default 8-passage search is about 16,000 characters, over the 14,000 cap.
 - [x] G3 (fixed 2026-12-15: a relative folder is read under the uploads root in `Agent._fetch`) (C) `path_prefix` can never match in chat (the model sees relative paths, the index stores absolute).
-- [ ] G4 (C) The instructions say "ask for 5 or 6 results"; the tool description says "leave it out to use the
+- [x] G4 (fixed 2026-12-15: the adaptive cut. The model no longer chooses a number: search_docs' `top_k` is
+  keyword-only, never offered, and dropped if sent. A search without a number keeps the passages scoring at least 60%
+  of the best, 3 to 8 (two new settings), tuned on 156 searches over 7 sets; the Sources page and `rag search` still
+  ask for an exact number; "ask for 5 or 6" leaves the instructions in v19) (C) The instructions say "ask for 5 or 6 results"; the tool description says "leave it out to use the
   workspace's setting": the admin's "Passages given to the assistant" applies only to the first search.
 - [x] G5 (fixed 2026-12-15: the shared splitter; code skipped) (C) Source cards split sentences their own way ("Dr." and "Fig." break a sentence; `rows[1]` in code is
   read as a citation). `sentences.units` does it right.

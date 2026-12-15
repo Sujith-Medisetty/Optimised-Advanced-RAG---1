@@ -113,7 +113,7 @@ def tool_specs(names: list[str]) -> list[dict[str, Any]]:
         props: dict[str, Any] = {}
         required: list[str] = []
         for pname, param in inspect.signature(fn).parameters.items():
-            if pname == "self":
+            if pname == "self" or param.kind is inspect.Parameter.KEYWORD_ONLY:  # keyword-only: the app's own callers
                 continue
             props[pname] = _json_type(hints.get(pname, str))
             if param.default is inspect.Parameter.empty:
@@ -427,7 +427,9 @@ class Agent:
         if call.name not in self._names(files):
             return {"error": f"unknown tool {call.name!r}"}, True
         fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
-        args = with_root(dict(call.input), self.cfg.uploads_root)
+        # an option the model was not offered (keyword-only: the app's own, such as search_docs' top_k) is dropped
+        hidden = {n for n, p in inspect.signature(fn).parameters.items() if p.kind is inspect.Parameter.KEYWORD_ONLY}
+        args = with_root({k: v for k, v in call.input.items() if k not in hidden}, self.cfg.uploads_root)
         try:
             return fn(**args), False
         except TypeError as exc:  # the model sent wrong arguments

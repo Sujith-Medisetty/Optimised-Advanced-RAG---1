@@ -485,7 +485,9 @@ def test_every_tool_has_a_valid_schema() -> None:
     assert set(specs) == set(TOOL_NAMES)
     q = specs["query_tables"]["input_schema"]
     assert q["properties"]["files"] == {"type": "array", "items": {"type": "string"}} and q["required"] == ["files", "sql"]
-    assert specs["search_docs"]["input_schema"]["properties"]["top_k"] == {"type": "integer"}
+    # the model does not choose how many passages (the adaptive cut does), nor filters no document has
+    assert specs["search_docs"]["input_schema"] == {"type": "object", "required": ["query"], "properties": {
+        "query": {"type": "string"}, "path_prefix": {"type": "string"}}}
     assert not {"glob_files", "grep_code", "read_code"} & set(specs)  # code search was removed
     assert all(s["description"] for s in specs.values())
 
@@ -776,3 +778,23 @@ def test_one_files_pipeline_runs_are_found_however_old(stack: Any) -> None:
     assert own["runs"] and {r["upload_id"] for r in own["runs"]} == {old_id}
     assert own["counts"]["running"] == 0, "the counts are still everyone's"
     assert as_user(stack, "bob").get(f"/api/pipeline/runs?upload_id={old_id}").json()["runs"] == [], "never another's"
+
+
+def test_a_passage_count_the_model_was_not_offered_is_ignored(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """search_docs' `top_k` is for the app's own callers: a model that passes it anyway gets the adaptive cut."""
+    import inspect
+
+    from rag.tools import Tools
+
+    seen: dict[str, object] = {}
+
+    class Recording(Tools):
+        def search_docs(self, query: str, path_prefix: str | None = None, *, top_k: int | None = None) -> dict:  # type: ignore[override]
+            seen.update(query=query, top_k=top_k)
+            return {"results": []}
+
+    assert inspect.signature(Recording.search_docs).parameters["top_k"].kind is inspect.Parameter.KEYWORD_ONLY
+    agent = Agent(None, AgentConfig())
+    tools = Recording.__new__(Recording)
+    result, failed = agent._fetch(tools, ToolCall("1", "search_docs", {"query": "refunds", "top_k": 8}))
+    assert not failed and seen == {"query": "refunds", "top_k": None}

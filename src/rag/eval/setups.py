@@ -26,8 +26,11 @@ class Option:
 
 
 OPTIONS: tuple[Option, ...] = (
-    Option("search_top_k", "Passages given to the assistant", "int", "How many passages each search returns.", 1, 50,
+    Option("search_top_k", "Most passages per search", "int", "The most passages each search returns.", 1, 50,
            workspace=True),
+    Option("search_keep_percent", "Keep passages scoring at least this % of the best", "int",
+           "0 = always give the most.", 0, 100, workspace=True),
+    Option("search_min_results", "Fewest passages per search", "int", "", 1, 20, workspace=True),
     Option("search_candidates", "Candidates fetched per question", "int", "Fetched before fusing and reranking.", 10,
            500, workspace=True),
     Option("search_rerank_candidates", "Candidates that get reranked", "int",

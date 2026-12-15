@@ -232,7 +232,7 @@ def queries_for(text: str) -> list[str]:
 
 def result_view(s, q: str) -> list[tuple[float, str]]:  # type: ignore[no-untyped-def]
     # no candidate cut-off: tied chunks (identical text) would otherwise fall either side of the limit by ID
-    resp = s.searcher(top_k=1000, expand=0, candidates=10_000, rerank_candidates=10_000).search(q)
+    resp = s.searcher(top_k=1000, keep_share=0, expand=0, candidates=10_000, rerank_candidates=10_000).search(q)
     return sorted((round(r.score, 5), r.text) for r in resp.results)
 
 

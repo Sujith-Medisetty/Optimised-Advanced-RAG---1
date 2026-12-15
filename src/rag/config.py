@@ -86,7 +86,9 @@ class Settings(BaseSettings):
     search_dense_weight: float = 2.0
     search_sparse_weight: float = 1.0
     search_rerank_candidates: int = 40
-    search_top_k: int = 8
+    search_top_k: int = 8  # the most passages per search (see SearchConfig for the adaptive cut below it)
+    search_keep_percent: int = 60  # keep passages scoring at least this % of the best; 0 = always search_top_k
+    search_min_results: int = 3
     search_expand: int = 1
     search_group_duplicates: bool = True
     # Abstain when the best rerank score is below this. Scores are model-specific: tune on the golden set.

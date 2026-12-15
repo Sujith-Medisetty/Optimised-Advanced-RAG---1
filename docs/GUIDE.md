@@ -530,15 +530,16 @@ of every stage, so you can see why a passage was or was not returned.
 ### 7.1 The flow
 
 ```
- search_docs(query, top_k, product, doc_version, path_prefix)
+ search_docs(query, path_prefix)
         │
         ▼
  1 embed the question (asker's Voyage key, or the offline stand-in)
         │
         ▼
  2 dense search ── top 60 ──┐      permission + filters applied INSIDE Qdrant:
- 3 keyword search ─ top 60 ─┤      owner (personal / everyone), source kind, product,
-   (one after the other)    │      version, folder (an evaluation run also limits it to its own files)
+ 3 keyword search ─ top 60 ─┤      owner (personal / everyone), source kind, folder
+   (one after the other)    │      (and product, version, type in `rag search`; an evaluation
+                            │      run also limits it to its own files)
                             ▼
  4 fuse by rank (RRF, k = 60, weight per retriever)
         │
@@ -553,7 +554,8 @@ of every stage, so you can see why a passage was or was not returned.
  7 group identical passages (content hash) → one result listing every place
         │
         ▼
- 8 take the top 8 (the Searcher attaches neighbours; the assistant gets the passages without them)
+ 8 keep those scoring ≥ 60% of the best, 3 to 8 of them (a set number when the caller asks
+   for one); the Searcher attaches neighbours; the assistant gets the passages without them
         │
         ▼
  results with citations: title, path, section, pages, lines, version label, chunk id
@@ -581,8 +583,15 @@ of every stage, so you can see why a passage was or was not returned.
    threshold (`SEARCH_MIN_RERANK_SCORE`, off by default). The assistant then says it found nothing reliable.
 7. **Group duplicates**: identical passages collapse into one result that lists every place ("found in 3 places"), so
    copies do not crowd out other evidence.
-8. **Top K and neighbours:** the first 8 results (`SEARCH_TOP_K`; the agent may ask for another number). The
-   Searcher attaches each one's neighbouring chunks (1 each side, at most 1,200 characters per side; like the
+8. **How many, and neighbours:** the adaptive cut. After reranking, a passage is kept only if it scores at least
+   60% of the best one (`SEARCH_KEEP_PERCENT`), never fewer than 3 (`SEARCH_MIN_RESULTS`) nor more than 8
+   (`SEARCH_TOP_K`). One clear match gives few passages; many close scores (a question spread over several places)
+   give more. The assistant does not choose the number; the Sources page and `rag search --top-k` ask for an exact
+   number and get it. Tuned on 156 searches over 7 question sets (2026-12-15): the right passage reached the assistant
+   for 98.1% of questions (a fixed 6: 97.4%) and every needed passage for 79.5% (77.6%), with 6.5 passages on
+   average; Golden-v1's every-passage share went from 95% to 98%. A "weak match" note was tried on paper and left out:
+   the best scores of answerable and unanswerable questions overlap (a tenth of answerable ones score below the median
+   unanswerable one). The Searcher attaches each one's neighbouring chunks (1 each side, at most 1,200 characters per side; like the
    results, only passages of a saved file, never of an update still being written), but the
    assistant is sent the passages without them, to keep its input small; it reads around a passage with
    `get_chunk_context` or `read_section`. MCP and `rag tool` return the neighbours.
@@ -2404,7 +2413,9 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Prices** (admins) | | | | |
 | LlamaParse price per page (USD) | `parser_price_per_page` | admin | none | Optional. What one page costs at the LlamaParse mode you chose. Each file added then shows its reading cost on the Pipeline page; text files, spreadsheets and re-reads of an unchanged file cost nothing. |
 | **Search tuning** (admins) | | | | |
-| Passages given to the assistant | `search_top_k` | admin | 8 | How many of the best passages each search hands to the assistant. More gives it more to read, and costs more input tokens. |
+| Most passages per search | `search_top_k` | admin | 8 | The most passages, after reranking, that one search hands to the assistant. How many it gets up to this depends on how clearly they match (the next two settings). More gives it more to read, and costs more input tokens. |
+| Keep passages scoring at least this % of the best | `search_keep_percent` | admin | 60 | After reranking, a passage is given only if its score is at least this share of the best one: one clear match gives few passages, many close matches give more. 60 tested best on 156 searches; 0 = always give the most. |
+| Fewest passages per search | `search_min_results` | admin | 3 | Given even when the best match stands far above the rest, so the assistant always has some context. |
 | Candidates fetched per question | `search_candidates` | admin | 60 | How many passages meaning search and keyword search each bring back before they are combined. |
 | Candidates that get reranked | `search_rerank_candidates` | admin | 40 | How many of the combined results the reranker re-orders. More finds more, and reranking costs more. |
 | Weight of meaning-based matching | `search_dense_weight` | admin | 2.0 | How much meaning search counts when the two lists are combined (2 by default: measured better on questions worded differently from the document). |

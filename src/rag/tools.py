@@ -107,7 +107,6 @@ class Tools:
             return None if v is None else (tuple(v) if isinstance(v, list | tuple) else (str(v),))
 
         return SearchFilter(
-            products=tup(kw.get("product")), doc_versions=tup(kw.get("doc_version")),
             source_kinds=tup(kw.get("source_kinds")),
             path_prefix=kw.get("path_prefix"), acl_groups=self.groups, viewer=self.viewer,
             doc_ids=None if self.only_docs is None else tuple(sorted(self.only_docs)),
@@ -132,12 +131,13 @@ class Tools:
         return out
 
     # --------------------------------------------------------------------------------- search
-    def search_docs(self, query: str, top_k: int | None = None, product: str | None = None,
-                    doc_version: str | None = None, path_prefix: str | None = None) -> dict[str, Any]:
-        """Search documentation and data summaries.
-        `top_k` is how many passages to return; leave it out to use the workspace's setting."""
-        flt = self._flt(product=product, doc_version=doc_version, path_prefix=path_prefix,
-                        source_kinds=["doc", "data"])
+    def search_docs(self, query: str, path_prefix: str | None = None, *, top_k: int | None = None) -> dict[str, Any]:
+        """Search the documents and the data files' summaries. Gives the passages that match best: fewer when one
+        match is clear, more when several are close. `path_prefix` keeps only files under a folder or path as shown
+        (company/policies)."""
+        # `top_k` (keyword only: never offered to the model, see agent.tool_specs) asks for exactly that many, as the
+        # Sources page does; without it the workspace's adaptive cut decides (search.SearchConfig.keep_share)
+        flt = self._flt(path_prefix=path_prefix, source_kinds=["doc", "data"])
         resp = self.app.searcher.search(query, flt, top_k=top_k)
         self._local.search = resp  # for the activity view only: how each passage ranked; never sent to the model
         return self._response(resp)

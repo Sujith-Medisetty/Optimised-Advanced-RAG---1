@@ -23,6 +23,8 @@ def put(c: Any, scope: str, **values: Any) -> Any:
 # What each workspace setting must change in the running app: (new value, how to see it was used).
 WORKSPACE: dict[str, tuple[Any, Any]] = {
     "search_top_k": (3, lambda c: c.rag.searcher.config.top_k == 3),
+    "search_keep_percent": (45, lambda c: c.rag.searcher.config.keep_share == 0.45),
+    "search_min_results": (2, lambda c: c.rag.searcher.config.min_results == 2),
     "search_candidates": (45, lambda c: c.rag.searcher.config.candidates == 45),
     "search_rerank_candidates": (21, lambda c: c.rag.searcher.config.rerank_candidates == 21),
     "search_dense_weight": (1.7, lambda c: c.rag.searcher.config.dense_weight == 1.7),
@@ -96,11 +98,11 @@ def test_search_top_k_decides_how_many_passages_the_assistant_gets(stack: Any) -
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
     upload(alice, ctx, "zebras.md", LONG)
     tools = Tools(ctx.rag, trusted=True)
-    put(admin, "workspace", search_top_k=2)
+    put(admin, "workspace", search_top_k=2, search_keep_percent=0)  # no cut on the scores: always the most
     assert len(tools.search_docs("zebra stripes herd")["results"]) == 2  # no top_k asked for: the setting decides
     put(admin, "workspace", search_top_k=6)
     assert len(tools.search_docs("zebra stripes herd")["results"]) == 6
-    assert len(tools.search_docs("zebra stripes herd", top_k=1)["results"]) == 1  # the assistant may ask for fewer
+    assert len(tools.search_docs("zebra stripes herd", top_k=1)["results"]) == 1  # the app's own callers may ask
     assert len(alice.get("/api/search?q=zebra stripes herd").json()["results"]) == 6  # and so does the search box
 
 

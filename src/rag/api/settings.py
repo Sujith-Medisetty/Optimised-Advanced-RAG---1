@@ -170,9 +170,17 @@ SPECS: list[Spec] = [
          "on the Pipeline page; text files, spreadsheets and re-reads of an unchanged file cost nothing.", "Prices",
          lo=0, hi=100, config=True),
     # ---- workspace: search tuning
-    Spec("search_top_k", "workspace", "number", "Passages given to the assistant",
-         "How many of the best passages each search hands to the assistant. More gives it more to read, and costs "
-         "more input tokens.", "Search tuning", lo=1, hi=50, integer=True, config=True),
+    Spec("search_top_k", "workspace", "number", "Most passages per search",
+         "The most passages, after reranking, that one search hands to the assistant. How many it gets up to this "
+         "depends on how clearly they match (the next two settings). More gives it more to read, and costs more "
+         "input tokens.", "Search tuning", lo=1, hi=50, integer=True, config=True),
+    Spec("search_keep_percent", "workspace", "number", "Keep passages scoring at least this % of the best",
+         "After reranking, a passage is given only if its score is at least this share of the best one: one clear "
+         "match gives few passages, many close matches give more. 60 tested best on 156 searches; 0 = always give "
+         "the most.", "Search tuning", lo=0, hi=100, integer=True, config=True),
+    Spec("search_min_results", "workspace", "number", "Fewest passages per search",
+         "Given even when the best match stands far above the rest, so the assistant always has some context.",
+         "Search tuning", lo=1, hi=20, integer=True, config=True),
     Spec("search_candidates", "workspace", "number", "Candidates fetched per question",
          "How many passages meaning search and keyword search each bring back before they are combined.",
          "Search tuning", lo=10, hi=500, integer=True, config=True),
