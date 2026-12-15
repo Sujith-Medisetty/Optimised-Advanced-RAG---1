@@ -428,3 +428,16 @@ def test_a_failed_conversion_is_one_readable_line_not_a_traceback_tail() -> None
     except Exception as exc:
         text = tables.reason(exc)
     assert "\n" not in text and "Traceback" not in text and len(text) <= 300
+
+
+def test_a_column_of_codes_with_an_underscore_stays_text(tmp_path: Path) -> None:
+    """DuckDB and Python both read "2024_01" as the number 202401: such a column must stay text, unchanged."""
+    from rag import tables
+
+    f = tmp_path / "periods.csv"
+    f.write_text("period,amount\n2024_01,10\n2024_02,20\n2024_03,30\n")
+    out = tables.query(f, 'SELECT period, amount FROM t ORDER BY period', cache_dir=tmp_path / "c")
+    assert [r[0] for r in out["rows"]] == ["2024_01", "2024_02", "2024_03"]
+    assert sum(r[1] for r in out["rows"]) == 60, "the real numbers are still numbers"
+    assert tables._number("2024_01") is None and tables._number("1,234") == 1234.0
+

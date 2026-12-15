@@ -39,7 +39,9 @@ def number(c: str) -> str:
     """SQL: column `c` read as a number, or NULL (signs and spaces dropped, then digit-grouping commas)."""
     bare = f"regexp_replace({c}, {lit(SIGNS)}, '', 'g')"
     grouped = f"regexp_matches({bare}, {lit(GROUPED)})"
-    return f"try_cast(CASE WHEN {grouped} THEN replace({bare}, ',', '') ELSE {bare} END AS DOUBLE)"
+    # a value with "_" is a code ("2024_01"): the cast would read it as 202401
+    return (f"CASE WHEN contains({c}, '_') THEN NULL ELSE "
+            f"try_cast(CASE WHEN {grouped} THEN replace({bare}, ',', '') ELSE {bare} END AS DOUBLE) END")
 
 
 def q(name: str) -> str:

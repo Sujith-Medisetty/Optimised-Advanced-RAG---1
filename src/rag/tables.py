@@ -65,12 +65,12 @@ SAMPLE_SCAN_ROWS = 20_000  # rows of the random sample that are scanned for cred
 TYPE_SAMPLE_ROWS = 100_000  # rows of the random sample used to choose column types (big files)
 BUILD_MEMORY = "1GB"
 BUILD_THREADS = 2
-CACHE_VERSION = "3"
+CACHE_VERSION = "4"
 SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?key|credential|ssn|cvv|iban|"
                            r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
 PROFILER = Path(__file__).with_name("tables_profile.py")
-PROFILE_VERSION = 2  # bump when tables_profile.py measures something new: profiles are then worked out again
+PROFILE_VERSION = 3  # bump when tables_profile.py measures something new: profiles are then worked out again
 PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked at 0.9 GB with this limit
 PROFILE_TIMEOUT_SECONDS = 1800.0
 _SUPPORTED = {".csv", ".tsv", ".xlsx"}
@@ -199,7 +199,7 @@ def _ungrouped(q: str) -> str:
 
 
 def _number(v: str) -> float | None:
-    if re.match(r"^\s*[+-]?0\d", v):  # "00501" is a code (zip, account), not a quantity
+    if re.match(r"^\s*[+-]?0\d", v) or "_" in v:  # "00501", "2024_01": codes (zip, period), not quantities
         return None
     try:
         n = float(v.replace(",", "") if re.match(GROUPED, v) else v)
@@ -424,7 +424,8 @@ def _typed_select(con: duckdb.DuckDBPyConnection, cols: list[str], table: str = 
         for c in live:
             q = f'"{c}"'
             num = f"TRY_CAST({_ungrouped(q)} AS DOUBLE)"
-            ok = f"{num} IS NOT NULL AND isfinite({num}) AND NOT regexp_matches({q}, '^\\s*[+-]?0\\d')"
+            ok = (f"{num} IS NOT NULL AND isfinite({num}) AND NOT regexp_matches({q}, '^\\s*[+-]?0\\d')"
+                  f" AND NOT contains({q}, '_')")  # leading zero or "_": a code (zip, "2024_01"), not a quantity
             parts.append(f"count({q}), count(CASE WHEN {ok} THEN 1 END), "
                          f"count(CASE WHEN {ok} AND {num} = floor({num}) AND abs({num}) < 9e15 THEN 1 END)")
         row = con.execute("SELECT " + ", ".join(parts) + f" FROM {table}").fetchone() or ()

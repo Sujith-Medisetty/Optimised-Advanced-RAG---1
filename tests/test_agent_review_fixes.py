@@ -366,3 +366,33 @@ def test_a_cut_tool_result_keeps_its_reference_number_and_its_quoted_content_not
     short = {"path": "a.md", "text": "word", "ref": 7, "content_notice": CONTENT_NOTICE}
     _, text = ag._finish(call, dict(short), agent_mod.Refs(next_n=1), agent_mod.MAX_TOOL_RESULT_CHARS)  # type: ignore[arg-type]
     assert text == json.dumps(short, ensure_ascii=False), "a result that fits is sent exactly as before"
+
+
+def test_a_folder_filter_written_as_the_model_saw_it_is_read_under_the_uploads_root() -> None:
+    """The model only sees paths without the uploads root, so it writes "company"; the index holds absolute paths."""
+    from types import SimpleNamespace
+
+    from rag.api import agent as agent_mod
+
+    seen: dict[str, Any] = {}
+
+    class Tools:
+        def list_documents(self, **kw: Any) -> dict[str, Any]:
+            seen.update(kw)
+            return {"documents": []}
+
+    ag = agent_mod.Agent.__new__(agent_mod.Agent)
+    ag.cfg = SimpleNamespace(uploads_root="/srv/data/uploads/")  # type: ignore[assignment]
+    for given, sent in (("company", "/srv/data/uploads/company"), ("./company/hr", "/srv/data/uploads/company/hr"),
+                        ("/srv/data/uploads/company", "/srv/data/uploads/company")):
+        ag._fetch(Tools(), SimpleNamespace(name="list_documents", input={"path_prefix": given}))  # type: ignore[arg-type]
+        assert seen["path_prefix"] == sent, given
+
+
+def test_a_code_index_is_not_read_as_a_citation_by_the_source_cards() -> None:
+    from rag.api.evidence import _split, claims
+
+    assert claims("Use `rows[1]` to read it. [2]") == [("Use rows to read it.", [2])]
+    assert claims("```\nx = rows[1]\n```\nThe total is 5. [3]") == [("The total is 5.", [3])]
+    assert _split("Approved by Dr. Smith, as in Fig. 2 of the report. Then paid.") == [
+        "Approved by Dr. Smith, as in Fig. 2 of the report.", "Then paid."]

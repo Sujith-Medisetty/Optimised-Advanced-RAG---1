@@ -481,6 +481,8 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
 - **Which columns are numbers:** a column is a number only if every value is one. Commas are removed only where they
   group digits ("4,618.44", "1,00,000"); a decimal comma ("12,50") is left alone, so that column stays text and the
   data notes flag it, instead of silently becoming 1250 (fixed 2026-12-14; the table copies are rebuilt on first use).
+  A value with an underscore ("2024_01") is a code, never a number: DuckDB and Python would read it as 202401
+  (fixed 2026-12-15; copies and data notes are rebuilt on first use).
 - **Data notes** (`tables_profile.py`, its own process like a query: 600 MB DuckDB limit, killed past 1.5 GB). The first
   rows hide most of what makes a table hard, so every row is read once and what a correct query must handle is kept
   beside the Parquet copy: numbers stored as text and how many are written with separators ("4,618.44") or are not
@@ -668,7 +670,7 @@ ignored.
 | `search_docs` | The retrieval pipeline (section 7). |
 | `get_chunk_context` | A passage with up to 5 neighbours each side. |
 | `get_document_outline`, `read_section`, `read_file_range` | Navigate a long document; a section up to 12,000 characters; up to 400 lines. |
-| `list_documents` | What exists, by folder or kind. |
+| `list_documents` | What exists, by folder or kind. In chat the model sees paths without the server's uploads folder (`company/…`); a folder it gives (`path_prefix`, here and in `search_docs`) is read under that folder. |
 | `describe_table`, `query_table`, `query_tables` | Schema, then exact SQL (section 5). |
 | `find_uploaded_files`, `replace_uploaded_file` | Web only (`api/filetools.py`). Replacing needs a file attached to the very message that asks, the right to change the target, and a question back when names are ambiguous. The attached copy is removed after the replace; the person replacing pays for re-embedding. |
 
@@ -741,7 +743,8 @@ corrected premise). It was deleted; the set stays as a check.
 ```
 
 Each source card in the Sources panel lists, **for each sentence it backs**, that sentence ("For …") and where the
-passage says it. When the places shown (up to two) hold less than a third of the sentence's content words, the card
+passage says it. Sentences are cut by the same splitter the citation check uses (`sentences.py`), so "Dr." or
+"Fig. 2" does not end one, and `rows[1]` inside code is never read as a citation. When the places shown (up to two) hold less than a third of the sentence's content words, the card
 says "No matching text in this source" instead of showing a weak quote; a long sentence backed by two parts of a
 passage is judged by both together. A number written in none of the passages a sentence
 cites is flagged "Not found as written in the cited text" (it may be spelled out, as "thirty five", calculated, or not
@@ -1024,7 +1027,8 @@ new version.
   the source cards under an answer all see `•••• 1111`, the last 4 characters only; when anything was masked, the
   result also tells the model the numbers are hidden on purpose and never to guess them. The names a later lookup is
   addressed by (file paths, passage and document ids) are left as they are: masked, a file called
-  "Account 2024-2025.xlsx" could not be opened again. What is matched, by format
+  "Account 2024-2025.xlsx" could not be opened again. A section name or file name the model sends back in its masked
+  form (as it saw it) still finds the section or file (`read_section`, `find_uploaded_files`). What is matched, by format
   and check digit so ordinary figures are left alone: card numbers (13-19 digits starting 2-6, together or in groups,
   Luhn check), US social security numbers (123-45-6789, unissued ranges left alone), Canadian social insurance numbers
   (Luhn), UK National Insurance numbers, IBANs (mod-97 check), and other account numbers only after "account",

@@ -439,8 +439,13 @@ class Agent:
         if call.name not in self._names(files):
             return {"error": f"unknown tool {call.name!r}"}, True
         fn = getattr(files, call.name) if call.name in FILE_TOOLS else getattr(tools, call.name)
+        args = dict(call.input)
+        prefix = args.get("path_prefix")
+        if self.cfg.uploads_root and isinstance(prefix, str) and prefix and not prefix.startswith("/"):
+            # the model only ever sees paths without the uploads root (relativize): put it back for the filter
+            args["path_prefix"] = self.cfg.uploads_root.rstrip("/") + "/" + prefix.removeprefix("./")
         try:
-            return fn(**call.input), False
+            return fn(**args), False
         except TypeError as exc:  # the model sent wrong arguments
             return {"error": f"bad arguments: {exc}"}, True
         except Exception as exc:  # a disk or database failure in a file tool: the answer goes on and says so

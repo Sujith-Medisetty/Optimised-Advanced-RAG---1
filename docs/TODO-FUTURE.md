@@ -585,7 +585,7 @@ reviewer, P = plausible (not fully verified).
 
 ### Pipeline: parsing, indexing, search, tables, command line (reviewer 5)
 
-- [ ] P1 (C) Tables: a text column of codes such as `2024_01` or `12E3` is typed as a number and altered
+- [x] P1 (fixed 2026-12-15: a value with `_` is a code; table copies and data notes rebuilt) (C) Tables: a text column of codes such as `2024_01` or `12E3` is typed as a number and altered
   (`2024_01` becomes 202401): DuckDB and Python both accept `_` and exponents. Same family as "12,50".
 - [x] P2 (fixed 2026-12-14) (C) `pipeline_versions()` omits `secrets_action`: after an admin switches to "Hide the secret", files
   already indexed count as unchanged and keep their plain credentials searchable.
@@ -620,12 +620,12 @@ reviewer, P = plausible (not fully verified).
 - [x] G2 (fixed 2026-12-14 with a test) (C) A tool result cut at the size cap loses its `ref` number and its "quoted content" notice (both are
   the last JSON keys): text the model cannot cite, and the notice missing on exactly the longest results. A
   default 8-passage search is about 16,000 characters, over the 14,000 cap.
-- [ ] G3 (C) `path_prefix` can never match in chat (the model sees relative paths, the index stores absolute).
+- [x] G3 (fixed 2026-12-15: a relative folder is read under the uploads root in `Agent._fetch`) (C) `path_prefix` can never match in chat (the model sees relative paths, the index stores absolute).
 - [ ] G4 (C) The instructions say "ask for 5 or 6 results"; the tool description says "leave it out to use the
   workspace's setting": the admin's "Passages given to the assistant" applies only to the first search.
-- [ ] G5 (C) Source cards split sentences their own way ("Dr." and "Fig." break a sentence; `rows[1]` in code is
+- [x] G5 (fixed 2026-12-15: the shared splitter; code skipped) (C) Source cards split sentences their own way ("Dr." and "Fig." break a sentence; `rows[1]` in code is
   read as a citation). `sentences.units` does it right.
-- [ ] G6 (C) Masking also changes `name` and `section` values the model must send back (same class as the fixed
+- [x] G6 (fixed 2026-12-15: a masked section or file name still matches) (C) Masking also changes `name` and `section` values the model must send back (same class as the fixed
   path bug).
 - [ ] G7 (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
 - [x] G8 (fixed 2026-12-14) (C) Update notice on screen always says "was" for several files.

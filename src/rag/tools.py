@@ -26,6 +26,7 @@ from rag.index.base import SEARCH_DB_DOWN, SearchFilter, unreachable, visible
 from rag.ingest.headings import clean_heading
 from rag.search.searcher import Citation, SearchResponse
 from rag.security import secrets
+from rag.security.personal import mask_text
 from rag.store.manifest import DocMeta
 
 MAX_READ_LINES = 400
@@ -154,9 +155,12 @@ class Tools:
         if not found:
             return {"error": f"{path!r} is not an indexed document you can access"}
         wanted = [clean_heading(p).casefold() for p in section.split(" > ")]
+        def names(c: Any) -> tuple[list[str], ...]:  # as stored, and as the model may have seen it (masked numbers)
+            return c.section_path, [mask_text(p) for p in c.section_path]
+
         chunks = [c for c in self.app.manifest.chunks(found[0].doc_id)
-                  if (name := " > ".join(c.section_path)) == section or name.startswith(section + " > ")
-                  or _has_run([clean_heading(p).casefold() for p in c.section_path], wanted)]
+                  if any((name := " > ".join(path)) == section or name.startswith(section + " > ")
+                         or _has_run([clean_heading(p).casefold() for p in path], wanted) for path in names(c))]
         if not chunks:
             return {"error": f"no section {section!r}; see get_document_outline"}
         text = "\n\n".join(c.text for c in chunks)

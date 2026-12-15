@@ -16,6 +16,7 @@ from typing import Any
 
 from rag.api.db import AppDB, User
 from rag.api.uploads import BUSY, UploadError, UploadManager
+from rag.security.personal import mask_text
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,8 @@ class FileTools:
         """List the uploaded files the user can see whose NAME contains the given text (all of them when empty), with
         each file's id, space, size and dates. Several files may share a name: tell them apart by id and date."""
         needle = name_contains.strip().lower()
-        rows = [describe(r) for r in self.db.uploads() if can_see(r, self.user) and needle in r["filename"].lower()]
+        rows = [describe(r) for r in self.db.uploads() if can_see(r, self.user)
+                and (needle in r["filename"].lower() or needle in mask_text(r["filename"]).lower())]  # as shown masked
         return {"files": rows[:MAX_FOUND], "total": len(rows), "truncated": len(rows) > MAX_FOUND}
 
     def replace_uploaded_file(self, file_id: str, with_attachment_id: str) -> dict[str, Any]:

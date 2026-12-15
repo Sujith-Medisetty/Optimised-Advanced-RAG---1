@@ -14,11 +14,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from rag.api.sentences import _INLINE, _ends, prose_parts
+
 MAX_QUOTE = 360
 MIN_SHARE = 0.34  # a quote holding less of the sentence's content words is not shown as its evidence
 MAX_PLACES = 2  # places quoted for one sentence from one passage
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-_SENTENCE = re.compile(r"(?<![A-Z]\.[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+(?=[A-Z0-9“\"(])")
 _GROUP = re.compile(r"((?:\[\d{1,3}\])+)")
 _REF = re.compile(r"\[(\d{1,3})\]")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -62,14 +63,27 @@ def _table_header(passage: str) -> str:
     return ""
 
 
+def _split(claim: str) -> list[str]:
+    """A claim's sentences, cut where the shared splitter cuts (so "Dr." or "Fig. 2" does not end one)."""
+    out, start = [], 0
+    for end in [*_ends(claim, 0), len(claim)]:
+        out.append(claim[start:end].strip())
+        start = end
+    return [x for x in out if x]
+
+
 def claims(answer: str) -> list[tuple[str, list[int]]]:
     """(the words a reference group supports, the reference numbers in it), in reading order. A group supports what
     was written since the previous group (or the start of the line)."""
     found: list[tuple[str, list[int]]] = []
-    for line in answer.split("\n"):
+    lines = [ln for code, part in prose_parts(answer, inline=False) if not code for ln in part.split("\n")]
+    for line in lines:
         line = re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", line)  # a list marker is not part of the claim
+        code = [(c.start(), c.end()) for c in _INLINE.finditer(line)]  # `rows[1]` is code, not a citation
         pos = 0
         for m in _GROUP.finditer(line):
+            if any(a <= m.start() < b for a, b in code):
+                continue
             claim = _plain(_REF.sub(" ", line[pos:m.start()]))
             if claim:
                 found.append((claim, [int(n) for n in _REF.findall(m.group(1))]))
@@ -141,7 +155,7 @@ def attach(answer: str, sources: list[dict[str, Any]], passages: dict[int, str])
     quotes: dict[int, list[dict[str, Any]]] = {}
     best: dict[int, tuple[float, str]] = {}
     for claim, refs in claims(answer):
-        for sentence in (x.strip() for x in _SENTENCE.split(claim)):
+        for sentence in _split(claim):
             if not re.search(r"[A-Za-z0-9]{2}", sentence):
                 continue
             cited = " ".join(passages.get(n, "") for n in refs)
