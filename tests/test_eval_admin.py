@@ -1075,3 +1075,55 @@ def test_drafting_with_ragas_runs_our_checks_on_its_questions_and_counts_its_tok
     monkeypatch.setattr(ragas_eval, "available", lambda: False)
     off = c.post("/api/evals/sets/mine/draft/estimate", json=body, headers=H)
     assert off.status_code == 400 and "not installed" in off.json()["detail"]["message"]
+
+
+def test_a_ragas_process_that_dies_silently_says_it_ended_early(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import jobs, ragas_eval
+
+    _, ctx = stack
+    run_id = finished_run(stack, monkeypatch)
+
+    class Dying(FakeRagasProcess):
+        returncode = -9
+
+        def __init__(self, args: dict[str, Any]) -> None:
+            self.args, self.stdout = args, iter([])
+
+        def poll(self) -> int:
+            return -9
+
+    monkeypatch.setattr(jobs.EvalJobs, "_spawn", lambda self, args: Dying(args))
+    monkeypatch.setattr(ragas_eval, "available", lambda: True)
+    c = admin(stack)
+    assert c.post(f"/api/evals/{run_id}/ragas", json={"metrics": ["faithfulness"]}, headers=H).status_code == 200
+    job = wait_job(ctx)
+    assert "scored 0 of" in job["message"] and "ended before it finished (exit code -9)" in job["message"]
+
+
+def test_a_citation_check_ended_by_a_limit_says_how_many_answers_it_skipped(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rag.eval import jobs, live_judge, permission
+
+    _, ctx = stack
+    run_id = finished_run(stack, monkeypatch)
+    judge = FakeJudge()
+    monkeypatch.setattr(live_judge, "open_judge", lambda *a, **k: judge)
+
+    def limit(self: Any, state: Any, live_tokens: Any = None) -> Any:
+        def guard() -> None:
+            raise permission.EvalPermissionError("The token limit (10) was reached.")
+        return guard
+
+    monkeypatch.setattr(jobs.EvalJobs, "_guard", limit)
+    c = admin(stack)
+    store = AdminStore(store_path(ctx.settings.data_dir))
+    try:
+        n = len(jobs.citable_answers(store, run_id)[0])
+    finally:
+        store.close()
+    assert n > 0
+    assert c.post(f"/api/evals/{run_id}/citations", json={"judge": {"mode": "saved"}}, headers=H).status_code == 200
+    job = wait_job(ctx)
+    assert f"{n} of {n} answers were not checked: The token limit (10) was reached." in job["message"]
+    assert judge.calls == 0
+

@@ -661,17 +661,17 @@ reviewer, P = plausible (not fully verified).
 
 - [x] E1 (fixed 2026-12-14) (C) `estimate()` averages over the last 12 runs without skipping search-only runs (0 tokens): after a
   search-only run, an answers run is estimated at about 0 tokens and the limit checks pass on that.
-- [ ] E2 (C) Spend of failed answers is dropped (their model and Voyage tokens count as 0 in limits and ledger).
+- [x] E2 (fixed 2026-12-15 with a test: the error carries what the turn used) (C) Spend of failed answers is dropped (their model and Voyage tokens count as 0 in limits and ledger).
 - [x] E3 (fixed 2026-12-14 with a test) (C) Deleting a run made today removes its spend from today's total: run $18, delete, run $18 again
   under a $20 daily limit.
 - [x] E4 (fixed 2026-12-14) (C) A stopped citation check books all planned answers, so later estimates are far too low.
-- [ ] E5 (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.
+- [x] E5 (fixed 2026-12-15 with a test) (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.
 - [ ] E6 (C) A judge choice of mode "model" is dropped for RAGAS (it grades with the chat model).
-- [ ] E7 (C) A RAGAS process that dies outside its two try blocks ends "done: scored 0 of N" with no reason.
+- [x] E7 (fixed 2026-12-15 with a test) (C) A RAGAS process that dies outside its two try blocks ends "done: scored 0 of N" with no reason.
 - [ ] E8 (P) A judge that cannot start alongside a run leaves it "done", unjudged, unexplained; temperature 0 is
   turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
   back to the first admin in two openers; a decimal for a whole-number option is cut silently.
-- [ ] E9 (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
+- [x] E9 (fixed 2026-12-15: one rule, `citable_answers`) (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
 - [ ] E10 (the two unreachable steps in `_work` were removed 2026-12-14; the merges are still open) `jobs.py`:
   the sequential judge and citation steps were unreachable (`start()`
   resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;

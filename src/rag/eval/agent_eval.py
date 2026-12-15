@@ -482,6 +482,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got)
         final: dict[str, Any] | None = None
         error = ""
+        failed_usage: dict[str, Any] = {}
         # as in the chat: citation numbers go on from the chat's earlier answers, which the model is sent word for word
         refs = Refs(next_n=1 + max([s["n"] for m in history for s in m.get("sources", []) if "n" in s] or [0]))
         sent = [{"id": m["id"], "role": m["role"], "text": m["text"]} for m in history]
@@ -491,10 +492,12 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                     final = ev
                 elif ev["type"] == "error":
                     error = str(ev["message"])
-        if final is None:
-            return Answer(error=error or "no answer", retrieval=got)
-        used = {**final["usage"], **usage_count.voyage_fields(
-            spent, effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok)}
+                    failed_usage = dict(ev.get("usage") or {})
+        voyage = usage_count.voyage_fields(
+            spent, effective.voyage_rerank_price_per_mtok, effective.voyage_embed_price_per_mtok)
+        if final is None:  # what it used before failing still counts against the limits and in the spend record
+            return Answer(error=error or "no answer", usage={**failed_usage, **voyage}, retrieval=got)
+        used = {**final["usage"], **voyage}
         return Answer(final["text"], with_passages(list(final["sources"]), refs), used, error, got)
 
     def close() -> None:

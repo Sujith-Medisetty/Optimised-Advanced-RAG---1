@@ -45,6 +45,7 @@ from rag.eval.jobs import (
     RunRequest,
     add_citation_estimate,
     add_ragas_estimate,
+    citation_answers,
     document_questions,
     forget_run,
     judge_repeats,
@@ -1408,7 +1409,7 @@ def register(api: FastAPI) -> None:
             if body.ragas is not None and not search and documents:
                 add_ragas_estimate(est, store, ragas_answers(documents, body.repeats))
             if body.citations and not search and documents:
-                add_citation_estimate(est, store, ragas_answers(documents, body.repeats))
+                add_citation_estimate(est, store, citation_answers(documents, body.repeats))
             lim = evals_view.limits_view(store)["values"]
             day = ledger(store)["today"]
             blocked = []

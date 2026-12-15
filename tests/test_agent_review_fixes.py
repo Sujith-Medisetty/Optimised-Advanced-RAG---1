@@ -396,3 +396,14 @@ def test_a_code_index_is_not_read_as_a_citation_by_the_source_cards() -> None:
     assert claims("```\nx = rows[1]\n```\nThe total is 5. [3]") == [("The total is 5.", [3])]
     assert _split("Approved by Dr. Smith, as in Fig. 2 of the report. Then paid.") == [
         "Approved by Dr. Smith, as in Fig. 2 of the report.", "Then paid."]
+
+
+def test_an_answer_that_fails_after_a_model_call_reports_what_it_used(stack: Any) -> None:
+    """A failed answer still cost its earlier calls: the error carries them, so limits and the spend record count them."""
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    ctx.agent.llm = Scripted([calls(ToolCall("t1", "list_documents", {})), lambda m, a: RuntimeError("provider down")])
+    evs = events(alice.post("/api/chat", json={"message": "what files are there?"}))
+    err = next(e for e in evs if e["type"] == "error")
+    assert err["usage"]["input_tokens"] == 100 and err["usage"]["output_tokens"] == 20
+    assert err["usage"]["model_calls"] == 1 and err["usage"]["tool_calls"] == 1

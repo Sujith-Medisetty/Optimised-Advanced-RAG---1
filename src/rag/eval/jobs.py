@@ -257,6 +257,22 @@ TABLES_ONLY = ("Every question is about a table, so the citation check and RAGAS
                "against the answer its question's query computed.")
 
 
+def citable_answers(store: AdminStore, run_id: str) -> tuple[list[AnswerRecord], int]:
+    """The stored answers the citation check reads (answered, no error, not about a table), and how many answered
+    ones were left out for being about a table. The one rule for the check, its start count and its skip note."""
+    answered = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
+    run = store.run(run_id)
+    tables = qsets.table_question_ids(store, run["set"]) if run else set()
+    records = [r for r in answered if not citations.from_tables(r.qid, r.sources, tables)]
+    return records, len(answered) - len(records)
+
+
+def citation_answers(questions: list[EvalQuestion], repeats: int) -> int:
+    """How many answers a new run's citation check will read: every answer to a document question (a declined one too:
+    the check reads every answered question, as citable_answers does)."""
+    return len(questions) * repeats
+
+
 def ragas_count(store: AdminStore, run_id: str) -> int:
     """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question, not
     about a table)."""
@@ -682,7 +698,7 @@ class EvalJobs:
                 if req.ragas is not None:
                     add_ragas_estimate(est, store, ragas_answers(documents, req.repeats))
                 if req.citations:
-                    add_citation_estimate(est, store, ragas_answers(documents, req.repeats))
+                    add_citation_estimate(est, store, citation_answers(documents, req.repeats))
                 day = ledger(store)["today"]
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
@@ -1166,7 +1182,7 @@ class EvalJobs:
                     proc.terminate()
 
         threading.Thread(target=watch, daemon=True, name=f"ragas-watch-{state.id}").start()
-        graded = 0
+        graded, finished = 0, False
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
@@ -1186,6 +1202,7 @@ class EvalJobs:
                         proc.terminate()
                         break
                 elif kind == "done":
+                    finished = True
                     live["tokens"] = int(msg.get("tokens", live["tokens"]))
                 elif kind == "error":
                     why["text"] = f"RAGAS stopped: {str(msg.get('text', ''))[:200]}"
@@ -1203,6 +1220,8 @@ class EvalJobs:
             if state.kind == "run":
                 state.total, state.done = saved
         stopped = state.cancel.is_set()
+        if not finished and not stopped and not why["text"]:  # it died without a word (out of memory, killed)
+            why["text"] = f"The RAGAS process ended before it finished (exit code {proc.returncode})."
         note = (f"RAGAS scored {graded} of {todo} answers" + ("; stopped" if stopped else "")
                 + (f". {why['text']}" if why["text"] else "."))
         state.message = f"{state.message} {note}".strip() if state.kind == "run" else note
@@ -1265,12 +1284,9 @@ class EvalJobs:
     def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                    check_permission: bool = False) -> None:
         """ALCE citation recall and precision of each answer (eval/citations.py), one judge call per answer."""
-        answered = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
-        run = store.run(run_id)
-        tables = qsets.table_question_ids(store, run["set"]) if run else set()
-        records = [r for r in answered if not citations.from_tables(r.qid, r.sources, tables)]
-        if len(records) < len(answered):
-            state.message = f"{state.message} {TABLES_NOT_CITED.format(n=len(answered) - len(records))}".strip()
+        records, about_tables = citable_answers(store, run_id)
+        if about_tables:
+            state.message = f"{state.message} {TABLES_NOT_CITED.format(n=about_tables)}".strip()
         if not records:
             return
         find, close_find = self._passage_finder()
@@ -1290,10 +1306,19 @@ class EvalJobs:
             return _tokens(lj)
 
         results: dict[Any, Any] = {}
+        stopped: list[str] = []  # why the check stopped early (Stop, a limit), to say so at the end
+        limits = self._guard(state, used)
+
+        def guard() -> None:
+            try:
+                limits()
+            except permission.EvalPermissionError as exc:
+                stopped[:1] = stopped[:1] or [str(exc)]
+                raise
+
         try:
             results = citations.check_run(todo, lambda prompt: lj.ask(citations.SYSTEM, prompt), workers=4,
-                                          guard=self._guard(state, used),
-                                          progress=lambda n, total: setattr(state, "done", n))
+                                          guard=guard, progress=lambda n, total: setattr(state, "done", n))
         finally:
             lj.close()
             if state.kind == "run":
@@ -1301,6 +1326,9 @@ class EvalJobs:
             # what was checked, not what was planned: a stopped check must not make later estimates too low
             self._book(state, store, run_id, lj, "citations", {"answers": len(results)})
         state.message = self._keep_citations(store, run_id, lj, results)
+        if len(results) < len(todo):  # a check ended by Stop or a limit must not read as complete
+            state.message += (f" {len(todo) - len(results)} of {len(todo)} answers were not checked"
+                              f"{': ' + stopped[0] if stopped else ''}")
 
     def _passage_finder(self) -> tuple[Callable[[str], list[tuple[int, int, str]]], Callable[[], None]]:
         """A file's indexed passages as (first page, last page, text), for answers stored without their passages'
@@ -1353,9 +1381,10 @@ class EvalJobs:
                         permission.require(self.settings.data_dir, ("model",))
                     except permission.EvalPermissionError as exc:
                         raise JobError(str(exc), "permission") from exc
-                n = sum(1 for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error")
+                n = len(citable_answers(store, run_id)[0])
                 if not n:
-                    raise JobError("This run has no answers to check.")
+                    raise JobError("This run has no answers to check (table answers are checked against their "
+                                   "computed answer instead).")
                 lim = limits(store)
                 judge_effort(judge)
                 tokens = n * citation_tokens_per_answer(store)

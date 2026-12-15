@@ -1188,7 +1188,7 @@ checks, two per answer ("14 of 20 checks done" for 10 answers), and an answer th
   an estimate is shown first; five errors in a row stop the run; tokens can be capped.
 - **Limits:** $5 per run and $20 per day, a second confirmation above $1. Token limits are off unless set (0 = none).
   Deleting a run keeps what it cost in the day's spend (a "deleted run" row in the ledger): deleting does not free
-  the day's limit.
+  the day's limit. An answer that fails part-way still counts the model and Voyage tokens it used before failing.
   They are checked before the run and before every answer and judge call. Drafting is checked against the per-run
   token limit before it starts, and its tokens count in the day's spend.
 
@@ -1736,7 +1736,8 @@ Draft with AI → **Drafted by: RAGAS** (`src/rag/eval/ragas_draft.py`, its own 
 - Kept ones are pending (`ragas-1`, …), grouped `ragas-single-hop` / `ragas-multi-hop` (so a run's "by kind" table
   compares them), with "Drafted by RAGAS (…)" in their notes.
 - The model is the drafter's (the saved judge model when there is one); RAGAS's tokens and ours count in the day's
-  spend and the limits; Stop ends the RAGAS process.
+  spend and the limits; Stop ends the RAGAS process. A RAGAS process that dies without a word (out of memory,
+  killed) ends with "The RAGAS process ended before it finished (exit code …)" instead of a silent "scored 0".
 
 ### 13.8 Automated tests and scripts
 
@@ -1935,6 +1936,9 @@ version's scores are kept apart).
   run (the saved judge when none); "Check citations" on a finished run checks it afterwards.
 - **A finished run:** the book button ("Check citations") checks it later, without asking anything again of the
   tested model.
+- **Which answers:** every answered one without an error, a declined one too, except answers about a table (checked
+  against their computed answer instead). The estimate, the start count and the check use this one rule
+  (`citable_answers`). A check ended by Stop or a limit says how many answers it did not check, and why.
 - **Results:** a "Citations (ALCE)" card with recall and precision, and in each answer the statements its sources do
   not back and the citations that do not help.
 - **Cost:** one judge call per answer, about 2,500 tokens before any check has run, then measured from earlier checks (about 2,000 on Golden-v1); in the run

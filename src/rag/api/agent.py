@@ -535,11 +535,11 @@ class Agent:
             yield from turn.graph().stream(initial, {"recursion_limit": 2 * opts.max_tool_calls + 12},
                                            stream_mode="custom")
         except LLMError as exc:
-            yield {"type": "error", "message": str(exc)}
+            yield {"type": "error", "message": str(exc), "usage": turn.spent()}
             return
         except Exception as exc:
             log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the log
-            yield {"type": "error", "message": explain_error(exc, host)}
+            yield {"type": "error", "message": explain_error(exc, host), "usage": turn.spent()}
             return
         yield turn.final_event(started)
 
@@ -883,6 +883,12 @@ class Turn:
         self.citation_check = {"removed": removed, **{k: v for k, v in check.scores().items()
                                                       if k in ("claims", "citations", "helpful")}}
         return text
+
+    def spent(self) -> dict[str, Any]:
+        """What the turn used before it failed: a failed answer still costs what its calls used."""
+        return {**self.totals, "cost_usd": cost_usd(self.totals, self.opts.price_in, self.opts.price_out),
+                "model_calls": sum(1 for e in self.timeline if e["kind"] == "model"),
+                "tool_calls": sum(1 for e in self.timeline if e["kind"] == "tool")}
 
     def final_event(self, started: float) -> dict[str, Any]:
         """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost. With
