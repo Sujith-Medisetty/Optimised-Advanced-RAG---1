@@ -228,7 +228,7 @@ PARSER_FORCE (path rule) → PARSER_BY_EXT (extension rule) → plain text forma
 ```
 
 `rag route` shows the decision for every document without parsing anything (with the workspace's settings, as
-`rag index` uses them; tables are not listed, they are read directly). A parser whose credentials are missing is
+`rag index` uses them, as do `rag parse`, `rag chunks` and `rag diff`; tables are not listed, they are read directly). A parser whose credentials are missing is
 not registered and shows up as a warning. In the web app the router is overridden to LlamaParse only, and admins set
 its **mode** (Fast, Cost effective, Agentic, Agentic Plus) and a **page limit** in Settings.
 
@@ -299,7 +299,8 @@ document is always re-chunked; there is no attempt to guess an "affected region"
    (minimum). 500 was kept after a 300 / 500 / 800 comparison found no difference in ranking (EXPERIMENT-LOG). A section shorter than that is a short chunk of its own. A too-short last chunk of a section joins the
    one before when the result still fits.
 3. **Oversized units are split first:** paragraphs at blank lines, then by sentence; tables by row groups with the
-   header repeated; code by line groups inside the same fence; lists by item. Only when a paragraph must be split by
+   header repeated; code by line groups inside the same fence (a block cut off at the end of the file, with no
+   closing fence, keeps its last line as code, not as a fence to repeat); lists by item. Only when a paragraph must be split by
    sentence is there **overlap**: the trailing whole sentences of the previous piece, at most 12% of the target
    (about 60 tokens); table, code and list pieces have none. Overlap is stored in its own field and is **never part of the hash or the embedding**.
 4. **Cut points are content-defined.** After adding a unit (once the chunk has reached the minimum), the chunker
@@ -578,7 +579,8 @@ of every stage, so you can see why a passage was or was not returned.
 7. **Group duplicates**: identical passages collapse into one result that lists every place ("found in 3 places"), so
    copies do not crowd out other evidence.
 8. **Top K and neighbours:** the first 8 results (`SEARCH_TOP_K`; the agent may ask for another number). The
-   Searcher attaches each one's neighbouring chunks (1 each side, at most 1,200 characters per side), but the
+   Searcher attaches each one's neighbouring chunks (1 each side, at most 1,200 characters per side; like the
+   results, only passages of a saved file, never of an update still being written), but the
    assistant is sent the passages without them, to keep its input small; it reads around a passage with
    `get_chunk_context` or `read_section`. MCP and `rag tool` return the neighbours.
 
@@ -2177,7 +2179,8 @@ is not built.
 opens every saved API key, so keep it private. Secrets set in the environment (`SETTINGS_KEY`,
 `SESSION_SECRET`) are not in `data/`: keep them with the backup. **Qdrant is not copied:** `rag reconcile` rebuilds it
 from the manifest and the embedding cache, with no embedding call. With Postgres (`MANIFEST_BACKEND=postgres`) the
-manifest is backed up with `pg_dump` instead.
+manifest is backed up with `pg_dump` instead. Code that reads the saved passages without the whole app (`parse-check`,
+`parse-twice`, RAGAS, the citation check) opens the store through `app.open_store`, so it reads Postgres too.
 
 `rag restore SRC` checks every file against the list first and restores nothing from a damaged backup. It refuses to
 overwrite existing data unless `--force`, which moves the current data to `data/.replaced-<time>/` instead of

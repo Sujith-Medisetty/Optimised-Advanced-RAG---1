@@ -207,6 +207,8 @@ class Tools:
         after = min(max(0, after), MAX_CONTEXT_NEIGHBOURS)
         ords = range(max(0, hit.ordinal - before), hit.ordinal + after + 1)
         chunks = self.app.index.neighbors(hit.doc_id, list(ords))
+        keep = self.app.manifest.saved([(c.doc_id, c.chunk_id) for c in chunks])
+        chunks = [c for c in chunks if c.chunk_id in keep]  # as search: no passage of an unfinished update
         return _untrusted({"doc_id": hit.doc_id, "source_path": hit.payload.get("source_path"),
                            "chunks": [{"chunk_id": c.chunk_id, "ordinal": c.ordinal,
                                        "is_target": c.chunk_id == chunk_id,

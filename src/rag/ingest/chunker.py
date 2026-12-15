@@ -225,10 +225,13 @@ def _split_table(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
 
 def _split_code(u: Unit, cfg: ChunkerConfig) -> list[Unit]:
     lines = u.text.split("\n")
-    fenced = len(lines) >= 2 and re.match(r"^\s{0,3}(`{3,}|~{3,})", lines[0]) is not None
-    if not fenced:
+    fence = re.match(r"^\s{0,3}(`{3,}|~{3,})", lines[0]) if len(lines) >= 2 else None
+    if fence is None:
         return [u.piece(t, a, b) for t, a, b in _split_by_lines(lines, [], [], cfg)]
-    header, footer, body = [lines[0]], [lines[-1]], lines[1:-1]
+    mark = fence.group(1)
+    # a block cut off at the end of the file has no closing fence: its last line is code, not a footer to repeat
+    closed = re.match(rf"^\s{{0,3}}{re.escape(mark[0])}{{{len(mark)},}}\s*$", lines[-1]) is not None
+    header, footer, body = [lines[0]], ([lines[-1]] if closed else []), lines[1:-1] if closed else lines[1:]
     return [u.piece(t, 1 + a, 1 + b) for t, a, b in _split_by_lines(body, header, footer, cfg)]
 
 

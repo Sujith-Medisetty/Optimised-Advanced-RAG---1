@@ -243,3 +243,20 @@ def test_the_tools_object_has_no_hidden_surface() -> None:
     assert public == {"search_docs", "get_document_outline", "read_section",
                      "list_documents", "get_chunk_context", "read_file_range", "describe_table", "query_table", "query_tables"}
     assert isinstance(App, type)
+
+
+def test_chunk_context_leaves_out_a_neighbour_of_an_unfinished_update(  # type: ignore[no-untyped-def]
+        fresh_world, monkeypatch: pytest.MonkeyPatch) -> None:
+    """P11: search hides passages an update has written but not saved; reading around a hit did not."""
+    app, root = fresh_world
+    (root / "docs" / "long.md").write_text("# Long\n\n" + "\n\n".join(
+        f"Paragraph {i} talks about subject {i * 13} with plenty of words in it." for i in range(400)))
+    index_paths(app, [root])
+    t = Tools(app, trusted=True)
+    hit = t.search_docs("Paragraph 200 talks about subject 2600", top_k=1)["results"][0]
+    full = t.get_chunk_context(hit["chunk_id"], before=1, after=1)["chunks"]
+    after = next(c["chunk_id"] for c in full if c["ordinal"] > min(c["ordinal"] for c in full if c["is_target"]))
+    real = app.manifest.saved
+    monkeypatch.setattr(app.manifest, "saved", lambda pairs: real(pairs) - {after})
+    got = t.get_chunk_context(hit["chunk_id"], before=1, after=1)["chunks"]
+    assert after not in [c["chunk_id"] for c in got] and len(got) == 2

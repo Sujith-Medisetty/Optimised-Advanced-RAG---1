@@ -349,12 +349,12 @@ def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]
 def run(args: dict[str, Any]) -> int:
     """Score one stored run. `args`: run_id, data_dir, email, judge {mode, effort}, metrics, workers,
     check_permission. Writes progress lines; returns the exit code."""
+    from rag.app import open_store
     from rag.config import Settings
     from rag.eval import qsets
     from rag.eval.failures import explain
     from rag.eval.live_judge import judge_choice, open_judge
     from rag.eval.results import AdminStore, store_path
-    from rag.store.manifest import SqliteManifest, SqliteStore
 
     data_dir = Path(args["data_dir"])
     settings = Settings(data_dir=data_dir)
@@ -370,16 +370,19 @@ def run(args: dict[str, Any]) -> int:
     todo = [r for r in store.answers(run_id)
             if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS
             and not citations.from_tables(r.qid, r.sources, tables)]
-    man_store = SqliteStore(settings.store_path or data_dir / "store.sqlite")
-    manifest = SqliteManifest(man_store)
+    man_store = open_store(settings)  # SQLite or Postgres, as the app saves passages
+    manifest = man_store.manifest
     text_of: dict[str, str] = {}
-    for doc_id in manifest.doc_ids():
-        found_doc = manifest.get_doc(doc_id)
-        if not found_doc:
-            continue
-        for c in manifest.chunks(doc_id):
-            text_of[c.chunk_id] = passage_text(found_doc[0].title, tuple(c.section_path), c.page_start, c.page_end,
-                                               c.text)
+    try:
+        for doc_id in manifest.doc_ids():
+            found_doc = manifest.get_doc(doc_id)
+            if not found_doc:
+                continue
+            for c in manifest.chunks(doc_id):
+                text_of[c.chunk_id] = passage_text(found_doc[0].title, tuple(c.section_path), c.page_start,
+                                                   c.page_end, c.text)
+    finally:
+        man_store.close()
     judge = args.get("judge") or {}
     try:
         model, separate = judge_choice(judge)  # the run's own judge choice, a named model included

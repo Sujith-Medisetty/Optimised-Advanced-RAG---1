@@ -231,3 +231,14 @@ def test_page_breaks_inside_a_closed_fence_are_dropped_and_counted() -> None:
     assert doc.line_pages[2] == 2 and doc.line_pages[-1] == 2
 
 
+
+
+def test_an_oversized_code_block_cut_off_at_the_end_keeps_its_last_line_once() -> None:
+    """P11: with no closing fence, the last code line was taken for the fence and repeated in every piece."""
+    body = "\n".join(f"    value_{i} = compute({i}) + other_function_call({i * 2})" for i in range(60))
+    cs = chunks(f"# T\n\n```python\n{body}")
+    code = [c for c in cs if "code" in c.kinds]
+    assert len(code) > 1
+    assert sum(c.text.count("value_59 ") for c in code) == 1
+    assert sum(c.text.count("value_") for c in code) == 60
+    assert all(re.sub(r"^#[^\n]*\n\n", "", c.text).startswith("```python") for c in code)

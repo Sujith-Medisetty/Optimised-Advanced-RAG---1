@@ -315,6 +315,14 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
 
 
 # ---------------------------------------------------------------------------------- helpers
+def open_store(s: Settings) -> SqliteStore | PostgresStore:
+    """The saved store (manifest and embedding cache) the settings name, for code that reads it without building the
+    whole app: SQLite by default, Postgres when MANIFEST_BACKEND says so. The caller closes it."""
+    if s.manifest_backend == "postgres":
+        return PostgresStore(s.database_url)
+    return SqliteStore(s.store_path or s.data_dir / "store.sqlite")
+
+
 def doc_id_for(path: Path) -> str:
     return uuid.uuid5(_DOC_NS, str(path.resolve())).hex
 

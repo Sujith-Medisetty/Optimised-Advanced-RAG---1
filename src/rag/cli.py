@@ -74,18 +74,12 @@ def cmd_parse_check(args: argparse.Namespace) -> int:
     paid call."""
     from rag.eval.parse_check import as_dict, check_document, checkable
     from rag.parsing.cache import ParseCache
-    from rag.store.manifest import SqliteStore
 
     s = load_settings()
-    manifest = SqliteStore(s.store_path or s.data_dir / "store.sqlite").manifest
     cache = ParseCache(s.data_dir / "parse_cache")
     want = [w.lower() for w in args.names]
     results = []
-    for doc_id in manifest.doc_ids():
-        found = manifest.get_doc(doc_id)
-        if not found:
-            continue
-        meta = found[0]
+    for meta in _saved_docs(s):
         name = Path(meta.source_path).name
         if not checkable(meta) or (want and not any(w in name.lower() for w in want)):
             continue
@@ -172,10 +166,8 @@ def cmd_parse_twice(args: argparse.Namespace) -> int:
     from rag.parsing.cache import ParseCache
     from rag.parsing.factory import build_router
     from rag.parsing.router import RouteDecision
-    from rag.store.manifest import SqliteStore
 
     s = workspace_settings()
-    manifest = SqliteStore(s.store_path or s.data_dir / "store.sqlite").manifest
     cache, router, cfg = ParseCache(s.data_dir / "parse_cache"), build_router(s), ingest_config(s)
     creds: dict[str, str] = {}
     if args.paid:
@@ -187,11 +179,9 @@ def cmd_parse_twice(args: argparse.Namespace) -> int:
     def cut_with(chunker: Any, markdown: str) -> list[Any]:
         return list(chunk_markdown(markdown, chunker))
 
-    for doc_id in manifest.doc_ids():
-        found = manifest.get_doc(doc_id)
-        if not found or found[0].source_kind != "doc":  # tables are not read by a parser
+    for meta in _saved_docs(s):
+        if meta.source_kind != "doc":  # tables are not read by a parser
             continue
-        meta = found[0]
         name, path = Path(meta.source_path).name, Path(meta.source_path)
         if (want and not any(w in name.lower() for w in want)) or (meta.owner_id and not args.private):
             continue
@@ -248,7 +238,7 @@ def cmd_parse(args: argparse.Namespace) -> int:
     from rag.parsing.cache import ParseCache, parse_with_cache
     from rag.parsing.factory import build_router
 
-    s = load_settings()
+    s = workspace_settings()  # as `rag index` does: the workspace's parser choice, not only the file's
     path = Path(args.file).expanduser()
     router = build_router(s)
     decision = router.decide(path)
@@ -274,7 +264,7 @@ def _markdown_for(path: Path) -> tuple[str, str]:
     from rag.parsing.cache import ParseCache, parse_with_cache
     from rag.parsing.factory import build_router
 
-    s = load_settings()
+    s = workspace_settings()
     doc, _ = parse_with_cache(build_router(s), ParseCache(s.data_dir / "parse_cache"), path)
     return doc.markdown, doc.parser
 
@@ -282,10 +272,14 @@ def _markdown_for(path: Path) -> tuple[str, str]:
 def cmd_chunks(args: argparse.Namespace) -> int:
     """Show exactly how a document is normalized and chunked (the inspection view)."""
     from rag.ingest.pipeline import chunk_markdown, for_parser, ingest_config
+    from rag.interfaces import ParserError
 
-    s = load_settings()
-    cfg = ingest_config(s)
-    markdown, parser = _markdown_for(Path(args.file).expanduser())
+    cfg = ingest_config(workspace_settings())
+    try:
+        markdown, parser = _markdown_for(Path(args.file).expanduser())
+    except ParserError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 1
     chunks = chunk_markdown(markdown, for_parser(cfg, parser))
     print(f"{len(chunks)} chunks  [{cfg.chunker.fingerprint}]")
     for c in chunks[: args.limit]:
@@ -305,11 +299,16 @@ def cmd_diff(args: argparse.Namespace) -> int:
     from rag.ingest.diff import plan_update
     from rag.ingest.hashing import embedding_key
     from rag.ingest.pipeline import chunk_markdown, diff_policy, for_parser, ingest_config
+    from rag.interfaces import ParserError
 
-    s = load_settings()
+    s = workspace_settings()
     cfg = ingest_config(s)
-    old_md, old_parser = _markdown_for(Path(args.old).expanduser())
-    new_md, new_parser = _markdown_for(Path(args.new).expanduser())
+    try:
+        old_md, old_parser = _markdown_for(Path(args.old).expanduser())
+        new_md, new_parser = _markdown_for(Path(args.new).expanduser())
+    except ParserError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        return 1
     old = chunk_markdown(old_md, for_parser(cfg, old_parser))
     new = chunk_markdown(new_md, for_parser(cfg, new_parser))
     from rag.ingest.hashing import identity_hash  # the writer's diff: formatting-only changes keep their chunks
@@ -339,6 +338,17 @@ def _filter_from_args(args: argparse.Namespace):  # type: ignore[no-untyped-def]
                        acl_groups=(tup(args.groups) or ()) if args.groups is not None else None)
     return None if flt.is_empty() else flt
 
+
+
+def _saved_docs(s: Any) -> list[Any]:
+    """Every indexed document's saved record, from the store the settings name (SQLite or Postgres)."""
+    from rag.app import open_store
+
+    store = open_store(s)
+    try:
+        return [found[0] for doc_id in store.manifest.doc_ids() if (found := store.manifest.get_doc(doc_id))]
+    finally:
+        store.close()
 
 
 def workspace_settings() -> Any:

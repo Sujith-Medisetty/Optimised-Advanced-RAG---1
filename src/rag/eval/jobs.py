@@ -1349,10 +1349,9 @@ class EvalJobs:
     def _passage_finder(self) -> tuple[Callable[[str], list[tuple[int, int, str]]], Callable[[], None]]:
         """A file's indexed passages as (first page, last page, text), for answers stored without their passages'
         text (citations.passages_of), and a function that closes the store."""
-        from rag.app import doc_id_for
-        from rag.store.manifest import SqliteStore
+        from rag.app import doc_id_for, open_store
 
-        man = SqliteStore(self.settings.store_path or self.settings.data_dir / "store.sqlite")
+        man = open_store(self.settings)  # SQLite or Postgres, as the app saves passages
         uploads = self.settings.data_dir / "uploads"
         cache: dict[str, list[tuple[int, int, str]]] = {}
 

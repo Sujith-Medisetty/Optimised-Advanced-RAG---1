@@ -261,6 +261,9 @@ class Searcher:
         for doc_id, ordinals in wanted.items():
             for nb in self._index.neighbors(doc_id, sorted(ordinals)):
                 fetched[(doc_id, nb.ordinal)] = nb
+        if self._saved is not None and fetched:  # as for results: no passage of an update that has not finished
+            keep = self._saved([(nb.doc_id, nb.chunk_id) for nb in fetched.values()])
+            fetched = {k: nb for k, nb in fetched.items() if nb.chunk_id in keep}
         limit = self.config.max_context_chars
         out: dict[str, tuple[str, str]] = {}
         for h in hits:

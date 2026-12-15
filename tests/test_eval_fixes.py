@@ -202,3 +202,20 @@ def test_an_unknown_email_is_never_swapped_for_the_first_admin(tmp_path: Any) ->
         assert db.run_as(None) is None, "a disabled admin is not used"
     finally:
         db.close()
+
+
+def test_the_saved_store_is_opened_from_the_settings(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """P11: four readers opened the SQLite file even when the manifest is kept in Postgres."""
+    import rag.app as app_mod
+    from rag.config import Settings
+    from rag.store.manifest import SqliteStore
+
+    store = app_mod.open_store(Settings(data_dir=tmp_path, manifest_backend="sqlite"))
+    try:
+        assert isinstance(store, SqliteStore) and store.manifest.doc_ids() == []
+    finally:
+        store.close()
+    opened: list[str] = []
+    monkeypatch.setattr(app_mod, "PostgresStore", lambda dsn: opened.append(dsn))
+    app_mod.open_store(Settings(data_dir=tmp_path, manifest_backend="postgres", database_url="postgresql://x/db"))
+    assert opened == ["postgresql://x/db"]

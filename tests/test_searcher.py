@@ -209,3 +209,21 @@ def test_zero_or_negative_top_k_means_the_default(stack) -> None:  # type: ignor
     for bad in (0, -1, -50):
         assert len(s.search("minutes days units", top_k=bad).results) == 3
     assert len(s.search("minutes days units", top_k=1).results) == 1
+
+
+def test_a_neighbour_from_an_unfinished_update_is_not_attached_as_context(stack) -> None:  # type: ignore[no-untyped-def]
+    """P11: results were filtered by the manifest's `saved`, the passages attached around them were not."""
+    from rag.index.text import SparseEncoder
+    from rag.search.rerank import LexicalReranker
+    from rag.search.searcher import SearchConfig, Searcher
+
+    long_doc = "# Long\n\n" + "\n\n".join(f"Paragraph {i} talks about subject {i * 11} with plenty of words." for i in range(40))
+    stack.ingest(long_doc, "long", source_path="/docs/long.md")
+    hit = stack.searcher(expand=1).search("Paragraph 20 talks about subject 220", top_k=1).results[0]
+    ordinal = stack.index.get([hit.chunk_id])[0].ordinal
+    [nxt] = stack.index.neighbors("long", [ordinal + 1])
+    assert nxt.text in hit.context_after
+    hidden = Searcher(stack.index, stack.embedder, SparseEncoder(), LexicalReranker(), SearchConfig(expand=1),
+                      saved=lambda pairs: {c for _, c in pairs if c != nxt.chunk_id})
+    again = hidden.search("Paragraph 20 talks about subject 220", top_k=1).results[0]
+    assert again.chunk_id == hit.chunk_id and nxt.text not in again.context_after
