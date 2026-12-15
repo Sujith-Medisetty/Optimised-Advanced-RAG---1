@@ -88,7 +88,7 @@ class DocView:
 
 @dataclass(frozen=True)
 class Evidence:
-    method: str  # quote | page | none
+    method: str  # quote | page | table | none
     groups: tuple[frozenset[str], ...] = ()  # one set of chunk ids per quote (or one for the pages)
     parsed: bool | None = None  # every quote is in the indexed text (quote method only)
     intact: bool | None = None  # every quote sits whole inside one chunk (quote method only)

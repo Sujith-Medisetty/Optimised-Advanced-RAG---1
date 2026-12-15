@@ -1,5 +1,5 @@
 """What a run may change about the assistant, for that run only: a short, fixed list with bounds, so a typo cannot
-send a key somewhere or ask for something unreasonable. Used by the Evals page's run form and by named setups.
+send a key somewhere or ask for something unreasonable. Used by the Evals page's run form and the command line.
 
 Two kinds: `workspace` options exist as workspace settings too (so a good result can be made the default), while the
 others belong to a person or to the code (the answering model, the prompt version) and are only ever recommended."""

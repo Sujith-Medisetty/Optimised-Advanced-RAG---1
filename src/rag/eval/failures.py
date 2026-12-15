@@ -10,7 +10,7 @@ from dataclasses import dataclass
 class Failure:
     kind: str  # key | quota | busy | down | timeout | refused | other
     text: str  # what happened, for a person
-    retry: bool  # worth trying again after a pause (busy, down, timeout)
+    retry: bool  # worth trying again after a pause (busy, down, timeout, and an error not recognised)
 
 
 _TEXT = {

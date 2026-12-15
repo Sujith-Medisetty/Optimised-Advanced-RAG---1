@@ -52,7 +52,7 @@ def print_report(r: Report) -> None:
     print("\nLargest files:")
     for p, s in r.largest[:5]:
         print(f"  {_gb(s):>10}  {p}")
-    print("\nEstimates (rough: tokens/byte heuristics; calibrate in Phase 2):")
+    print("\nEstimates (rough: tokens per byte by file type):")
     print(f"  Extractable tokens:           {r.est_tokens / 1e6:,.1f}M")
     print(f"  After sharing duplicate work: {r.est_tokens_deduped / 1e6:,.1f}M")
     print(f"  Est. embedding cost:          ${r.est_embed_cost_usd:,.2f}")
@@ -979,7 +979,7 @@ def main(argv: list[str] | None = None) -> int:
     user_passwd.add_argument("email")
     user_passwd.add_argument("--must-change", action="store_true", help="make them choose their own at next sign-in")
     user_passwd.set_defaults(func=cmd_user_passwd)
-    scan = sub.add_parser("scan", help="Phase 0: discover and size the corpus (no API calls)")
+    scan = sub.add_parser("scan", help="discover and size the files (no API calls)")
     scan.add_argument("paths", nargs="*", help="override SOURCE_PATHS")
     scan.add_argument("--no-hash", action="store_true", help="skip duplicate hashing")
     scan.add_argument("--no-pdf-probe", action="store_true", help="skip scanned-PDF detection")

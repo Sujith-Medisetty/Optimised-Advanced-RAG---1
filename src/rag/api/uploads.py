@@ -94,7 +94,8 @@ class UploadManager:
     _stopping = False
 
     def start(self) -> None:
-        """Re-apply access rules for known uploads, and finish whatever was queued when the app last stopped."""
+        """After a restart: mark the runs that were going as failed (they cannot resume), queue again every file that
+        was waiting or being indexed, and start the worker."""
         self.db.fail_unfinished_runs()
         for u in self.db.uploads():
             if u["status"] in BUSY:
@@ -188,7 +189,8 @@ class UploadManager:
 
     def save(self, filename: str, stream: Any, *, space: str, user_id: str, size: int | None = None) -> dict[str, Any]:
         """Add a NEW file (never replaces another, whatever its name) and queue it for indexing. `size`, when the
-        caller knows it (Content-Length), lets a file that cannot fit the quota be refused before it is read."""
+        caller knows it, lets a file that cannot fit the quota be refused before it is read; without it (the upload
+        route) the quota is checked as the file is written."""
         if space not in ("company", "personal"):
             raise UploadError("space must be company or personal")
         room = self._room(user_id, size=size) if space == "personal" else None

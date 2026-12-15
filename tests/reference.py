@@ -30,7 +30,7 @@ from rag.store.manifest import DocMeta
 
 
 class EmbeddingCache:
-    """embedding key -> vector. In production the value is a pointer to a vector already in Qdrant."""
+    """embedding key -> vector, in memory (the app keeps them in the store's `embeddings` table)."""
 
     def __init__(self) -> None:
         self._vectors: dict[str, list[float]] = {}

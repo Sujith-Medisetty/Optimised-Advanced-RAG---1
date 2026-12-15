@@ -733,8 +733,9 @@ def _run_worker(request: dict[str, Any]) -> dict[str, Any]:
 
 @contextlib.contextmanager
 def _heavy_slot(folder: Path) -> Iterator[None]:
-    """Only ONE conversion or query process runs at a time (across processes, via a lock file), so the total
-    memory the table engine can use is one cap, not several: that is what keeps a small VM alive."""
+    """Only ONE conversion or query process runs at a time per cache folder (the app uses one, data/tables; the lock
+    file works across processes), so the total memory the table engine can use is one cap, not several: that is what
+    keeps a small VM alive."""
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ".heavy.lock", "w") as fh:
         deadline = time.monotonic() + HEAVY_LOCK_WAIT_SECONDS

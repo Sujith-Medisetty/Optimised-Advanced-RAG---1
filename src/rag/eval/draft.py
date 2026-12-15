@@ -9,8 +9,9 @@ How it works, and why it is built this way:
   * KINDS. Exact facts and explanations (both checked by the judge against the points written) and "the document does
     not say" questions (to catch invented answers).
   * TWO CHECKS. (1) Grounding, in code: the facts and quotes the model gives must appear word for word in the text.
-    (2) Answer-back, by a second model call: the question is answered from the text alone and dropped when that answer
-    does not match the answer key. Dropped questions are counted by reason, never hidden.
+    (2) Answer-back, by two more calls: the question is answered from the text alone, that answer is compared with the
+    answer key by meaning, and the question is dropped when they differ. Dropped questions are counted by reason,
+    never hidden.
   * HUMAN LAST. Every draft is stored as `pending` and counts for nothing until a person approves it.
 """
 
@@ -647,8 +648,9 @@ def survives(kind: str, n: int, answers: dict[int, str], agrees: dict[int, bool]
 
 def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Callable[[], None],
             library: Library | None = None) -> Result:
-    """One call that writes questions, the grounding check, and (if asked) the answer-back call. For "not in the
-    document" questions the answer-back also reads the passages of every file most like them (`library`)."""
+    """One job: the call that writes the questions, the grounding check (in code), and, if asked, the answer-back and
+    its comparison. For "not in the document" questions the answer-back also reads the passages of every file most like
+    them (`library`)."""
     out = Result(asked=job.k)
     items: list[dict[str, Any]] | None = None
     for _attempt in range(2):  # an unreadable reply is usually a one-off: ask once more before giving up

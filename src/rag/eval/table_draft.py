@@ -13,9 +13,9 @@ How it works, and why:
     table; the query uses a number, period, category or rule the document states, quoted word for word and checked
     in code, and the question does not give that value away. "abstain": a question a reader might ask that needs a
     column or period no chosen table has.
-  * CHECK (when "double-check" is on). One more call reads each question with the columns, the query and its result
-    and keeps it only if the query computes exactly what the question asks (for "abstain": only if the tables truly
-    cannot answer it). Dropped questions are counted by reason, never hidden.
+  * CHECK (when "double-check" is on). One more call gets the questions alone (never the first query) and writes its
+    own query for each; both are run, and a question is kept only when the results agree (for "abstain": only when
+    the second call also finds the tables cannot answer it). Dropped questions are counted by reason, never hidden.
   * HUMAN LAST. Like every draft: stored `pending`, counted only after a person approves it.
 """
 

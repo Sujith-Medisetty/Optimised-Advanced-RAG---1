@@ -112,7 +112,6 @@ SPECS: list[Spec] = [
          "How long the judge thinks. It stays the same whatever effort a run's answering model uses, so verdicts stay "
          "comparable between runs. Medium unless you change it.", "Judge model (evaluations)", tuple(EFFORTS), "medium",
          admin_only=True),
-    # ---- workspace (admins)
     # ---- personal: keys for the services this workspace uses (used only for your own files and questions)
     Spec("voyage_api_key", "user", "secret", "Voyage API key",
          "Embeds your files and questions, and reranks results, when the workspace uses Voyage.", "Your service keys"),

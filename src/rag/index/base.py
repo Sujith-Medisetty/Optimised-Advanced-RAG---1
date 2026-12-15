@@ -61,9 +61,9 @@ class ChunkRecord:
     dense: Sequence[float]
     sparse: SparseVector
     payload: Mapping[str, Any] = field(default_factory=dict)
-    # Standard payload keys: doc_title, source_path, path_prefixes, product, doc_version, doc_type,
-    # acl_groups, section_path, section, kinds, language, page_start, page_end, start_line, end_line,
-    # content_hash, overlap_before
+    # Standard payload keys (writer.chunk_payload): doc_title, source_path, path_prefixes, product, doc_version,
+    # doc_type, acl_groups, owner_id, section_path, section, kinds, language, page_start, page_end, start_line,
+    # end_line, content_hash, overlap_before, ordinal, source_kind
 
 
 @dataclass(frozen=True)

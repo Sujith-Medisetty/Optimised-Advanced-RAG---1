@@ -1,7 +1,8 @@
 """Passwords and sessions. Standard library only: scrypt for passwords, an HMAC-signed cookie for sessions.
 
-Why a signed cookie and not a server-side table: nothing to look up or clean up, it expires by itself, and it
-cannot be forged without the secret. Logging out clears the cookie; to revoke every session, change the secret.
+Why a signed cookie and not a server-side table of sessions: nothing to clean up, it expires by itself, and it
+cannot be forged without the secret. Logging out clears the cookie; "Sign out everywhere" raises the person's session
+version (stored with the account), which ends every cookie made before; changing the secret signs everyone out.
 """
 
 from __future__ import annotations

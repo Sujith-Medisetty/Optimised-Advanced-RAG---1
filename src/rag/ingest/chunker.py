@@ -32,8 +32,8 @@ _WIDE = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-
 
 
 def approx_tokens(text: str) -> int:
-    """An estimate: ~4 characters per token, but one per Chinese, Japanese or Korean character. Replace with the
-    embedding model's tokenizer when the model is chosen."""
+    """An estimate: ~4 characters per token, but one per Chinese, Japanese or Korean character. Passage sizes are set
+    and were tested in these units (500 chosen of 300, 500 and 800), so another counter would cut every file anew."""
     wide = 0 if text.isascii() else len(_WIDE.findall(text))
     return max(1, wide + (len(text) - wide + 3) // 4)
 

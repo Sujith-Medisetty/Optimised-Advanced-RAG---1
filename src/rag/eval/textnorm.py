@@ -1,5 +1,5 @@
-"""One text clean-up for every place the evals compare text: quotes against the index, an answer against the expected
-facts, a drafted question against its passage.
+"""One text clean-up for every place the evals compare text: quotes against the index, an answer against its question's
+`never` code words, a drafted question against its passage.
 
 Different readers write the same words differently: a parser gives "CO<sub>2</sub>", a PDF gives "CO₂", another reader
 "CO2"; one dash is "–", another "-"; a table row is "| CO2 | 48 [36-69] |" in one and "CO2 48 [36-69]" in another; a

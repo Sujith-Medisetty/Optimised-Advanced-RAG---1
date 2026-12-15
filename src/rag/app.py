@@ -262,7 +262,8 @@ class App:
 
 
 def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> App:
-    """`ephemeral=True` keeps everything in memory (used to evaluate a document set without touching disk).
+    """`ephemeral=True` keeps the index and the passage store in memory (to try a document set without touching the
+    real ones); parsed text is still cached on disk, apart, in parse_cache/_eval.
     `deferred=True` (the web app) holds no service keys: each call uses its own person's keys."""
     embedder = build_embedder(s, deferred)
     if not ephemeral:

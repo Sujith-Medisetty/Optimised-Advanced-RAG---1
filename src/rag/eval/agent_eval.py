@@ -4,10 +4,11 @@ well, how fast and how cheaply it answered.
 Two parts:
   run_eval   the loop: question by question (and repeat by repeat) it asks, scores, and stores. It knows nothing about
              models or keys: it is given a function `answer(question) -> Answer`, so the loop is tested with a fake.
-  open_live  builds that function from the app's own saved settings. It is the ONLY place that opens the owner's saved
-             model key and Voyage key, and it refuses unless the owner's time-limited permission is valid (and the run
-             re-checks it before every question). Keys stay inside the process: nothing here prints, logs or stores
-             them, and the fingerprint of a run is built from an allow-list of settings that has no secrets in it.
+  open_live  builds that function from the app's own saved settings. It opens the owner's saved model key and Voyage
+             key (as the judge, RAGAS and the chunk-size test do, each behind the same check), and it refuses unless the
+             owner's time-limited permission is valid (and the run re-checks it before every question). Keys stay
+             inside the process: nothing here prints, logs or stores them, and the fingerprint of a run is built
+             from an allow-list of settings that has no secrets in it.
 """
 
 from __future__ import annotations

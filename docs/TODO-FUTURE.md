@@ -553,7 +553,7 @@ reviewer, P = plausible (not fully verified).
   document in three scans; `reindex_all` is files x all chunks; `judge_status` loads every judgment to count.
 - [x] A13 (fixed 2026-12-15: the 25 evals routes open the database with `with store_of(...)`; the drafting route uses `job_refused`; retry and re-read share `start_every` / `start_one`; table file types are one `TABLES` (classify.py); the upload step plans are built from the Pipeline page's step list; one owner-only `kept_secret`; the evals form's model defaults are those of a new `ModelSetup`. The key-gap message was already shared) repeat (C): `with_store` try/finally 25 times; a hand copy of `job_refused`; the key-gap message; retry /
   re-read routes; table suffixes, stage labels and model defaults written twice; secret-file creation twice.
-- [ ] A14 comments (C): `server.py` 1-3 and 1276, `uploads.py` 98 and 191, `auth.py` 3-4, `settings.py` 114.
+- [x] A14 (fixed 2026-12-15: the server's opening note names every route that needs no session; the guide route's section label; uploads' `start` and `save`; auth's note says how Sign out everywhere works; a stray settings section label removed) comments (C): `server.py` 1-3 and 1276, `uploads.py` 98 and 191, `auth.py` 3-4, `settings.py` 114.
 
 ### The page (reviewer 6)
 
@@ -610,7 +610,7 @@ reviewer, P = plausible (not fully verified).
   argument; `FileRecord.status`; three `TOKENS_PER_BYTE` entries; a `_delimiter` branch; P: `language` on chunks.
 - [x] P15 (fixed 2026-12-15: one `_roots` in the CLI, one `store_file` and `parse_cache_dir` (config.py), every document's details via `Manifest.docs()`. Kept: `legacy_tokenize`, which differs from `_word_tokens` on purpose: it matches documents indexed before version 2) repeat (C): CLI roots block 4 times; the manifest path rule 6 times; `ParseCache(...)` 5 times; "every
   document's meta" loops (a `Manifest.docs()` would be one query); `legacy_tokenize` = `_word_tokens`.
-- [ ] P16 comments (C): `sync.py` 46, `cli.py` 47 and 962, `chunker.py` 35, `classify.py` 1, `app.py` 264,
+- [x] P16 (fixed 2026-12-15: the test copy of the vector cache (now in tests/reference.py); the `rag scan` text without old phase numbers; `approx_tokens` says why it stays; `build_app`'s ephemeral mode; the payload key list; `_heavy_slot` is per cache folder; classify.py was already right) comments (C): `sync.py` 46, `cli.py` 47 and 962, `chunker.py` 35, `classify.py` 1, `app.py` 264,
   `index/base.py` 64, `tables.py` 731.
 
 ### Chat agent, tools and security (reviewer 2)
@@ -685,7 +685,7 @@ reviewer, P = plausible (not fully verified).
   the "answered, no error" predicate six times; the judge-id and keep-earlier-verdict code in CLI and jobs.
 - [x] E13 (fixed 2026-12-15: the estimates read only each answer's usage numbers (`answer_costs`), checked identical on 14 estimates; `run(id)` and `qset(name)` read one row; RAGAS builds text only for the passages the answers were given)waste (C): whole answer records of 12 runs decoded per estimate request (on every form change);
   `run(id)` and `qset(name)` decode every row to find one; RAGAS loads every passage of every file.
-- [ ] E14 comments (C): `jobs.py` 177, 374, 401, 770; `agent_eval.py` 7-10 ("the ONLY place that opens the key");
+- [x] E14 (fixed 2026-12-15: one judge-estimate note instead of two; JobState kinds; the daily cap note; agent_eval no longer says it is the only place that opens keys; setups is used by the form and the command line. Already right by now: jobs.py 770 (fixed 2026-12-14), the citation guard, retrieval's metric notes) comments (C): `jobs.py` 177, 374, 401, 770; `agent_eval.py` 7-10 ("the ONLY place that opens the key");
   `setups.py` 2; `citations.py` 149; `retrieval.py` 23, 52.
 
 ### Question writers, trace and parse check (reviewer 4)
@@ -722,7 +722,7 @@ reviewer, P = plausible (not fully verified).
   set helper reloads all sets; table drafting runs SQL for k+2 items to keep k.
 - [ ] Q16 prompts: six pure repeat removals in the writers' prompts (about 40 words; no version tied to them);
   two rewordings. Under 3% of a draft call's tokens (the document text dominates).
-- [ ] Q17 comments (C): `table_draft.py` 16, `draft.py` 11 and 612, `trace.py` 90, `failures.py` 13, `textnorm.py` 1.
+- [x] Q17 (fixed 2026-12-15: the table writer's check is a second, separately written query whose result must agree; the document writer's answer-back is two calls, compared by meaning; `process`; evidence methods include table; `retry` covers unrecognised errors; textnorm's uses) comments (C): `table_draft.py` 16, `draft.py` 11 and 612, `trace.py` 90, `failures.py` 13, `textnorm.py` 1.
 
 ## 5. Standing rules (from the owner)
 - Never read secrets into the conversation.

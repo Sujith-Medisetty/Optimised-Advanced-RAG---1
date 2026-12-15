@@ -1,6 +1,7 @@
-"""The HTTP API (FastAPI). Every route except login and health needs a session; state-changing routes also need the
-`X-Requested-With: rag-ui` header, which a web page on another site cannot send (CSRF protection on top of
-SameSite cookies). Permissions are enforced by the same Tools the MCP server uses, as the logged-in user."""
+"""The HTTP API (FastAPI). Every route except health and the sign-in ones (options, login, sign-up, forgot password,
+logout) needs a session; state-changing routes also need the `X-Requested-With: rag-ui` header, which a web page on
+another site cannot send (CSRF protection on top of SameSite cookies). What the assistant may read is enforced by the
+same Tools the MCP server uses, as the signed-in person; the routes check who may change a file themselves."""
 
 from __future__ import annotations
 
@@ -1279,7 +1280,7 @@ def register(api: FastAPI) -> None:
         except LLMError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-    # ------------------------------------------------------------------------------- stats / admin
+    # --------------------------------------------------------------------------------------------- guide
     @api.get("/api/guide")
     def guide(user: User = Depends(current_user)) -> dict[str, str]:
         """The guide (docs/GUIDE.md) as text, for the Guide page."""

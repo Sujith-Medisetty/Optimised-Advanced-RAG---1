@@ -191,9 +191,8 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
         else ASSUMED_RERANK_TOKENS_PER_ANSWER
     per_seconds = statistics.median(r.seconds for r in base if r.seconds) if base and any(r.seconds for r in base) \
         else ASSUMED_SECONDS_PER_ANSWER
-    # every answer is graded by the judge (scorer 8); the injection questions whose code word shows are not, but that is
-    # not known before the run
-    # every answer is judged; a fail is judged CONFIRM_FAILS more times (about a fifth of answers is assumed to fail)
+    # every answer is judged (since scorer 8; the injection answers whose code word shows are not, but that is not known
+    # before the run); a fail is judged CONFIRM_FAILS more times (about a fifth of answers is assumed to fail)
     from rag.eval.judge import CONFIRM_FAILS, EXPECTED_FAIL_SHARE
 
     judged = (math.ceil(len(questions) * repeats * (max(1, judge_repeats) + CONFIRM_FAILS * EXPECTED_FAIL_SHARE))
@@ -404,7 +403,7 @@ def _tokens(lj: Any) -> int:
 @dataclass
 class JobState:
     id: str
-    kind: str  # run | judge
+    kind: str  # run | judge | citations | ragas | draft
     label: str
     set_name: str
     status: str = "starting"  # starting | running | judging | grading (RAGAS) | done | stopped | aborted | failed
@@ -431,7 +430,7 @@ class JobState:
     workers: int = 1
     day_tokens: int = 0  # what today's ledger held when the job started (one job runs at a time)
     day_usd: float = 0.0
-    day_cap_tokens: int = 0  # 0 = no daily check (a job made outside `start`)
+    day_cap_tokens: int = 0  # 0 = no daily check
     day_cap_usd: float | None = None
     per_answer_tokens: float = 0.0  # the estimate, until real answers say otherwise
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
