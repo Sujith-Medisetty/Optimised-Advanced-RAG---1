@@ -105,20 +105,30 @@ def judge_repeats(judge: dict[str, Any]) -> int:
     a server error, for anything else)."""
     raw = judge.get("repeats", 1)
     try:
-        n = int(raw)
+        if isinstance(raw, bool) or not float(raw).is_integer():  # 2.5 is a typo: say so, never cut it to 2
+            raise ValueError
+        n = int(float(raw))
     except (TypeError, ValueError):
-        raise JobError("Judge repeats: give a whole number from 1 to 5.") from None
+        raise JobError(f"Judge repeats: give a whole number from 1 to {MAX_JUDGE_REPEATS}.") from None
     if not 1 <= n <= MAX_JUDGE_REPEATS:
         raise JobError(f"Judge repeats: give a whole number from 1 to {MAX_JUDGE_REPEATS}.")
     return n
+
+
+def priced(rec: AnswerRecord) -> bool:
+    """Whether an answer's dollar cost is known: the model's price, and Voyage's when it used Voyage (a missing Voyage
+    price is unknown, not $0). An answer that errored before the model replied costs nothing."""
+    if rec.cost_usd is None and rec.verdict != "error":
+        return False
+    return rec.voyage_cost_usd is not None or not (rec.rerank_tokens or rec.embed_tokens)
 
 
 def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
     """What one run's answers used: model tokens (fresh in + cache writes + out), Voyage rerank tokens, and dollars when
     every answer had a price."""
     tokens = sum(tokens_of(r) for r in records)
-    priced = bool(records) and all(r.cost_usd is not None for r in records if r.verdict != "error")
-    usd = sum((r.cost_usd or 0) + (r.voyage_cost_usd or 0) for r in records) if priced else None
+    priced_all = bool(records) and all(priced(r) for r in records)
+    usd = sum((r.cost_usd or 0) + (r.voyage_cost_usd or 0) for r in records) if priced_all else None
     return {"tokens": tokens, "input_tokens": sum(r.input_tokens for r in records),
             "output_tokens": sum(r.output_tokens for r in records),
             "cache_read_tokens": sum(r.cache_read_tokens for r in records),
@@ -468,10 +478,16 @@ class Alongside:
         self.questions = qsets.questions_by_id(store, set_name) if judge else {}
         self.tables = qsets.table_question_ids(store, set_name)  # answers to these are not citation-checked
         self.repeats = judge_repeats(judge) if judge else 1
+        # a check that cannot start says so in the run's final note (the run's own note replaces the job message)
+        self.start_notes: list[str] = []
         self.lj = jobs._open_judge(state, judge, email, check_permission, "The judge could not start") if judge \
             else None
+        if judge and self.lj is None:
+            self.start_notes.append(state.message + " The answers are kept, unjudged.")
         self.lc = jobs._open_judge(state, cite, email, check_permission, "The citation check could not start") \
             if cite else None
+        if cite and self.lc is None:
+            self.start_notes.append(state.message + " The citations are not checked.")
         self.find: Callable[[str], list[tuple[int, int, str]]] | None = None
         self._close_find: Callable[[], None] | None = None
         if self.lc is not None:
@@ -547,7 +563,7 @@ class Alongside:
                     state.total, state.done = saved
         finally:
             self.close()
-        notes = []
+        notes = list(self.start_notes)
         if self.lj is not None:
             jobs._book(state, store, run_id, self.lj, "judge")
             if self.asked_judge:
@@ -813,9 +829,9 @@ class EvalJobs:
                     state.cache_read_tokens += rec.cache_read_tokens
                     state.cache_write_tokens += rec.cache_write_tokens
                     if state.usd is not None:
-                        # an answer that errored before the model replied has no cost: it costs nothing, and must
-                        # not switch off the dollar limits for the rest of the run
-                        if rec.cost_usd is None and rec.verdict != "error":
+                        # an answer that errored before the model replied costs nothing and must not switch off
+                        # the dollar limits; an unknown price (the model's, or Voyage's) does
+                        if not priced(rec):
                             state.usd = None
                         else:
                             state.usd += (rec.cost_usd or 0) + (rec.voyage_cost_usd or 0)
@@ -916,12 +932,11 @@ class EvalJobs:
                     failed: str) -> Any:
         """The judge model for this job (Settings, or the model the run names), or None with `failed` and the reason
         in the job's message."""
-        from rag.eval.live_judge import open_judge
+        from rag.eval.live_judge import judge_choice, open_judge
 
-        mode = str(judge.get("mode", "saved"))
-        model = str(judge.get("model", "")).strip() or None if mode == "model" else None
+        model, separate = judge_choice(judge)
         try:
-            return open_judge(self.settings, email, model, use_separate=mode == "saved",
+            return open_judge(self.settings, email, model, use_separate=separate,
                               check_permission=check_permission, effort=judge_effort(judge))
         except (ValueError, permission.EvalPermissionError) as exc:
             state.message = f"{failed}: {str(exc)[:200]}"
@@ -1167,6 +1182,7 @@ class EvalJobs:
         state.status, state.total, state.done = "grading", todo, 0
         args = {"run_id": run_id, "data_dir": str(self.settings.data_dir), "email": email,
                 "judge": {"mode": str((opts.get("judge") or {}).get("mode", "saved")),
+                          "model": str((opts.get("judge") or {}).get("model", "")),
                           "effort": judge_effort(opts.get("judge") or {})},
                 "metrics": ragas_eval.check_metrics(opts.get("metrics") or []), "workers": 3,
                 "check_permission": check_permission}

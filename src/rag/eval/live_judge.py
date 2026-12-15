@@ -47,6 +47,15 @@ def usage_of(message: Any) -> dict[str, int]:
             "output_tokens": int(meta.get("output_tokens") or 0), "cache_write_tokens": write}
 
 
+def judge_choice(judge: dict[str, Any]) -> tuple[str | None, bool]:
+    """A run's judge choice as (model, use_separate): "saved" grades with the separate judge saved in Settings,
+    "model" with the named model on the answering connection, anything else with the answering model itself. The
+    judge step and the RAGAS process both read it here, so they grade with the same model."""
+    mode = str(judge.get("mode", "saved"))
+    model = str(judge.get("model", "")).strip() or None if mode == "model" else None
+    return model, mode == "saved"
+
+
 def open_judge(settings: Settings, email: str | None = None, model: str | None = None,
                use_separate: bool = True, check_permission: bool = True, effort: str | None = None) -> LiveJudge:
     """`use_separate=False` grades with the answering model's own key even when a separate judge is saved.
@@ -65,11 +74,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     try:
         prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
         prefs.set_policy(settings.model_copy(update=prefs.workspace_overrides()))
-        if email:
-            found = db.user_by_email(email)
-            user = found[0] if found else None
-        else:
-            user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
+        user = db.run_as(email)
         active = user is not None and not user.disabled
         own = prefs.user_model(user) if active and user is not None else None
         separate = prefs.judge_model(user) if active and user is not None and model is None and use_separate else None
@@ -115,7 +120,8 @@ def invoke_patiently(cold: Any, patient: Any, state: dict[str, bool], messages: 
                      sleep: Callable[[float], None] = time.sleep) -> Any:
     """One judge call. A provider that is rate-limiting, down or slow is asked again after a pause, so a burst of
     judge calls is not lost. Temperature 0 (`cold`, the same grade for the same input) is tried first and dropped for
-    good only when the provider refuses it, never because the provider was busy."""
+    good only when the provider refuses it: the same call then works without it. A busy provider, or an error the
+    call without temperature 0 also gets, keeps it for the rest of the job."""
     for attempt in range(retries + 1):
         try:
             if state["fixed"]:
@@ -124,7 +130,9 @@ def invoke_patiently(cold: Any, patient: Any, state: dict[str, bool], messages: 
                 except Exception as exc:
                     if explain(exc).kind in PASSING:
                         raise
+                    out = patient.invoke(messages)  # failing too, the error was not about the temperature
                     state["fixed"] = False  # this provider refuses a fixed temperature: judge without it
+                    return out
             return patient.invoke(messages)
         except Exception as exc:
             if explain(exc).kind not in PASSING or attempt == retries:

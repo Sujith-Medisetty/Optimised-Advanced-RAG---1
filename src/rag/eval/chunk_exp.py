@@ -80,10 +80,9 @@ def build(settings: Settings, size: int, paths: list[Path], email: str | None = 
     db = AppDB(settings.data_dir / "app.db")
     try:
         prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-        found = db.user_by_email(email) if email else None
-        user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
-        if user is None:
-            raise ValueError("no active account to index as")
+        user = db.run_as(email)
+        if user is None or user.disabled:
+            raise ValueError("no such active account to index as")
         creds = prefs.service_credentials(user.id)
         effective = settings.model_copy(update={**prefs.workspace_overrides(), **copy_settings(settings, size)})
     finally:

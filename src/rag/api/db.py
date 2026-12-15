@@ -149,6 +149,14 @@ class AppDB:
     def users(self) -> list[User]:
         return [self._user(r) for r in self._all("SELECT * FROM users ORDER BY created")]
 
+    def run_as(self, email: str | None) -> User | None:
+        """The account a command or a test acts as: the one `email` names (None when there is no such account: an
+        unknown address is never swapped for another account), or the first active admin when none is named."""
+        if email:
+            found = self.user_by_email(email)
+            return found[0] if found else None
+        return next((u for u in self.users() if u.is_admin and not u.disabled), None)
+
     def active_admins(self) -> int:
         return int(self._all("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0")[0]["n"])
 

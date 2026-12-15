@@ -332,9 +332,11 @@ def open_embedder(settings: Any, email: str | None) -> tuple[Callable[[list[str]
     db = AppDB(settings.data_dir / "app.db")
     prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
     effective = settings.model_copy(update=prefs.workspace_overrides())
-    found = db.user_by_email(email) if email else None
-    user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
-    creds = prefs.service_credentials(user.id) if user else {}
+    user = db.run_as(email)
+    if user is None or user.disabled:
+        db.close()
+        raise ValueError("no such active account to embed as")
+    creds = prefs.service_credentials(user.id)
     embedder = build_embedder(effective, deferred=True)
     lock = threading.Lock()
 
@@ -350,7 +352,7 @@ def run(args: dict[str, Any]) -> int:
     from rag.config import Settings
     from rag.eval import qsets
     from rag.eval.failures import explain
-    from rag.eval.live_judge import open_judge
+    from rag.eval.live_judge import judge_choice, open_judge
     from rag.eval.results import AdminStore, store_path
     from rag.store.manifest import SqliteManifest, SqliteStore
 
@@ -380,12 +382,18 @@ def run(args: dict[str, Any]) -> int:
                                                c.text)
     judge = args.get("judge") or {}
     try:
-        lj = open_judge(settings, args.get("email") or None, None, use_separate=judge.get("mode", "saved") == "saved",
+        model, separate = judge_choice(judge)  # the run's own judge choice, a named model included
+        lj = open_judge(settings, args.get("email") or None, model, use_separate=separate,
                         check_permission=bool(args.get("check_permission")), effort=judge.get("effort") or None)
     except Exception as exc:
         emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
         return 2
-    embed_fn, db = open_embedder(settings, args.get("email")) if "answer_relevancy" in metrics else (None, None)
+    try:
+        embed_fn, db = open_embedder(settings, args.get("email")) if "answer_relevancy" in metrics else (None, None)
+    except ValueError as exc:
+        lj.close()
+        emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
+        return 2
 
     llm = make_llm(lj.ask)
     emb = make_embeddings(embed_fn) if embed_fn else None

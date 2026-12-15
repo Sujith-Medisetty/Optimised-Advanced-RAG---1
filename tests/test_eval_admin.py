@@ -1127,3 +1127,55 @@ def test_a_citation_check_ended_by_a_limit_says_how_many_answers_it_skipped(
     assert f"{n} of {n} answers were not checked: The token limit (10) was reached." in job["message"]
     assert judge.calls == 0
 
+
+
+def test_a_judge_model_chosen_for_the_run_also_grades_ragas(stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E6: RAGAS graded with the chat model when the run's judge was a named model."""
+    from rag.eval import jobs, ragas_eval
+    from rag.eval.live_judge import judge_choice
+
+    assert judge_choice({"mode": "model", "model": " grader-x "}) == ("grader-x", False)
+    assert judge_choice({"mode": "saved", "model": "ignored"}) == (None, True)
+    assert judge_choice({"mode": "chat"}) == (None, False)
+    _, ctx = stack
+    run_id = finished_run(stack, monkeypatch)
+    sent: list[dict[str, Any]] = []
+
+    class Dying(FakeRagasProcess):
+        returncode = 0
+
+        def __init__(self, args: dict[str, Any]) -> None:
+            sent.append(args)
+            self.args, self.stdout = args, iter([])
+
+        def poll(self) -> int:
+            return 0
+
+    monkeypatch.setattr(jobs.EvalJobs, "_spawn", lambda self, args: Dying(args))
+    monkeypatch.setattr(ragas_eval, "available", lambda: True)
+    c = admin(stack)
+    body = {"metrics": ["faithfulness"], "judge": {"mode": "model", "model": "grader-x"}}
+    assert c.post(f"/api/evals/{run_id}/ragas", json=body, headers=H).status_code == 200
+    wait_job(ctx)
+    assert sent and judge_choice(sent[0]["judge"]) == ("grader-x", False)
+
+
+def test_a_judge_that_cannot_start_alongside_a_run_is_named_in_the_runs_message(
+        stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E8: the run's own note replaced the message, so the run looked done and judged."""
+    from rag.eval import live_judge
+
+    _, ctx = stack
+
+    def refuse(*_a: Any, **_k: Any) -> Any:
+        raise ValueError("no judge model is set up")
+
+    monkeypatch.setattr(live_judge, "open_judge", refuse)
+    fake_live(monkeypatch)
+    c = admin(stack)
+    make_set(c)
+    assert start(c, judge={"mode": "saved"}).status_code == 200
+    job = wait_job(ctx)
+    assert job["status"] == "done"
+    assert "The judge could not start: no judge model is set up" in job["message"]
+    assert "unjudged" in job["message"]

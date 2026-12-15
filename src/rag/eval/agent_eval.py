@@ -420,12 +420,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                                 ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
     effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
     prefs.set_policy(effective)
-    user = None
-    if email:
-        found = db.user_by_email(email)
-        user = found[0] if found else None
-    else:
-        user = next((u for u in db.users() if u.is_admin and not u.disabled), None)
+    user = db.run_as(email)
     if user is None or user.disabled:
         db.close()
         raise ValueError("no such active account to run the questions as (use --user EMAIL)")
@@ -594,8 +589,7 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
                                 ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
     effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
     prefs.set_policy(effective)
-    found = db.user_by_email(email) if email else None
-    user = found[0] if found else next((u for u in db.users() if u.is_admin and not u.disabled), None)
+    user = db.run_as(email)
     if user is None or user.disabled:
         db.close()
         raise ValueError("no such active account to search as")

@@ -63,9 +63,20 @@ def test_progress_counts_against_every_answer_to_judge() -> None:
 
 def test_judge_repeats_must_be_a_whole_number_from_1_to_5() -> None:
     assert judge_repeats({}) == 1 and judge_repeats({"repeats": "3"}) == 3
-    for bad in ("x", None, 0, 6, -1):
+    for bad in ("x", None, 0, 6, -1, 2.5, "2.5", True):  # a decimal is refused, never cut to a whole number
         with pytest.raises(JobError, match="Judge repeats"):
             judge_repeats({"repeats": bad})
+    assert judge_repeats({"repeats": 2.0}) == 2
+
+
+def test_a_decimal_for_a_whole_number_run_option_is_refused_not_cut() -> None:
+    from rag.eval import setups
+
+    key = next(o.key for o in setups.OPTIONS if o.kind == "int")
+    lo = setups.BY_KEY[key].lo or 1
+    with pytest.raises(setups.OverrideError, match="whole number"):
+        setups.validate({key: lo + 0.5})
+    assert setups.validate({key: float(lo)}) == {key: int(lo)}
 
 
 # -------------------------------------------------------------------------------------------- spending
@@ -73,6 +84,18 @@ def test_an_errored_answer_does_not_make_the_run_unpriced() -> None:
     ok, broken = rec("a", "pass", 0.02), rec("b", "error", None)
     assert spend_of([ok, broken])["usd"] == pytest.approx(0.02)
     assert spend_of([ok, rec("c", "pass", None)])["usd"] is None  # a real answer with no price: unpriced
+
+
+def test_an_unknown_voyage_price_makes_the_run_unpriced_not_free() -> None:
+    """E8: an answer that used Voyage with no Voyage price was counted as $0 of Voyage."""
+    from dataclasses import replace
+
+    ok = rec("a", "pass", 0.02)
+    reranked = replace(rec("b", "pass", 0.01), rerank_tokens=900, voyage_cost_usd=None)
+    assert spend_of([ok, reranked])["usd"] is None
+    paid = replace(reranked, voyage_cost_usd=0.001)
+    assert spend_of([ok, paid])["usd"] == pytest.approx(0.031)
+    assert spend_of([ok, replace(ok, qid="c")])["usd"] == pytest.approx(0.04), "no Voyage use needs no Voyage price"
 
 
 # ------------------------------------------------------------------------------------------ question sets
@@ -162,3 +185,20 @@ def test_a_lone_string_in_an_imported_question_is_one_item_not_its_letters() -> 
     assert q.rubric == ("Covers the refund window",) and q.mistakes == ("Says 60 days",)
     assert q.pages == (12,) and q.never == ("sixty",)
 
+
+
+def test_an_unknown_email_is_never_swapped_for_the_first_admin(tmp_path: Any) -> None:
+    """E8: two openers ran as the first admin when the e-mail named no account."""
+    from rag.api.db import AppDB
+
+    db = AppDB(tmp_path / "app.db")
+    try:
+        user = db.add_user("alice@x.test", "Alice", "h")
+        admin = db.add_user("admin@x.test", "Admin", "h", "admin")
+        assert db.run_as("nobody@x.test") is None
+        assert db.run_as("Alice@x.test ") == user
+        assert db.run_as(None) == admin and db.run_as("") == admin
+        db.set_disabled(admin.id, True)
+        assert db.run_as(None) is None, "a disabled admin is not used"
+    finally:
+        db.close()

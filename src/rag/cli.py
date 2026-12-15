@@ -234,7 +234,7 @@ def _owner_service_keys(s: Any) -> dict[str, str]:
 
     db = AppDB(s.data_dir / "app.db")
     try:
-        owner = next((u for u in db.users() if u.is_admin and not u.disabled), None)
+        owner = db.run_as(None)
         if owner is None:
             raise SystemExit("no active admin account whose saved keys could be used")
         return SettingsService(db, load_box(s.settings_key, s.data_dir), s).service_credentials(owner.id)

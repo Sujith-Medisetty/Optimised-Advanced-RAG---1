@@ -666,9 +666,9 @@ reviewer, P = plausible (not fully verified).
   under a $20 daily limit.
 - [x] E4 (fixed 2026-12-14) (C) A stopped citation check books all planned answers, so later estimates are far too low.
 - [x] E5 (fixed 2026-12-15 with a test) (C) A stored-run check ended by a limit finishes "done" with no word that answers were skipped.
-- [ ] E6 (C) A judge choice of mode "model" is dropped for RAGAS (it grades with the chat model).
+- [x] E6 (fixed 2026-12-15 with a test: one judge-choice helper for both) (C) A judge choice of mode "model" is dropped for RAGAS (it grades with the chat model).
 - [x] E7 (fixed 2026-12-15 with a test) (C) A RAGAS process that dies outside its two try blocks ends "done: scored 0 of N" with no reason.
-- [ ] E8 (P) A judge that cannot start alongside a run leaves it "done", unjudged, unexplained; temperature 0 is
+- [x] E8 (all five fixed 2026-12-15 with tests; unknown e-mails use `AppDB.run_as`) (P) A judge that cannot start alongside a run leaves it "done", unjudged, unexplained; temperature 0 is
   turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
   back to the first admin in two openers; a decimal for a whole-number option is cut silently.
 - [x] E9 (fixed 2026-12-15: one rule, `citable_answers`) (C) The citation estimate, the start count and the skip count disagree on which answers are checked.

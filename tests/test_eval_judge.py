@@ -326,6 +326,16 @@ def test_a_provider_that_refuses_temperature_zero_is_judged_without_it_for_good(
     assert (cold.calls, patient.calls, state["fixed"]) == (1, 1, False)
 
 
+def test_an_error_that_is_not_about_the_temperature_keeps_temperature_zero() -> None:
+    """E8: a bad request the call without temperature 0 also gets (too long, refused content) is not the provider
+    refusing temperature 0, so the rest of the job keeps judging at temperature 0."""
+    from rag.eval.live_judge import invoke_patiently
+    cold, patient, state = _Model(_BadRequestError()), _Model(_BadRequestError()), {"fixed": True}
+    with pytest.raises(_BadRequestError):
+        invoke_patiently(cold, patient, state, [], sleep=lambda _s: None)
+    assert state["fixed"] is True
+
+
 def test_a_provider_still_busy_after_the_retries_fails_the_call() -> None:
     from rag.eval.live_judge import invoke_patiently
     cold = _Model(*[_RateLimitError() for _ in range(5)])

@@ -86,6 +86,8 @@ def validate(raw: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(value, bool):
                     raise ValueError
                 num = float(value)
+                if opt.kind == "int" and not num.is_integer():  # 2.5 passages is a typo: say so, never cut it to 2
+                    raise OverrideError(f"{opt.label}: give a whole number.")
                 if (opt.lo is not None and num < opt.lo) or (opt.hi is not None and num > opt.hi):
                     raise OverrideError(f"{opt.label}: choose a value from {opt.lo:g} to {opt.hi:g}.")
                 out[key] = int(num) if opt.kind == "int" else num

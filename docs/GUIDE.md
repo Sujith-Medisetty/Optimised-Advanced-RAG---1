@@ -1198,7 +1198,8 @@ checks, two per answer ("14 of 20 checks done" for 10 answers), and an answer th
   the run records which. Its thinking effort is chosen beside it.
 - **Judge:** the saved judge model (default when there is one), the chat model, or nothing (explanations stay
   ungraded). It has **its own thinking effort** (default: the judge effort in Settings), never the tested model's. The
-  page warns when the judge is the model being tested.
+  page warns when the judge is the model being tested. If the judge (or the citation check) cannot start, the answers
+  are still kept and the run's message says why and that they are unjudged.
 
 #### Spending keys and limits
 
@@ -1357,7 +1358,8 @@ false failure. What the question's author writes is what the judge checks agains
 - **A busy provider does not lose a grade.** Every judge call (answers, citations, re-judging) that hits a rate limit,
   an outage or a time-out is asked again after 8, 16 and 32 seconds (`live_judge.invoke_patiently`); only a call
   still failing after that leaves its answer "not graded". It asks at temperature 0 (the same grade for the same
-  input) and drops that only for a provider that refuses it, never because the provider was busy.
+  input) and drops that only for a provider that refuses it (the same call then works without it), never because
+  the provider was busy or the request failed for another reason.
 - A judge that is the answering model is flagged "not independent"; any model can be made the judge in Settings
   (Summaries and tests) and a stored run judged again. There is no grading by hand: the checks on the judge are the
   fail re-judging and RAGAS.
@@ -1381,7 +1383,7 @@ off-topic requests kept apart (`REFUSE_GROUPS`: there refusing is right, so they
 | Citations | **citation accuracy** (a cited source of at most 3 pages includes an expected page) and **cited page overlap** (any cited range touches one); with "Also check citations", **ALCE citation recall and precision** (section 13.10) |
 | Time | seconds, split into model time and tool time; **first words**: how long until the first words a reader sees appeared (hidden thinking left out; since 2026-12-14); each lookup's own time; search time per step (section 7; a run shows the average per answer) |
 | Work | model calls, searches, passages reranked |
-| Tokens and cost | tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known |
+| Tokens and cost | tokens in, out, written to and read from cache (limits and the ledger count fresh input + cache writes + output); model cost; Voyage tokens and dollars when prices are known (an answer that used Voyage with no Voyage price makes the run's dollar total unknown, and switches off its dollar limit, rather than counting $0) |
 
 #### Speed: median and slowest 5%
 
@@ -1559,7 +1561,8 @@ correctness) would work on table answers too, but repeat what the judge already 
 #### How it is used
 
 - **Where:** Run a test → "Also score with RAGAS" (ticks for the scores; the first three by default), or on a stored
-  run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run (the saved judge when none).
+  run, the sparkle button ("Score with RAGAS"). Graded by the judge chosen for the run, a named model included (the
+  saved judge when none): the judge step and RAGAS read the choice through one helper (`live_judge.judge_choice`).
 - **Passages:** each with its document, section and pages, as the assistant saw them; rebuilt from the chunk ids each
   answer's searches and reads returned: **all of them, with no cap** (version 4; the answer's own lookup and size
   limits bound them). A cap of 30 had cut off the last parts of a many-part message, so true claims about them looked
