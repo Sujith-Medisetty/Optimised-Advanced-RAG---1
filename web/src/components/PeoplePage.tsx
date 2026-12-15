@@ -1,9 +1,9 @@
 import { Check, Copy, KeyRound, Plus, ShieldCheck, ShieldOff, Trash2, UserCheck, UserRound, UserX, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import type { Me, Person, SignupMode, SignupRequest } from "../types";
-import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, fmtAgo, fmtBytes, useToast } from "../ui";
+import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, fmtAgo, fmtBytes, runChange, useToast } from "../ui";
 
 type Listing = { users: Person[]; requests: SignupRequest[]; declined: SignupRequest[]; signup: SignupMode };
 
@@ -26,10 +26,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
   const load = () => api<Listing>("/api/users").then(setData).catch((e) => toast("bad", e.message));
   useEffect(() => { void load(); }, []);
 
-  async function act(fn: () => Promise<unknown>, done: string): Promise<boolean> {
-    try { await fn(); toast("ok", done); await load(); onChanged(); return true; }
-    catch (err) { toast("bad", err instanceof Error ? err.message : "That did not work"); return false; }
-  }
+  const act = (fn: () => Promise<unknown>, done: string) => runChange(toast, fn, done, async () => { await load(); onChanged(); });
   const call = (method: string, url: string, json?: unknown) => api(url, { method, json });
 
   async function add(e: FormEvent) {
@@ -52,7 +49,7 @@ export function PeoplePage({ me, onChanged }: { me: Me; onChanged: () => void })
       const r = await api<{ temporary: string | null }>(`/api/users/${resetting.id}/password`, { method: "POST", json: typed ? { password: typed } : {} });
       setGiven(r.temporary ?? typed);
       await load(); onChanged();
-    } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not set the password"); }
+    } catch (err) { toast("bad", errText(err, "Could not set the password")); }
     finally { setBusy(false); }
   }
   function closeReset() { if (busy) return; setResetting(null); setTyped(""); setGiven(null); }

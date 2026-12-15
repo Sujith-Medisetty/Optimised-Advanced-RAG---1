@@ -1,6 +1,6 @@
 import { Archive, GitCompare, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { api, errText } from "../../api";
 import { Badge, Button, Card, Dialog, Empty, fmtNum, tokenLine, useToast } from "../../ui";
 import { type RunRow, SearchBox, fmtWhen, matches, pct, secs, usd } from "./shared";
 
@@ -21,7 +21,7 @@ export function Results({ runs, open, compare, showArchived, setShowArchived, go
   const remove = async () => {
     setBusy(true);
     try { const r = await api<{ deleted: number }>("/api/evals/delete", { method: "POST", json: { ids: pick } }); toast("ok", `${r.deleted} ${r.deleted === 1 ? "test" : "tests"} deleted.`); setPick([]); setDel(false); changed(); }
-    catch (e) { toast("bad", (e as Error).message); } finally { setBusy(false); }
+    catch (e) { toast("bad", errText(e, "That did not work")); } finally { setBusy(false); }
   };
   const [older, newer] = pick.length === 2 ? [...pick].sort((x, y) => runs.findIndex((r) => r.id === y) - runs.findIndex((r) => r.id === x)) : ["", ""];
   return (

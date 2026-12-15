@@ -1,7 +1,7 @@
 // Citation quality (ALCE citation recall and precision, eval/citations.py): the run's two scores, and per answer the
 // claims its sources do not back and the citations that do not help.
 import { Card } from "../../ui";
-import { pct } from "./shared";
+import { pct, SectionLabel } from "./shared";
 
 export type CiteStatement = { text: string; refs: number[]; label?: string; claim?: boolean; supported?: "yes" | "partly" | "no" | null; helps: Record<string, boolean> };
 export type CiteCheck = { statements: CiteStatement[]; scores: { claims: number; citations: number; helpful: number; recall: number | null; precision: number | null; derived?: number }; error: string };
@@ -35,7 +35,7 @@ export function CitationsDetail({ c }: { c: CiteCheck | null | undefined }) {
   const useless = c.statements.flatMap((s) => (labelOf(s) !== "not_claim" ? s.refs.filter((n) => !s.helps[String(n)]).map((n) => ({ n, text: s.text })) : []));
   const sc = c.scores;
   return (
-    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Citations</div>
+    <div><SectionLabel>Citations</SectionLabel>
       {c.error && <div className="text-warn">{c.error}</div>}
       <div className="text-muted">Recall {pct(sc.recall)} · precision {pct(sc.precision)} ({sc.helpful} of {sc.citations} citations help){derived ? ` · ${derived} derived from cited facts` : ""}</div>
       {bad.map((s, i) => <div key={i} className="text-bad">✗ {s.refs.length ? `${SAY[labelOf(s)]} by ${s.refs.map((n) => `[${n}]`).join("")}` : "No citation"}: {s.text}</div>)}

@@ -1,7 +1,7 @@
 import { AlertTriangle, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Cpu, Database, Equal, FileSpreadsheet, FileText, Fingerprint, Hash, History, Info, Layers, Link2, Loader2, Minus, Plus, RefreshCw, Scissors, ShieldCheck, Sparkles, Type, X, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import { AS_IS, CHECKED, NothingToCheck, ParseQuality } from "./ParseQuality";
 import type { Lane, Run, RunsResponse, Stage } from "../types";
 import { Badge, Button, Card, Empty, PageHeader, Segmented, Skeleton, cx, ease, fmtAgo, fmtMs, fmtNum, spring, usePoll, useToast } from "../ui";
@@ -285,10 +285,10 @@ export function PipelinePage({ focus, clearFocus }: { focus: string | null; clea
   const toast = useToast();
   async function retryRun(run: Run) {
     try { await api(`/api/documents/${run.upload_id}/retry`, { method: "POST" }); toast("ok", `Trying ${run.filename} again`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not retry"); }
+    catch (e) { toast("bad", errText(e, "Could not retry")); }
   }
   // one file in focus: its own runs, however old (the newest 80 of everyone's may not hold them)
-  const load = useCallback(() => api<RunsResponse>(`/api/pipeline/runs?limit=80${focus ? `&upload_id=${encodeURIComponent(focus)}` : ""}`).then((r) => { setData(r); setLoadFailed(null); }).catch((e) => setLoadFailed(e instanceof Error ? e.message : "no reply")), [focus]);
+  const load = useCallback(() => api<RunsResponse>(`/api/pipeline/runs?limit=80${focus ? `&upload_id=${encodeURIComponent(focus)}` : ""}`).then((r) => { setData(r); setLoadFailed(null); }).catch((e) => setLoadFailed(errText(e, "no reply"))), [focus]);
   useEffect(() => { void load(); api<{ lanes: Lane[] }>("/api/pipeline/blueprint").then((r) => setLanes(r.lanes)).catch(() => {}); }, [load]);
   const live = !!data && (data.counts.running > 0 || data.counts.queued > 0);
   usePoll(load, live ? 800 : 4000, tab === "runs");

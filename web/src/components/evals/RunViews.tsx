@@ -2,14 +2,14 @@ import { ArrowLeft, BookCheck, ChevronDown, ChevronRight, Download, Gavel, Penci
 import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "../../api";
+import { api, errText } from "../../api";
 import { Badge, Button, Card, Dialog, PageHeader, Segmented, Skeleton, cx, fmtAgo, fmtTok, tokenLine, useToast } from "../../ui";
 import { type AgentRun, type AgentStep, AgentPanel, AgentSteps } from "./AgentPanel";
 import { type CiteCheck, type CiteRun, CitationsDetail, CitationsPanel } from "./CitationsPanel";
 import { RagasChips, RagasDetail, type RagasRun, RagasPanel, type RagasScores, ragasFlagged } from "./RagasPanel";
 import { SearchCompare, type SearchCompareData } from "./SearchCompare";
 import { type SearchAns, SearchResults, type SearchSummary } from "./SearchResults";
-import { evalOptions, type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd } from "./shared";
+import { evalOptions, type Judge, type JudgeChoice, type JudgeInfo, JudgeNote, JudgePicker, type Params, type RunRow, type Spend, Stat, type Summary, inputCls, num, pct, secs, tone, usd, SectionLabel } from "./shared";
 
 type Ans = {
   qid: string; group: string; kind: string; repeat: number; question: string; answer: string; verdict: string; judged_by: string; seconds: number; searches: number;
@@ -73,11 +73,11 @@ function matchSummary(ms: string[]): string {
 function EvidencePath({ a }: { a: Ans }) {
   const p = a.path;
   if (!p) return null;
-  if (p.method === "none") return <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence path</div><div className="text-muted">Not traced{p.note ? `: ${p.note}` : ""}</div></div>;
+  if (p.method === "none") return <div><SectionLabel>Evidence path</SectionLabel><div className="text-muted">Not traced{p.note ? `: ${p.note}` : ""}</div></div>;
   const st = p.stages;
   return (
     <div>
-      <div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence path · {METHOD[p.method] ?? p.method}</div>
+      <SectionLabel>Evidence path · {METHOD[p.method] ?? p.method}</SectionLabel>
       <div className="flex flex-wrap gap-x-3 gap-y-1">{PATH.map(([k, label]) => st[k] === undefined ? null : (
         <span key={k} className={cx("tabular", st[k] === false ? "text-bad" : st[k] ? "text-ok" : "text-muted")}>{mark(st[k])} {label}{k === "found" && (st.by_meaning != null || st.by_keyword != null) ? <span className="text-muted"> (meaning {mark(st.by_meaning)} · keyword {mark(st.by_keyword)})</span> : null}</span>))}
         {st.out_of_lookups ? <span className="text-warn">used every lookup allowed</span> : null}
@@ -156,16 +156,16 @@ function Answers({ answers }: { answers: Ans[] }) {
                 </button>
                 {isOpen && (
                   <div className="border-t border-line p-4 text-sm space-y-3">
-                    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Answer</div>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
+                    <div><SectionLabel>Answer</SectionLabel>{a.answer ? <div className="prose-answer"><Markdown remarkPlugins={[remarkGfm]}>{a.answer}</Markdown></div> : <div className="whitespace-pre-wrap">{a.error || "(empty)"}</div>}</div>
                     <EvidencePath a={a} />
                     <AgentSteps steps={a.steps} />
                     <SearchSteps ms={a.search_ms} label="Search time by step (all its searches)" />
-                    {a.pieces && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Evidence pieces</div><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
-                    {a.expected && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Expected</div><div className="whitespace-pre-wrap">{a.expected}</div></div>}
+                    {a.pieces && <div><SectionLabel>Evidence pieces</SectionLabel><div>{a.pieces.total} quotes: {a.pieces.found} found by a search, {a.pieces.given} given to the assistant</div>{a.pieces.not_given.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{a.pieces.not_given.map((x, i) => <li key={i}>never given: “{x}”</li>)}</ul>}</div>}
+                    {a.expected && <div><SectionLabel>Expected</SectionLabel><div className="whitespace-pre-wrap">{a.expected}</div></div>}
                     {a.missing.length > 0 && <div className="text-bad">Missing (old word rules): {a.missing.join(", ")}</div>}
                     {a.forbidden.length > 0 && <div className="text-bad">Contains text it must never contain: {a.forbidden.join(", ")}</div>}
                     {a.judgment && (
-                      <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Judge{a.judgment.error ? " (could not grade)" : ""}</div>
+                      <div><SectionLabel>Judge{a.judgment.error ? " (could not grade)" : ""}</SectionLabel>
                         {a.rubric.map((p, i) => <div key={i} className={a.judgment!.covered[i] ? "text-ok" : "text-bad"}>{a.judgment!.covered[i] ? "✓" : "✗"} {p}</div>)}
                         {(a.mistake_list ?? []).map((p, i) => a.judgment!.mistakes[i] ? <div key={`m${i}`} className="text-bad">✗ Says, wrongly: {p}</div> : null)}
                         {a.judgment.unsupported.length > 0 && <div className="text-warn mt-1">Not backed by the sources: {a.judgment.unsupported.join("; ")}</div>}
@@ -175,7 +175,7 @@ function Answers({ answers }: { answers: Ans[] }) {
                     {!a.judgment && a.verdict === "unscored" && <div className="text-warn">Not graded yet: the judge has not read this answer.</div>}
                     <RagasDetail r={a.ragas} />
                     <CitationsDetail c={a.citations} />
-                    {(a.numbers_not_found?.length ?? 0) > 0 && <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Numbers not in the cited text</div>
+                    {(a.numbers_not_found?.length ?? 0) > 0 && <div><SectionLabel>Numbers not in the cited text</SectionLabel>
                       {a.numbers_not_found!.map(([s, n], i) => <div key={i} className="text-warn">{n.join(", ")}: {s}</div>)}
                       <div className="text-xs text-muted">As written; a number may be spelled out in the source or calculated.</div></div>}
                   </div>
@@ -221,15 +221,15 @@ export function RunView({ id, back, onChanged, refreshJob, reloadKey, busy }: { 
   const openCites = async () => { await withJudge(setCJudge); setCiting(true); };
   // ... and each starts its job the same way
   const begin = async (path: string, json: unknown, close: () => void, what: string) => {
-    try { await api(`/api/evals/${id}/${path}`, { method: "POST", json }); close(); toast("ok", `${what} started. Follow it at the top of the page.`); refreshJob(); onChanged(); } catch (e) { toast("bad", (e as Error).message); }
+    try { await api(`/api/evals/${id}/${path}`, { method: "POST", json }); close(); toast("ok", `${what} started. Follow it at the top of the page.`); refreshJob(); onChanged(); } catch (e) { toast("bad", errText(e, "That did not work")); }
   };
   const rejudge = () => begin("judge", { judge: choice }, () => setJudging(false), "Judging");
   const startCites = () => begin("citations", { judge: cJudge }, () => setCiting(false), "Citation check");
   const startRagas = () => begin("ragas", { metrics: rMetrics, judge: rJudge }, () => setGrading(false), "RAGAS scoring");
   const save = async (extra: Record<string, unknown> = {}) => {
-    try { await api(`/api/evals/${id}`, { method: "PATCH", json: { label: name, note, tags: tags.split(",").map((t) => t.trim()).filter(Boolean), ...extra } }); setEdit(false); await load(); onChanged(); toast("ok", "Saved"); } catch (e) { toast("bad", (e as Error).message); }
+    try { await api(`/api/evals/${id}`, { method: "PATCH", json: { label: name, note, tags: tags.split(",").map((t) => t.trim()).filter(Boolean), ...extra } }); setEdit(false); await load(); onChanged(); toast("ok", "Saved"); } catch (e) { toast("bad", errText(e, "That did not work")); }
   };
-  const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", (e as Error).message); setDel(false); } };
+  const remove = async () => { try { await api(`/api/evals/${id}`, { method: "DELETE" }); onChanged(); back(); } catch (e) { toast("bad", errText(e, "That did not work")); setDel(false); } };
   if (!d) return (
     <div>
       <Button variant="ghost" size="sm" onClick={back} className="mb-3"><ArrowLeft className="size-4" /> All runs</Button>
@@ -400,7 +400,7 @@ function SearchSteps({ ms, label }: { ms?: Record<string, number> | null; label:
   const fmt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`);
   return (
     <div className="text-[13px] mt-3">
-      <div className="text-xs uppercase tracking-wide text-muted mb-1">{label}</div>
+      <SectionLabel>{label}</SectionLabel>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {STEP_LABELS.filter(([k]) => ms[k] != null).map(([k, name, tip]) => (
           <span key={k} tabIndex={0} data-tip={tip} className="cursor-help tabular rounded outline-none focus-visible:ring-2 focus-visible:ring-accent/40">

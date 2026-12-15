@@ -351,19 +351,23 @@ class AppDB:
         self._run("UPDATE runs SET status='failed', finished=? WHERE status IN ('queued', 'running')", (time.time(),))
 
     @staticmethod
-    def _run_row(r: sqlite3.Row) -> dict[str, Any]:
+    def _run_row(r: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         d = dict(r)
-        d["stages"] = json.loads(d["stages"])
-        d["summary"] = json.loads(d["summary"])
+        if isinstance(d["stages"], str):
+            d["stages"] = json.loads(d["stages"])
+            d["summary"] = json.loads(d["summary"])
         return d
 
-    def runs(self, limit: int = 100, upload_id: str | None = None) -> list[dict[str, Any]]:
-        """The newest runs, or the newest runs of one file."""
+    decoded = _run_row  # a row from runs(raw=True), with its stages and summary read
+
+    def runs(self, limit: int = 100, upload_id: str | None = None, *, raw: bool = False) -> list[dict[str, Any]]:
+        """The newest runs, or the newest runs of one file. `raw`: stages and summary left as stored text (counting
+        does not need them; see `decoded`)."""
         if upload_id is not None:
             rows = self._all("SELECT * FROM runs WHERE upload_id = ? ORDER BY created DESC LIMIT ?", (upload_id, limit))
         else:
             rows = self._all("SELECT * FROM runs ORDER BY created DESC LIMIT ?", (limit,))
-        return [self._run_row(r) for r in rows]
+        return [dict(r) if raw else self._run_row(r) for r in rows]
 
     def run(self, rid: str) -> dict[str, Any] | None:
         r = self._one("SELECT * FROM runs WHERE id = ?", (rid,))

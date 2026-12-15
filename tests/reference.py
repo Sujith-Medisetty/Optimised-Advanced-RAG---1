@@ -38,6 +38,9 @@ class EmbeddingCache:
     def get(self, key: str) -> list[float] | None:
         return self._vectors.get(key)
 
+    def has(self, key: str) -> bool:
+        return key in self._vectors
+
     def put(self, key: str, vector: list[float]) -> None:
         self._vectors[key] = vector
 
@@ -193,3 +196,9 @@ class InMemoryManifest:
 
     def doc_ids(self) -> list[str]:
         return sorted(self._docs)
+
+    def docs(self) -> list[tuple[DocMeta, int]]:
+        return [self._docs[d] for d in sorted(self._docs)]
+
+    def embed_keys(self) -> set[str]:
+        return {c.embed_key for cs in self._chunks.values() for c in cs}

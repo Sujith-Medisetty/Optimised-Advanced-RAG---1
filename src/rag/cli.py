@@ -346,7 +346,7 @@ def _saved_docs(s: Any) -> list[Any]:
 
     store = open_store(s)
     try:
-        return [found[0] for doc_id in store.manifest.doc_ids() if (found := store.manifest.get_doc(doc_id))]
+        return [m for m, _ in store.manifest.docs()]
     finally:
         store.close()
 

@@ -384,6 +384,9 @@ owner**, so none is left behind:
 - **Deleting a file** deletes its chunks' vectors and any it still holds.
 - A vector is never deleted while another file uses it (the same passage, title and section) or holds it (its update is
   running or failed). `rag gc` deletes whatever nothing uses or holds, for example vectors from before this rule.
+- "In use" is one database read of the vector keys the saved passages use (`Manifest.embed_keys`; no passage is
+  decoded), and every document's details likewise come in one read (`Manifest.docs`). Deleting many files at once
+  (a person, or every file embedded again after the embedding setup changed) checks once at the end, not per file.
 
 **The offline stand-in** ("hashing" embedder) is lexical, not semantic. It keeps the app and the tests working with
 no key; real quality needs Voyage.
@@ -996,6 +999,9 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   name); a failed chat delete, a failed first load of Sources or Pipeline (with Try again) and a failed file list in
   Sets each say so. An upload the server refuses shows the server's reason (`readError` in `web/src/api.ts`, shared
   with every other request); Copy says "Copied" only when the copy worked (there is no clipboard over plain http).
+  The pieces every page shares sit in one place: a failure's text (`errText` in `api.ts`); a change that says it
+  worked and reloads, or says why it failed (`runChange`), a form's red error box (`FormError`) and the usual text-box
+  look (`fieldCls`, `inputCls`), all in `ui.tsx`.
 - **One click, one change:** buttons that save or delete (notes on the Memory page, a suggested note under an answer,
   Add person) are off while their request is on its way, so a double click acts once. On Evals, a late reply for the
   list of runs (the Archived switch flipped meanwhile) never replaces the newer list.

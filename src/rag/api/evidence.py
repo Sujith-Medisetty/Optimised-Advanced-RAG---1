@@ -12,6 +12,7 @@ chat."""
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 from rag.api.sentences import _INLINE, _ends, prose_parts
@@ -38,20 +39,22 @@ def _plain(text: str) -> str:
     return " ".join(_MARKUP.sub(" ", text).split())
 
 
-def _words(text: str) -> set[str]:
+@lru_cache(maxsize=4096)  # an answer asks for the same passage windows once per sentence
+def _words(text: str) -> frozenset[str]:
     # a crude stem (first 5 letters) lets "killed"/"killing" and "tricked"/"tricks" meet
-    return {w[:5] for w in _WORD.findall(text.lower()) if len(w) > 2 and w not in _STOP}
+    return frozenset(w[:5] for w in _WORD.findall(text.lower()) if len(w) > 2 and w not in _STOP)
 
 
 _RULE = re.compile(r"^[\s|:\-]+$")  # the "| --- | --- |" line under a table header
 _HEADER_CHARS = 160
 
 
-def _sentences(text: str) -> list[str]:
+@lru_cache(maxsize=256)  # each cited passage is split once per answer, not once per sentence that cites it
+def _sentences(text: str) -> tuple[str, ...]:
     out: list[str] = []
     for block in re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+[.)]|#|\|))", text):
         out.extend(s for s in re.split(r"(?<=[.!?”\"])\s+(?=[A-Z“\"(])", _plain(block)) if s and not _RULE.match(s))
-    return out
+    return tuple(out)
 
 
 def _table_header(passage: str) -> str:
@@ -117,7 +120,7 @@ def _places(sentence: str, passage: str) -> list[str]:
         if second and second[2] >= 2 and second[0] not in first[0]:
             out.append(second[0])
     wanted = _words(sentence)
-    held = wanted & set().union(*(_words(q) for q in out))
+    held = wanted & frozenset().union(*(_words(q) for q in out))
     return out[:MAX_PLACES] if wanted and len(held) / len(wanted) >= MIN_SHARE else []
 
 

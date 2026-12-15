@@ -1,7 +1,7 @@
 import { BookMarked, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../api";
-import { Button, Card, Empty, PageHeader, Skeleton, fmtAgo, useToast } from "../ui";
+import { api, errText } from "../api";
+import { Button, Card, Empty, PageHeader, Skeleton, fmtAgo, runChange, useToast } from "../ui";
 
 type Note = { id: string; text: string; source: string; created: number; updated: number };
 type Limits = { note_chars: number; notes: number; total_chars: number };
@@ -15,7 +15,7 @@ export function MemoryPage() {
 
   async function load() {
     try { const r = await api<{ notes: Note[]; limits: Limits }>("/api/memory"); setNotes(r.notes); setLimits(r.limits); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not load notes"); }
+    catch (e) { toast("bad", errText(e, "Could not load notes")); }
   }
   useEffect(() => { void load(); }, []);
 
@@ -23,8 +23,7 @@ export function MemoryPage() {
   async function run(fn: () => Promise<unknown>, ok?: string) {
     if (busy) return;
     setBusy(true);
-    try { await fn(); if (ok) toast("ok", ok); await load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Something went wrong"); }
+    try { await runChange(toast, fn, ok, load, "Something went wrong"); }
     finally { setBusy(false); }
   }
   const add = () => run(async () => { await api("/api/memory", { method: "POST", json: { text: draft } }); setDraft(""); }, "Note saved");

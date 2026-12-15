@@ -1,7 +1,7 @@
 import { BookMarked, BookOpen, FlaskConical, FolderOpen, LogOut, Menu, MessageSquare, Moon, Pencil, Plus, Sparkles, Settings, Sun, Trash2, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
-import { ApiError, api, setUnauthorizedHandler } from "./api";
+import { ApiError, api, setUnauthorizedHandler, errText } from "./api";
 import { Chat } from "./components/Chat";
 import { Login } from "./components/Login";
 import { ForcedPassword, ProfilePage } from "./components/ProfilePage";
@@ -70,7 +70,8 @@ export default function App() {
   useEffect(() => { if (me && (route.view === "chat" || route.view === "sources")) void loadOverview(); }, [route.view]);
 
   const go = (view: View, arg?: string | null) => { location.hash = arg ? `#/${view}/${arg}` : `#/${view}`; };
-  async function logout() { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); setMe(null); setConvs([]); setOverview(null); location.hash = ""; }
+  const signedOut = () => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; };
+  async function logout() { await api("/api/auth/logout", { method: "POST" }).catch(() => {}); signedOut(); }
   const [naming, setNaming] = useState<string[]>([]);  // chats whose name is being written right now
   const startNaming = useCallback((id: string) => {
     setNaming((cur) => (cur.includes(id) ? cur : [...cur, id]));
@@ -93,14 +94,14 @@ export default function App() {
   }
   async function removeConv(c: Conversation) {
     try { await api(`/api/conversations/${c.id}`, { method: "DELETE" }); }
-    catch (e) { toast("bad", `The chat was not deleted: ${e instanceof Error ? e.message : "try again"}`); return; }
+    catch (e) { toast("bad", `The chat was not deleted: ${errText(e, "try again")}`); return; }
     if (route.view === "chat" && route.arg === c.id) go("chat");
     void loadConvs();
   }
 
   async function clearAll() {
     setClearing(false);
-    try { await api("/api/conversations", { method: "DELETE" }); } catch (e) { toast("bad", (e as Error).message); return; }
+    try { await api("/api/conversations", { method: "DELETE" }); } catch (e) { toast("bad", errText(e, "That did not work")); return; }
     setConvs([]);
     go("chat");
     toast("ok", "All chats cleared");
@@ -208,7 +209,7 @@ export default function App() {
                 {route.view === "evals" && isAdmin && <EvalsPage />}
                 {route.view === "guide" && <GuidePage />}
                 {route.view === "people" && isAdmin && <PeoplePage me={me} onChanged={() => void loadMe()} />}
-                {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={() => { setMe(null); setConvs([]); setOverview(null); location.hash = ""; }} />}
+                {route.view === "profile" && <ProfilePage me={me} onChanged={() => void loadMe()} onSignedOut={signedOut} />}
                 {route.view === "settings" && <SettingsPage me={me} onSaved={() => { void loadMe(); void loadOverview(); }} />}
                 </Suspense>
                 </PageGuard>

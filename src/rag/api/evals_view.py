@@ -68,13 +68,10 @@ def judge_status(store: AdminStore, judge_id: str | None) -> dict[str, Any] | No
     """Who judged, and whether it is the model that wrote the answers (it may favour its own)."""
     if not judge_id:
         return None
-    models: set[str] = set()
-    judged = 0
-    for run in store.runs():
-        n = len(store.judgments(run["id"], judge_id))
-        if n:
-            judged += n
-            models.add(str(run["fingerprint"].get("model", "")))
+    counts = store.judged_counts(judge_id)
+    runs = [run for run in store.runs() if counts.get(run["id"])]  # judgments of a deleted run are not counted
+    models = {str(run["fingerprint"].get("model", "")) for run in runs}
+    judged = sum(counts[run["id"]] for run in runs)
     model, _, effort = judge_id.split("|")[0].partition("@")  # "model@effort" (older ids: just "model")
     return {"id": judge_id, "model": model, "effort": effort, "same_as_answerer": model in models,
             "answers_judged": judged}
@@ -493,10 +490,9 @@ def compare_ragas(store: AdminStore, before: str, after: str) -> dict[str, Any] 
 def indexed_versions(manifest: Any) -> dict[str, str]:
     """Lower-case file name -> sha256 of the version in the index (to warn when a set's file was replaced)."""
     out: dict[str, str] = {}
-    for doc_id in manifest.doc_ids():
-        state = manifest.get_doc(doc_id)
-        if state and state[0].file_hash:
-            out[Path(state[0].source_path).name.lower()] = state[0].file_hash
+    for m, _ in manifest.docs():
+        if m.file_hash:
+            out[Path(m.source_path).name.lower()] = m.file_hash
     return out
 
 

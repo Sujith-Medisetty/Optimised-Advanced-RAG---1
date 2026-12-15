@@ -42,6 +42,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -248,6 +249,7 @@ class _DocText:
     words: tuple[tuple[str, frozenset[str]], ...]
 
     @staticmethod
+    @lru_cache(maxsize=128)  # a run traces many questions over the same documents: each is prepared once
     def of(doc: DocView) -> _DocText:
         exact, loose_ = [], []
         for keep in (True, False):

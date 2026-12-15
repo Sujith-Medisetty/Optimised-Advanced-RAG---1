@@ -24,7 +24,7 @@ from typing import Any
 
 from rag import credentials, progress, tables
 from rag.api.db import AppDB, new_id
-from rag.app import App, doc_id_for, index_one
+from rag.app import App, doc_id_for, index_one, pipeline_versions
 from rag.discovery.classify import classify
 from rag.eval import parse_check
 from rag.index.base import SEARCH_DB_DOWN, unreachable
@@ -278,15 +278,18 @@ class UploadManager:
         self._enqueue(upload_id, rec["filename"], rec["size"], user_id=payer or user_id, skip_note="read again")
         return self.db.upload(upload_id) or rec
 
-    def is_stale(self, rec: dict[str, Any], versions: Mapping[str, str]) -> bool:
-        """True when the indexed copy was made by an older pipeline than the current one."""
-        if rec["status"] != "ready":
-            return False
-        state = self.app.manifest.get_doc(doc_id_for(Path(rec["stored_path"])))
-        if not state:
-            return False
-        current = versions.get(state[0].source_kind)
-        return current is not None and state[0].pipeline_version != current
+    def stale_check(self) -> Callable[[dict[str, Any]], bool]:
+        """`stale(rec)`: True when the file's indexed copy was made by an older pipeline than the current one. Every
+        document's details are read once (one query), however many files are checked."""
+        versions = pipeline_versions(self.app)
+        indexed = {m.doc_id: m for m, _ in self.app.manifest.docs()}
+
+        def stale(rec: dict[str, Any]) -> bool:
+            meta = indexed.get(doc_id_for(Path(rec["stored_path"]))) if rec["status"] == "ready" else None
+            current = versions.get(meta.source_kind) if meta else None
+            return meta is not None and current is not None and meta.pipeline_version != current
+
+        return stale
 
     def busy(self) -> int:
         return sum(1 for r in self.db.uploads() if r["status"] in BUSY)
@@ -294,15 +297,18 @@ class UploadManager:
     def reindex_all(self) -> int:
         """Embed every file again (after the embedding setup changed). Parsed text is reused from the parse cache, so
         only the embedding step is repeated."""
-        count = 0
+        count, keys = 0, set()
         for rec in self.db.uploads():
             if rec["status"] in BUSY:
                 continue
-            self.app.writer.remove(doc_id_for(Path(rec["stored_path"])))  # forget what the old setup indexed
+            doc_id = doc_id_for(Path(rec["stored_path"]))
+            keys |= self.app.writer.vector_keys(doc_id)
+            self.app.writer.remove(doc_id, forget=False)  # forget what the old setup indexed (vectors: once, below)
             self.db.set_upload(rec["id"], "queued", "embedding again with the new setup")
             self._enqueue(rec["id"], rec["filename"], rec["size"], user_id=self._payer(rec),
                           skip_note="embedding again with the new setup")
             count += 1
+        self.app.writer.forget_vectors(keys)  # one check of what is still in use, not one per file
         self.app.reindex_pending = False
         return count
 
@@ -349,8 +355,7 @@ class UploadManager:
         """The parsed text is a copy of the file: drop it, unless an indexed file still has this exact content."""
         if not old.file_hash:
             return
-        shared = any((o := self.app.manifest.get_doc(d)) is not None and o[0].file_hash == old.file_hash
-                     for d in self.app.manifest.doc_ids())
+        shared = any(o.file_hash == old.file_hash for o, _ in self.app.manifest.docs())
         if not shared:
             self.app.parse_cache.forget(old.file_hash, old.parser, old.parser_version)
 

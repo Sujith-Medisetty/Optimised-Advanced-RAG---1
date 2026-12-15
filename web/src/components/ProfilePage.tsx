@@ -1,8 +1,8 @@
 import { CheckCircle2, KeyRound, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import type { Me, User } from "../types";
-import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Spinner, useToast } from "../ui";
+import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Spinner, useToast, FormError } from "../ui";
 
 const field = `${fieldCls} mt-1 h-10`;
 
@@ -24,7 +24,7 @@ export function PasswordForm({ onDone, submitLabel = "Change password" }: { onDo
       setCurrent(""); setNext(""); setAgain("");
       toast("ok", "Password changed. Your other devices were signed out.");
       onDone(r.user);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not change the password"); }
+    } catch (err) { setError(errText(err, "Could not change the password")); }
     finally { setBusy(false); }
   }
   return (
@@ -32,7 +32,7 @@ export function PasswordForm({ onDone, submitLabel = "Change password" }: { onDo
       <label className="block text-xs text-muted">Current password<input required type="password" autoComplete="current-password" className={field} value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
       <label className="block text-xs text-muted">New password (8 or more characters)<input required minLength={8} type="password" autoComplete="new-password" className={field} value={next} onChange={(e) => setNext(e.target.value)} /></label>
       <label className="block text-xs text-muted">New password again<input required minLength={8} type="password" autoComplete="new-password" className={field} value={again} onChange={(e) => setAgain(e.target.value)} /></label>
-      {error && <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</p>}
+      <FormError text={error} />
       <div className="pt-1"><Button type="submit" variant="primary" disabled={busy}>{busy ? <Spinner /> : submitLabel}</Button></div>
     </form>
   );
@@ -74,14 +74,14 @@ export function ProfilePage({ me, onChanged, onSignedOut }: { me: Me; onChanged:
       setConfirmPw("");
       toast("ok", "Profile saved");
       onChanged();
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not save"); }
+    } catch (err) { setError(errText(err, "Could not save")); }
     finally { setSaving(false); }
   }
   async function signOutEverywhere() {
     try { await api("/api/auth/logout-all", { method: "POST" }); }
     catch (err) {  // not signed out anywhere: say so and stay here, instead of showing the sign-in page as if it worked
       setLeaving(false);
-      setError(err instanceof Error ? err.message : "Could not sign out everywhere. Try again.");
+      setError(errText(err, "Could not sign out everywhere. Try again."));
       return;
     }
     setLeaving(false);
@@ -107,7 +107,7 @@ export function ProfilePage({ me, onChanged, onSignedOut }: { me: Me; onChanged:
             <label className="block text-xs text-muted">Name<input required maxLength={100} className={field} value={name} onChange={(e) => setName(e.target.value)} /></label>
             <label className="block text-xs text-muted">Email<input required type="email" className={field} value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             {emailChanged && <label className="block text-xs text-muted">Your current password, to confirm the new email<input required type="password" autoComplete="current-password" className={field} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} /></label>}
-            {error && <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</p>}
+            <FormError text={error} />
             <div className="pt-1"><Button type="submit" variant="primary" disabled={!dirty || saving}>{saving ? <Spinner /> : "Save changes"}</Button></div>
           </form>
         </Card>

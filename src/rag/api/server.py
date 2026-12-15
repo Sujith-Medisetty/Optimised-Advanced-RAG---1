@@ -36,7 +36,7 @@ from rag.api.prompts import safe_name
 from rag.api.settings import SettingsError, SettingsService
 from rag.api.uploads import BUSY, UploadError, UploadManager
 from rag.api.vault import load_box
-from rag.app import App, build_app, doc_id_for, embedding_identity, pipeline_versions
+from rag.app import App, build_app, doc_id_for, embedding_identity
 from rag.config import Settings
 from rag.eval import parse_check, qsets, setups
 from rag.eval.agent_eval import index_state, missing_files
@@ -721,9 +721,8 @@ def register(api: FastAPI) -> None:
     @api.get("/api/documents")
     def documents(request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
-        versions = pipeline_versions(c.rag)
-        rows = [{**upload_json(r), "stale": c.uploads.is_stale(r, versions)}
-                for r in c.db.uploads() if can_see(r, user)]
+        stale = c.uploads.stale_check()
+        rows = [{**upload_json(r), "stale": stale(r)} for r in c.db.uploads() if can_see(r, user)]
         return {"documents": rows}
 
     @api.post("/api/documents", status_code=202)
@@ -800,9 +799,8 @@ def register(api: FastAPI) -> None:
     def reread_stale(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         """Read again every file of this person's that was made by an older pipeline."""
         c = ctx_of(request)
-        versions = pipeline_versions(c.rag)
-        todo = [r for r in c.db.uploads()
-                if can_change(r, user) and c.uploads.is_stale(r, versions)]
+        stale = c.uploads.stale_check()
+        todo = [r for r in c.db.uploads() if can_change(r, user) and stale(r)]
         for rec in todo:
             key_gap(c, user, rec["filename"])
         started = 0
@@ -871,13 +869,14 @@ def register(api: FastAPI) -> None:
             return [{**r, "space": visible_uploads[r["upload_id"]]["space"]} for r in rows
                     if r["upload_id"] in visible_uploads]
 
-        out = visible(c.db.runs(500))
+        out = visible(c.db.runs(500, raw=True))  # counted over these; only the ones shown are read in full
         recent = [r for r in out if (r["created"] or 0) > time.time() - 86400]
         counts = {s: sum(r["status"] == s for r in out) for s in ("running", "queued")}
         counts["succeeded"] = sum(r["status"] == "success" for r in recent)
         counts["failed"] = sum(r["status"] == "failed" for r in recent)
-        listed = visible(c.db.runs(200, upload_id)) if upload_id else out
-        return {"runs": listed[: max(1, min(limit, 200))], "counts": counts}
+        shown = max(1, min(limit, 200))
+        listed = visible(c.db.runs(200, upload_id))[:shown] if upload_id else [AppDB.decoded(r) for r in out[:shown]]
+        return {"runs": listed, "counts": counts}
 
     def checkable_doc(c: Ctx, upload_id: str, user: User) -> DocMeta:
         rec = c.db.upload(upload_id)
@@ -1663,9 +1662,8 @@ def register(api: FastAPI) -> None:
             if rec is None:
                 raise HTTPException(400, "One of the chosen files does not exist.")
             name = str(rec["filename"])
-            for doc_id in c.rag.manifest.doc_ids():
-                state = c.rag.manifest.get_doc(doc_id)
-                if not state or f"/{fid}/" not in state[0].source_path:
+            for state in c.rag.manifest.docs():
+                if f"/{fid}/" not in state[0].source_path:
                     continue
                 versions[name.lower()] = state[0].file_hash
                 if state[0].source_kind == "data":
@@ -1684,7 +1682,7 @@ def register(api: FastAPI) -> None:
                 else:
                     files[name] = [
                         Piece(ch.text, ch.page_start, ch.page_end, " > ".join(ch.section_path[:2]) or "(whole file)")
-                        for ch in c.rag.manifest.chunks(doc_id)]
+                        for ch in c.rag.manifest.chunks(state[0].doc_id)]
             if name.lower() not in versions:
                 notes.append(f"{name} is not searchable yet.")
         units = build_units(files)

@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowLeft, Check, CheckCheck, Pencil, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "../../api";
-import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, useToast } from "../../ui";
+import { api, errText } from "../../api";
+import { Badge, Button, Card, Dialog, Skeleton, cx, fmtTok, runChange, useToast } from "../../ui";
 import { Field2, NumberBox, SearchBox, type SetInfo, evalOptions, fmtWhen, inputCls, matches } from "./shared";
 
 type Q = { id: string; group?: string; question: string; kind?: string; expected?: string; must_include?: string[][]; must_not_include?: string[]; rubric?: string[]; mistakes?: string[]; needed?: number; source?: string; pages?: number[]; evidence?: string[]; before?: string[]; status?: string; split?: string; notes?: string; table?: boolean };
@@ -27,7 +27,7 @@ function QuestionForm({ set, initial, taken, close, saved }: { set: string; init
       rubric: lines(f.rubric), mistakes: lines(f.mistakes),
       evidence: f.kind === "abstain" ? [] : lines(f.evidence), before: lines(f.before),
     };
-    try { await api(`/api/evals/sets/${encodeURIComponent(set)}/questions`, { method: "PUT", json: { question, approve: true } }); toast("ok", "Question saved"); saved(); close(); } catch (e) { toast("bad", (e as Error).message); }
+    try { await api(`/api/evals/sets/${encodeURIComponent(set)}/questions`, { method: "PUT", json: { question, approve: true } }); toast("ok", "Question saved"); saved(); close(); } catch (e) { toast("bad", errText(e, "That did not work")); }
   };
   const ta = "mt-1 w-full rounded-lg border border-line bg-surface p-2.5 text-sm";
   return (
@@ -86,7 +86,7 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
   const [delQ, setDelQ] = useState<string | null>(null);  // a question waiting for "Delete" to be confirmed
   const load = () => api<Detail>(`/api/evals/sets/${encodeURIComponent(name)}`).then(setD).catch((e) => toast("bad", e.message));
   useEffect(() => { load(); }, [name, jobKey]);  // a drafting job writes batches while it runs
-  const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast("ok", ok); await load(); changed(); } catch (e) { toast("bad", (e as Error).message); } };
+  const act = (fn: () => Promise<unknown>, ok: string) => runChange(toast, fn, ok, async () => { await load(); changed(); });
   const url = `/api/evals/sets/${encodeURIComponent(name)}`;
   const importJson = () => act(async () => {
     let arr: unknown;
@@ -95,12 +95,12 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
     if (!questions) throw new Error("No questions found: paste a list of questions, or a file with a “questions” list.");
     await api(`${url}/import`, { method: "POST", json: { questions } }); setImp(null); }, "Imported");
   const openDraft = async () => {
-    const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", (e as Error).message); return null; });
+    const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", errText(e, "That did not work")); return null; });
     if (!o) return;
     setEst(null); setEstErr(""); setDraft({ files: o.files, chosen: d?.requires.length ? o.files.filter((f) => d.requires.some((r) => r.name.toLowerCase() === f.filename.toLowerCase())).map((f) => f.id) : [], n: 20, complexity: "mixed", kinds: ["facts", "judge", "abstain"], check: true, instructions: "", ack: false, source: "ours" });
   };
   const [docs, setDocs] = useState<{ files: { id: string; filename: string }[]; chosen: string[] } | null>(null);
-  const openDocs = async () => { const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", (e as Error).message); return null; }); if (!o) return; setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
+  const openDocs = async () => { const o = await evalOptions<{ files: { id: string; filename: string }[] }>().catch((e) => { toast("bad", errText(e, "That did not work")); return null; }); if (!o) return; setDocs({ files: o.files, chosen: d?.requires.map((r) => r.name) ?? [] }); };
   const saveDocs = () => act(async () => { await api(url, { method: "PATCH", json: { requires: docs?.chosen ?? [] } }); setDocs(null); }, "Documents saved");
   const draftBody = (x: Draft) => ({ file_ids: x.chosen, n: x.n, complexity: x.complexity, kinds: x.kinds, check: x.check, instructions: x.instructions, acknowledged: x.ack, source: x.source });
   const draftKey = draft ? JSON.stringify([draft.chosen, draft.n, draft.complexity, draft.kinds, draft.check, draft.source]) : "";
@@ -117,7 +117,7 @@ function SetDetail({ name, back, changed, runSet, onDrafting, jobKey }: { name: 
   const runDraft = async () => {
     if (!draft) return; setBusy(true);
     try { await api(`${url}/draft`, { method: "POST", json: draftBody(draft) }); toast("ok", "Drafting started. Follow it at the top of the page; drafts appear here as they are written."); setDraft(null); onDrafting(); }
-    catch (e) { toast("bad", (e as Error).message); } finally { setBusy(false); }
+    catch (e) { toast("bad", errText(e, "That did not work")); } finally { setBusy(false); }
   };
   if (!d) return <Skeleton className="h-40" />;
   return (
@@ -192,11 +192,11 @@ export function Sets({ sets, reload, runSet, startNew, clearStartNew, openName, 
   const [make, setMake] = useState<{ name: string; docs: string[]; files: DocFile[] } | null>(null);
   const [del, setDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");  // (a hook: above the early return below)
-  const begin = async (docs: string[]) => { const o = await evalOptions<{ files: DocFile[] }>().catch((e) => { toast("bad", `The file list could not be loaded: ${e instanceof Error ? e.message : "no reply"}`); return { files: [] as DocFile[] }; }); setMake({ name: "", docs, files: o.files }); };
+  const begin = async (docs: string[]) => { const o = await evalOptions<{ files: DocFile[] }>().catch((e) => { toast("bad", `The file list could not be loaded: ${errText(e, "no reply")}`); return { files: [] as DocFile[] }; }); setMake({ name: "", docs, files: o.files }); };
   useEffect(() => { if (openName) { setOpen(openName); clearOpen(); } }, [openName]);
   useEffect(() => { if (startNew) { setOpen(null); begin(startNew); clearStartNew(); } }, [startNew]);
-  const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", (e as Error).message); } };
-  const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", (e as Error).message); setDel(null); } };
+  const create = async () => { if (!make) return; try { await api("/api/evals/sets", { method: "POST", json: { name: make.name.trim(), requires: make.docs } }); const n = make.name.trim(); setMake(null); reload(); setOpen(n); } catch (e) { toast("bad", errText(e, "That did not work")); } };
+  const remove = async () => { if (!del) return; try { await api(`/api/evals/sets/${encodeURIComponent(del)}`, { method: "DELETE" }); setDel(null); reload(); } catch (e) { toast("bad", errText(e, "That did not work")); setDel(null); } };
   if (open) return <SetDetail key={open} name={open} back={() => setOpen(null)} changed={reload} runSet={runSet} onDrafting={onDrafting} jobKey={jobKey} />;
   return (
     <div className="space-y-3">

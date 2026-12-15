@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "../api";
+import { api, errText } from "../api";
 import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem, Usage } from "../types";
 import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum, useToast } from "../ui";
 
@@ -277,7 +277,7 @@ function NoteOffers({ m }: { m: ChatMsg }) {
     if (saving) return;
     setSaving(text);
     try { await api("/api/memory", { method: "POST", json: { text, suggested: true } }); setDone((d) => ({ ...d, [text]: "saved" })); toast("ok", "Saved to your notes"); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not save"); }
+    catch (e) { toast("bad", errText(e, "Could not save")); }
     finally { setSaving(null); }
   }
   return (

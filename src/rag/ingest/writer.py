@@ -41,6 +41,7 @@ _NAMESPACE = uuid.UUID("6f1c5f6e-2b0a-4a63-9a53-0d6f2f1e7d11")
 
 class VectorCache(Protocol):
     def get(self, key: str) -> list[float] | None: ...
+    def has(self, key: str) -> bool: ...  # without reading the vector
     def put(self, key: str, vector: list[float]) -> None: ...
     def all_keys(self) -> list[str]: ...
     def delete(self, keys: Sequence[str]) -> None: ...
@@ -100,7 +101,7 @@ class IndexWriter:
 
     def _embed_missing(self, items: Mapping[str, str]) -> tuple[int, int]:
         """Ensure every key in `items` (key -> text) is in the cache. Returns (embedded, cache_hits)."""
-        todo = list({k: t for k, t in items.items() if self.cache.get(k) is None}.items())
+        todo = list({k: t for k, t in items.items() if not self.cache.has(k)}.items())
         i = 0
         if todo:
             progress.report("embed", done=0, total=len(todo))
@@ -250,7 +251,7 @@ class IndexWriter:
         read first: an update stages, embeds, saves its chunks and only then unstages, so a key moving from staged to
         saved meanwhile is seen in one of the two."""
         held = self.manifest.staged()
-        return held | {c.embed_key for doc_id in self.manifest.doc_ids() for c in self.manifest.chunks(doc_id)}
+        return held | self.manifest.embed_keys()
 
     def collect_garbage(self) -> int:
         """Delete cached vectors that no stored chunk uses and no update holds (see `Manifest.stage`)."""
@@ -272,7 +273,7 @@ class IndexWriter:
             meta, chunks = state[0], self.manifest.chunks(doc_id)
             if all(embedding_text(c, meta.title).isascii() for c in chunks):
                 return 0
-            if any(self.cache.get(c.embed_key) is None for c in chunks):
+            if not all(self.cache.has(c.embed_key) for c in chunks):
                 return None
             self.index.upsert([self._record(meta, c) for c in chunks])
             return len(chunks)

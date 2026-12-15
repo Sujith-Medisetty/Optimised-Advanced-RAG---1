@@ -249,7 +249,8 @@ def _describe(path: Path, sheet: str | None, level: str, scrub: bool, found: lis
     if scrub:
         it = _scrubbed(it, cols, found)
     n = 0
-    numeric: dict[int, list[float]] = {i: [] for i in range(len(cols))}
+    low: list[float | None] = [None] * len(cols)  # each column's smallest and largest number, kept as read (a
+    high: list[float | None] = [None] * len(cols)  # big file's numbers are never all held in memory)
     distinct: list[set[str]] = [set() for _ in cols]
     non_numeric = [False] * len(cols)
     sample: list[list[str]] = []
@@ -267,11 +268,13 @@ def _describe(path: Path, sheet: str | None, level: str, scrub: bool, found: lis
             if num is None:
                 non_numeric[i] = True
             else:
-                numeric[i].append(num)
+                lo, hi = low[i], high[i]
+                low[i] = num if lo is None or num < lo else lo
+                high[i] = num if hi is None or num > hi else hi
     lines = [f"Table with {n} rows and {len(cols)} columns.", "", f"{level} Columns", ""]
     for i, c in enumerate(cols):
-        if numeric[i] and not non_numeric[i]:
-            detail = f"numeric, min {min(numeric[i]):g}, max {max(numeric[i]):g}"
+        if low[i] is not None and not non_numeric[i]:
+            detail = f"numeric, min {low[i]:g}, max {high[i]:g}"
         else:
             vals = sorted(distinct[i])[:5]
             detail = (f"text, {len(distinct[i])}{'+' if len(distinct[i]) >= 50 else ''} distinct values"

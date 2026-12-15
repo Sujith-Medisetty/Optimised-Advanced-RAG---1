@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Card, cx } from "../../ui";
+import { SectionLabel } from "./shared";
 
 // RAGAS scores of a run (eval/ragas_eval.py): a second opinion from an outside library, beside our own scores.
 export type RagasScores = { version: number; scores: Record<string, number | null>; skipped: Record<string, string>; failed: Record<string, string>; contexts?: number; claims?: number; unsupported?: { claim: string; why: string }[]; missing?: { claim: string; why: string }[]; expected_facts?: number };
@@ -86,7 +87,7 @@ export function RagasDetail({ r }: { r: RagasScores | null | undefined }) {
   if (!r) return null;
   const skipped = Object.entries(r.skipped ?? {}), failed = Object.entries(r.failed ?? {});
   return (
-    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">RAGAS (second opinion)</div>
+    <div><SectionLabel>RAGAS (second opinion)</SectionLabel>
       <div className="grid sm:grid-cols-2 gap-x-6 gap-y-0.5">{ORDER.filter((m) => m in r.scores).map((m) => (
         <div key={m} className="flex justify-between" title={HELP[m]}><span>{RAGAS_SHORT[m]}</span><span className={cx("tabular", tone(r.scores[m]))}>{pct(r.scores[m])}</span></div>
       ))}</div>

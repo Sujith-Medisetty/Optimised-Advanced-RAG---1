@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Component, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { errText } from "./api";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.8 } as const;
@@ -14,6 +15,12 @@ export function fmtBytes(n: number) {
 }
 /** The one look of a text box or dropdown; focus is shown by the border colour (styles.css). Add size or margin. */
 export const fieldCls = "block w-full rounded-lg border border-line bg-surface px-3 text-sm";
+export const inputCls = `${fieldCls} h-9`;  // the usual height on settings and evals forms
+
+/** A form's error, in the red box every form uses (nothing when there is none). */
+export function FormError({ text }: { text: string | null | undefined }) {
+  return text ? <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{text}</p> : null;
+}
 export const fmtNum = (n: number) => n.toLocaleString("en-US");
 /** Compact token count: 950, 1.2k, 31k, 2.4M. */
 export const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
@@ -54,7 +61,7 @@ export function Button({ variant = "outline", size = "md", className, ...p }: Bt
  * page: moving to another page, or "Try again", draws it afresh. */
 export class PageGuard extends Component<{ children: ReactNode }, { failed: string | null }> {
   state = { failed: null as string | null };
-  static getDerivedStateFromError(err: unknown) { return { failed: err instanceof Error ? err.message : String(err) }; }
+  static getDerivedStateFromError(err: unknown) { return { failed: errText(err, String(err)) }; }
   componentDidCatch(err: unknown) { console.error("this page could not be shown", err); }
   render() {
     if (this.state.failed === null) return this.props.children;
@@ -122,8 +129,17 @@ export function Segmented<T extends string>({ value, onChange, items, label }: {
 }
 
 type Toast = { id: number; tone: "ok" | "bad" | "info"; text: string };
-const ToastCtx = createContext<(tone: Toast["tone"], text: string) => void>(() => {});
+type Say = (tone: Toast["tone"], text: string) => void;
+const ToastCtx = createContext<Say>(() => {});
 export const useToast = () => useContext(ToastCtx);
+
+/** A change a page makes: when it works, say `ok` (if given) and run `after` (usually: reload the list); when it
+ * fails, say why. True when it worked. */
+export async function runChange(toast: Say, fn: () => Promise<unknown>, ok: string | undefined, after: () => unknown,
+                                failed = "That did not work"): Promise<boolean> {
+  try { await fn(); if (ok) toast("ok", ok); await after(); return true; }
+  catch (e) { toast("bad", errText(e, failed)); return false; }
+}
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(1);

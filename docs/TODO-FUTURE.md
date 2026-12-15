@@ -547,7 +547,7 @@ reviewer, P = plausible (not fully verified).
   `names(limit)`, `bad(status)`, `apply_workspace` fallback; `create_app(llm="auto")`; `UploadManager(creds=None)`,
   `replace(size)`; `delete_user` return value and two no-op statements; `compare_runs` "blockers" / "notes";
   `view["files"]` on every settings read; `questions[:500]`; a doubled `can_see`.
-- [ ] A12 waste (C): `list_runs` parses every answer of every run on each evals page load (and the scorecard
+- [x] A12 (fixed 2026-12-15, checked identical on copies of the real data: judge counts, the pipeline run list, the documents list and Re-read old files read every document's details in one query, re-embedding everything forgets vectors once. Left on purpose: `list_runs` and the scorecard still summarise each run on load, since a cache could show stale numbers; settings reads are well under a millisecond per message)waste (C): `list_runs` parses every answer of every run on each evals page load (and the scorecard
   repeats it); settings read one query per setting (`user_model` twice per chat message); `/api/documents` polled
   every 1.5 s runs `is_stale` per file; `/api/pipeline/runs` parses 500 runs to return 80; one manifest read per
   document in three scans; `reindex_all` is files x all chunks; `judge_status` loads every judgment to count.
@@ -580,7 +580,7 @@ reviewer, P = plausible (not fully verified).
   hidden tab; `/api/evals/options` fetched 5 times for small parts; Guide scroll handler.
 - [x] W19 (fixed 2026-12-15, page: the listed items, 26 ESLint comments, 15 type fields nothing reads) dead (C): `Login.submit(creds)`; `QuestionForm` `needed` / `source`; Pipeline `first`; a no-op
   `AnimatePresence`; 26 eslint comments with no ESLint; about 20 type fields never read; small leftovers.
-- [ ] W20 repeat (C): four request-toast-reload helpers and three error-text idioms; `pct` three times; `field` =
+- [x] W20 (fixed 2026-12-15: one `errText` for 42 copies of the error-text idiom, one `runChange` for the three change-toast-reload helpers, `inputCls` and a `FormError` box in `ui.tsx`, a `SectionLabel` for 11 labels, `pct` shared with the parse panel, one sign-out. Kept: the RAGAS panel's whole-number `pct`, and the two RAGAS help texts, which say different things: one helps choose a score (with its cost), the other explains a result; the animated error box on sign-in) repeat (C): four request-toast-reload helpers and three error-text idioms; `pct` three times; `field` =
   `inputCls`; repeated markup (error line, section labels, RAGAS blocks); sign-out statements twice.
 
 ### Pipeline: parsing, indexing, search, tables, command line (reviewer 5)
@@ -601,7 +601,7 @@ reviewer, P = plausible (not fully verified).
 - [x] P10 (fixed 2026-12-14; `rag chunks` / `diff` parser errors fixed 2026-12-15) (C) `rag backup` / `restore` / `tool` end in tracebacks on ordinary mistakes.
 - [x] P11 (fixed 2026-12-15 with tests: neighbours and read-around filtered by `saved`; an unclosed fence keeps its last line as code, with the chunker version left alone so nothing is re-indexed, a file gets the new cut when next read; `app.open_store` for every reader) (P) Search neighbours are not filtered by `saved()`; `_split_code` assumes a closing fence; `parse-check`
   and `parse-twice` ignore a Postgres manifest.
-- [ ] P12 waste (C): `_in_use()` decodes every chunk of the library per removed file (prune of M files = M scans);
+- [x] P12 (fixed 2026-12-15: `_in_use` is one query (`Manifest.embed_keys`), a vector's presence is checked without reading it (`has`), `_describe` keeps a running min and max; `in_place` was already a set. Left: small tables read twice at upload, and each table query opening the workbook in its own process (that process is the memory and time guard); `touch` saves a new version number, which other code reads)waste (C): `_in_use()` decodes every chunk of the library per removed file (prune of M files = M scans);
   `in_place` list membership is quadratic; `_describe` keeps every numeric cell in memory; small tables read twice
   at upload; every table query reopens the workbook; two reads per cached vector; `touch` rewrites every chunk row.
 - [x] P13 (fixed 2026-12-15: the reference update and the in-memory manifest moved to tests/reference.py. Kept: `force_full`, `repair()` and the three report fields, through which the tests check the writer's re-index decisions) test-only code in `src` (C): `ingest/sync.py` reference implementation (about 120 lines),
@@ -641,7 +641,7 @@ reviewer, P = plausible (not fully verified).
   `Finding.line` / `preview` (tests only); four `AgentConfig` fields production never reads.
 - [ ] G14 repeat (C): the table tools' file lookup three times; the citation regex three times; `mcp_server`
   lists the nine `READ_TOOLS` by hand (the earlier note "its own, smaller choice" was wrong).
-- [ ] G15 waste (C): `_doc_by_path` reads every document's metadata on each path-taking tool call; source cards
+- [x] G15 (fixed 2026-12-15: `_doc_by_path` reads every document's details in one query; source cards split each passage once per answer (cached), quotes checked identical on 300 answers)waste (C): `_doc_by_path` reads every document's metadata on each path-taking tool call; source cards
   re-split each passage for every sentence.
 
 ### Prompts (reviewer 2; anything the answering model sees needs a paid test before it changes)
@@ -683,7 +683,7 @@ reviewer, P = plausible (not fully verified).
   RAGAS parent never reads; small leftovers.
 - [ ] E12 repeat (C): `page_matches` / `page_exact`; four copies of "open the database and the account to run as";
   the "answered, no error" predicate six times; the judge-id and keep-earlier-verdict code in CLI and jobs.
-- [ ] E13 waste (C): whole answer records of 12 runs decoded per estimate request (on every form change);
+- [x] E13 (fixed 2026-12-15: the estimates read only each answer's usage numbers (`answer_costs`), checked identical on 14 estimates; `run(id)` and `qset(name)` read one row; RAGAS builds text only for the passages the answers were given)waste (C): whole answer records of 12 runs decoded per estimate request (on every form change);
   `run(id)` and `qset(name)` decode every row to find one; RAGAS loads every passage of every file.
 - [ ] E14 comments (C): `jobs.py` 177, 374, 401, 770; `agent_eval.py` 7-10 ("the ONLY place that opens the key");
   `setups.py` 2; `citations.py` 149; `retrieval.py` 23, 52.
@@ -717,7 +717,7 @@ reviewer, P = plausible (not fully verified).
   `qsets.split_of` re-export; `chunk_exp.build(email, check_permission)`; `ragas_draft` `max_passages`.
 - [ ] Q14 repeat (C): owner-instructions and "already written" blocks in both writers; `_pages` / `_refs`; dedupe
   and id code in `collect` / `from_ragas`; the estimate band three times; two retry policies.
-- [ ] Q15 waste (C): the trace rebuilds each document's text for every question; drafting retries a whole job on
+- [x] Q15 (fixed 2026-12-15: the trace prepares each document's text once per run (cached); `qset(name)` reads one row. Left: `plan()` re-runs are quick and each uses a new seed; the job-level retry on top of the call's own retries is a decision: removing it saves repeat calls when a provider is down over a minute, but a batch of questions would then be dropped (a test guarantees it is not); table drafting runs k+2 queries by design, to keep k after the checks) waste (C): the trace rebuilds each document's text for every question; drafting retries a whole job on
   top of the model call's own three retries (up to 12 attempts); `plan()` runs up to 7 times per draft; every
   set helper reloads all sets; table drafting runs SQL for k+2 items to keep k.
 - [ ] Q16 prompts: six pure repeat removals in the writers' prompts (about 40 words; no version tied to them);

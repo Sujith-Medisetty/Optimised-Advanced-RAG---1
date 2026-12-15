@@ -1,6 +1,6 @@
 import { Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import { Badge, Button, Card, PageHeader, Segmented, Skeleton, fmtTok, tokenLine, useToast } from "../ui";
 import { Results } from "./evals/Results";
 import { CompareView, RunView } from "./evals/RunViews";
@@ -70,7 +70,7 @@ export function EvalsPage() {
     setFinished((n) => n + 1);
   }, [job?.id, job?.active]);
 
-  const stop = async () => { try { await api("/api/evals/job/stop", { method: "POST" }); refresh(); } catch (e) { toast("bad", (e as Error).message); } };
+  const stop = async () => { try { await api("/api/evals/job/stop", { method: "POST" }); refresh(); } catch (e) { toast("bad", errText(e, "That did not work")); } };
   // Opening a result starts at its top; going back returns to where the list was.
   const scroller = useRef<HTMLDivElement>(null);
   const listTop = useRef(0);

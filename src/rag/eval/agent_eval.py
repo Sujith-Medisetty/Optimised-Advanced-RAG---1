@@ -449,11 +449,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
     only_docs: frozenset[str] | None = None
     if scope_files:
         wanted = [f"/{fid}/" for fid in scope_files]
-        scoped: set[str] = set()
-        for doc_id in rag.manifest.doc_ids():
-            state = rag.manifest.get_doc(doc_id)
-            if state and any(w in state[0].source_path for w in wanted):
-                scoped.add(doc_id)
+        scoped = {m.doc_id for m, _ in rag.manifest.docs() if any(w in m.source_path for w in wanted)}
         if not scoped:
             rag.close()
             db.close()
@@ -554,8 +550,7 @@ def _scoped_docs(rag: Any, scope_files: Sequence[str] | None) -> frozenset[str] 
     if not scope_files:
         return None
     wanted = [f"/{fid}/" for fid in scope_files]
-    scoped = {doc_id for doc_id in rag.manifest.doc_ids()
-              if (state := rag.manifest.get_doc(doc_id)) and any(w in state[0].source_path for w in wanted)}
+    scoped = {m.doc_id for m, _ in rag.manifest.docs() if any(w in m.source_path for w in wanted)}
     if not scoped:
         raise ValueError("none of the chosen files is searchable yet")
     return frozenset(scoped)

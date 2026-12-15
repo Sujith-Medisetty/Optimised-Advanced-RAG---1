@@ -388,14 +388,14 @@ def run(args: dict[str, Any]) -> int:
     man_store = open_store(settings)  # SQLite or Postgres, as the app saves passages
     manifest = man_store.manifest
     text_of: dict[str, str] = {}
+    wanted = {cid for r in todo for s in (r.retrieval or {}).get("searches", []) for cid in s.get("returned", [])}
+    wanted |= {cid for r in todo for cid in (r.retrieval or {}).get("read", [])}
     try:
-        for doc_id in manifest.doc_ids():
-            found_doc = manifest.get_doc(doc_id)
-            if not found_doc:
-                continue
-            for c in manifest.chunks(doc_id):
-                text_of[c.chunk_id] = passage_text(found_doc[0].title, tuple(c.section_path), c.page_start,
-                                                   c.page_end, c.text)
+        for doc, _ in manifest.docs():
+            for c in manifest.chunks(doc.doc_id):
+                if c.chunk_id in wanted:  # only the passages some answer was given (contexts_of)
+                    text_of[c.chunk_id] = passage_text(doc.title, tuple(c.section_path), c.page_start,
+                                                       c.page_end, c.text)
     finally:
         man_store.close()
     judge = args.get("judge") or {}

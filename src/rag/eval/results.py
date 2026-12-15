@@ -180,14 +180,30 @@ class ResultStore:
         self._db.execute("UPDATE runs SET status=?, note=? WHERE id=?", (status, note, run_id))
         self._db.commit()
 
+    _RUN = "SELECT id, created, label, set_name, repeats, fingerprint, status, note FROM runs"
+
+    @staticmethod
+    def _run_of(r: Any) -> dict[str, Any]:
+        return {"id": r[0], "created": r[1], "label": r[2], "set": r[3], "repeats": r[4],
+                "fingerprint": json.loads(r[5]), "status": r[6], "note": r[7]}
+
     def runs(self) -> list[dict[str, Any]]:
-        rows = self._db.execute(
-            "SELECT id, created, label, set_name, repeats, fingerprint, status, note FROM runs ORDER BY created DESC")
-        return [{"id": r[0], "created": r[1], "label": r[2], "set": r[3], "repeats": r[4],
-                 "fingerprint": json.loads(r[5]), "status": r[6], "note": r[7]} for r in rows]
+        return [self._run_of(r) for r in self._db.execute(f"{self._RUN} ORDER BY created DESC")]
 
     def run(self, run_id: str) -> dict[str, Any] | None:
-        return next((r for r in self.runs() if r["id"] == run_id), None)
+        row = self._db.execute(f"{self._RUN} WHERE id=?", (run_id,)).fetchone()
+        return self._run_of(row) if row else None
+
+    _COSTS = ", ".join(f"COALESCE(json_extract(data, '$.{f}'), 0)" for f in (
+        "input_tokens", "cache_write_tokens", "output_tokens", "cache_read_tokens", "rerank_tokens", "seconds"))
+
+    def answer_costs(self, run_id: str) -> list[AnswerCost]:
+        """What each answer of a run used, read by the database: the estimates average these over many runs, so
+        whole answers (with their search traces) are not decoded."""
+        rows = self._db.execute(f"SELECT {self._COSTS}, COALESCE(json_extract(data, '$.error'), '') FROM answers "
+                                "WHERE run_id=? ORDER BY qid, repeat", (run_id,))
+        return [AnswerCost(int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4]), float(r[5]), str(r[6]))
+                for r in rows]
 
     def answers(self, run_id: str) -> list[AnswerRecord]:
         rows = self._db.execute("SELECT data FROM answers WHERE run_id=? ORDER BY qid, repeat", (run_id,))
@@ -242,6 +258,11 @@ class ResultStore:
                                 "ORDER BY c DESC", (run_id,))
         return [r[0] for r in rows]
 
+    def judged_counts(self, judge_id: str) -> dict[str, int]:
+        """{run id: answers this judge judged}, counted by the database (nothing decoded)."""
+        rows = self._db.execute("SELECT run_id, COUNT(*) FROM judgments WHERE judge_id=? GROUP BY run_id", (judge_id,))
+        return {str(r[0]): int(r[1]) for r in rows}
+
     def judgments(self, run_id: str, judge_id: str | None = None) -> dict[tuple[str, int], dict[str, Any]]:
         """{(question id, repeat): judgment} by one judge (the most recent one when not named)."""
         jid = judge_id or next(iter(self.judge_ids(run_id)), None)
@@ -282,14 +303,19 @@ class AdminStore(ResultStore):
         self._db.commit()
 
     # ---- custom question sets
+    _QSET = "SELECT name, version, requires, questions, updated, checked, created FROM qsets"
+
+    @staticmethod
+    def _qset_of(r: Any) -> dict[str, Any]:
+        return {"name": r[0], "version": r[1], "requires": json.loads(r[2]), "questions": json.loads(r[3]),
+                "updated": r[4], "checked": json.loads(r[5] or "{}"), "created": r[6] or r[4]}
+
     def qsets(self) -> list[dict[str, Any]]:
-        rows = self._db.execute(
-            "SELECT name, version, requires, questions, updated, checked, created FROM qsets ORDER BY name")
-        return [{"name": r[0], "version": r[1], "requires": json.loads(r[2]), "questions": json.loads(r[3]),
-                 "updated": r[4], "checked": json.loads(r[5] or "{}"), "created": r[6] or r[4]} for r in rows]
+        return [self._qset_of(r) for r in self._db.execute(f"{self._QSET} ORDER BY name")]
 
     def qset(self, name: str) -> dict[str, Any] | None:
-        return next((s for s in self.qsets() if s["name"] == name), None)
+        row = self._db.execute(f"{self._QSET} WHERE name=?", (name,)).fetchone()
+        return self._qset_of(row) if row else None
 
     def put_qset(self, name: str, requires: list[str], questions: list[dict[str, Any]],
                  checked: dict[str, str] | None = None) -> int:
@@ -412,7 +438,19 @@ def _majority(values: Sequence[bool]) -> bool:
     return sum(values) * 2 > len(values)  # a tie is not a pass
 
 
-def tokens_of(r: AnswerRecord) -> int:
+@dataclass(frozen=True)
+class AnswerCost:
+    """The usage fields of an answer (AdminStore.answer_costs), named as on AnswerRecord."""
+    input_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    rerank_tokens: int
+    seconds: float
+    error: str
+
+
+def tokens_of(r: AnswerRecord | AnswerCost) -> int:
     """Model tokens an answer was billed for at (about) full price or more: fresh input, cache writes, output.
     Cache reads (about 10%) are kept apart."""
     return r.input_tokens + r.cache_write_tokens + r.output_tokens

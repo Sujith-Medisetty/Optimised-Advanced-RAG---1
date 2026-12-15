@@ -1,6 +1,6 @@
 import { AlertTriangle, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api } from "../../api";
+import { ApiError, api, errText } from "../../api";
 import { Badge, Button, Card, Empty, Skeleton, cx, fmtNum, fmtTok, useToast } from "../../ui";
 import { type Field, Field2, NumberBox, SearchBox, evalOptions, fmtWhen, matches, type JudgeChoice, type JudgeInfo, type Job, type Limits, type SetInfo, inputCls, mins, usd } from "./shared";
 
@@ -157,7 +157,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
     try {
       await api("/api/evals/limits", { method: "PUT", json: { values: { per_run_tokens: raise(lim.per_run_tokens, needTok), per_day_tokens: raise(lim.per_day_tokens, needTok * 3), per_run_usd: raise(lim.per_run_usd, needUsd), per_day_usd: raise(lim.per_day_usd, needUsd * 3) } } });
       setEstStale(true); const r = await api<Estimate>("/api/evals/estimate", { method: "POST", json: body() }); setEst(r); setEstStale(false);
-    } catch (e) { toast("bad", (e as Error).message); }
+    } catch (e) { toast("bad", errText(e, "That did not work")); }
   };
   const dollars = est?.usd;
   const canStart = picked.length > 0 && !!est && !estStale && !busy && ack && est.blocked.length === 0 && est.missing_files.length === 0 && !(est.needs_confirm && !confirmHigh) && !job?.active;

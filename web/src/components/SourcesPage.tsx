@@ -1,7 +1,7 @@
 import { AlertTriangle, Download, FileSpreadsheet, FileText, FolderOpen, Globe, Lock, Plus, RefreshCw, Replace, Search, SearchX, Trash2, UploadCloud, Users, Workflow, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ApiError, api, replaceFile, uploadFile } from "../api";
+import { ApiError, api, replaceFile, uploadFile, errText } from "../api";
 import type { Doc, Me, Overview, SearchResult } from "../types";
 import { Badge, Button, Card, Dialog, Empty, PageHeader, Segmented, Skeleton, Spinner, cx, ease, fmtAgo, fmtBytes, fmtNum, spring, usePoll, useToast } from "../ui";
 
@@ -157,14 +157,14 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
 
   const [loadFailed, setLoadFailed] = useState<string | null>(null);  // the first load failed: say so, not an endless placeholder
   const load = useCallback(() => api<{ documents: Doc[] }>("/api/documents").then((r) => { setDocs(r.documents); setLoadFailed(null); })
-    .catch((e) => setLoadFailed(e instanceof Error ? e.message : "no reply")), []);
+    .catch((e) => setLoadFailed(errText(e, "no reply"))), []);
   useEffect(() => { void load(); }, [load]);
   usePoll(load, 1500, !!docs?.some((d) => d.status === "queued" || d.status === "indexing"));
   const failedCount = (docs ?? []).filter((d) => d.status === "failed" && (d.space === "personal" || isAdmin)).length;
   // the four "do it again" actions: one request, then its message and a fresh list
   async function again<T = unknown>(url: string, done: (r: T) => string, failed: string) {
     try { toast("ok", done(await api<T>(url, { method: "POST" }))); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : failed); }
+    catch (e) { toast("bad", errText(e, failed)); }
   }
   const nFiles = (r: { started: number }) => `${r.started} file${r.started === 1 ? "" : "s"}`;
   const retry = (d: Doc) => again(`/api/documents/${d.id}/retry`, () => `Trying ${d.filename} again`, "Could not retry");
@@ -210,7 +210,7 @@ export function SourcesPage({ me, overview, reloadOverview, go }: { me: Me; over
   async function remove() {
     if (!del) return;
     try { await api(`/api/documents/${del.id}`, { method: "DELETE" }); toast("ok", `Removed ${del.filename}`); setDel(null); void load(); reloadOverview(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not remove"); }
+    catch (e) { toast("bad", errText(e, "Could not remove")); }
   }
   const dupes = useMemo(() => {
     const n = new Map<string, number>();

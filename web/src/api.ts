@@ -1,5 +1,8 @@
 import type { ChatMsg, Doc, ModelCall } from "./types";
 
+/** What a failed request says, or `fallback` when what was thrown is not an error. */
+export const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code = "") { super(message); }
 }

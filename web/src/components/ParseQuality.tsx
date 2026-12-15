@@ -1,14 +1,14 @@
 import { AlertTriangle, Columns2, RefreshCw, ScanText } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import type { ParseCheck, ParsePage } from "../types";
+import { pct } from "./evals/shared";
 import { Badge, Button, Skeleton, cx, ease, fmtAgo, fmtNum } from "../ui";
 
 type Finding = { page: number; tone: "bad" | "warn" | "neutral"; text: string; marks: string[] };
 type Unit = ParseCheck["summary"]["unit"];
 
-const pct = (v: number | null) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
 const UNIT = { page: "Page", slide: "Slide", document: "Text" } as const;
 const where = (unit: ParseCheck["summary"]["unit"], n: number) => (unit === "document" ? "Text" : `${UNIT[unit]} ${n}`);
 
@@ -64,7 +64,7 @@ function SideBySide({ uploadId, page, marks, pages, unit, onPage }: { uploadId: 
     setData(null); setError("");
     api<ParsePage>(`/api/pipeline/parse-check/${uploadId}/page/${page}`)
       .then((d) => { if (live) setData(d); })
-      .catch((e) => { if (live) setError(e instanceof Error ? e.message : "Could not load the page"); });
+      .catch((e) => { if (live) setError(errText(e, "Could not load the page")); });
     return () => { live = false; };
   }, [uploadId, page]);
   return (

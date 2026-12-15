@@ -56,6 +56,14 @@ class Manifest(Protocol):
 
     def remove(self, doc_id: str) -> list[StoredChunk]: ...
     def doc_ids(self) -> list[str]: ...
+    def docs(self) -> list[tuple[DocMeta, int]]:
+        """Every document's details and saved version, in doc_id order: one read, not one per document."""
+        ...
+
+    def embed_keys(self) -> set[str]:
+        """Every vector key a saved passage uses (one read; no passage is decoded)."""
+        ...
+
     def mark_dirty(self, doc_id: str) -> None:
         """Called BEFORE the index is modified. `commit` clears it in the same transaction, so a dirty
         document means "an update was interrupted: the index may not match the manifest"."""
@@ -75,6 +83,11 @@ class Manifest(Protocol):
     def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
         """Drop these keys (None: all) of one document (None: of every document)."""
         ...
+
+
+def meta_from(d: dict[str, Any]) -> DocMeta:
+    """A document's details as stored (JSON turns the groups tuple into a list)."""
+    return DocMeta(**{**d, "acl_groups": tuple(d.get("acl_groups", ()))})
 
 
 def _chunk_to_json(c: StoredChunk) -> str:
@@ -140,12 +153,14 @@ class SqliteManifest:
 
     def get_doc(self, doc_id: str) -> tuple[DocMeta, int] | None:
         rows = self._s.run("SELECT version, meta FROM docs WHERE doc_id=?", (doc_id,))
-        if not rows:
-            return None
-        version, meta = rows[0]
-        d = json.loads(str(meta))
-        d["acl_groups"] = tuple(d.get("acl_groups", ()))
-        return DocMeta(**d), int(version)
+        return (meta_from(json.loads(str(rows[0][1]))), int(rows[0][0])) if rows else None
+
+    def docs(self) -> list[tuple[DocMeta, int]]:
+        rows = self._s.run("SELECT version, meta FROM docs ORDER BY doc_id")
+        return [(meta_from(json.loads(str(meta))), int(version)) for version, meta in rows]
+
+    def embed_keys(self) -> set[str]:
+        return {str(r[0]) for r in self._s.run("SELECT DISTINCT json_extract(data, '$.embed_key') FROM chunks")}
 
     def chunks(self, doc_id: str) -> list[StoredChunk]:
         rows = self._s.run("SELECT data FROM chunks WHERE doc_id=? ORDER BY ordinal", (doc_id,))
@@ -219,6 +234,9 @@ class SqliteEmbeddingCache:
         a = array("d")
         a.frombytes(bytes(rows[0][0]))
         return list(a)
+
+    def has(self, key: str) -> bool:
+        return bool(self._s.run("SELECT 1 FROM embeddings WHERE key=?", (key,)))
 
     def put(self, key: str, vector: list[float]) -> None:
         self._s.run("INSERT OR REPLACE INTO embeddings (key, dim, vec) VALUES (?,?,?)",

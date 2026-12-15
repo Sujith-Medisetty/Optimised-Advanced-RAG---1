@@ -676,11 +676,7 @@ def _prune(app: App, roots: list[Path], found_in: set[Path], unreadable: list[Pa
            run: IndexRun) -> None:
     """Remove documents whose files are gone. Absence is only believed where the folder was actually read:
     a missing, empty (an unmounted volume looks like this) or unreadable location removes nothing."""
-    indexed: dict[str, Path] = {}
-    for doc_id in app.manifest.doc_ids():
-        state = app.manifest.get_doc(doc_id)
-        if state:
-            indexed[doc_id] = Path(state[0].source_path)
+    indexed = {m.doc_id: Path(m.source_path) for m, _ in app.manifest.docs()}
     protected = list(unreadable)
     for root in roots:
         if root.exists() and root not in found_in and any(_under(p, root) for p in indexed.values()):
@@ -706,8 +702,7 @@ def _forget_copies(app: App, meta: DocMeta) -> None:
     path = Path(meta.source_path)
     if tables.supports(path):
         tables.forget(path, app.settings.data_dir / "tables")
-    if meta.file_hash and not any((o := app.manifest.get_doc(d)) is not None and o[0].file_hash == meta.file_hash
-                                  for d in app.manifest.doc_ids()):
+    if meta.file_hash and not any(o.file_hash == meta.file_hash for o, _ in app.manifest.docs()):
         app.parse_cache.forget(meta.file_hash, meta.parser, meta.parser_version)
 
 

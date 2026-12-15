@@ -33,7 +33,7 @@ from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live,
 from rag.eval.agent_metrics import is_table_question
 from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
-from rag.eval.results import AdminStore, AnswerRecord, tokens_of
+from rag.eval.results import AdminStore, AnswerCost, AnswerRecord, tokens_of
 
 # 0 = no limit (the owner's choice for tokens: runs are never stopped by a token count unless a limit is set)
 DEFAULT_LIMITS: dict[str, float] = {"per_run_usd": 5.0, "per_day_usd": 20.0, "per_run_tokens": 0,
@@ -174,13 +174,13 @@ def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, 
     if search_only:
         return estimate_search(store, len(questions) * repeats, workers, voyage_rerank_price, voyage_embed_price)
     answers = len(questions) * repeats
-    history: list[AnswerRecord] = []
-    same: list[AnswerRecord] = []
+    history: list[AnswerCost] = []
+    same: list[AnswerCost] = []
     for run in store.runs()[:12]:
         # a search-only run and a failed answer used no model tokens: averaging them in estimates a real run at ~0
         if run["status"] not in ("done", "stopped") or run["fingerprint"].get("mode") == "search":
             continue
-        recs = [r for r in store.answers(run["id"]) if not r.error]
+        recs = [r for r in store.answer_costs(run["id"]) if not r.error]
         history += recs
         if run["set"] == set_name:
             same += recs
@@ -327,7 +327,7 @@ def estimate_search(store: AdminStore, searches: int, workers: int, voyage_reran
                     voyage_embed_price: float | None) -> dict[str, Any]:
     """A search-only test: no model tokens, one search (an embedding and a rerank) per question."""
     seen = [r for run in store.runs()[:30] if run["fingerprint"].get("mode") == "search"
-            and run["status"] in ("done", "stopped") for r in store.answers(run["id"]) if r.rerank_tokens]
+            and run["status"] in ("done", "stopped") for r in store.answer_costs(run["id"]) if r.rerank_tokens]
     per_rerank = statistics.fmean(r.rerank_tokens for r in seen) if seen else ASSUMED_RERANK_TOKENS_PER_SEARCH
     per_seconds = statistics.median(r.seconds for r in seen) if seen else ASSUMED_SECONDS_PER_SEARCH
     rerank = int(searches * per_rerank)

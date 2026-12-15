@@ -15,7 +15,7 @@ from dataclasses import asdict
 from typing import Any
 
 from rag.ingest.sync import StoredChunk
-from rag.store.manifest import DocMeta, _chunk_from_json, _chunk_to_json
+from rag.store.manifest import DocMeta, _chunk_from_json, _chunk_to_json, meta_from
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS docs (
@@ -86,11 +86,14 @@ class PostgresManifest:
 
     def get_doc(self, doc_id: str) -> tuple[DocMeta, int] | None:
         rows = self._s.run("SELECT version, meta FROM docs WHERE doc_id=%s", (doc_id,))
-        if not rows:
-            return None
-        d = _as_dict(rows[0][1])
-        d["acl_groups"] = tuple(d.get("acl_groups", ()))
-        return DocMeta(**d), int(rows[0][0])
+        return (meta_from(_as_dict(rows[0][1])), int(rows[0][0])) if rows else None
+
+    def docs(self) -> list[tuple[DocMeta, int]]:
+        rows = self._s.run("SELECT version, meta FROM docs ORDER BY doc_id")
+        return [(meta_from(_as_dict(meta)), int(version)) for version, meta in rows]
+
+    def embed_keys(self) -> set[str]:
+        return {str(r[0]) for r in self._s.run("SELECT DISTINCT data->>'embed_key' FROM chunks")}
 
     def chunks(self, doc_id: str) -> list[StoredChunk]:
         rows = self._s.run("SELECT data FROM chunks WHERE doc_id=%s ORDER BY ordinal", (doc_id,))
@@ -164,6 +167,9 @@ class PostgresEmbeddingCache:
         a = array("d")
         a.frombytes(bytes(rows[0][0]))
         return list(a)
+
+    def has(self, key: str) -> bool:
+        return bool(self._s.run("SELECT 1 FROM embeddings WHERE key=%s", (key,)))
 
     def put(self, key: str, vector: list[float]) -> None:
         self._s.run("INSERT INTO embeddings (key, dim, vec) VALUES (%s,%s,%s) "

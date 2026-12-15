@@ -90,12 +90,8 @@ class Tools:
         """Find a document the caller can see by absolute path or by a unique path suffix. Only visible
         documents are considered, so two users' `notes.md` never collide and a hidden one cannot be probed."""
         wanted = path.replace("\\", "/")
-        matches = []
-        for doc_id in self.app.manifest.doc_ids():
-            state = self.app.manifest.get_doc(doc_id)
-            if (state and self._visible(state[0])
-                    and (state[0].source_path == wanted or state[0].source_path.endswith("/" + wanted.lstrip("/")))):
-                matches.append(state)
+        matches = [state for state in self.app.manifest.docs() if self._visible(state[0])
+                   and (state[0].source_path == wanted or state[0].source_path.endswith("/" + wanted.lstrip("/")))]
         return matches[0] if len(matches) == 1 else None
 
     def _flt(self, **kw: Any) -> SearchFilter:
@@ -177,10 +173,7 @@ class Tools:
                        limit: int = 50) -> dict[str, Any]:
         """List indexed documents (optionally under a folder, or of one kind: doc or data)."""
         out = []
-        for doc_id in self.app.manifest.doc_ids():
-            state = self.app.manifest.get_doc(doc_id)
-            if not state:
-                continue
+        for state in self.app.manifest.docs():
             m = state[0]
             if not self._visible(m):
                 continue

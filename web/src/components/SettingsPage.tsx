@@ -1,13 +1,12 @@
 import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api } from "../api";
+import { ApiError, api, errText } from "../api";
 import type { Me, SettingItem, SettingsView } from "../types";
-import { fieldCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
+import { inputCls, Badge, Button, Card, Dialog, PageHeader, Skeleton, ease, useToast } from "../ui";
 
 type Scope = "user" | "workspace";
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", google: "Google (Gemini)", openai_compatible: "OpenAI-compatible server" };
-const field = `${fieldCls} h-9`;
 
 type Conn = "answer" | "judge";
 type ModelList = { list: string[]; loading: boolean; error: string };
@@ -80,17 +79,17 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       toast("ok", reindexed ? `Saved. Embedding ${reindexed} file${reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved"); onSaved();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConfirm(e.message);
-      else toast("bad", e instanceof Error ? e.message : "Could not save");
+      else toast("bad", errText(e, "Could not save"));
     } finally { setSaving(false); }
   }
   async function reindexNow() {
     try { const r = await api<{ files: number }>("/api/settings/reindex", { method: "POST" }); toast("ok", `Embedding ${r.files} file${r.files === 1 ? "" : "s"} again`); void load(); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not start"); }
+    catch (e) { toast("bad", errText(e, "Could not start")); }
   }
   async function reveal(i: SettingItem) {
     if (i.key in shown) { setShown(({ [i.key]: _, ...rest }) => rest); return; }
     try { const r = await api<{ value: string }>("/api/settings/reveal", { method: "POST", json: { scope: scopeOf[i.key], key: i.key } }); setShown((s) => ({ ...s, [i.key]: r.value })); }
-    catch (e) { toast("bad", e instanceof Error ? e.message : "Could not show it"); }
+    catch (e) { toast("bad", errText(e, "Could not show it")); }
   }
   const typedKey = (k: string) => (typeof draft[k] === "string" && draft[k] !== "" ? (draft[k] as string) : undefined);
   const itemOf = (k: string) => view?.user.find((x) => x.key === k);
@@ -133,7 +132,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       setModels((m) => ({ ...m, [which]: { list: r.models, loading: false, error: r.models.length ? "" : "the provider listed no models" } }));
     } catch (e) {
       if (asked.current[which] !== n) return;
-      setModels((m) => ({ ...m, [which]: { list: [], loading: false, error: e instanceof Error ? e.message : "could not list them" } }));
+      setModels((m) => ({ ...m, [which]: { list: [], loading: false, error: errText(e, "could not list them") } }));
     }
   }, []);
   // load each list when the page opens and again shortly after the provider, key or server address changes
@@ -164,7 +163,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     if (m.list.length > 0 && !typing[i.key]) {
       const known = value === "" || m.list.includes(value);
       return (
-        <select className={field} disabled={!i.editable} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping({ ...typing, [i.key]: true }) : set(e.target.value))}>
+        <select className={inputCls} disabled={!i.editable} value={value} onChange={(e) => (e.target.value === OTHER ? setTyping({ ...typing, [i.key]: true }) : set(e.target.value))}>
           <option value="">{optional ? "Not set" : "Pick a model…"}</option>
           {!known && <option value={value}>{value} (not listed for this key)</option>}
           {m.list.map((x) => <option key={x} value={x}>{x}</option>)}
@@ -175,7 +174,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
     return (
       <div className="w-full space-y-1.5">
         <div className="flex items-center gap-2">
-          <input className={field} value={value} disabled={!i.editable} spellCheck={false} placeholder={provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5"} onChange={(e) => set(e.target.value)} />
+          <input className={inputCls} value={value} disabled={!i.editable} spellCheck={false} placeholder={provider === "openai_compatible" ? "The model id from your provider's docs" : "e.g. claude-sonnet-5-5"} onChange={(e) => set(e.target.value)} />
           {m.list.length > 0 && <Button size="icon" variant="ghost" title="Pick from the list instead" aria-label="Pick from the list instead" onClick={() => setTyping({ ...typing, [i.key]: false })}><ListFilter className="size-4" /></Button>}
         </div>
         {m.list.length === 0 && (m.loading ? <p className="text-xs text-muted flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" /> Loading the models your key can use…</p>
@@ -197,7 +196,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       control = (
         <div className="flex items-center gap-2 w-full">
           <div className="relative flex-1">
-            <input type={typed !== null || plain ? "text" : "password"} autoComplete="off" spellCheck={false} data-1p-ignore className={`${field} pr-10 font-mono`} value={display}
+            <input type={typed !== null || plain ? "text" : "password"} autoComplete="off" spellCheck={false} data-1p-ignore className={`${inputCls} pr-10 font-mono`} value={display}
               placeholder={i.set ? `•••••••• saved ${i.hint ?? ""}` : "Paste your key"}
               onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />
             {i.set && typed === null && (
@@ -209,14 +208,14 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
           {typed === "" && <Badge tone="bad">will be removed</Badge>}
         </div>);
     } else if (i.kind === "choice") {
-      control = <select className={field} value={String(v)} disabled={!i.editable} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })}>{i.choices.map((c) => <option key={c} value={c}>{i.labels[c] ?? PROVIDER_NAMES[c] ?? c[0].toUpperCase() + c.slice(1)}</option>)}</select>;
+      control = <select className={inputCls} value={String(v)} disabled={!i.editable} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })}>{i.choices.map((c) => <option key={c} value={c}>{i.labels[c] ?? PROVIDER_NAMES[c] ?? c[0].toUpperCase() + c.slice(1)}</option>)}</select>;
     } else if (i.kind === "bool") {
       control = <label className="inline-flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" className="switch" checked={Boolean(v)} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.checked })} />{Boolean(v) ? "On" : "Off"}</label>;
     } else if (i.kind === "number") {
-      control = <input type="number" className={`${field} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step={i.integer ? 1 : "any"} placeholder={i.default == null ? "default" : String(i.default)} value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
+      control = <input type="number" className={`${inputCls} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step={i.integer ? 1 : "any"} placeholder={i.default == null ? "default" : String(i.default)} value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
     } else {
       control = MODEL_KEYS.has(i.key) ? modelControl(i, v) : (
-        <input className={field} value={String(v ?? "")} disabled={!i.editable} placeholder={i.key === "base_url" || i.key === "judge_base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />);
+        <input className={inputCls} value={String(v ?? "")} disabled={!i.editable} placeholder={i.key === "base_url" || i.key === "judge_base_url" ? "https://…/v1" : ""} spellCheck={false} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />);
     }
     if (i.key === "base_url") {
       const url = String(v ?? "").trim();

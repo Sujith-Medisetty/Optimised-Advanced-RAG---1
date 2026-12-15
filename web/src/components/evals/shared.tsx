@@ -1,7 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
-import { fieldCls, Card, fmtCost, usePoll } from "../../ui";
+import { Card, fmtCost, usePoll } from "../../ui";
 
 let optionsAsked: Promise<unknown> | null = null;
 /** The Evals page's options (files, models, judge, limits): parts of the page that ask at the same moment share one
@@ -39,6 +39,11 @@ export function SearchBox({ value, onChange, placeholder, className }: { value: 
       {value && <button type="button" aria-label="Clear the search" onClick={() => onChange("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-fg cursor-pointer"><X className="size-4" /></button>}
     </div>
   );
+}
+
+/** The small grey heading over a block of a run's details. */
+export function SectionLabel({ children }: { children: React.ReactNode }) {
+  return <div className="text-xs uppercase tracking-wide text-muted mb-1">{children}</div>;
 }
 
 export const num = (v: unknown) => (typeof v === "number" ? v : null);
@@ -86,7 +91,7 @@ export function NumberBox({ value, onChange, min, max, className, label }: { val
     onChange={(e) => { setRaw(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n)) onChange(clamp(n)); }}
     onBlur={() => { const n = Number(raw); const v = raw === "" || !Number.isFinite(n) ? value : clamp(n); setRaw(String(v)); onChange(v); }} />;
 }
-export const inputCls = `${fieldCls} h-9`;
+export { inputCls } from "../../ui";
 
 export function Progress({ done, total }: { done: number; total: number }) {
   const w = total ? Math.min(100, (done / total) * 100) : 0;

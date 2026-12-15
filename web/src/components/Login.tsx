@@ -1,9 +1,9 @@
 import { BookMarked, CheckCircle2, Lock, ShieldCheck, Sparkles } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, errText } from "../api";
 import type { SignupMode, User } from "../types";
-import { fieldCls, Button, Spinner } from "../ui";
+import { fieldCls, Button, Spinner, FormError } from "../ui";
 
 const field = `${fieldCls} mt-1.5 h-10`;
 
@@ -27,7 +27,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
       const r = await api<{ status: "created" | "pending"; user?: User }>("/api/auth/signup", { method: "POST", json: { email, name, password } });
       if (r.status === "created" && r.user) onLogin(r.user); else setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the account");
+      setError(errText(err, "Could not create the account"));
     } finally {
       setBusy(false);
     }
@@ -41,7 +41,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
       const r = await api<{ user: User }>("/api/auth/login", { method: "POST", json: { email, password } });
       onLogin(r.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in");
+      setError(errText(err, "Could not sign in"));
     } finally {
       setBusy(false);
     }
@@ -115,7 +115,7 @@ function Forgot({ email, setEmail, onBack }: { email: string; setEmail: (v: stri
     setBusy(true);
     setError("");
     try { await api("/api/auth/forgot", { method: "POST", json: { email } }); setDone(true); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not send the request"); }
+    catch (err) { setError(errText(err, "Could not send the request")); }
     finally { setBusy(false); }
   }
   if (done) return (
@@ -133,7 +133,7 @@ function Forgot({ email, setEmail, onBack }: { email: string; setEmail: (v: stri
       <label className="block text-sm font-medium">Email
         <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className={field} placeholder="you@company.com" />
       </label>
-      {error && <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{error}</p>}
+      <FormError text={error} />
       <Button variant="primary" className="w-full" disabled={busy} type="submit">{busy ? <Spinner /> : "Ask the admins"}</Button>
     </form>
     <p className="text-sm text-center mt-4"><button type="button" className="text-muted hover:text-fg hover:underline cursor-pointer" onClick={onBack}>Back to sign in</button></p>

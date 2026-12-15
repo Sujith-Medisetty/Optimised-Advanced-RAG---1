@@ -2,7 +2,7 @@
 // new, failed calls, the lookup limit, answers given without looking anything up, and the right tool on table
 // questions. Per answer: its tool calls in order.
 import { Card } from "../../ui";
-import { usd } from "./shared";
+import { usd, SectionLabel } from "./shared";
 
 export type AgentRun = {
   answers: number; steps: { median: number; p95: number; max: number }; tools: Record<string, number> | null;
@@ -67,7 +67,7 @@ export function AgentPanel({ a }: { a: AgentRun | null | undefined }) {
 export function AgentSteps({ steps }: { steps: AgentStep[] | null | undefined }) {
   if (!steps?.length) return null;
   return (
-    <div><div className="text-xs uppercase tracking-wide text-muted mb-1">Steps</div>
+    <div><SectionLabel>Steps</SectionLabel>
       <ol className="space-y-0.5">{steps.map((s, i) => (
         <li key={i} className={s.ok ? "" : "text-warn"}><span className="text-muted tabular">{i + 1}.</span> {s.tool} <span className="text-muted break-all">{s.args}</span>{s.ok ? "" : " (failed)"}
           {s.error && <div className="ml-5 break-all">Error: {s.error}</div>}

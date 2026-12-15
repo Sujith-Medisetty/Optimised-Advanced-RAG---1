@@ -1,7 +1,7 @@
 import { ArrowUp, FileText, KeyRound, Paperclip, Plus, Square, Table2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { api, streamChat, followChat, uploadFile, type ChatEvent } from "../api";
+import { api, streamChat, followChat, uploadFile, type ChatEvent, errText } from "../api";
 import type { ChatMsg, FailedFile, Me, Overview } from "../types";
 import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, tokenLine, useToast } from "../ui";
 import { Message } from "./Message";
@@ -82,7 +82,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
         followChat(convId, eventHandler(aid), ctl.signal)
           .catch((err) => {
             if ((err as Error).name === "AbortError") patch(aid, (m) => ({ ...m, streaming: false, text: m.text || "Stopped.", error: undefined }));
-            else patch(aid, (m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : "Lost the connection" }));
+            else patch(aid, (m) => ({ ...m, streaming: false, error: errText(err, "Lost the connection") }));
           })
           .finally(() => { if (abort.current === ctl) { abort.current = null; setBusy(false); onConvsChanged(); } });
       })
@@ -108,7 +108,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       await api(`/api/documents/${fileId}/retry`, { method: "POST" });
       patch(msgId, (m) => ({ ...m, failedFiles: m.failedFiles?.map((f) => (f.id === fileId ? { ...f, retried: true } : f)) }));
       toast("ok", "Trying again. Follow it on the Sources page, then ask your question again.");
-    } catch (err) { toast("bad", err instanceof Error ? err.message : "Could not retry"); }
+    } catch (err) { toast("bad", errText(err, "Could not retry")); }
   }, [patch, toast]);
 
   const eventHandler = (aid: string) => (e: ChatEvent) => {
@@ -171,7 +171,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
       await streamChat({ message: question, conversation_id: convId, attachments: ids }, onEvent, ctl.signal);
     } catch (err) {
       if ((err as Error).name === "AbortError") patch(aid, (m) => ({ ...m, streaming: false, text: m.text || "Stopped.", error: undefined }));
-      else patch(aid, (m) => ({ ...m, streaming: false, error: err instanceof Error ? err.message : "Something went wrong" }));
+      else patch(aid, (m) => ({ ...m, streaming: false, error: errText(err, "Something went wrong") }));
     } finally {
       setBusy(false);
       abort.current = null;

@@ -353,7 +353,7 @@ def test_grid_bulk_retry_and_read_again_touch_only_files_the_person_may_change(s
     assert still == {"alice_doc", "alice_csv"}, "someone else's bulk retry touched Alice's files"
     assert as_user(stack, "alice").post("/api/documents/retry-failed").json()["started"] == 2
     ctx.uploads.wait_idle()
-    monkeypatch.setattr(ctx.uploads, "is_stale", lambda rec, versions: True)  # every file "made by an older pipeline"
+    monkeypatch.setattr(ctx.uploads, "stale_check", lambda: lambda rec: True)  # every file "made by an older pipeline"
     assert as_user(stack, "bob").post("/api/documents/reread-stale").json()["started"] == 1
     assert as_user(stack, "admin").post("/api/documents/reread-stale").json()["started"] == 1
     ctx.uploads.wait_idle()
