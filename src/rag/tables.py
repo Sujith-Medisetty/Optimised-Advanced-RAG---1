@@ -44,6 +44,7 @@ from typing import Any
 
 import duckdb
 
+from rag.discovery.classify import TABLES
 from rag.security import secrets
 from rag.tables_profile import GROUPED
 
@@ -73,7 +74,7 @@ PROFILER = Path(__file__).with_name("tables_profile.py")
 PROFILE_VERSION = 3  # bump when tables_profile.py measures something new: profiles are then worked out again
 PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked at 0.9 GB with this limit
 PROFILE_TIMEOUT_SECONDS = 1800.0
-_SUPPORTED = {".csv", ".tsv", ".xlsx"}
+_SUPPORTED = set(TABLES)
 
 # Python's csv refuses a cell over 131,072 characters by default: one long note must not stop an upload
 csv.field_size_limit(min(sys.maxsize, 2**31 - 1))

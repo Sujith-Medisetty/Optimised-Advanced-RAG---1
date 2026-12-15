@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -33,11 +33,12 @@ from rag.api.models import LLMError, list_models
 from rag.api.overview import BLUEPRINT
 from rag.api.passage import readable
 from rag.api.prompts import safe_name
-from rag.api.settings import SettingsError, SettingsService
+from rag.api.settings import ModelSetup, SettingsError, SettingsService
 from rag.api.uploads import BUSY, UploadError, UploadManager
 from rag.api.vault import load_box
 from rag.app import App, build_app, doc_id_for, embedding_identity
 from rag.config import Settings
+from rag.discovery.classify import TABLES
 from rag.eval import parse_check, qsets, setups
 from rag.eval.agent_eval import index_state, missing_files
 from rag.eval.jobs import (
@@ -359,7 +360,7 @@ def upload_json(rec: dict[str, Any]) -> dict[str, Any]:
     return {"id": rec["id"], "filename": rec["filename"], "space": rec["space"], "size": rec["size"],
             "status": rec["status"], "note": rec["note"], "chunks": rec["chunks"], "updated": rec["updated"],
             "created": rec["created"],
-            "kind": "table" if rec["filename"].lower().endswith((".csv", ".tsv", ".xlsx")) else "document"}
+            "kind": "table" if rec["filename"].lower().endswith(TABLES) else "document"}
 
 
 ATTACHMENT_WAIT_S = 240.0  # how long a chat message waits for its attached files to be read
@@ -779,21 +780,34 @@ def register(api: FastAPI) -> None:
         if gap := key_gap_message(c, user, filename):
             raise HTTPException(400, gap)
 
+    def start_every(c: Ctx, user: User, todo: list[dict[str, Any]], again: Callable[[str, str], Any]) -> dict[str, int]:
+        """Process these files again. Every key is checked before any file starts: a missing key must not leave the
+        job half done. A file that cannot start (it is busy meanwhile) is skipped."""
+        for rec in todo:
+            key_gap(c, user, rec["filename"])
+        started = 0
+        for rec in todo:
+            try:
+                again(rec["id"], user.id)
+                started += 1
+            except UploadError:
+                continue
+        return {"started": started}
+
+    def start_one(c: Ctx, user: User, doc_id: str, again: Callable[[str, str], Any]) -> dict[str, Any]:
+        """Process one file again, if this person may change it and has the keys it needs."""
+        key_gap(c, user, own_or_admin(c, doc_id, user)["filename"])
+        try:
+            return {"document": upload_json(again(doc_id, user.id))}
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
     @api.post("/api/documents/retry-failed")
     def retry_failed(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
         """Process every failed file this person may change, again."""
         c = ctx_of(request)
         todo = [r for r in c.db.uploads() if r["status"] == "failed" and can_change(r, user)]
-        for rec in todo:  # all checked before any is started: a missing key must not leave the job half done
-            key_gap(c, user, rec["filename"])
-        started = 0
-        for rec in todo:
-            try:
-                c.uploads.retry(rec["id"], user.id)
-                started += 1
-            except UploadError:
-                continue
-        return {"started": started}
+        return start_every(c, user, todo, c.uploads.retry)
 
     @api.post("/api/documents/reread-stale")
     def reread_stale(request: Request, user: User = Depends(current_user), _: None = Depends(csrf)) -> dict[str, Any]:
@@ -801,38 +815,19 @@ def register(api: FastAPI) -> None:
         c = ctx_of(request)
         stale = c.uploads.stale_check()
         todo = [r for r in c.db.uploads() if can_change(r, user) and stale(r)]
-        for rec in todo:
-            key_gap(c, user, rec["filename"])
-        started = 0
-        for rec in todo:
-            try:
-                c.uploads.reread(rec["id"], user.id)
-                started += 1
-            except UploadError:
-                continue
-        return {"started": started}
+        return start_every(c, user, todo, c.uploads.reread)
 
     @api.post("/api/documents/{doc_id}/reread", status_code=202)
     def reread_document(doc_id: str, request: Request, user: User = Depends(current_user),
                         _: None = Depends(csrf)) -> dict[str, Any]:
         c = ctx_of(request)
-        rec = own_or_admin(c, doc_id, user)
-        key_gap(c, user, rec["filename"])
-        try:
-            return {"document": upload_json(c.uploads.reread(doc_id, user.id))}
-        except UploadError as exc:
-            raise HTTPException(exc.status, str(exc)) from exc
+        return start_one(c, user, doc_id, c.uploads.reread)
 
     @api.post("/api/documents/{doc_id}/retry", status_code=202)
     def retry_document(doc_id: str, request: Request, user: User = Depends(current_user),
                        _: None = Depends(csrf)) -> dict[str, Any]:
         c = ctx_of(request)
-        rec = own_or_admin(c, doc_id, user)
-        key_gap(c, user, rec["filename"])
-        try:
-            return {"document": upload_json(c.uploads.retry(doc_id, user.id))}
-        except UploadError as exc:
-            raise HTTPException(exc.status, str(exc)) from exc
+        return start_one(c, user, doc_id, c.uploads.retry)
 
     @api.get("/api/documents/{doc_id}/file")
     def download(doc_id: str, request: Request, user: User = Depends(current_user)) -> FileResponse:
@@ -1333,8 +1328,9 @@ def register(api: FastAPI) -> None:
         return {"deleted": memory_of(request).clear(user.id)}
 
     # ---------------------------------------------------------------------------------- evaluations (admin)
-    def with_store(request: Request) -> Any:
-        return evals_view.open_store(ctx_of(request).settings.data_dir)
+    def store_of(request: Request) -> closing[Any]:
+        """The evals database, closed when the `with` block ends."""
+        return closing(evals_view.open_store(ctx_of(request).settings.data_dir))
 
     def jobs_of(request: Request) -> EvalJobs:
         return ctx_of(request).evals
@@ -1354,27 +1350,20 @@ def register(api: FastAPI) -> None:
 
     @api.get("/api/evals")
     def evals_list(request: Request, archived: bool = False, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             return {"runs": evals_view.list_runs(store, archived)}
-        finally:
-            store.close()
 
     @api.get("/api/evals/options")
     def evals_options(request: Request, user: User = Depends(admin_only)) -> dict[str, Any]:
         c = ctx_of(request)
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             model = c.prefs.user_model(user)
             judge = c.prefs.judge_model(user)
             current: dict[str, Any] = {o.key: getattr(c.settings, o.key, None) for o in setups.OPTIONS if o.workspace}
-            current.update(model_name=model.model if model else "",
-                           max_tool_calls=model.max_tool_calls if model else 12,
-                           answer_style=model.answer_style if model else "balanced",
-                           thinking_effort=model.thinking_effort if model else "default",
-                           max_output_tokens=model.max_output_tokens if model else 4096,
-                           context_budget=model.context_budget if model else 24000,
-                           prompt_version=prompts.CURRENT["answer"])
+            m = model or ModelSetup("", "", "", "")  # none set up: the defaults a new setup gets
+            current.update(model_name=m.model, max_tool_calls=m.max_tool_calls, answer_style=m.answer_style,
+                           thinking_effort=m.thinking_effort, max_output_tokens=m.max_output_tokens,
+                           context_budget=m.context_budget, prompt_version=prompts.CURRENT["answer"])
             files = [{"id": u["id"], "filename": u["filename"], "space": u["space"], "size": u["size"]}
                      for u in c.db.uploads() if u["status"] == "ready"]
             return {
@@ -1390,50 +1379,47 @@ def register(api: FastAPI) -> None:
                            "voyage_embed": c.settings.voyage_embed_price_per_mtok},
                 "limits": evals_view.limits_view(store), "job": jobs_of(request).status(),
                 "ragas": evals_view.ragas_options()}
-        finally:
-            store.close()
 
     @api.post("/api/evals/estimate")
     def evals_estimate(body: RunBody, request: Request, _: User = Depends(admin_only),
                        __: None = Depends(csrf)) -> dict[str, Any]:
         jobs = jobs_of(request)
-        store = with_store(request)
-        try:
-            plans, overrides = jobs.prepare(run_request(body), store)
-            chosen = [q for p in plans for q in p.questions]
-            requires = list(dict.fromkeys(n for p in plans for n in p.requires))
-            search = body.mode == "search"
-            est = estimate_run(store, chosen, 1 if search else body.repeats, set_name=plans[0].name,
-                               workers=body.workers,
-                               judge_repeats=judge_repeats(body.judge) if body.judge.get("mode") != "none"
-                               and not search else 0, price_in=body.price_in, price_out=body.price_out,
-                               voyage_rerank_price=body.voyage_rerank_price, voyage_embed_price=body.voyage_embed_price,
-                               search_only=search)
-            documents = document_questions(plans)  # the citation check and RAGAS leave table questions out
-            if body.ragas is not None and not search and documents:
-                add_ragas_estimate(est, store, ragas_answers(documents, body.repeats))
-            if body.citations and not search and documents:
-                add_citation_estimate(est, store, citation_answers(documents, body.repeats))
-            lim = evals_view.limits_view(store)["values"]
-            day = ledger(store)
-            blocked = []
-            if over(lim["per_run_tokens"], est["tokens"]["mid"]):
-                blocked.append("over the per-run token limit")
-            if over(lim["per_day_tokens"], day["tokens"] + est["tokens"]["mid"]):
-                blocked.append("over today's token limit")
-            if est["usd"] and over(lim["per_run_usd"], est["usd"]["mid"]):
-                blocked.append("over the per-run cost limit")
-            if est["usd"] and over(lim["per_day_usd"], day["usd"] + est["usd"]["mid"]):
-                blocked.append("over today's cost limit")
-            files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
-            return {**est, "questions": len(chosen), "table_questions": len(chosen) - len(documents),
-                    "sets": {p.name: len(p.questions) for p in plans},
-                    "overrides": overrides, "blocked": blocked, "missing_files": files, "limits": lim,
-                    "needs_confirm": bool(est["usd"] and over(lim["confirm_over_usd"], est["usd"]["mid"]))}
-        except JobError as exc:
-            raise bad(exc) from exc
-        finally:
-            store.close()
+        with store_of(request) as store:
+            try:
+                plans, overrides = jobs.prepare(run_request(body), store)
+                chosen = [q for p in plans for q in p.questions]
+                requires = list(dict.fromkeys(n for p in plans for n in p.requires))
+                search = body.mode == "search"
+                est = estimate_run(store, chosen, 1 if search else body.repeats, set_name=plans[0].name,
+                                   workers=body.workers,
+                                   judge_repeats=judge_repeats(body.judge) if body.judge.get("mode") != "none"
+                                   and not search else 0, price_in=body.price_in, price_out=body.price_out,
+                                   voyage_rerank_price=body.voyage_rerank_price,
+                                   voyage_embed_price=body.voyage_embed_price,
+                                   search_only=search)
+                documents = document_questions(plans)  # the citation check and RAGAS leave table questions out
+                if body.ragas is not None and not search and documents:
+                    add_ragas_estimate(est, store, ragas_answers(documents, body.repeats))
+                if body.citations and not search and documents:
+                    add_citation_estimate(est, store, citation_answers(documents, body.repeats))
+                lim = evals_view.limits_view(store)["values"]
+                day = ledger(store)
+                blocked = []
+                if over(lim["per_run_tokens"], est["tokens"]["mid"]):
+                    blocked.append("over the per-run token limit")
+                if over(lim["per_day_tokens"], day["tokens"] + est["tokens"]["mid"]):
+                    blocked.append("over today's token limit")
+                if est["usd"] and over(lim["per_run_usd"], est["usd"]["mid"]):
+                    blocked.append("over the per-run cost limit")
+                if est["usd"] and over(lim["per_day_usd"], day["usd"] + est["usd"]["mid"]):
+                    blocked.append("over today's cost limit")
+                files = missing_files(ctx_of(request).settings.data_dir, requires, body.scope_files or None)
+                return {**est, "questions": len(chosen), "table_questions": len(chosen) - len(documents),
+                        "sets": {p.name: len(p.questions) for p in plans},
+                        "overrides": overrides, "blocked": blocked, "missing_files": files, "limits": lim,
+                        "needs_confirm": bool(est["usd"] and over(lim["confirm_over_usd"], est["usd"]["mid"]))}
+            except JobError as exc:
+                raise bad(exc) from exc
 
     @api.post("/api/evals/start")
     def evals_start(body: RunBody, request: Request, user: User = Depends(admin_only),
@@ -1451,51 +1437,38 @@ def register(api: FastAPI) -> None:
     def evals_stop(request: Request, user: User = Depends(admin_only), _: None = Depends(csrf)) -> dict[str, Any]:
         stopped = jobs_of(request).stop()
         if stopped:
-            store = with_store(request)
-            try:
+            with store_of(request) as store:
                 store.add_audit(user.name, "run stop requested", {})
-            finally:
-                store.close()
         return {"stopped": stopped}
 
     @api.get("/api/evals/limits")
     def evals_limits(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             return evals_view.limits_view(store)
-        finally:
-            store.close()
 
     @api.put("/api/evals/limits")
     def evals_set_limits(body: LimitsBody, request: Request, user: User = Depends(admin_only),
                          _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             try:
                 set_limits(store, body.values)
             except JobError as exc:
                 raise bad(exc) from exc
             store.add_audit(user.name, "limits changed", body.values)
             return evals_view.limits_view(store)
-        finally:
-            store.close()
 
     @api.get("/api/evals/sets")
     def evals_sets(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             c = ctx_of(request)
             versions = evals_view.indexed_versions(c.rag.manifest)
             return {"sets": evals_view.sets_overview(store, c.settings.data_dir, versions)}
-        finally:
-            store.close()
 
     @api.post("/api/evals/sets")
     def evals_new_set(body: NewSetBody, request: Request, user: User = Depends(admin_only),
                       _: None = Depends(csrf)) -> dict[str, Any]:
         name = body.name.strip()
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,59}", name):
                 raise HTTPException(400, "Give the set a name of 2 to 60 letters, numbers, spaces, dots or dashes.")
             if name in qsets.all_sets(store):
@@ -1503,18 +1476,13 @@ def register(api: FastAPI) -> None:
             store.put_qset(name, [r.strip() for r in body.requires if r.strip()], [])
             store.add_audit(user.name, "question set created", {"set": name})
             return {"name": name}
-        finally:
-            store.close()
 
     @api.get("/api/evals/sets/{name}")
     def evals_set(name: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             c = ctx_of(request)
             versions = evals_view.indexed_versions(c.rag.manifest)
             out = evals_view.set_detail(store, name, c.settings.data_dir, versions)
-        finally:
-            store.close()
         if out is None:
             raise HTTPException(404, "No such set.")
         return out
@@ -1522,33 +1490,26 @@ def register(api: FastAPI) -> None:
     @api.delete("/api/evals/sets/{name}")
     def evals_delete_set(name: str, request: Request, user: User = Depends(admin_only),
                          _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             if not store.delete_qset(name):
                 raise HTTPException(404, "No such custom set (the built-in sets cannot be deleted).")
             store.add_audit(user.name, "question set deleted", {"set": name})
             return {"ok": True}
-        finally:
-            store.close()
 
     @api.patch("/api/evals/sets/{name}")
     def evals_set_documents(name: str, body: SetDocsBody, request: Request, user: User = Depends(admin_only),
                             _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             requires = list(dict.fromkeys(r.strip() for r in body.requires if r.strip()))
             if store.edit_qset(name, lambda cur: (requires, cur["questions"], None)) is None:
                 raise HTTPException(404, "No such custom set (the built-in sets cannot be changed).")
             store.add_audit(user.name, "question set documents changed", {"set": name, "documents": len(requires)})
             return {"requires": requires}
-        finally:
-            store.close()
 
     @api.put("/api/evals/sets/{name}/questions")
     def evals_save_question(name: str, body: QuestionBody, request: Request, user: User = Depends(admin_only),
                             _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             try:
                 from rag.eval.trace import docs_from_manifest
 
@@ -1558,14 +1519,11 @@ def register(api: FastAPI) -> None:
                 raise bad(ValueError(f"That question is not valid: {exc}")) from exc
             store.add_audit(user.name, "question saved", {"set": name, "id": item["id"]})
             return {"question": item}
-        finally:
-            store.close()
 
     @api.delete("/api/evals/sets/{name}/questions/{qid}")
     def evals_delete_question(name: str, qid: str, request: Request, user: User = Depends(admin_only),
                               _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             found = {"q": False}
 
             def drop(cur: dict[str, Any]) -> Any:
@@ -1579,14 +1537,11 @@ def register(api: FastAPI) -> None:
                 raise HTTPException(404, "No such question.")
             store.add_audit(user.name, "question deleted", {"set": name, "id": qid})
             return {"ok": True}
-        finally:
-            store.close()
 
     @api.post("/api/evals/sets/{name}/questions/{qid}/approve")
     def evals_approve_question(name: str, qid: str, request: Request, user: User = Depends(admin_only),
                                _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             cur = store.qset(name)
             found = next((q for q in cur["questions"] if q.get("id") == qid), None) if cur else None
             if cur is None or found is None:
@@ -1597,14 +1552,11 @@ def register(api: FastAPI) -> None:
                 raise bad(exc) from exc
             store.add_audit(user.name, "question approved", {"set": name, "id": qid})
             return {"ok": True}
-        finally:
-            store.close()
 
     @api.post("/api/evals/sets/{name}/approve-all")
     def evals_approve_all(name: str, request: Request, user: User = Depends(admin_only),
                           _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             try:
                 result = evals_view.approve_all(store, name)
             except LookupError as exc:
@@ -1613,14 +1565,11 @@ def register(api: FastAPI) -> None:
                 raise HTTPException(400, str(exc)[:300]) from exc
             store.add_audit(user.name, "all drafted questions approved", {"set": name, **result})
             return result
-        finally:
-            store.close()
 
     @api.post("/api/evals/sets/{name}/import")
     def evals_import(name: str, body: ImportBody, request: Request, user: User = Depends(admin_only),
                      _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             parsed = []
             for raw in body.questions:  # at most 500 (ImportBody)
                 try:
@@ -1642,8 +1591,6 @@ def register(api: FastAPI) -> None:
                 raise HTTPException(404, "No such custom set.")
             store.add_audit(user.name, "questions imported", {"set": name, "count": len(body.questions)})
             return out
-        finally:
-            store.close()
 
     def draft_units(c: Ctx, file_ids: list[str]) -> tuple[list[Any], list[str], dict[str, str], list[Any]]:
         """The chosen documents as units of real text cut along their section headings (see eval/draft.py), and the
@@ -1753,8 +1700,7 @@ def register(api: FastAPI) -> None:
                              __: None = Depends(csrf)) -> dict[str, Any]:
 
         c = ctx_of(request)
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
@@ -1764,16 +1710,13 @@ def register(api: FastAPI) -> None:
             return {**est, "questions": questions, "sections": len(units),
                     "tables": 0 if body.source == "ragas" else len(tabs), "notes": notes,
                     "limits": evals_view.limits_view(store)["values"]}
-        finally:
-            store.close()
 
     @api.post("/api/evals/sets/{name}/draft")
     def evals_draft(name: str, body: DraftBody, request: Request, user: User = Depends(admin_only),
                     _: None = Depends(csrf)) -> dict[str, Any]:
 
         c = ctx_of(request)
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             cur = store.qset(name)
             if cur is None:
                 raise HTTPException(404, "No such custom set.")
@@ -1788,33 +1731,25 @@ def register(api: FastAPI) -> None:
                 raise HTTPException(400, {"message": f"This would use about {est['tokens']['mid']:,} tokens, over your "
                                                      f"per-run limit of {int(lim['per_run_tokens']):,}. Ask for fewer "
                                                      "questions or raise the limit.", "code": "limit"})
-        finally:
-            store.close()
         try:
             return jobs_of(request).start_drafting(name, units, opts, user.email, user.name, est["calls"], versions,
                                                    int(est["tokens"]["mid"]), source=body.source, drafter=drafter)
         except JobError as exc:
-            raise HTTPException(409 if exc.code == "busy" else 400, {"message": str(exc), "code": exc.code}) from exc
+            raise job_refused(exc) from exc
 
     @api.get("/api/evals/audit")
     def evals_audit(request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             return {"audit": evals_view.audit_view(store)}
-        finally:
-            store.close()
 
     @api.get("/api/evals/scorecard")
     def evals_scorecard(request: Request, format: str = "json", _: User = Depends(admin_only)) -> Any:
         """The newest finished run of each question set, answers and search: the numbers to show someone."""
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             rag = ctx_of(request).rag
             card = evals_view.latest_scores(
                 store, ctx_of(request).settings,
                 index_now=lambda docs: index_state(rag.manifest, frozenset(docs), rag.identity)["state"])
-        finally:
-            store.close()
         if format == "md":
             return Response(evals_view.scores_markdown(card), media_type="text/markdown",
                             headers={"Content-Disposition": 'attachment; filename="scorecard.md"'})
@@ -1822,11 +1757,8 @@ def register(api: FastAPI) -> None:
 
     @api.get("/api/evals/compare")
     def evals_compare(a: str, b: str, request: Request, _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             out = evals_view.compare_runs(store, a, b)
-        finally:
-            store.close()
         if out is None:
             raise HTTPException(404, "Unknown run.")
         return out
@@ -1859,11 +1791,8 @@ def register(api: FastAPI) -> None:
 
     @api.get("/api/evals/{run_id}/export")
     def evals_export(run_id: str, request: Request, format: str = "csv", _: User = Depends(admin_only)) -> Response:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             out = evals_view.export_run(store, run_id, "json" if format == "json" else "csv")
-        finally:
-            store.close()
         if out is None:
             raise HTTPException(404, "Unknown run.")
         content, media, filename = out
@@ -1873,16 +1802,13 @@ def register(api: FastAPI) -> None:
     @api.patch("/api/evals/{run_id}")
     def evals_edit(run_id: str, body: RunMetaBody, request: Request, user: User = Depends(admin_only),
                    _: None = Depends(csrf)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             if store.run(run_id) is None:
                 raise HTTPException(404, "Unknown run.")
             store.rename_run(run_id, body.label, body.note)
             if body.tags is not None or body.archived is not None:
                 store.set_meta(run_id, body.tags, body.archived)
             return {"ok": True, **store.meta(run_id)}
-        finally:
-            store.close()
 
     def delete_runs(request: Request, user: User, ids: list[str]) -> dict[str, Any]:
         """Delete stored runs for good (answers, judgments, RAGAS scores, notes), each one audited. A run the live job
@@ -1892,8 +1818,7 @@ def register(api: FastAPI) -> None:
         if busy := [i for i in ids if i in live]:
             raise HTTPException(409, f"{len(busy)} of these runs {'is' if len(busy) == 1 else 'are'} still going. "
                                      "Stop it first.")
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             runs = {i: store.run(i) for i in dict.fromkeys(ids)}
             if missing := [i for i, r in runs.items() if r is None]:
                 raise HTTPException(404, f"Unknown run: {missing[0]}.")
@@ -1901,8 +1826,6 @@ def register(api: FastAPI) -> None:
                 forget_run(store, i)
                 store.add_audit(user.name, "run deleted", {"run": i, "label": r["label"] if r else ""})
             return {"ok": True, "deleted": len(runs)}
-        finally:
-            store.close()
 
     @api.delete("/api/evals/{run_id}")
     def evals_delete(run_id: str, request: Request, user: User = Depends(admin_only),
@@ -1917,11 +1840,8 @@ def register(api: FastAPI) -> None:
     @api.get("/api/evals/{run_id}")
     def evals_run(run_id: str, request: Request, judge: str | None = None,
                   _: User = Depends(admin_only)) -> dict[str, Any]:
-        store = with_store(request)
-        try:
+        with store_of(request) as store:
             out = evals_view.run_detail(store, run_id, judge)
-        finally:
-            store.close()
         if out is None:
             raise HTTPException(404, "Unknown run.")
         return out

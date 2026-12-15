@@ -43,6 +43,7 @@ from rag.api.evidence import attach as attach_evidence
 from rag.api.filetools import FileTools
 from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
+from rag.api.sentences import _CITE
 from rag.api.sentences import CITE_RUN as _CITE_RUN
 from rag.api.sentences import SPACED_RUN as _SPACED_RUN
 from rag.api.sentences import place as place_citations
@@ -145,7 +146,6 @@ class Refs:
         return self.by_key[key]
 
 
-_CITE = re.compile(r"\[(\d{1,3})\]")
 
 def renumber(text: str, known: dict[int, dict[str, Any]]) -> tuple[str, list[dict[str, Any]], dict[int, int]]:
     """Number the references the answer actually uses 1, 2, 3 in the order they first appear (the model's own numbers

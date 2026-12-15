@@ -12,7 +12,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from rag.app import App
-from rag.tools import Tools, as_shown
+from rag.tools import READ_TOOLS, Tools, as_shown
 
 INSTRUCTIONS = (
     "Answer from a private knowledge base. For documents and tables start with search_docs, then read around a hit "
@@ -31,9 +31,7 @@ def build_server(app: App, groups: tuple[str, ...] | None = None, *, viewer: str
     tools = Tools(app, groups, viewer=viewer, trusted=trusted)
     root = uploads_root(app)
     server: MCPServer[Any] = MCPServer("rag-knowledge-base", instructions=INSTRUCTIONS)
-    for fn in (tools.search_docs, tools.get_document_outline,
-               tools.read_section, tools.list_documents, tools.get_chunk_context, tools.read_file_range,
-               tools.describe_table, tools.query_table, tools.query_tables):
+    for fn in (getattr(tools, name) for name in READ_TOOLS):  # the assistant's own tools, the same nine
         server.add_tool(as_shown(fn, root, app.settings.mask_personal_ids), name=fn.__name__,
                         description=(fn.__doc__ or "").strip())
     return server

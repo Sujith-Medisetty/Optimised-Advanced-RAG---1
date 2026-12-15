@@ -12,11 +12,19 @@ from pathlib import Path
 from typing import Any
 
 from rag import credentials
-from rag.config import load_settings
+from rag.config import Settings, load_settings, parse_cache_dir
 from rag.discovery.scanner import Report, build_report, report_to_dict
 from rag.eval.results import store_path
 from rag.parsing.router import MANAGED
 
+
+def _roots(args: argparse.Namespace, s: Settings) -> list[Path] | None:
+    """The folders a command works on: those named, else SOURCE_PATHS. None, after saying so, when there are none."""
+    roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
+    if not roots:
+        print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
+        return None
+    return roots
 
 def _gb(n: int) -> str:
     for unit, div in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
@@ -52,9 +60,7 @@ def print_report(r: Report) -> None:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     s = load_settings()
-    roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
-    if not roots:
-        print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
+    if (roots := _roots(args, s)) is None:
         return 2
     report, _ = build_report(
         roots, price_per_mtok=s.embed_price_per_mtok, ragignore=s.ragignore_path,
@@ -76,7 +82,7 @@ def cmd_parse_check(args: argparse.Namespace) -> int:
     from rag.parsing.cache import ParseCache
 
     s = load_settings()
-    cache = ParseCache(s.data_dir / "parse_cache")
+    cache = ParseCache(parse_cache_dir(s))
     want = [w.lower() for w in args.names]
     results = []
     for meta in _saved_docs(s):
@@ -125,9 +131,7 @@ def cmd_route(args: argparse.Namespace) -> int:
     from rag.parsing.factory import build_router
 
     s = workspace_settings()  # as `rag index` does: the workspace's parser choice, not only the file's
-    roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
-    if not roots:
-        print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
+    if (roots := _roots(args, s)) is None:
         return 2
     router = build_router(s)
     for warning in router.config_warnings():
@@ -168,7 +172,7 @@ def cmd_parse_twice(args: argparse.Namespace) -> int:
     from rag.parsing.router import RouteDecision
 
     s = workspace_settings()
-    cache, router, cfg = ParseCache(s.data_dir / "parse_cache"), build_router(s), ingest_config(s)
+    cache, router, cfg = ParseCache(parse_cache_dir(s)), build_router(s), ingest_config(s)
     creds: dict[str, str] = {}
     if args.paid:
         permission.require(s.data_dir, ("llamaparse",))
@@ -243,7 +247,7 @@ def cmd_parse(args: argparse.Namespace) -> int:
     router = build_router(s)
     decision = router.decide(path)
     print(f"Route: {decision.parser} ({decision.reason}); fallback chain: {list(decision.chain)}")
-    cache = ParseCache(s.data_dir / "parse_cache")
+    cache = ParseCache(parse_cache_dir(s))
     try:
         doc, hit = parse_with_cache(router, cache, path)
     except ParserError as exc:
@@ -265,7 +269,7 @@ def _markdown_for(path: Path) -> tuple[str, str]:
     from rag.parsing.factory import build_router
 
     s = workspace_settings()
-    doc, _ = parse_with_cache(build_router(s), ParseCache(s.data_dir / "parse_cache"), path)
+    doc, _ = parse_with_cache(build_router(s), ParseCache(parse_cache_dir(s)), path)
     return doc.markdown, doc.parser
 
 
@@ -373,9 +377,7 @@ def cmd_index(args: argparse.Namespace) -> int:
     from rag.app import build_app, index_paths
 
     s = workspace_settings()
-    roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
-    if not roots:
-        print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
+    if (roots := _roots(args, s)) is None:
         return 2
     app = build_app(s)
     try:
@@ -666,7 +668,7 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
 def cmd_eval_judge(args: argparse.Namespace) -> int:
     """Grade a stored run's answers with the judge model, every answer waiting for it (needs the key permission)."""
     from rag.eval import permission, qsets
-    from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judge_run, judgment_json, to_judge
+    from rag.eval.judge import judge_id, judge_run, save_judgments, to_judge
     from rag.eval.live_judge import open_judge
     from rag.eval.questions import load_questions
     from rag.eval.results import AdminStore
@@ -714,14 +716,10 @@ def cmd_eval_judge(args: argparse.Namespace) -> int:
                                 progress=lambda n, total: print(f"  {n}/{total}", flush=True))
         finally:
             judge.close()
-        jid = f"{judge.judge_id_name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"  # model@effort: another effort, another judge
+        jid = judge_id(judge.judge_id_name)
         if judge.tokens:
             store.add_spend("judge", run["id"], judge.tokens, None, dict(judge.used))
-        before = store.judgments(run["id"], jid)
-        for (qid, repeat), j in results.items():
-            if j.verdict == "error" and before.get((qid, repeat), {}).get("verdict") in ("pass", "fail"):
-                continue  # judging again with the same judge: a call that failed now keeps the earlier verdict
-            store.add_judgment(run["id"], qid, repeat, jid, judgment_json(j))
+        save_judgments(store, run["id"], jid, results)
         counts: dict[str, int] = {}
         for j in results.values():
             counts[j.verdict] = counts.get(j.verdict, 0) + 1
@@ -806,9 +804,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     from rag.app import build_app, watch
 
     s = workspace_settings()
-    roots = [Path(p).expanduser() for p in args.paths] if args.paths else s.source_paths
-    if not roots:
-        print("No paths: pass them or set SOURCE_PATHS in .env", file=sys.stderr)
+    if (roots := _roots(args, s)) is None:
         return 2
     app = build_app(s)
     stopping = {"flag": False}

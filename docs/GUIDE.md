@@ -2286,10 +2286,12 @@ activity view of an answer (every model call, tool call and result), and the ser
   the appendices.
 - **Add a tool:** a method on `Tools` (it runs as the viewer, reads only through `_visible` / `_flt`, and never takes
   a user, owner or group parameter; file-changing tools go on `FileTools`), its name in `READ_TOOLS` (`tools.py`), a call in `tests/test_tools_read_only.py` (it fails until the tool is
-  proven to change nothing), a mention in a **new prompt version**, `annotate` support if
-  it returns evidence, and `build_server` in `mcp_server.py` if outside agents should have it.
+  proven to change nothing), a mention in a **new prompt version**, and `annotate` support if
+  it returns evidence. `rag mcp` offers outside agents every tool in `READ_TOOLS` (`build_server` in `mcp_server.py`
+  reads the same list).
 - **Add a file type:** `discovery/classify.py`, `UploadManager.check_type` (`api/uploads.py`), and a route in
-  `parsing/router.py` if a parser must read it; tables go through `tables.py`.
+  `parsing/router.py` if a parser must read it; tables go through `tables.py`, and a new table type joins `TABLES`
+  in `classify.py`, the one list the uploads, the table tools and the citation check read.
 - **Change the prompt:** section 8.3.
 - **Change cleanup or chunking code:** raise `PIPELINE_REVISION` in `app.py` so existing files show as stale.
 - **Add a route:** in `server.py` with the right dependency (`current_user`, `admin_only`, `csrf` on writes), a

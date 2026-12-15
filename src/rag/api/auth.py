@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from rag.api.vault import kept_secret
+
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
 MIN_PASSWORD = 8
 MAX_PASSWORD = 200
@@ -58,12 +60,7 @@ def load_secret(configured: str, data_dir: Path) -> bytes:
     """The signing secret: from settings, else generated once and kept (owner-only) in the data folder."""
     if configured:
         return configured.encode()
-    path = data_dir / ".session_secret"
-    if not path.exists():
-        data_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(secrets.token_hex(32))
-        path.chmod(0o600)
-    return path.read_text().strip().encode()
+    return kept_secret(data_dir / ".session_secret")
 
 
 def _b64(raw: bytes) -> str:

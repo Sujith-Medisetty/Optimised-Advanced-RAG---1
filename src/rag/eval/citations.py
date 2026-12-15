@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rag.api.sentences import Unit, units
+from rag.discovery.classify import TABLES
 from rag.eval import permission
 from rag.thinking import strip_thinking
 
@@ -194,7 +195,7 @@ def _norm(text: str) -> str:
     return " ".join(_MARK.sub(" ", text).split()).lower()
 
 
-TABLE_FILES = (".csv", ".tsv", ".xlsx")
+TABLE_FILES = TABLES
 
 
 def is_table_source(s: dict[str, Any]) -> bool:

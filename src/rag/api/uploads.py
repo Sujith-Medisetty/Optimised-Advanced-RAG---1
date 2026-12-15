@@ -24,8 +24,9 @@ from typing import Any
 
 from rag import credentials, progress, tables
 from rag.api.db import AppDB, new_id
+from rag.api.overview import BLUEPRINT
 from rag.app import App, doc_id_for, index_one, pipeline_versions
-from rag.discovery.classify import classify
+from rag.discovery.classify import TABLES, classify
 from rag.eval import parse_check
 from rag.index.base import SEARCH_DB_DOWN, unreachable
 from rag.ingest.trace import Plan, StageTrace
@@ -36,17 +37,13 @@ CHUNK = 1024 * 1024
 _SAFE = re.compile(r"[^A-Za-z0-9._() \-]")
 
 # The steps of each kind of file, in order. Source code files are refused at upload (see check_type).
-DOC_PLAN: Plan = [("upload", "Upload"), ("fingerprint", "Fingerprint"), ("parse", "Parse to Markdown"),
-                  ("redact", "Scan for secrets"), ("chunk", "Split into chunks"), ("diff", "Diff against last version"),
-                  ("embed", "Embed changed chunks"), ("index", "Write to index")]
-TABLE_PLAN: Plan = [("upload", "Upload"), ("fingerprint", "Fingerprint"), ("parse", "Profile the table"),
-                    ("redact", "Scan for secrets"), ("chunk", "Summarise into chunks"),
-                    ("diff", "Diff against last version"), ("embed", "Embed changed chunks"),
-                    ("index", "Write to index")]
+# a file's steps, as the Pipeline page names them (overview.BLUEPRINT), so a label is written once
+DOC_PLAN: Plan = [(st["key"], st["label"]) for b in BLUEPRINT if b["kind"] == "document" for st in b["stages"]]
+TABLE_PLAN: Plan = [(st["key"], st["label"]) for b in BLUEPRINT if b["kind"] == "table" for st in b["stages"]]
 
 
 def plan_for(filename: str) -> tuple[str, Plan]:
-    table = filename.lower().endswith((".csv", ".tsv", ".xlsx"))
+    table = filename.lower().endswith(TABLES)
     return ("table", TABLE_PLAN) if table else ("document", DOC_PLAN)
 
 BUSY = ("queued", "indexing")  # a file the worker has not finished with

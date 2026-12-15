@@ -86,6 +86,14 @@ class Tools:
             return False
         return visible(meta.owner_id, meta.acl_groups, self.groups, self.viewer)
 
+    def _data_file(self, path: str) -> str | None:
+        """The stored path of a data file (CSV/TSV/XLSX) this person can see, or None."""
+        found = self._doc_by_path(path)
+        return found[0].source_path if found and found[0].source_kind == "data" else None
+
+    def _table_opts(self) -> dict[str, Any]:
+        return {"scrub": self.app.settings.secrets_action != "off", "cache_dir": self.app.settings.data_dir / "tables"}
+
     def _doc_by_path(self, path: str) -> tuple[Any, int] | None:
         """Find a document the caller can see by absolute path or by a unique path suffix. Only visible
         documents are considered, so two users' `notes.md` never collide and a hidden one cannot be probed."""
@@ -246,14 +254,10 @@ class Tools:
         come back, so aggregate (GROUP BY, SUM, COUNT) instead of listing. For a workbook, `sheet` picks the
         worksheet (default: the first). Use describe_table first to see the columns. To join several files use
         query_tables."""
-        found = self._doc_by_path(path)
-        if not found or found[0].source_kind != "data":
+        if (src := self._data_file(path)) is None:
             return {"error": f"{path!r} is not an indexed data file you can access"}
         try:
-            scrub = self.app.settings.secrets_action != "off"
-            result = tables.query(Path(found[0].source_path), sql, scrub=scrub, sheet=sheet,
-                                  cache_dir=self.app.settings.data_dir / "tables")
-            return _untrusted({"path": found[0].source_path, **result})
+            return _untrusted({"path": src, **tables.query(Path(src), sql, sheet=sheet, **self._table_opts())})
         except Exception as exc:  # bad SQL, a denied (non-SELECT) statement, a timeout, or an unreadable file
             return {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -266,13 +270,11 @@ class Tools:
         refs = []
         for entry in files:
             path, _, sheet = str(entry).partition("#")
-            found = self._doc_by_path(path)
-            if not found or found[0].source_kind != "data":
+            if (src := self._data_file(path)) is None:
                 return {"error": f"{path!r} is not an indexed data file you can access"}
-            refs.append(tables.TableRef(Path(found[0].source_path), sheet or None))
+            refs.append(tables.TableRef(Path(src), sheet or None))
         try:
-            scrub = self.app.settings.secrets_action != "off"
-            result = tables.query_many(refs, sql, scrub=scrub, cache_dir=self.app.settings.data_dir / "tables")
+            result = tables.query_many(refs, sql, **self._table_opts())
             names = result["tables"]
             # `tables` names each file for the model; `source_paths` keeps the real paths, so the answer's sources point
             # at the very files (stale-answer checks and source cards need them; the agent does not show them)
@@ -287,14 +289,10 @@ class Tools:
         this before writing a query_table query. The data notes are measured over every row: numbers or dates stored
         as text that need cleaning (thousands separators, other formats, "N/A"), repeated ids, and the values of
         short columns; handle them in the query. For a workbook, `sheet` picks the worksheet (default: the first)."""
-        found = self._doc_by_path(path)
-        if not found or found[0].source_kind != "data":
+        if (src := self._data_file(path)) is None:
             return {"error": f"{path!r} is not an indexed data file you can access"}
         try:
-            scrub = self.app.settings.secrets_action != "off"
-            result = tables.describe(Path(found[0].source_path), scrub=scrub, sheet=sheet,
-                                     cache_dir=self.app.settings.data_dir / "tables")
-            return _untrusted({"path": found[0].source_path, **result})
+            return _untrusted({"path": src, **tables.describe(Path(src), sheet=sheet, **self._table_opts())})
         except Exception as exc:
             return {"error": f"{type(exc).__name__}: {exc}"}
 

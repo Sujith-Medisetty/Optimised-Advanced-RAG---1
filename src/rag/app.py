@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from rag import tables
-from rag.config import Settings
+from rag.config import Settings, parse_cache_dir, store_file
 from rag.discovery.classify import classify
 from rag.discovery.scanner import FileRecord, sha256_file, walk
 from rag.embedding.hashing import HashingEmbedder
@@ -282,7 +282,7 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     except BaseException:
         stop_qdrant(qdrant_proc)
         raise
-    store = SqliteStore(":memory:" if ephemeral else (s.store_path or s.data_dir / "store.sqlite"))
+    store = SqliteStore(":memory:" if ephemeral else store_file(s))
     pg: PostgresStore | None = None
     manifest: Manifest = store.manifest
     cache: object = store.cache
@@ -308,7 +308,7 @@ def build_app(s: Settings, ephemeral: bool = False, deferred: bool = False) -> A
     tracer = JsonlTracer(s.trace_path) if s.trace_path and not ephemeral else None
     searcher = Searcher(index, embedder, encoder, build_reranker(s, deferred), search_config(s), tracer,
                         saved=manifest.saved)
-    parse_dir = s.data_dir / "parse_cache"
+    parse_dir = parse_cache_dir(s)
     return App(s, embedder, index, manifest, cache, writer, searcher, build_router(s, deferred), ingest_config(s),
                ParseCache(parse_dir / "_eval" if ephemeral else parse_dir), store, pg, qdrant_proc,
                identity, collection, pending, deferred)
@@ -320,7 +320,7 @@ def open_store(s: Settings) -> SqliteStore | PostgresStore:
     whole app: SQLite by default, Postgres when MANIFEST_BACKEND says so. The caller closes it."""
     if s.manifest_backend == "postgres":
         return PostgresStore(s.database_url)
-    return SqliteStore(s.store_path or s.data_dir / "store.sqlite")
+    return SqliteStore(store_file(s))
 
 
 def doc_id_for(path: Path) -> str:

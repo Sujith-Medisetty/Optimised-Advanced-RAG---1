@@ -272,6 +272,20 @@ def to_judge(records: Sequence[AnswerRecord], questions: dict[str, EvalQuestion]
     return [r for r in records if r.verdict == "unscored" and questions.get(r.qid) is not None]
 
 
+def judge_id(name: str) -> str:
+    """A judge's id: its model@effort (another effort is another judge) and the rubric and prompt versions."""
+    return f"{name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
+
+
+def save_judgments(store: Any, run_id: str, jid: str, results: dict[tuple[str, int], Judgment]) -> None:
+    """Store a judge's verdicts. Judging again with the same judge, a call that failed keeps the earlier verdict."""
+    before = store.judgments(run_id, jid)
+    for (qid, repeat), j in results.items():
+        if j.verdict == "error" and before.get((qid, repeat), {}).get("verdict") in ("pass", "fail"):
+            continue
+        store.add_judgment(run_id, qid, repeat, jid, judgment_json(j))
+
+
 def judgment_json(j: Judgment) -> dict[str, Any]:
     return asdict(j)
 

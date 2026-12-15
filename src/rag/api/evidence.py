@@ -15,6 +15,7 @@ import re
 from functools import lru_cache
 from typing import Any
 
+from rag.api.sentences import _CITE as _REF
 from rag.api.sentences import _INLINE, _ends, prose_parts
 
 MAX_QUOTE = 360
@@ -22,7 +23,6 @@ MIN_SHARE = 0.34  # a quote holding less of the sentence's content words is not 
 MAX_PLACES = 2  # places quoted for one sentence from one passage
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _GROUP = re.compile(r"((?:\[\d{1,3}\])+)")
-_REF = re.compile(r"\[(\d{1,3})\]")
 _WORD = re.compile(r"[a-z0-9]+")
 _MARKUP = re.compile(r"</?[A-Za-z][^>]*>|[*_`#>]+|\[[^\]]*\]\([^)]*\)")
 _STOP = frozenset((

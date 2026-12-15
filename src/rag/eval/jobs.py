@@ -33,7 +33,7 @@ from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live,
 from rag.eval.agent_metrics import is_table_question
 from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
-from rag.eval.results import AdminStore, AnswerCost, AnswerRecord, tokens_of
+from rag.eval.results import AdminStore, AnswerCost, AnswerRecord, is_answered, tokens_of
 
 # 0 = no limit (the owner's choice for tokens: runs are never stopped by a token count unless a limit is set)
 DEFAULT_LIMITS: dict[str, float] = {"per_run_usd": 5.0, "per_day_usd": 20.0, "per_run_tokens": 0,
@@ -264,7 +264,7 @@ TABLES_ONLY = ("Every question is about a table, so the citation check and RAGAS
 def citable_answers(store: AdminStore, run_id: str) -> tuple[list[AnswerRecord], int]:
     """The stored answers the citation check reads (answered, no error, not about a table), and how many answered
     ones were left out for being about a table. The one rule for the check, its start count and its skip note."""
-    answered = [r for r in store.answers(run_id) if r.answer.strip() and r.verdict != "error"]
+    answered = [r for r in store.answers(run_id) if is_answered(r)]
     run = store.run(run_id)
     tables = qsets.table_question_ids(store, run["set"]) if run else set()
     records = [r for r in answered if not citations.from_tables(r.qid, r.sources, tables)]
@@ -282,7 +282,7 @@ def ragas_count(store: AdminStore, run_id: str) -> int:
     about a table)."""
     run = store.run(run_id)
     tables = qsets.table_question_ids(store, run["set"]) if run else set()
-    return sum(1 for r in store.answers(run_id) if r.verdict != "error" and r.answer.strip() and r.kind != "abstain"
+    return sum(1 for r in store.answers(run_id) if is_answered(r) and r.kind != "abstain"
                and not citations.from_tables(r.qid, r.sources, tables))
 
 
@@ -509,7 +509,7 @@ class Alongside:
             self.futures.append(self.pool.submit(self._judge_one, rec))
         if self.lc is not None and citations.from_tables(rec.qid, rec.sources, self.tables):
             self.tables_only += 1
-        elif self.lc is not None and self.find is not None and rec.answer.strip() and rec.verdict != "error":
+        elif self.lc is not None and self.find is not None and is_answered(rec):
             item = (rec.qid, rec.repeat, rec.question, rec.answer, citations.passages_of(rec.sources, self.find))
             self.futures.append(self.pool.submit(self._check_one, item))
 
@@ -665,10 +665,31 @@ class EvalJobs:
             plans.append(Plan(name, chosen, requires, version, qsets.set_hash(store, name)))
         return plans, overrides
 
+    def _refuse_if_busy(self) -> None:
+        """One job at a time (called with the lock held)."""
+        if self.active():
+            raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+
+    def _launch(self, work: Callable[[], None], name: str, state: JobState) -> dict[str, Any]:
+        """Start a job's worker (called with the lock held, after the job is set)."""
+        self._thread = threading.Thread(target=work, daemon=True, name=name)
+        self._thread.start()
+        return state.public()
+
+    @staticmethod
+    def _within_tokens(store: AdminStore, lim: dict[str, float], tokens: float,
+                       per_run: str = "That is over the per-run token limit.") -> dict[str, Any]:
+        """Refuse a job over the per-run or today's token limit; today's spend so far when it fits."""
+        if over(lim["per_run_tokens"], tokens):
+            raise JobError(per_run, "limit")
+        day = ledger(store)
+        if over(lim["per_day_tokens"], day["tokens"] + tokens):
+            raise JobError("That would go over today's token limit.", "limit")
+        return day
+
     def start(self, req: RunRequest, email: str, who: str) -> dict[str, Any]:
         with self._lock:
-            if self.active():
-                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            self._refuse_if_busy()
             store = self.store()
             try:
                 plans, overrides = self.prepare(req, store)
@@ -949,16 +970,11 @@ class EvalJobs:
     def _keep_judgments(store: AdminStore, run_id: str, lj: Any, results: dict[tuple[str, int], Any],
                         asked: int) -> str:
         """Store the judge's verdicts and say what happened."""
-        from rag.eval.judge import PROMPT_VERSION, RUBRIC_VERSION, judgment_json
+        from rag.eval.judge import judge_id, save_judgments
 
         # the id names the model AND its effort: the same model judging at another effort is another judge
         name = getattr(lj, "judge_id_name", None) or f"{lj.name}@{getattr(lj, 'effort', 'medium')}"
-        jid = f"{name}|{RUBRIC_VERSION}|{PROMPT_VERSION}"
-        before = store.judgments(run_id, jid)
-        for (qid, repeat), j in results.items():
-            if j.verdict == "error" and before.get((qid, repeat), {}).get("verdict") in ("pass", "fail"):
-                continue  # judging again with the same judge: a call that failed now keeps the earlier verdict
-            store.add_judgment(run_id, qid, repeat, jid, judgment_json(j))
+        save_judgments(store, run_id, judge_id(name), results)
         errors = sum(j.verdict == "error" for j in results.values())
         missed = asked - len(results)
         return (f"Judged {len(results)} answers with {name}"
@@ -977,8 +993,7 @@ class EvalJobs:
         from rag.eval.live_judge import open_judge
 
         with self._lock:
-            if self.active():
-                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            self._refuse_if_busy()
             store = self.store()
             try:
                 # drafting is paid with the same key: it counts against the same per-run and daily token limits
@@ -1091,9 +1106,7 @@ class EvalJobs:
                     state.finished = time.time()
                     st.close()
 
-            self._thread = threading.Thread(target=work, daemon=True, name=f"draft-{state.id}")
-            self._thread.start()
-            return state.public()
+            return self._launch(work, f"draft-{state.id}", state)
 
     # ------------------------------------------------------------------------------------------- RAGAS
     def _spawn(self, args: dict[str, Any], module: str = "rag.eval.ragas_eval") -> subprocess.Popen[str]:
@@ -1244,8 +1257,7 @@ class EvalJobs:
                     check_permission: bool = False) -> dict[str, Any]:
         """RAGAS-score an already stored run (again, or with other metrics or another grader)."""
         with self._lock:
-            if self.active():
-                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            self._refuse_if_busy()
             store = self.store()
             try:
                 run = store.run(run_id)
@@ -1260,11 +1272,8 @@ class EvalJobs:
                     raise JobError("This run has no answers RAGAS can score.")
                 lim = limits(store)
                 tokens = n * ragas_tokens_per_answer(store)
-                if over(lim["per_run_tokens"], tokens):
-                    raise JobError(f"That is about {tokens:,} tokens, over the per-run token limit.", "limit")
-                day = ledger(store)
-                if over(lim["per_day_tokens"], day["tokens"] + tokens):
-                    raise JobError("That would go over today's token limit.", "limit")
+                day = self._within_tokens(store, lim, tokens,
+                                          f"That is about {tokens:,} tokens, over the per-run token limit.")
                 state = JobState(id=_job_id(), kind="ragas", label=f"RAGAS {run['label']}",
                                  set_name=run["set"], run_id=run_id, run_ids=[run_id], total=n,
                                  check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
@@ -1291,9 +1300,7 @@ class EvalJobs:
                     finally:
                         st.close()
 
-            self._thread = threading.Thread(target=work, daemon=True, name=f"ragas-{state.id}")
-            self._thread.start()
-            return state.public()
+            return self._launch(work, f"ragas-{state.id}", state)
 
     def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                    check_permission: bool = False) -> None:
@@ -1380,8 +1387,7 @@ class EvalJobs:
                         check_permission: bool = False) -> dict[str, Any]:
         """Check the citations of an already stored run (again, or for a run made before the check existed)."""
         with self._lock:
-            if self.active():
-                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            self._refuse_if_busy()
             store = self.store()
             try:
                 run = store.run(run_id)
@@ -1401,11 +1407,7 @@ class EvalJobs:
                 lim = limits(store)
                 judge_effort(judge)
                 tokens = n * citation_tokens_per_answer(store)
-                if over(lim["per_run_tokens"], tokens):
-                    raise JobError("That is over the per-run token limit.", "limit")
-                day = ledger(store)
-                if over(lim["per_day_tokens"], day["tokens"] + tokens):
-                    raise JobError("That would go over today's token limit.", "limit")
+                day = self._within_tokens(store, lim, tokens)
                 state = JobState(id=_job_id(), kind="citations",
                                  label=f"Citations {run['label']}", set_name=run["set"], run_id=run_id,
                                  run_ids=[run_id], total=n, check_permission=check_permission,
@@ -1429,16 +1431,13 @@ class EvalJobs:
                     state.finished = time.time()
                     st.close()
 
-            self._thread = threading.Thread(target=work, daemon=True, name=f"citations-{state.id}")
-            self._thread.start()
-            return state.public()
+            return self._launch(work, f"citations-{state.id}", state)
 
     def start_judging(self, run_id: str, judge: dict[str, Any], email: str, who: str,
                       check_permission: bool = False) -> dict[str, Any]:
         """Judge an already stored run (again, or with another judge)."""
         with self._lock:
-            if self.active():
-                raise JobError("A run is already going. Wait for it or stop it first.", "busy")
+            self._refuse_if_busy()
             store = self.store()
             try:
                 run = store.run(run_id)
@@ -1456,11 +1455,7 @@ class EvalJobs:
                 lim = limits(store)
                 judge_effort(judge)
                 tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
-                if over(lim["per_run_tokens"], tokens):
-                    raise JobError("That is over the per-run token limit.", "limit")
-                day = ledger(store)
-                if over(lim["per_day_tokens"], day["tokens"] + tokens):
-                    raise JobError("That would go over today's token limit.", "limit")
+                day = self._within_tokens(store, lim, tokens)
                 state = JobState(id=_job_id(), kind="judge", label=f"Judge {run['label']}",
                                  set_name=run["set"], run_id=run_id, run_ids=[run_id], total=len(todo),
                                  check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
@@ -1484,6 +1479,4 @@ class EvalJobs:
                     state.finished = time.time()
                     st.close()
 
-            self._thread = threading.Thread(target=work, daemon=True, name=f"judge-{state.id}")
-            self._thread.start()
-            return state.public()
+            return self._launch(work, f"judge-{state.id}", state)

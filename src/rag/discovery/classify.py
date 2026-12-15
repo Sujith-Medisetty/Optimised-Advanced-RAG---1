@@ -7,6 +7,7 @@ from pathlib import Path
 CODE_PYTHON = {".py", ".pyi"}
 DOC = {".pdf", ".docx", ".pptx", ".html", ".htm", ".md", ".markdown", ".rst", ".txt"}
 DATA = {".csv", ".tsv", ".xlsx", ".xls"}
+TABLES = (".csv", ".tsv", ".xlsx")  # the data files the table tools read (not .xls: listed, never read)
 CONFIG = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
 # Other source code: recognised so it can be left out (code files are never indexed).
 CODE_OTHER = {

@@ -39,8 +39,11 @@ from rag.eval.draft import (
     Options,
     Result,
     Unit,
+    already_written,
+    band,
     contains,
     largest_remainder,
+    owner_note,
     parse_json_list,
 )
 from rag.eval.questions import parse_question, question_dict
@@ -390,13 +393,11 @@ class TableDrafter:
         parts = [_RULES, _KIND[job.kind], _LEVEL.get(opts.complexity, _LEVEL["mixed"])]
         extra = " ".join(opts.instructions.split())[:1000]
         if extra:
-            parts.append("The person who owns these tests added instructions. Follow them unless they would break "
-                         f"the rules above:\n{extra}")
+            parts.append(owner_note(extra))
         return "\n\n".join(parts)
 
     def _user(self, job: TableJob, taken: Sequence[str]) -> str:
-        avoid = ("\n\nAlready written (do not repeat or rephrase):\n" + "\n".join(f"- {t[:140]}" for t in taken[-12:])
-                 if taken else "")
+        avoid = already_written(taken)
         doc = f"\n\nDocument passage ({job.unit.file}, {job.unit.label}):\n\n{job.unit.text}" if job.unit else ""
         return (f"Write {job.k} questions.{avoid}\n\nTables:\n\n" + "\n\n".join(t.card() for t in job.tables) + doc)
 
@@ -524,6 +525,4 @@ def estimate(jobs: Sequence[Any], check: bool) -> dict[str, Any]:
         tokens += text + 1300 + j.k * 450  # write: the tables, the instructions, the questions and their queries
         if check:
             tokens += text + 400 + j.k * 300  # check the queries
-    mid = int(tokens)
-    return {"calls": calls, "tokens": {"low": int(mid * 0.7), "mid": mid, "high": int(mid * 1.6)},
-            "minutes": {"low": round(calls * 12 / 3 / 60, 1), "high": round(calls * 40 / 3 / 60, 1)}}
+    return band(calls, int(tokens))

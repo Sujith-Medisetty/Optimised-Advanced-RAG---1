@@ -319,7 +319,11 @@ def estimate(jobs: Sequence[Job], check: bool) -> dict[str, Any]:
         if check:
             tokens += text + 300 + j.k * 350  # answer back
             tokens += 500 + j.k * 400  # compare with the keys, by meaning
-    mid = int(tokens)
+    return band(calls, int(tokens))
+
+
+def band(calls: int, mid: int) -> dict[str, Any]:
+    """A drafting estimate's spread: tokens from 0.7x to 1.6x the middle guess; 12-40 s a call, three at a time."""
     return {"calls": calls, "tokens": {"low": int(mid * 0.7), "mid": mid, "high": int(mid * 1.6)},
             "minutes": {"low": round(calls * 12 / 3 / 60, 1), "high": round(calls * 40 / 3 / 60, 1)}}
 
@@ -388,16 +392,24 @@ def _system(job: Job, opts: Options) -> str:
         parts.append(_PAIR)
     extra = re.sub(r"[\x00-\x08\x0b-\x1f]", " ", opts.instructions).strip()[:1000]
     if extra:
-        parts.append("The person who owns these tests added instructions. Follow them unless they would break the "
-                     f"rules above:\n{extra}")
+        parts.append(owner_note(extra))
     return "\n\n".join(parts)
 
 
+def owner_note(extra: str) -> str:
+    """The owner's own instructions for the writer, below its rules."""
+    return ("The person who owns these tests added instructions. Follow them unless they would break the rules above:\n"
+            + extra)
+
+
+def already_written(taken: Sequence[str]) -> str:
+    """The last questions written, so the writer does not repeat them ("" before the first)."""
+    return ("\n\nAlready written (do not repeat or rephrase):\n" + "\n".join(f"- {t[:140]}" for t in taken[-12:])
+            if taken else "")
+
+
 def _user(job: Job, taken: Sequence[str]) -> str:
-    avoid = ""
-    if taken:
-        avoid = "\n\nAlready written (do not repeat or rephrase):\n" + "\n".join(f"- {t[:140]}" for t in taken[-12:])
-    return f"Write {job.k} questions.{avoid}\n\nText:\n\n{job.text}"
+    return f"Write {job.k} questions.{already_written(taken)}\n\nText:\n\n{job.text}"
 
 
 _CHECK = """Answer each question using ONLY the text. If the text does not contain the answer, answer exactly
@@ -587,14 +599,18 @@ def _phrases(item: dict[str, Any], job: Job) -> list[str]:
     return _found_quotes(item, job) or [g[0] for g in _groups(item) if g]
 
 
+def _span(start: int, end: int | None) -> list[int]:
+    """The pages a passage covers, at most three (a long passage would make any page count)."""
+    return list(range(start, min(end or start, start + 2) + 1))
+
+
 def _pages(item: dict[str, Any], job: Job) -> tuple[str, list[int]]:
     """The file and the pages the evidence sits on (for the citation check): the first passage holding a quote."""
     phrases = _phrases(item, job)
     for u in job.units:
         for p in u.pieces:
             if p.page_start and any(contains(p.text, q) for q in phrases):
-                end = p.page_end or p.page_start
-                return u.file, list(range(p.page_start, min(end, p.page_start + 2) + 1))
+                return u.file, _span(p.page_start, p.page_end)
     return job.units[0].file, []
 
 
@@ -607,8 +623,7 @@ def _refs(item: dict[str, Any], job: Job) -> list[tuple[str, list[int]]]:
         for u in job.units:
             hit = next((p for p in u.pieces if p.page_start and contains(p.text, phrase)), None)
             if hit is not None and hit.page_start is not None:
-                end = hit.page_end or hit.page_start
-                refs.setdefault(u.file, set()).update(range(hit.page_start, min(end, hit.page_start + 2) + 1))
+                refs.setdefault(u.file, set()).update(_span(hit.page_start, hit.page_end))
                 break
     return [(f, sorted(p)) for f, p in refs.items()]
 
@@ -853,11 +868,7 @@ def draft_set(ask: Ask, units: Sequence[Unit], opts: Options, existing: Sequence
             if any(similar(str(d["raw"]["question"]), t) for t in texts):
                 total.dropped["duplicate of another question"] += 1
                 continue
-            counter += 1
-            qid = f"draft-{counter}"
-            while qid in taken_ids:
-                counter += 1
-                qid = f"draft-{counter}"
+            counter, qid = _free_id("draft", counter, taken_ids)
             q = run_with.finalize(d["raw"], d["kind"], d["job"], qid, opts)
             if q is None:
                 total.dropped["unusable"] += 1
@@ -993,6 +1004,14 @@ def parse_object_reply(reply: str) -> dict[str, Any]:
     raise ValueError("no JSON object in the reply")
 
 
+def _free_id(prefix: str, counter: int, taken: set[str]) -> tuple[int, str]:
+    """The next id `prefix-N` not taken yet, with the counter moved on to it."""
+    counter += 1
+    while f"{prefix}-{counter}" in taken:
+        counter += 1
+    return counter, f"{prefix}-{counter}"
+
+
 def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit], opts: Options,
                existing: Sequence[dict[str, Any]], *, workers: int = 3, step: Callable[[], None] | None = None,
                on_batch: Callable[[list[dict[str, Any]]], None] | None = None,
@@ -1041,11 +1060,7 @@ def from_ragas(ask: Ask, samples: Sequence[dict[str, Any]], units: Sequence[Unit
             if any(similar(str(got["raw"]["question"]), t) for t in texts):
                 total.dropped["duplicate of another question"] += 1
                 continue
-            counter += 1
-            qid = f"ragas-{counter}"
-            while qid in taken_ids:
-                counter += 1
-                qid = f"ragas-{counter}"
+            counter, qid = _free_id("ragas", counter, taken_ids)
             q = finalize(got["raw"], got["kind"], job, qid, opts)
             if q is None:
                 total.dropped["unusable"] += 1

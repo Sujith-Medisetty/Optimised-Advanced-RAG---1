@@ -32,6 +32,8 @@ from rag.eval.trace import DocView, Evidence, Retrieval, chunks_in_lines, docs_f
 
 if TYPE_CHECKING:
     from rag.api.agent import Refs
+    from rag.api.db import AppDB, User
+    from rag.api.settings import SettingsService
 
 MAX_CONSECUTIVE_ERRORS = 5  # stop a run that is plainly broken (wrong key, provider down) instead of paying for it
 
@@ -388,6 +390,28 @@ class LiveAgent:
     locate: LocateFn | None = None  # where each question's evidence is: answers then carry an evidence trace
 
 
+def _open_as(settings: Settings, email: str | None, over_settings: dict[str, Any], voyage_rerank_price: float | None,
+             voyage_embed_price: float | None, refused: str) -> tuple[AppDB, SettingsService, Settings, User]:
+    """The app database, its settings, the workspace's settings for this run (its options and the Voyage prices on
+    top, set as the policy) and the active account to run as. A missing or disabled account closes the database and
+    raises `refused`. The caller closes the database."""
+    from rag.api.db import AppDB
+    from rag.api.settings import SettingsService
+    from rag.api.vault import load_box
+
+    db = AppDB(settings.data_dir / "app.db")
+    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
+    prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
+                                ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
+    effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
+    prefs.set_policy(effective)
+    user = db.run_as(email)
+    if user is None or user.disabled:
+        db.close()
+        raise ValueError(refused)
+    return db, prefs, effective, user
+
+
 def open_live(settings: Settings, email: str | None = None, price_in: float | None = None,
               price_out: float | None = None, overrides: dict[str, Any] | None = None,
               scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
@@ -404,26 +428,15 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
 
     from rag import usage as usage_count
     from rag.api.agent import Agent, AgentConfig, Refs
-    from rag.api.db import AppDB
     from rag.api.prompts import system_prompt
-    from rag.api.settings import SettingsService
-    from rag.api.vault import load_box
     from rag.app import build_app
     from rag.eval import setups
     from rag.tools import Tools
 
     # checked before the database is opened: a refused option leaves nothing open
     over_settings, over_setup, prompt_version = setups.split(setups.validate(overrides or {}))
-    db = AppDB(settings.data_dir / "app.db")
-    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
-                                ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
-    effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
-    prefs.set_policy(effective)
-    user = db.run_as(email)
-    if user is None or user.disabled:
-        db.close()
-        raise ValueError("no such active account to run the questions as (use --user EMAIL)")
+    db, prefs, effective, user = _open_as(settings, email, over_settings, voyage_rerank_price, voyage_embed_price,
+                                          "no such active account to run the questions as (use --user EMAIL)")
     setup = prefs.user_model(user)
     if setup is None:
         db.close()
@@ -568,9 +581,6 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
         permission.require(settings.data_dir)
     from rag import credentials
     from rag import usage as usage_count
-    from rag.api.db import AppDB
-    from rag.api.settings import SettingsService
-    from rag.api.vault import load_box
     from rag.app import build_app
     from rag.eval import retrieval, setups
     from rag.tools import Tools
@@ -578,16 +588,8 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
     over_settings, _, _ = setups.split(setups.validate(overrides or {}))  # before the database is opened
     if index_copy and index_copy.get("qdrant_collection") == settings.qdrant_collection:
         raise ValueError("an index copy cannot use the live collection")
-    db = AppDB(settings.data_dir / "app.db")
-    prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-    prices = {k: v for k, v in (("voyage_rerank_price_per_mtok", voyage_rerank_price),
-                                ("voyage_embed_price_per_mtok", voyage_embed_price)) if v is not None}
-    effective = settings.model_copy(update={**prefs.workspace_overrides(), **over_settings, **prices})
-    prefs.set_policy(effective)
-    user = db.run_as(email)
-    if user is None or user.disabled:
-        db.close()
-        raise ValueError("no such active account to search as")
+    db, prefs, effective, user = _open_as(settings, email, over_settings, voyage_rerank_price, voyage_embed_price,
+                                          "no such active account to search as")
     if index_copy:
         effective = effective.model_copy(update=index_copy)
     try:

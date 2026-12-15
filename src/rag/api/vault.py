@@ -39,12 +39,16 @@ def load_box(configured: str, data_dir: Path) -> SecretBox:
     """The sealing key: from settings, else generated once and kept (owner-only) in the data folder."""
     if configured:
         return SecretBox(configured.encode())
-    path = data_dir / ".settings_key"
+    return SecretBox(kept_secret(data_dir / ".settings_key"))
+
+
+def kept_secret(path: Path) -> bytes:
+    """A random secret made once and kept in `path`, readable by the owner only."""
     if not path.exists():
-        data_dir.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(secrets.token_hex(32))
         path.chmod(0o600)
-    return SecretBox(path.read_text().strip().encode())
+    return path.read_text().strip().encode()
 
 
 def mask(value: str) -> str:

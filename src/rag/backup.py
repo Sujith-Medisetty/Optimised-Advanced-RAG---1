@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from rag.config import Settings
+from rag.config import Settings, store_file
 from rag.discovery.scanner import sha256_file
 
 FORMAT = 3
@@ -38,9 +38,7 @@ SKIP = {".incoming"}  # uploads still arriving: never part of a saved state
 
 def _live(s: Settings, name: str) -> Path:
     """Where an item of the backup lives in this app."""
-    if name == "store.sqlite" and s.store_path:
-        return Path(s.store_path)
-    return s.data_dir / name
+    return store_file(s) if name == "store.sqlite" else s.data_dir / name
 
 
 def _copy_db(src: Path, dest: Path) -> None:

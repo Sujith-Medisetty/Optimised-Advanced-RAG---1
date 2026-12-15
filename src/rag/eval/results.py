@@ -450,6 +450,11 @@ class AnswerCost:
     error: str
 
 
+def is_answered(r: AnswerRecord) -> bool:
+    """An answer that came back: no error and some text. Only these are judged, citation-checked and RAGAS-scored."""
+    return r.verdict != "error" and bool(r.answer.strip())
+
+
 def tokens_of(r: AnswerRecord | AnswerCost) -> int:
     """Model tokens an answer was billed for at (about) full price or more: fresh input, cache writes, output.
     Cache reads (about 10%) are kept apart."""
@@ -546,7 +551,7 @@ def abstention(records: Sequence[AnswerRecord]) -> dict[str, Any] | None:
     verdict). Answerable questions: which answers the judge read as "the documents do not say" anyway (`declined`;
     `checked` says how many answerable answers the judge was asked this about: 0 for runs graded before judge p3).
     None for a search-only run (no answers)."""
-    answered = [r for r in records if r.verdict != "error" and r.answer.strip()]
+    answered = [r for r in records if is_answered(r)]
     if not answered:
         return None
     traps = [r for r in answered if r.kind == "abstain"]

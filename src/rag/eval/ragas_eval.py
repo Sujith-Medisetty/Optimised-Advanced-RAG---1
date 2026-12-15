@@ -369,7 +369,7 @@ def run(args: dict[str, Any]) -> int:
     from rag.eval import qsets
     from rag.eval.failures import explain
     from rag.eval.live_judge import judge_choice, open_judge
-    from rag.eval.results import AdminStore, store_path
+    from rag.eval.results import AdminStore, is_answered, store_path
 
     data_dir = Path(args["data_dir"])
     settings = Settings(data_dir=data_dir)
@@ -383,7 +383,7 @@ def run(args: dict[str, Any]) -> int:
     questions = qsets.questions_by_id(store, meta["set"])
     tables = qsets.table_question_ids(store, meta["set"])  # RAGAS's metrics read passages; table answers query rows
     todo = [r for r in store.answers(run_id)
-            if r.verdict != "error" and r.answer.strip() and r.kind not in SKIP_KINDS
+            if is_answered(r) and r.kind not in SKIP_KINDS
             and not citations.from_tables(r.qid, r.sources, tables)]
     man_store = open_store(settings)  # SQLite or Postgres, as the app saves passages
     manifest = man_store.manifest

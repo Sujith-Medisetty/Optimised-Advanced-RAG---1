@@ -551,7 +551,7 @@ reviewer, P = plausible (not fully verified).
   repeats it); settings read one query per setting (`user_model` twice per chat message); `/api/documents` polled
   every 1.5 s runs `is_stale` per file; `/api/pipeline/runs` parses 500 runs to return 80; one manifest read per
   document in three scans; `reindex_all` is files x all chunks; `judge_status` loads every judgment to count.
-- [ ] A13 repeat (C): `with_store` try/finally 25 times; a hand copy of `job_refused`; the key-gap message; retry /
+- [x] A13 (fixed 2026-12-15: the 25 evals routes open the database with `with store_of(...)`; the drafting route uses `job_refused`; retry and re-read share `start_every` / `start_one`; table file types are one `TABLES` (classify.py); the upload step plans are built from the Pipeline page's step list; one owner-only `kept_secret`; the evals form's model defaults are those of a new `ModelSetup`. The key-gap message was already shared) repeat (C): `with_store` try/finally 25 times; a hand copy of `job_refused`; the key-gap message; retry /
   re-read routes; table suffixes, stage labels and model defaults written twice; secret-file creation twice.
 - [ ] A14 comments (C): `server.py` 1-3 and 1276, `uploads.py` 98 and 191, `auth.py` 3-4, `settings.py` 114.
 
@@ -608,7 +608,7 @@ reviewer, P = plausible (not fully verified).
   `InMemoryManifest`, `sync(force_full=)`, `IndexWriter.repair()`, three `UpdateReport` fields.
 - [x] P14 (fixed 2026-12-15: removed; tokens checked identical on 2,514 texts; `language` is kept, it is stored with every passage and in the index) dead (C): `AnalyzerConfig` and its never-passed plumbing; `judge_line(store)`; `on_file`'s second
   argument; `FileRecord.status`; three `TOKENS_PER_BYTE` entries; a `_delimiter` branch; P: `language` on chunks.
-- [ ] P15 repeat (C): CLI roots block 4 times; the manifest path rule 6 times; `ParseCache(...)` 5 times; "every
+- [x] P15 (fixed 2026-12-15: one `_roots` in the CLI, one `store_file` and `parse_cache_dir` (config.py), every document's details via `Manifest.docs()`. Kept: `legacy_tokenize`, which differs from `_word_tokens` on purpose: it matches documents indexed before version 2) repeat (C): CLI roots block 4 times; the manifest path rule 6 times; `ParseCache(...)` 5 times; "every
   document's meta" loops (a `Manifest.docs()` would be one query); `legacy_tokenize` = `_word_tokens`.
 - [ ] P16 comments (C): `sync.py` 46, `cli.py` 47 and 962, `chunker.py` 35, `classify.py` 1, `app.py` 264,
   `index/base.py` 64, `tables.py` 731.
@@ -639,7 +639,7 @@ reviewer, P = plausible (not fully verified).
   `title()`; `Turn(started=None)` and `final_event(started)`; `system_prompt(name)`; `first_chunk_ordinal` and
   `untrusted_content` sent to the model and read by nothing; `evidence` on source cards (old answers only);
   `Finding.line` / `preview` (tests only); four `AgentConfig` fields production never reads.
-- [ ] G14 repeat (C): the table tools' file lookup three times; the citation regex three times; `mcp_server`
+- [x] G14 (fixed 2026-12-15: one `_data_file` and `_table_opts` for the three table tools, one citation pattern (`sentences._CITE`), the MCP door offers `READ_TOOLS`) repeat (C): the table tools' file lookup three times; the citation regex three times; `mcp_server`
   lists the nine `READ_TOOLS` by hand (the earlier note "its own, smaller choice" was wrong).
 - [x] G15 (fixed 2026-12-15: `_doc_by_path` reads every document's details in one query; source cards split each passage once per answer (cached), quotes checked identical on 300 answers)waste (C): `_doc_by_path` reads every document's metadata on each path-taking tool call; source cards
   re-split each passage for every sentence.
@@ -673,7 +673,7 @@ reviewer, P = plausible (not fully verified).
   turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
   back to the first admin in two openers; a decimal for a whole-number option is cut silently.
 - [x] E9 (fixed 2026-12-15: one rule, `citable_answers`) (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
-- [ ] E10 (the two unreachable steps in `_work` were removed 2026-12-14; the merges are still open) `jobs.py`:
+- [ ] E10 (the two unreachable steps in `_work` were removed 2026-12-14; 2026-12-15: one busy check, one launch and one token check for the starters. Still open: merging the three stored-run starters, the two estimate builders and the two RAGAS readers, with the split of `jobs.py`) `jobs.py`:
   the sequential judge and citation steps were unreachable (`start()`
   resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;
   `check_permission` of the three starters is never passed; five copies each of the busy check, the launch tail
@@ -681,7 +681,7 @@ reviewer, P = plausible (not fully verified).
 - [x] E11 (fixed 2026-12-15: removed; the bootstrap and verdict numbers are named constants with the same values) dead (C): `ledger()` keys `runs` / `unpriced`, its wrapper and `now`; `recall@all`; `check_run`'s
   "returns a reason"; never-passed `compare(seed, resamples)` and `verdict(tolerance, min_gain_pct)`; fields the
   RAGAS parent never reads; small leftovers.
-- [ ] E12 repeat (C): `page_matches` / `page_exact`; four copies of "open the database and the account to run as";
+- [x] E12 (fixed 2026-12-15: `page_matches` and `page_exact` share `_page_hit`; one `is_answered`; one `judge_id` and `save_judgments` for the CLI and the Evals page; the two identical openers in agent_eval share `_open_as`. Kept: the RAGAS and judge openers, which differ (no policy set; the judge picks its own model)) repeat (C): `page_matches` / `page_exact`; four copies of "open the database and the account to run as";
   the "answered, no error" predicate six times; the judge-id and keep-earlier-verdict code in CLI and jobs.
 - [x] E13 (fixed 2026-12-15: the estimates read only each answer's usage numbers (`answer_costs`), checked identical on 14 estimates; `run(id)` and `qset(name)` read one row; RAGAS builds text only for the passages the answers were given)waste (C): whole answer records of 12 runs decoded per estimate request (on every form change);
   `run(id)` and `qset(name)` decode every row to find one; RAGAS loads every passage of every file.
@@ -715,7 +715,7 @@ reviewer, P = plausible (not fully verified).
 - [x] Q13 (fixed 2026-12-15: removed; the saved parse check keeps the summary the panel reads, the command-line report keeps every page) dead (C): a no-op clamp and an always-true test in `plan`; `must_include` on judge drafts; `PageCheck.right`
   (= `kept`) and the stored per-page list nothing reads; `golden.Question.notes`, `recall_at(outcomes=)`;
   `qsets.split_of` re-export; `chunk_exp.build(email, check_permission)`; `ragas_draft` `max_passages`.
-- [ ] Q14 repeat (C): owner-instructions and "already written" blocks in both writers; `_pages` / `_refs`; dedupe
+- [x] Q14 (fixed 2026-12-15: `already_written`, `owner_note`, `band`, `_span` and `_free_id` shared; the text the model sees checked identical. Kept: how each writer cleans the owner's instructions (one keeps line breaks), the RAGAS writer's own estimate band, and the two retry policies (see Q15)) repeat (C): owner-instructions and "already written" blocks in both writers; `_pages` / `_refs`; dedupe
   and id code in `collect` / `from_ragas`; the estimate band three times; two retry policies.
 - [x] Q15 (fixed 2026-12-15: the trace prepares each document's text once per run (cached); `qset(name)` reads one row. Left: `plan()` re-runs are quick and each uses a new seed; the job-level retry on top of the call's own retries is a decision: removing it saves repeat calls when a provider is down over a minute, but a batch of questions would then be dropped (a test guarantees it is not); table drafting runs k+2 queries by design, to keep k after the checks) waste (C): the trace rebuilds each document's text for every question; drafting retries a whole job on
   top of the model call's own three retries (up to 12 attempts); `plan()` runs up to 7 times per draft; every

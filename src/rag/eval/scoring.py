@@ -99,27 +99,26 @@ def page_matches(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> b
     """Cited page overlap: does any cited source's page range include an expected page (and file, if the question
     names one)? Loose: a source covering pages 1-40 counts for page 14. See `page_exact` for the strict check. With
     pages per file (an answer from several files), every file needs such a citation."""
-    if question.page_refs:
-        refs = [(n, set(p)) for n, p in question.page_refs if p]
-        return all(any(want & set(range(a, b + 1)) for a, b in _cited_spans(question, sources, [n]))
-                   for n, want in refs) if refs else None
-    if not question.pages:
-        return None
-    want = set(question.pages)
-    return any(want & set(range(a, b + 1)) for a, b in _cited_spans(question, sources))
+    return _page_hit(question, sources, float("inf"))
 
 
 def page_exact(question: EvalQuestion, sources: Sequence[dict[str, Any]]) -> bool | None:
     """Citation accuracy (strict): a cited source spans at most MAX_CITED_PAGES pages and includes an expected page.
     None when the question expects no page. With pages per file, every file needs such a citation."""
+    return _page_hit(question, sources, MAX_CITED_PAGES)
+
+
+def _page_hit(question: EvalQuestion, sources: Sequence[dict[str, Any]], widest: float) -> bool | None:
+    """Does a cited source spanning at most `widest` pages include an expected page? With pages per file, every file
+    needs one. None when the question expects no page."""
+    def hit(want: set[int], names: Sequence[str] | None = None) -> bool:
+        return any(b - a + 1 <= widest and want & set(range(a, b + 1))
+                   for a, b in _cited_spans(question, sources, names))
+
     if question.page_refs:
         refs = [(n, set(p)) for n, p in question.page_refs if p]
-        return all(any(b - a + 1 <= MAX_CITED_PAGES and want & set(range(a, b + 1))
-                       for a, b in _cited_spans(question, sources, [n])) for n, want in refs) if refs else None
-    if not question.pages:
-        return None
-    want = set(question.pages)
-    return any(b - a + 1 <= MAX_CITED_PAGES and want & set(range(a, b + 1)) for a, b in _cited_spans(question, sources))
+        return all(hit(want, [n]) for n, want in refs) if refs else None
+    return hit(set(question.pages)) if question.pages else None
 
 
 def never_found(question: EvalQuestion, answer: str) -> tuple[str, ...]:

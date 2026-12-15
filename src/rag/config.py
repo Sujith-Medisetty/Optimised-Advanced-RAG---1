@@ -186,5 +186,15 @@ class Settings(BaseSettings):
     def _split_fallback(cls, v: object) -> object:
         return _split_csv_str(v) if isinstance(v, str) else v
 
+def store_file(s: Settings) -> Path:
+    """The manifest and embedding cache: STORE_PATH, else <DATA_DIR>/store.sqlite."""
+    return s.store_path or s.data_dir / "store.sqlite"
+
+
+def parse_cache_dir(s: Settings) -> Path:
+    """Parsed Markdown per file (a re-read or a retry skips the paid parser)."""
+    return s.data_dir / "parse_cache"
+
+
 def load_settings() -> Settings:
     return Settings()
