@@ -1271,7 +1271,9 @@ Every search already keeps five ranked lists, so **one search measures every sta
 
 A run also shows **what reranking adds** (Hit@1 and MRR, reranked vs not), the numbers by question group, the questions
 not found with their rank in every list, and a table of "not found" thresholds on the best rerank score, from the
-not-in-the-document questions. In Results a search-only run shows Hit@1 and MRR instead of accuracy.
+not-in-the-document questions. In Results a search-only run shows Hit@1 and MRR instead of accuracy. Each record
+also keeps the reranker's score of every passage in its pool (since 2026-12-15), so a cut on the scores (how many
+passages to give) can be tried on a stored run without searching again.
 
 #### Comparing settings
 

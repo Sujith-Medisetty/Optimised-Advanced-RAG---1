@@ -298,3 +298,14 @@ def test_two_search_runs_are_compared_by_rank_not_by_time_or_answers() -> None:
     down = compare_search(run({q: 1 for q in qs}, 1), run({q: None for q in qs}, 1))
     assert down is not None and down["verdict"]["kind"] == "reject" and down["lists"]["returned"]["not_found"] == [0, 8]
     assert compare_search([], run(qs, 1)) is None, "not two search-only runs"
+
+
+def test_search_records_keep_the_rerankers_scores_in_pool_order() -> None:
+    debug = {"returned": ["b"], "fused": ["a", "b", "c"], "reranked": [("b", 0.912345), ("a", 0.3)]}
+    assert retrieval.scores_of(debug) == [0.9123, 0.3], "rounded, in the reranked list's order"
+    assert retrieval.lists_of(debug)["reranked"][:2] == ["b", "a"], "the scores line up with this list"
+    assert retrieval.scores_of({"fused": ["a"]}) == [], "no reranker: no scores"
+    rec = retrieval.search_record(Evidence("quote", groups=(frozenset({"b"}),)), retrieval.lists_of(debug), 0.9123,
+                                  False, retrieval.scores_of(debug))
+    assert rec["scores"] == [0.9123, 0.3] and rec["ranks"]["reranked"]["first"] == 1
+    assert "scores" not in retrieval.search_record(Evidence("none"), {}, None, False), "nothing kept when none"

@@ -550,7 +550,7 @@ def search_record_of(q: EvalQuestion, repeat: int, ans: Answer, seconds: float, 
         return AnswerRecord(**base, verdict="error", error=(ans.error or "the search did not run")[:300])
     lists: dict[str, list[str]] = got["lists"]
     ev = locate(q, docs) if q.kind != "abstain" else Evidence("none", note="not-in-the-document question")
-    rec = retrieval.search_record(ev, lists, got.get("best"), q.kind == "abstain")
+    rec = retrieval.search_record(ev, lists, got.get("best"), q.kind == "abstain", got.get("scores") or ())
     if u.get("warning"):
         rec["warning"] = u["warning"]
     ranks = rec.get("ranks")
@@ -627,7 +627,7 @@ def open_search(settings: Settings, email: str | None = None, overrides: dict[st
         error = "; ".join(f"{k.split('_')[0]} failed, the search went on without it"
                           for k in ("embed_error", "rerank_error") if k in debug)
         # the ranked lists travel in the usage record: they are what this "answer" is
-        used["search"] = {"lists": retrieval.lists_of(debug), "best": best}
+        used["search"] = {"lists": retrieval.lists_of(debug), "best": best, "scores": retrieval.scores_of(debug)}
         if error:
             used["warning"] = error
         return Answer("", [], used, "")

@@ -65,6 +65,12 @@ def lists_of(debug: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+def scores_of(debug: dict[str, Any]) -> list[float]:
+    """The reranker's score of each passage in its pool, in the order of the "reranked" list (empty without a
+    reranker): kept so a cut on the scores (how many passages to give) can be tried on a stored run."""
+    return [round(float(s), 4) for _, s in debug.get("reranked") or []]
+
+
 def rank_one(groups: Sequence[frozenset[str]], ranked: Sequence[str]) -> dict[str, Any]:
     """Where the right passages sit in one ranked list: the first right rank, each piece's first rank, and the
     positions of right passages (all 1-based)."""
@@ -75,11 +81,13 @@ def rank_one(groups: Sequence[frozenset[str]], ranked: Sequence[str]) -> dict[st
 
 
 def search_record(ev: Evidence, lists: dict[str, list[str]], best_score: float | None,
-                  abstain: bool) -> dict[str, Any]:
-    """What a search-only answer stores: per list, where the right passages ranked."""
+                  abstain: bool, scores: Sequence[float] = ()) -> dict[str, Any]:
+    """What a search-only answer stores: per list, where the right passages ranked, and the reranker's scores."""
     rec: dict[str, Any] = {"version": METRICS_VERSION, "method": ev.method, "best_score": best_score,
                            "abstain": abstain, "pieces": len(ev.groups), "labels": list(ev.labels),
                            "parsed": ev.parsed, "note": ev.note}
+    if scores:
+        rec["scores"] = list(scores)
     if not abstain and ev.groups:
         rec["ranks"] = {name: rank_one(ev.groups, lists.get(name, [])) for name in LISTS}
     return rec
