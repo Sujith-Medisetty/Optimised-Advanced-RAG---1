@@ -4,7 +4,7 @@ The vector index holds searchable copies; the manifest says which chunks SHOULD 
 their fingerprints. `commit` replaces a document's chunk list in one transaction (the atomic version swap), so
 a crash can never leave the manifest half-updated; the index is reconciled against it.
 
-Implementations: InMemoryManifest (tests), SqliteManifest (durable, single file, local use). A Postgres
+Implementations: SqliteManifest (durable, single file, local use; tests/reference.py has an in-memory one). A Postgres
 implementation follows the same protocol for production (see migrations/001_init.sql).
 """
 
@@ -75,60 +75,6 @@ class Manifest(Protocol):
     def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
         """Drop these keys (None: all) of one document (None: of every document)."""
         ...
-
-
-class InMemoryManifest:
-    def __init__(self) -> None:
-        self._docs: dict[str, tuple[DocMeta, int]] = {}
-        self._chunks: dict[str, list[StoredChunk]] = {}
-        self._dirty: set[str] = set()
-        self._staged: dict[str, set[str]] = {}
-
-    def stage(self, doc_id: str, keys: Iterable[str]) -> None:
-        self._staged.setdefault(doc_id, set()).update(keys)
-
-    def staged(self, doc_id: str | None = None) -> set[str]:
-        if doc_id is not None:
-            return set(self._staged.get(doc_id, ()))
-        return {k for ks in self._staged.values() for k in ks}
-
-    def unstage(self, doc_id: str | None = None, keys: Iterable[str] | None = None) -> None:
-        for d in [doc_id] if doc_id is not None else list(self._staged):
-            if keys is None:
-                self._staged.pop(d, None)
-            elif d in self._staged:
-                self._staged[d] -= set(keys)
-
-    def mark_dirty(self, doc_id: str) -> None:
-        self._dirty.add(doc_id)
-
-    def is_dirty(self, doc_id: str) -> bool:
-        return doc_id in self._dirty
-
-    def get_doc(self, doc_id: str) -> tuple[DocMeta, int] | None:
-        return self._docs.get(doc_id)
-
-    def chunks(self, doc_id: str) -> list[StoredChunk]:
-        return list(self._chunks.get(doc_id, []))
-
-    def saved(self, pairs: Sequence[tuple[str, str]]) -> set[str]:
-        ids = {d: {c.chunk_id for c in self._chunks.get(d, [])} for d in {d for d, _ in pairs}}
-        return {c for d, c in pairs if c in ids[d]}
-
-    def commit(self, meta: DocMeta, chunks: list[StoredChunk]) -> int:
-        version = (self._docs[meta.doc_id][1] if meta.doc_id in self._docs else 0) + 1
-        self._docs[meta.doc_id] = (meta, version)
-        self._chunks[meta.doc_id] = list(chunks)
-        self._dirty.discard(meta.doc_id)
-        return version
-
-    def remove(self, doc_id: str) -> list[StoredChunk]:
-        self._docs.pop(doc_id, None)
-        self._dirty.discard(doc_id)
-        return self._chunks.pop(doc_id, [])
-
-    def doc_ids(self) -> list[str]:
-        return sorted(self._docs)
 
 
 def _chunk_to_json(c: StoredChunk) -> str:

@@ -1848,7 +1848,8 @@ below are PDFs only.
 - **When it runs:** automatically after every PDF, Word, PowerPoint or HTML file is read (in the background, so the next file does not wait); for a
   file read before this existed, the first time its panel is opened.
 - **Where it is kept:** beside the cached parse (`data/parse_cache/…/<key>.check`), so deleting or replacing the file
-  deletes it too. Only people who can see the file can see its check.
+  deletes it too. Only people who can see the file can see its check. The saved check holds the summary the panel
+  shows; the command-line report below also lists every page.
 - **Command line:** `rag parse-check [NAME…]` checks every shared document (`--private` adds personal ones) and saves a
   report to `data/reports/parse-check-<time>.json`.
 

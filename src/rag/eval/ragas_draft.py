@@ -160,7 +160,7 @@ def samples_of(testset: Any) -> list[dict[str, Any]]:
 
 
 def run(args: dict[str, Any]) -> int:
-    """`args`: data_dir, email, pieces [{text, file, section, page_start, page_end}], n, max_passages,
+    """`args`: data_dir, email, pieces [{text, file, section, page_start, page_end}], n,
     check_permission. Prints {"type": "sample", ...} for each question written, progress with tokens, then done."""
     from langchain_core.documents import Document
     from ragas.run_config import RunConfig
@@ -171,7 +171,7 @@ def run(args: dict[str, Any]) -> int:
     from rag.eval.live_judge import open_judge
 
     settings = Settings(data_dir=Path(args["data_dir"]))
-    chosen = pick(args.get("pieces") or [], int(args.get("max_passages") or MAX_PASSAGES))
+    chosen = pick(args.get("pieces") or [], MAX_PASSAGES)
     if len(chosen) < 2:
         emit(type="error", kind="other", text="the chosen files have too little text for RAGAS (it needs at least "
                                               "two passages of a few sentences)")

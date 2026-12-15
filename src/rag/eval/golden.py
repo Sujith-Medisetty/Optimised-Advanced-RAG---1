@@ -40,7 +40,6 @@ class Question:
     type: str  # single-fact | paraphrase | exact-identifier | version | multi-source | conflict | unanswerable
     expected: tuple[Evidence, ...] = ()
     filter: dict[str, Any] = field(default_factory=dict)
-    notes: str = ""
 
     @property
     def answerable(self) -> bool:
@@ -53,7 +52,7 @@ def load_golden(path: str | Path) -> list[Question]:
         Question(
             id=q["id"], question=q["question"], type=q["type"],
             expected=tuple(Evidence(e["path"], e["evidence"]) for e in q.get("expected", [])),
-            filter=q.get("filter", {}), notes=q.get("notes", ""),
+            filter=q.get("filter", {}),
         )
         for q in raw["questions"]
     ]
@@ -96,8 +95,8 @@ class EvalReport:
     def _answerable(self) -> list[QuestionOutcome]:
         return [o for o in self.outcomes if o.question.answerable]
 
-    def recall_at(self, k: int, outcomes: Sequence[QuestionOutcome] | None = None) -> float:
-        pool = list(outcomes if outcomes is not None else self._answerable())
+    def recall_at(self, k: int) -> float:
+        pool = self._answerable()
         return sum(o.coverage[k] for o in pool) / len(pool) if pool else 0.0
 
     def hit_at(self, k: int, outcomes: Sequence[QuestionOutcome] | None = None) -> float:

@@ -529,7 +529,7 @@ class Agent:
             log.exception("the agent run failed")  # the person sees a short message; the traceback stays in the log
             yield {"type": "error", "message": explain_error(exc, host), "usage": turn.spent()}
             return
-        yield turn.final_event(started)
+        yield turn.final_event()
 
     def _no_model(self, started: float) -> Iterator[dict[str, Any]]:
         """Without a language model there is no agent to decide anything, so nothing is searched or guessed."""
@@ -580,9 +580,9 @@ class Turn:
 
     def __init__(self, agent: Agent, model: BaseChatModel, opts: RunOptions, host: str, *, question: str,
                  history: list[dict[str, Any]], tools: Tools, refs: Refs, files: FileTools | None,
-                 creds: Mapping[str, str] | None, memory: str, started: float | None = None) -> None:
+                 creds: Mapping[str, str] | None, memory: str, started: float) -> None:
         self.agent, self.cfg, self.model, self.opts, self.host = agent, agent.cfg, model, opts, host
-        self.started = time.monotonic() if started is None else started
+        self.started = started
         self.first_words_ms: int | None = None  # when the first words a reader sees appeared (not hidden thinking)
         self.lookups_closed = False  # the model was told to answer with what it had (either limit was reached)
         self.question, self.history, self.tools, self.refs, self.files = question, history, tools, refs, files
@@ -740,10 +740,10 @@ class Turn:
         write = get_stream_writer()
         made, used = state["calls_made"], state["tool_chars"]
         asked = list(getattr(state["messages"][-1], "tool_calls", []))
-        full = used >= MAX_TURN_TOOL_CHARS  # the space for lookups is already spent: nothing in this step runs
-        calls: list[ToolCall | None] = []  # None: over a limit, not run
+        # the model is offered tools only while both limits allow (call_model), so this step starts within them
+        calls: list[ToolCall | None] = []  # None: over the number of lookups, not run
         for tc in asked:
-            if full or made + sum(c is not None for c in calls) >= self.opts.max_tool_calls:
+            if made + sum(c is not None for c in calls) >= self.opts.max_tool_calls:
                 calls.append(None)
                 continue
             calls.append(ToolCall(tc["id"] or f"call_{made + len(calls) + 1}", tc["name"], dict(tc["args"])))
@@ -778,7 +778,7 @@ class Turn:
                 result, failed, ms, trace = next(got) if together else fetch(planned)
             if planned is None or spent:
                 # every call still needs a reply, or the provider refuses the next request
-                refused = BUDGET_SPENT if full or planned is not None else LIMIT_REACHED
+                refused = BUDGET_SPENT if planned is not None else LIMIT_REACHED
                 out.append(ToolMessage(json.dumps({"error": refused}),
                                        tool_call_id=(planned.id if planned else asked[i]["id"]) or f"call_skip_{i}",
                                        status="error"))
@@ -810,7 +810,7 @@ class Turn:
     def after_model(self, state: GraphState) -> str:
         last = state["messages"][-1]
         asks = isinstance(last, AIMessage) and bool(last.tool_calls)
-        return "tools" if asks and state["calls_made"] < self.opts.max_tool_calls else END
+        return "tools" if asks else END  # tool calls are kept only while the limits allow them (call_model)
 
     # -------------------------------------------------------------------------------- graph
     def graph(self) -> Any:
@@ -890,7 +890,7 @@ class Turn:
                 "model_calls": sum(1 for e in self.timeline if e["kind"] == "model"),
                 "tool_calls": sum(1 for e in self.timeline if e["kind"] == "tool")}
 
-    def final_event(self, started: float) -> dict[str, Any]:
+    def final_event(self) -> dict[str, Any]:
         """The answer with its references numbered 1, 2, 3, the evidence for each, and what the turn cost. With
         check_citations, each sentence first keeps only the citations that back it (checked_text)."""
         raw = self.checked_text() if self.cfg.check_citations else self.text
@@ -901,7 +901,7 @@ class Turn:
         except Exception:  # extras of the source cards only: a failure there must not lose an answer already written
             log.exception("could not attach the evidence to the source cards")
         timeline = self.timeline
-        total_ms = int((time.monotonic() - started) * 1000)
+        total_ms = int((time.monotonic() - self.started) * 1000)
         usage: dict[str, Any] = {**self.totals, "tool_calls": sum(1 for e in timeline if e["kind"] == "tool"),
                                  "seconds": round(total_ms / 1000, 2), "total_ms": total_ms,
                                  "model_ms": sum(e["ms"] for e in timeline if e["kind"] == "model"),

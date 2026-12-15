@@ -16,11 +16,11 @@ from rag.index.qdrant_index import QdrantIndex
 from rag.index.text import SparseEncoder
 from rag.ingest.chunker import ChunkerConfig
 from rag.ingest.pipeline import IngestConfig, chunk_markdown
-from rag.ingest.sync import EmbeddingCache
 from rag.ingest.writer import IndexWriter, chunk_payload
 from rag.search.rerank import LexicalReranker
 from rag.search.searcher import SearchConfig, Searcher
-from rag.store.manifest import DocMeta, InMemoryManifest, Manifest, SqliteStore
+from rag.store.manifest import DocMeta, Manifest, SqliteStore
+from reference import EmbeddingCache, InMemoryManifest
 
 DIM = 96
 CFG = IngestConfig(chunker=ChunkerConfig(target_tokens=60, max_tokens=120, min_tokens=20))

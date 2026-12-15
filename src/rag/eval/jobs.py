@@ -148,27 +148,21 @@ def forget_run(store: AdminStore, run_id: str) -> None:
     store.delete_run(run_id)
 
 
-def ledger(store: AdminStore, now: float | None = None) -> dict[str, Any]:
-    """Spend today, from the stored answers and the recorded judge and drafting calls (never an estimate). Only
-    today's runs are read: this is asked before every job starts."""
-    now = time.time() if now is None else now
-    midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    today: dict[str, Any] = {"tokens": 0, "usd": 0.0, "runs": 0, "unpriced": 0}
+def ledger(store: AdminStore) -> dict[str, Any]:
+    """Spend today ({tokens, usd}), from the stored answers and the recorded judge and drafting calls (never an
+    estimate). Only today's runs are read: this is asked before every job starts. Unpriced spend adds no dollars."""
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    today: dict[str, Any] = {"tokens": 0, "usd": 0.0}
     for run in store.runs():
         if run["created"] < midnight:
             continue
         spent = spend_of(store.answers(run["id"]))
-        today["runs"] += 1
         today["tokens"] += spent["tokens"]
-        if spent["usd"] is None:
-            today["unpriced"] += 1
-        else:
-            today["usd"] += spent["usd"]
+        today["usd"] += spent["usd"] or 0.0
     for row in store.spends(midnight):  # the judge and question drafting
         today["tokens"] += row["tokens"]
-        if row["usd"] is not None:
-            today["usd"] += row["usd"]
-    return {"today": today}
+        today["usd"] += row["usd"] or 0.0
+    return today
 
 
 # ------------------------------------------------------------------------------------------------ estimate
@@ -715,7 +709,7 @@ class EvalJobs:
                     add_ragas_estimate(est, store, ragas_answers(documents, req.repeats))
                 if req.citations:
                     add_citation_estimate(est, store, citation_answers(documents, req.repeats))
-                day = ledger(store)["today"]
+                day = ledger(store)
                 if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                     raise JobError(f"This would use about {est['tokens']['mid']:,} model tokens, over your "
                                    f"limit of {int(lim['per_run_tokens']):,} per run. Choose fewer questions or "
@@ -989,7 +983,7 @@ class EvalJobs:
             try:
                 # drafting is paid with the same key: it counts against the same per-run and daily token limits
                 lim = limits(store)
-                day = ledger(store)["today"]
+                day = ledger(store)
                 if est_tokens and over(lim["per_day_tokens"], day["tokens"] + est_tokens):
                     raise JobError("This would go over today's token limit "
                                    f"({int(lim['per_day_tokens']):,}). Ask for fewer questions or raise the limit.",
@@ -1268,7 +1262,7 @@ class EvalJobs:
                 tokens = n * ragas_tokens_per_answer(store)
                 if over(lim["per_run_tokens"], tokens):
                     raise JobError(f"That is about {tokens:,} tokens, over the per-run token limit.", "limit")
-                day = ledger(store)["today"]
+                day = ledger(store)
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
                 state = JobState(id=_job_id(), kind="ragas", label=f"RAGAS {run['label']}",
@@ -1409,7 +1403,7 @@ class EvalJobs:
                 tokens = n * citation_tokens_per_answer(store)
                 if over(lim["per_run_tokens"], tokens):
                     raise JobError("That is over the per-run token limit.", "limit")
-                day = ledger(store)["today"]
+                day = ledger(store)
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
                 state = JobState(id=_job_id(), kind="citations",
@@ -1464,7 +1458,7 @@ class EvalJobs:
                 tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
                 if over(lim["per_run_tokens"], tokens):
                     raise JobError("That is over the per-run token limit.", "limit")
-                day = ledger(store)["today"]
+                day = ledger(store)
                 if over(lim["per_day_tokens"], day["tokens"] + tokens):
                     raise JobError("That would go over today's token limit.", "limit")
                 state = JobState(id=_job_id(), kind="judge", label=f"Judge {run['label']}",

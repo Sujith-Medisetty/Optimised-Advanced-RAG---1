@@ -128,14 +128,12 @@ def _encoding(path: Path) -> str:
     return "utf-8-sig"
 
 
-def _delimiter(path: Path, encoding: str | None = None) -> str:
+def _delimiter(path: Path, encoding: str) -> str:
     """Tab for .tsv. For .csv, the separator that splits the first rows into the same number (2 or more) of cells:
     a comma, or a semicolon (the usual in much of Europe), a tab or a bar."""
     if path.suffix.lower() == ".tsv":
         return "\t"
     with path.open("rb") as f:
-        if encoding is None:
-            encoding = _encoding(path) if path.stat().st_size <= BIG_FILE_BYTES else "latin-1"
         head = f.read(65_536).decode(encoding, errors="replace")
     best, width = ",", 1
     for d in _DELIMITERS:
@@ -507,7 +505,7 @@ def build_big(path: Path, scrub: bool, dest: Path) -> dict[str, Any]:
     if not header:
         raise ValueError("the table is empty")
     cols = _clean_columns(header)
-    delim = _delimiter(path)
+    delim = _delimiter(path, "latin-1")  # a big file is never decoded whole to tell its encoding
     names = "[" + ", ".join(_lit(c) for c in cols) + "]"
     named = ", ".join(f'"{c}"' for c in cols)  # a row with extra cells must not add columns to the sample
     # Attempts, cheapest first. The fast parallel strict reader handles quoted line breaks in cells. A file with ragged

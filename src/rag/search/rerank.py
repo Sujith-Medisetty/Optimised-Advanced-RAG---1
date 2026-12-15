@@ -18,7 +18,7 @@ from typing import Any, Protocol
 import httpx
 
 from rag import credentials, usage
-from rag.index.text import AnalyzerConfig, tokenize
+from rag.index.text import tokenize
 from rag.interfaces import EmbeddingError
 from rag.net import request_with_retries
 
@@ -36,16 +36,13 @@ class Reranker(Protocol):
 class LexicalReranker:
     model = "lexical"
 
-    def __init__(self, analyzer: AnalyzerConfig | None = None) -> None:
-        self._cfg = analyzer or AnalyzerConfig()
-
     def rerank(self, query: str, candidates: Sequence[str], top_n: int) -> list[tuple[int, float]]:
-        q = tokenize(query, self._cfg)
+        q = tokenize(query)
         qset = set(q)
         qbigrams = set(zip(q, q[1:], strict=False))
         scored: list[tuple[int, float]] = []
         for i, text in enumerate(candidates):
-            toks = tokenize(text, self._cfg)
+            toks = tokenize(text)
             tset = set(toks)
             coverage = len(qset & tset) / len(qset) if qset else 0.0
             bigrams = set(zip(toks, toks[1:], strict=False))

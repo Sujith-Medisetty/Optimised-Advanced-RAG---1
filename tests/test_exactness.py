@@ -18,7 +18,7 @@ from helpers import FakeEmbedder, scale
 from rag.ingest.chunker import ChunkerConfig
 from rag.ingest.hashing import embedding_key, identity_hash
 from rag.ingest.pipeline import IngestConfig, chunk_markdown
-from rag.ingest.sync import EmbeddingCache, InMemoryIndex, rebuild_document, sync_document
+from reference import EmbeddingCache, InMemoryIndex, rebuild_document, sync_document
 
 CFG = IngestConfig(chunker=ChunkerConfig(target_tokens=60, max_tokens=120, min_tokens=20))
 TITLE = "Doc"

@@ -58,7 +58,7 @@ def test_excluded_media_is_metadata_only(tmp_path: Path) -> None:
     root = _make(tmp_path)
     _, records = build_report([root])
     png = next(r for r in records if r.ext == ".png")
-    assert png.status == "metadata_only" and png.est_tokens == 0
+    assert png.kind == "excluded" and png.est_tokens == 0, "listed only: never read, never costed"
 
 
 def test_ragignore_respected(tmp_path: Path) -> None:

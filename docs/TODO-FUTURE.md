@@ -543,7 +543,7 @@ reviewer, P = plausible (not fully verified).
 - [x] A8 (fixed 2026-12-15 with a test: one lock for the answer and Stop) (P) Stop or delete landing between the cancelled check and `add_message`: both texts stored / orphan row.
 - [x] A9 (fixed 2026-12-15 with a test: `uploads.force_read`) (P) A queued "Read again" loses its force flag at a restart.
 - [x] A10 (fixed 2026-12-14) (C) `_wipe` leaves an empty folder per deleted file.
-- [ ] A11 dead (C): `AppDB.settings(scope)`; `memory_events(message)`; never-passed `chat_limit_note(now)`,
+- [x] A11 (fixed 2026-12-15: all removed; the two "no-op" statements are kept, each still deletes something: the runs of the person's shared files, and strays left in their folder) dead (C): `AppDB.settings(scope)`; `memory_events(message)`; never-passed `chat_limit_note(now)`,
   `names(limit)`, `bad(status)`, `apply_workspace` fallback; `create_app(llm="auto")`; `UploadManager(creds=None)`,
   `replace(size)`; `delete_user` return value and two no-op statements; `compare_runs` "blockers" / "notes";
   `view["files"]` on every settings read; `questions[:500]`; a doubled `can_see`.
@@ -604,9 +604,9 @@ reviewer, P = plausible (not fully verified).
 - [ ] P12 waste (C): `_in_use()` decodes every chunk of the library per removed file (prune of M files = M scans);
   `in_place` list membership is quadratic; `_describe` keeps every numeric cell in memory; small tables read twice
   at upload; every table query reopens the workbook; two reads per cached vector; `touch` rewrites every chunk row.
-- [ ] P13 test-only code in `src` (C): `ingest/sync.py` reference implementation (about 120 lines),
+- [x] P13 (fixed 2026-12-15: the reference update and the in-memory manifest moved to tests/reference.py. Kept: `force_full`, `repair()` and the three report fields, through which the tests check the writer's re-index decisions) test-only code in `src` (C): `ingest/sync.py` reference implementation (about 120 lines),
   `InMemoryManifest`, `sync(force_full=)`, `IndexWriter.repair()`, three `UpdateReport` fields.
-- [ ] P14 dead (C): `AnalyzerConfig` and its never-passed plumbing; `judge_line(store)`; `on_file`'s second
+- [x] P14 (fixed 2026-12-15: removed; tokens checked identical on 2,514 texts; `language` is kept, it is stored with every passage and in the index) dead (C): `AnalyzerConfig` and its never-passed plumbing; `judge_line(store)`; `on_file`'s second
   argument; `FileRecord.status`; three `TOKENS_PER_BYTE` entries; a `_delimiter` branch; P: `language` on chunks.
 - [ ] P15 repeat (C): CLI roots block 4 times; the manifest path rule 6 times; `ParseCache(...)` 5 times; "every
   document's meta" loops (a `Manifest.docs()` would be one query); `legacy_tokenize` = `_word_tokens`.
@@ -635,7 +635,7 @@ reviewer, P = plausible (not fully verified).
 - [x] G10 (fixed 2026-12-14) (P) An error while building source cards replaces a streamed, paid answer with "Something went wrong".
 - [x] G11 (fixed 2026-12-14) (P) `out_of_lookups` is false when the size budget (not the count) ended the lookups.
 - [x] G12 (fixed 2026-12-15 with a test: `tools.as_shown`, shared with the chat) (C) Number masking and path hiding are not applied to MCP and `rag tool` callers.
-- [ ] G13 dead (C): `full` in `run_tools` and a condition at 809 can never be true; unreachable `else` in
+- [x] G13 (fixed 2026-12-15, no-key parts: `full`, the always-true limit check, the `title()` else, `started`, `system_prompt(name)`. Kept: `evidence` shows on answers saved earlier; the four `AgentConfig` fields are read when a model is forced (tests, load test). `first_chunk_ordinal` and `untrusted_content` reach the model: they go with PR1 in the paid prompt test) dead (C): `full` in `run_tools` and a condition at 809 can never be true; unreachable `else` in
   `title()`; `Turn(started=None)` and `final_event(started)`; `system_prompt(name)`; `first_chunk_ordinal` and
   `untrusted_content` sent to the model and read by nothing; `evidence` on source cards (old answers only);
   `Finding.line` / `preview` (tests only); four `AgentConfig` fields production never reads.
@@ -678,7 +678,7 @@ reviewer, P = plausible (not fully verified).
   resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;
   `check_permission` of the three starters is never passed; five copies each of the busy check, the launch tail
   and the token checks.
-- [ ] E11 dead (C): `ledger()` keys `runs` / `unpriced`, its wrapper and `now`; `recall@all`; `check_run`'s
+- [x] E11 (fixed 2026-12-15: removed; the bootstrap and verdict numbers are named constants with the same values) dead (C): `ledger()` keys `runs` / `unpriced`, its wrapper and `now`; `recall@all`; `check_run`'s
   "returns a reason"; never-passed `compare(seed, resamples)` and `verdict(tolerance, min_gain_pct)`; fields the
   RAGAS parent never reads; small leftovers.
 - [ ] E12 repeat (C): `page_matches` / `page_exact`; four copies of "open the database and the account to run as";
@@ -712,7 +712,7 @@ reviewer, P = plausible (not fully verified).
 - [x] Q11 (fixed 2026-12-15 with a test: every sample moves the bar) (C) RAGAS check progress bar stops short when a sample's passages are not found.
 - [x] Q12 (fixed 2026-12-15 with a test: kept and labelled not double-checked in all three, as Q1 chose) (C, decision) An unreadable check reply: our two writers keep the question unchecked; `check_ragas` drops
   it. The merge of the two writers (map ready: `first_pass` and `numbered` helpers) forces one rule.
-- [ ] Q13 dead (C): a no-op clamp and an always-true test in `plan`; `must_include` on judge drafts; `PageCheck.right`
+- [x] Q13 (fixed 2026-12-15: removed; the saved parse check keeps the summary the panel reads, the command-line report keeps every page) dead (C): a no-op clamp and an always-true test in `plan`; `must_include` on judge drafts; `PageCheck.right`
   (= `kept`) and the stored per-page list nothing reads; `golden.Question.notes`, `recall_at(outcomes=)`;
   `qsets.split_of` re-export; `chunk_exp.build(email, check_permission)`; `ragas_draft` `max_passages`.
 - [ ] Q14 repeat (C): owner-instructions and "already written" blocks in both writers; `_pages` / `_refs`; dedupe

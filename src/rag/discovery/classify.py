@@ -21,10 +21,7 @@ CONFIG_NAMES = {
 
 # Rough extractable-text yield (tokens per byte) for the discovery estimate.
 # Plain text ~ 1 token / 4 bytes. Binary containers hold far less text per byte.
-TOKENS_PER_BYTE = {
-    "code_python": 0.25,
-    "config": 0.25,
-    "code_other": 0.25,
+TOKENS_PER_BYTE = {  # only documents and tables are estimated: code and config files are never indexed
     "doc_text": 0.25,   # md, rst, txt, html, eml
     "doc_pdf": 0.05,
     "doc_office": 0.04,

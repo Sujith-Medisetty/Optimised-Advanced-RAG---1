@@ -138,7 +138,6 @@ class PageCheck:
     parse_words: int
     kept: int = 0  # page words found on this page of the parse
     moved: int = 0  # page words found only on the page before or after
-    right: int = 0  # parse words that are on the page
     numbers: int = 0
     numbers_kept: int = 0
     lost_numbers: list[str] = field(default_factory=list)
@@ -176,7 +175,7 @@ def check_page(page: int, layer_text: str, parse_md: str, neighbours: str = "", 
     order = 1 - Indel.normalized_distance([t for t in ref if t in common], [t for t in got if t in common])
     order = round(order, 3)
     return PageCheck(
-        page, len(ref), len(got), kept, sum(moved_c.values()), sum((got_c & ref_c).values()),
+        page, len(ref), len(got), kept, sum(moved_c.values()),
         len(nums), len(nums) - len(lost_nums), lost_nums,
         misreads(ref, got) if order >= WEAK_ORDER else [],  # a scrambled page (charts) cannot be aligned
         [h for h in heads if (w := tokens(clean_markdown(h))) and not set(w) <= on_page],
@@ -205,7 +204,8 @@ class DocCheck:
             "no_text_layer": [p.page for p in self.pages if not p.checkable],
             "word_recall": round(sum(p.kept + p.moved for p in checked) / ref, 4) if ref else None,
             "words_moved": sum(p.moved for p in checked),
-            "word_precision": round(sum(p.right for p in checked) / got, 4) if got else None,
+            # parse words that are on the page: the same overlap as `kept`, seen from the parse's side
+            "word_precision": round(sum(p.kept for p in checked) / got, 4) if got else None,
             "numbers": nums,
             "number_recall": round(sum(p.numbers_kept for p in checked) / nums, 4) if nums else None,
             "possible_misreads": [{"page": p.page, "file": a, "parse": b} for p in checked for a, b in p.misreads],
@@ -351,7 +351,7 @@ def run_and_store(cache: ParseCache, meta: DocMeta) -> dict[str, Any] | None:
         return None
     began = time.perf_counter()
     doc = check_document(path.name, path, parsed.markdown)
-    result = {**as_dict(doc), "version": CHECK_VERSION, "checked": time.time(),
+    result = {"summary": doc.summary(), "version": CHECK_VERSION, "checked": time.time(),  # the panel reads the summary
               "seconds": round(time.perf_counter() - began, 2),
               "parser": meta.parser}
     target = cache.check_path(meta.file_hash, meta.parser, meta.parser_version)

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from rag.eval.agent_metrics import is_table_question
-from rag.eval.questions import EvalQuestion, parse_set, split_of
+from rag.eval.questions import EvalQuestion, parse_set
 from rag.eval.results import AdminStore
 
 BUILT_IN_DIR = Path(__file__).resolve().parents[3] / "eval" / "sets"
@@ -117,5 +117,5 @@ def describe(store: AdminStore, name: str, ready_files: set[str], test_runs: int
 
 
 __all__ = ["all_sets", "built_in", "changed_files", "content_hash", "describe", "load", "questions_by_id", "set_hash",
-           "split_of", "table_question_ids",
+           "table_question_ids",
            "SMALL_SET"]

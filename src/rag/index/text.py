@@ -69,12 +69,13 @@ def stem(token: str) -> str:
     return token
 
 
-@dataclass(frozen=True)
-class AnalyzerConfig:
-    stemming: bool = True
-    drop_stopwords: bool = True
-    min_token_len: int = 2
-    max_token_len: int = 64
+# a token is kept when it is 2 to 64 characters long and not a stopword, and it is stemmed (the same everywhere: the
+# keyword vectors, the hashing embedder and the lexical reranker)
+MIN_TOKEN_LEN, MAX_TOKEN_LEN = 2, 64
+
+
+def _keep(tok: str) -> str | None:
+    return stem(tok) if MIN_TOKEN_LEN <= len(tok) <= MAX_TOKEN_LEN and tok not in STOPWORDS else None
 
 
 def _identifier_parts(word: str) -> list[str]:
@@ -93,47 +94,38 @@ def _cjk_tokens(run: str) -> list[str]:
     return [run] if len(run) == 1 else [run[i:i + 2] for i in range(len(run) - 1)]
 
 
-def _word_tokens(word: str, cfg: AnalyzerConfig) -> list[str]:
+def _word_tokens(word: str) -> list[str]:
     parts = _identifier_parts(word)
     candidates = [word.casefold()] if len(parts) > 1 or any(c in word for c in "_-.") else []
     candidates.extend(parts)
     if not candidates:
         candidates = [word.casefold()]
-    out: list[str] = []
-    for tok in candidates:
-        if not (cfg.min_token_len <= len(tok) <= cfg.max_token_len):
-            continue
-        if cfg.drop_stopwords and tok in STOPWORDS:
-            continue
-        out.append(stem(tok) if cfg.stemming else tok)
-    return out
+    return [t for t in map(_keep, candidates) if t is not None]
 
 
-def tokenize(text: str, cfg: AnalyzerConfig | None = None) -> list[str]:
+def tokenize(text: str) -> list[str]:
     """Lowercased tokens: each whole identifier (if it has parts) plus every part, stemmed. Letters and digits of every
     script count ("Müller", "Αθήνα", "Москва"); Chinese, Japanese and Korean runs give character bigrams. For ASCII
     text the tokens are exactly those of version 1, so stored English keyword vectors stay valid."""
-    cfg = cfg or AnalyzerConfig()
     if text.isascii():
-        return legacy_tokenize(text, cfg)
+        return legacy_tokenize(text)
     out: list[str] = []
     for m in _WORD.finditer(text):
         word = m.group(0)
         if not _CJK.search(word):
-            out.extend(_word_tokens(word, cfg))
+            out.extend(_word_tokens(word))
             continue
         for k, piece in enumerate(_CJK.split(word)):  # odd pieces are CJK runs, even pieces the text around them
             if k % 2:
                 out.extend(_cjk_tokens(piece))
             elif piece.strip("_-."):
-                out.extend(t for p in _WORD.findall(piece) for t in _word_tokens(p, cfg))
+                out.extend(t for p in _WORD.findall(piece) for t in _word_tokens(p))
     return out
 
 
-def legacy_tokenize(text: str, cfg: AnalyzerConfig | None = None) -> list[str]:
+def legacy_tokenize(text: str) -> list[str]:
     """The version 1 tokenizer (ASCII letters and digits only). Queries also use its tokens, so documents indexed
     before version 2 still match until they are rebuilt (`rag rebuild-keywords`)."""
-    cfg = cfg or AnalyzerConfig()
     out: list[str] = []
     for m in _LEGACY_WORD.finditer(text):
         word = m.group(0)
@@ -142,12 +134,7 @@ def legacy_tokenize(text: str, cfg: AnalyzerConfig | None = None) -> list[str]:
         candidates.extend(parts)
         if not candidates:
             candidates = [word.lower()]
-        for tok in candidates:
-            if not (cfg.min_token_len <= len(tok) <= cfg.max_token_len):
-                continue
-            if cfg.drop_stopwords and tok in STOPWORDS:
-                continue
-            out.append(stem(tok) if cfg.stemming else tok)
+        out.extend(t for t in map(_keep, candidates) if t is not None)
     return out
 
 
@@ -169,12 +156,11 @@ class SparseEncoder:
     """BM25-style term weights. Document side: tf saturation with length normalization. Query side: one
     unit weight per distinct term. IDF is applied by the search engine."""
 
-    def __init__(self, cfg: AnalyzerConfig | None = None, k1: float = 1.2, b: float = 0.75,
-                 avg_len: float = 110.0) -> None:
-        self.cfg, self.k1, self.b, self.avg_len = cfg or AnalyzerConfig(), k1, b, avg_len
+    def __init__(self, k1: float = 1.2, b: float = 0.75, avg_len: float = 110.0) -> None:
+        self.k1, self.b, self.avg_len = k1, b, avg_len
 
     def encode_document(self, text: str) -> SparseVector:
-        tokens = tokenize(text, self.cfg)
+        tokens = tokenize(text)
         if not tokens:
             return SparseVector((), ())
         length_norm = 1 - self.b + self.b * len(tokens) / self.avg_len
@@ -186,8 +172,8 @@ class SparseEncoder:
         return SparseVector(tuple(i for i, _ in items), tuple(round(v, 6) for _, v in items))
 
     def encode_query(self, text: str) -> SparseVector:
-        tokens = set(tokenize(text, self.cfg))
+        tokens = set(tokenize(text))
         if not text.isascii():  # also match documents whose keywords were stored by the version 1 tokenizer
-            tokens |= set(legacy_tokenize(text, self.cfg))
+            tokens |= set(legacy_tokenize(text))
         ids = sorted({term_id(t) for t in tokens})
         return SparseVector(tuple(ids), tuple(1.0 for _ in ids))

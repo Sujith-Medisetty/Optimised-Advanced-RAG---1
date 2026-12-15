@@ -213,7 +213,6 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
         # runs past the end (a half-step shift left the start out and piled the overflow on the last passage)
         start = opts.seed % max(1, len(units) // n)
         slots = [min(len(units) - 1, int(i * len(units) / n) + start) for i in range(n)]
-    slots = [min(s, len(units) - 1) for s in slots]
     # 2. what kind of question each slot is
     per_kind = largest_remainder(len(slots), [SHARES[k] for k in kinds])
     kind_slots = [k for k, c in zip(kinds, per_kind, strict=True) for _ in range(c)]
@@ -224,12 +223,10 @@ def plan(units: Sequence[Unit], opts: Options) -> tuple[list[Job], list[str]]:
     jobs_by: dict[tuple[tuple[int, ...], str], int] = {}
     for idx, kind in zip(slots, kind_slots, strict=True):
         key: tuple[int, ...] = (idx,)
-        if pairs > 0 and kind != "abstain" and len(units) >= 2:
+        if pairs > 0 and kind != "abstain" and len(units) >= 2:  # with 2+ units a partner is always another unit
             partners = partners if partners is not None else _partners(units)
-            other = partners[idx]
-            if other != idx:
-                key = (idx, other)
-                pairs -= 1
+            key = (idx, partners[idx])
+            pairs -= 1
         jobs_by[(key, kind)] = jobs_by.get((key, kind), 0) + 1
     jobs: list[Job] = []
     for (key, kind), count in jobs_by.items():
@@ -740,7 +737,6 @@ def finalize(raw: dict[str, Any], kind: str, job: Job, qid: str, opts: Options) 
     elif kind == "judge":
         base["rubric"] = [str(p)[:300] for p in _as_list(raw.get("rubric"))][:6]
         base["mistakes"] = [str(p)[:300] for p in _as_list(raw.get("mistakes"))][:4]
-        base["must_include"] = _groups(raw)
         # a long rubric is passed at all points but one (with no listed mistake made): one point said in other words,
         # or a side result left out, must not fail an answer that is otherwise right
         if len(base["rubric"]) >= 4:

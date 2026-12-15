@@ -558,7 +558,7 @@ def _safe_prepare(app: App, rec: FileRecord, versions: dict[str, str],
 
 
 # ------------------------------------------------------------------------------------- apply
-def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str, str], None] | None,
+def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str], None] | None,
           trace: StageTrace | None = None) -> None:
     if isinstance(p, Failed):
         run.failed.append((str(p.path), p.error))
@@ -583,7 +583,7 @@ def apply(app: App, p: Prepared | Failed, run: IndexRun, on_file: Callable[[str,
         run.secrets_redacted += p.redacted
         run.indexed += 1
         if on_file:
-            on_file(str(p.path), "indexed")
+            on_file(str(p.path))  # each file indexed
 
 
 # ----------------------------------------------------------------------------------- driver
@@ -591,7 +591,7 @@ def index_paths(
     app: App,
     roots: Iterable[Path],
     prune: bool = False,
-    on_file: Callable[[str, str], None] | None = None,
+    on_file: Callable[[str], None] | None = None,
     workers: int | None = None,
     owner_id: str = "",
 ) -> IndexRun:

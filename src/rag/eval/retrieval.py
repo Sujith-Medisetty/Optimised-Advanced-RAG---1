@@ -20,7 +20,6 @@ Metrics (over the questions whose evidence could be placed):
   MRR          mean of 1 / rank of the first right passage (0 when not found)
   nDCG@10      rank-discounted gain, one unit per piece (ideal: every piece in the first places)
   precision@5  share of the top 5 that are right passages (low by nature when a question has one piece)
-  recall@all   share of a question's pieces found anywhere in the list
   complete     share of questions with EVERY piece somewhere in the list: for "returned", every passage the answer
                needs reached the assistant (the measure for questions whose pieces sit far apart)
 
@@ -132,7 +131,6 @@ def metrics(ranks: Iterable[dict[str, Any]]) -> dict[str, Any]:
     out["mrr"] = statistics.fmean(_rr(r) for r in rs)
     out[f"ndcg@{NDCG_K}"] = statistics.fmean(_ndcg(r) for r in rs)
     out[f"precision@{PRECISION_K}"] = statistics.fmean(_precision(r) for r in rs)
-    out["recall@all"] = statistics.fmean(_recall(r, KEEP_RANKS) for r in rs)
     out["complete"] = statistics.fmean(1.0 if r["pieces"] and all(p is not None for p in r["pieces"]) else 0.0
                                        for r in rs)
     out["not_found"] = sum(1 for r in rs if r["first"] is None)

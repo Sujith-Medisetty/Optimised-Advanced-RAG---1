@@ -455,7 +455,7 @@ def compare_runs(store: AdminStore, before: str, after: str) -> dict[str, Any] |
             "after": {"run": b, "summary": summarize(rb), "judge": judge_status(store, jb), "params": pb_,
                       "spend": spend_of(rb)},
             "comparison": cmp, "verdict": {"kind": kind, "why": why}, "changed": changed, "groups": groups,
-            "same_judge": ja == jb, "warnings": [*blockers, *notes], "blockers": blockers, "notes": notes,
+            "same_judge": ja == jb, "warnings": [*blockers, *notes],
             "setup_differences": diff, "ragas": compare_ragas(store, before, after), "search": search}
 
 

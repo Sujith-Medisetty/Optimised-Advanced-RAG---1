@@ -378,7 +378,7 @@ def run(args: dict[str, Any]) -> int:
     run_id = str(args["run_id"])
     meta = store.run(run_id)
     if meta is None:
-        emit(type="error", kind="other", text="there is no such run")
+        emit(type="error", text="there is no such run")
         return 2
     questions = qsets.questions_by_id(store, meta["set"])
     tables = qsets.table_question_ids(store, meta["set"])  # RAGAS's metrics read passages; table answers query rows
@@ -404,19 +404,18 @@ def run(args: dict[str, Any]) -> int:
         lj = open_judge(settings, args.get("email") or None, model, use_separate=separate,
                         check_permission=bool(args.get("check_permission")), effort=judge.get("effort") or None)
     except Exception as exc:
-        emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
+        emit(type="error", text=f"the grader could not start: {str(exc)[:200]}")
         return 2
     try:
         embed_fn, db = open_embedder(settings, args.get("email")) if "answer_relevancy" in metrics else (None, None)
     except ValueError as exc:
         lj.close()
-        emit(type="error", kind="other", text=f"the grader could not start: {str(exc)[:200]}")
+        emit(type="error", text=f"the grader could not start: {str(exc)[:200]}")
         return 2
 
     llm = make_llm(lj.ask)
     emb = make_embeddings(embed_fn) if embed_fn else None
     grader = grader_id(lj.judge_id_name)
-    emit(type="start", total=len(todo), grader=grader, metrics=metrics)
     state: dict[str, Any] = {"done": 0, "stop": ""}
 
     async def one(sem: asyncio.Semaphore, rec: Any) -> None:
@@ -433,9 +432,7 @@ def run(args: dict[str, Any]) -> int:
                 return
             store.put_ragas(run_id, rec.qid, rec.repeat, grader, data)
             state["done"] += 1
-            emit(type="progress", done=state["done"], total=len(todo), tokens=lj.tokens,
-                 embed_tokens=embed_fn.tokens if embed_fn else 0,
-                 input_tokens=lj.used["input_tokens"], output_tokens=lj.used["output_tokens"])
+            emit(type="progress", done=state["done"], tokens=lj.tokens, embed_tokens=embed_fn.tokens if embed_fn else 0)
 
     async def main() -> None:
         sem = asyncio.Semaphore(max(1, min(8, int(args.get("workers") or 3))))
@@ -445,13 +442,12 @@ def run(args: dict[str, Any]) -> int:
     try:
         asyncio.run(main())
         if state["stop"]:
-            emit(type="error", kind="key", text=state["stop"])
+            emit(type="error", text=state["stop"])
             code = 1
         else:
-            emit(type="done", done=state["done"], total=len(todo), tokens=lj.tokens, grader=grader,
-                 embed_tokens=embed_fn.tokens if embed_fn else 0)
+            emit(type="done", tokens=lj.tokens, embed_tokens=embed_fn.tokens if embed_fn else 0)
     except Exception as exc:
-        emit(type="error", kind=explain(exc).kind, text=explain(exc).text)
+        emit(type="error", text=explain(exc).text)
         code = 1
     finally:
         lj.close()

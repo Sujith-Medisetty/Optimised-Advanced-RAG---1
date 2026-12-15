@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from rag.ingest.sync import StoredChunk
-from rag.store.manifest import DocMeta, InMemoryManifest, SqliteStore
+from rag.store.manifest import DocMeta, SqliteStore
+from reference import InMemoryManifest
 from stack import make_stack
 
 

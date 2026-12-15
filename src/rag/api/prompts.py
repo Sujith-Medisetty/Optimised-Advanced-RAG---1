@@ -108,12 +108,13 @@ PROMPTS: dict[str, dict[str, str]] = {"answer": {"v17": ANSWER_V17}}
 CURRENT = {"answer": "v17"}
 
 
-def system_prompt(name: str = "answer", version: str = "") -> tuple[str, str]:
-    """(text, version label) of the current prompt, or of a named version (an evaluation can try another one)."""
-    version = version or CURRENT[name]
-    if version not in PROMPTS[name]:
+def system_prompt(version: str = "") -> tuple[str, str]:
+    """(text, version label) of the current answer instructions, or of a named version (an evaluation can try
+    another one). The label ("answer.v17") is stored with every test run."""
+    version = version or CURRENT["answer"]
+    if version not in PROMPTS["answer"]:
         raise ValueError(f"no prompt version {version!r}")
-    return PROMPTS[name][version], f"{name}.{version}"
+    return PROMPTS["answer"][version], f"answer.{version}"
 
 
 def safe_name(name: str) -> str:

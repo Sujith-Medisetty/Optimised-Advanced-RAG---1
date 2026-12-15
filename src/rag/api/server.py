@@ -259,7 +259,7 @@ class NewUserBody(BaseModel):
     role: str = "user"
 
 
-def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel | None | str = "auto") -> FastAPI:
+def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel | None = None) -> FastAPI:
     """`rag` and `llm` can be given (tests); otherwise they are built from the settings at startup. `llm` forces one
     chat model for everybody; normally each person's own model (Settings page) is used."""
 
@@ -276,7 +276,7 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
         root = settings.data_dir / "uploads"
         mgr = UploadManager(built, db, root, settings.upload_max_mb, prefs.service_credentials)
         mgr.quota_mb = int(prefs.workspace_value("member_storage_mb"))
-        model = None if isinstance(llm, str) else llm
+        model = llm
         cfg = AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok,
                           str(mgr.root) + "/",
                           skip_seen_passages=effective.agent_skip_seen_passages,
@@ -375,9 +375,10 @@ def job_refused(exc: JobError) -> HTTPException:
     return HTTPException(409 if exc.code in ("busy", "permission") else 400, {"message": str(exc), "code": exc.code})
 
 
-def names(recs: list[dict[str, Any]], limit: int = 6) -> str:
-    shown = ", ".join(safe_name(r["filename"]) for r in recs[:limit])
-    return shown + (f" and {len(recs) - limit} more" if len(recs) > limit else "")
+def names(recs: list[dict[str, Any]]) -> str:
+    """At most 6 file names, then how many more."""
+    shown = ", ".join(safe_name(r["filename"]) for r in recs[:6])
+    return shown + (f" and {len(recs) - 6} more" if len(recs) > 6 else "")
 
 
 def sse(event: dict[str, Any]) -> str:
@@ -511,7 +512,7 @@ class AnswerEvents:
         return ev
 
 
-def chat_limit_note(c: Ctx, user: User, now: float | None = None) -> str | None:
+def chat_limit_note(c: Ctx, user: User) -> str | None:
     """Why this member may not ask now, under the workspace's daily limits (None: they may). Admins have no limit."""
     if user.is_admin:
         return None
@@ -519,7 +520,7 @@ def chat_limit_note(c: Ctx, user: User, now: float | None = None) -> str | None:
     most_t = int(c.prefs.workspace_value("member_tokens_per_day") or 0)
     if not most_q and not most_t:
         return None
-    now = now or time.time()
+    now = time.time()
     asked, used, first = c.db.chat_use(user.id, now - DAY)
     if most_q and asked >= most_q:
         what = f"asked {asked} questions"
@@ -532,7 +533,7 @@ def chat_limit_note(c: Ctx, user: User, now: float | None = None) -> str | None:
     return f"You have {what} in the last 24 hours, the most this workspace allows. You can ask again in about {when}."
 
 
-def memory_events(c: Ctx, user: User, message: str, marks: list[tuple[str, str]]) -> Iterator[str]:
+def memory_events(c: Ctx, user: User, marks: list[tuple[str, str]]) -> Iterator[str]:
     """Save the notes the person asked for in their own words; offer the others (nothing is saved until they press
     Save). `marks` must already have passed `honour_saves`."""
     have = {n["text"].lower() for n in c.memory.notes(user.id)}
@@ -801,7 +802,7 @@ def register(api: FastAPI) -> None:
         c = ctx_of(request)
         versions = pipeline_versions(c.rag)
         todo = [r for r in c.db.uploads()
-                if can_see(r, user) and can_change(r, user) and c.uploads.is_stale(r, versions)]
+                if can_change(r, user) and c.uploads.is_stale(r, versions)]
         for rec in todo:
             key_gap(c, user, rec["filename"])
         started = 0
@@ -1113,7 +1114,7 @@ def register(api: FastAPI) -> None:
                     # read could hold one); without any marker, a stated style preference is offered
                     marks = (honour_saves(marks, body.message)
                              or [("suggest", t) for t in style_suggestions(body.message)])
-                    yield from memory_events(c, user, body.message, marks)
+                    yield from memory_events(c, user, marks)
                 if final:
                     reply = {"text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
                              "usage": final["usage"], "mode": final["mode"],
@@ -1184,9 +1185,8 @@ def register(api: FastAPI) -> None:
     def effective_settings(c: Ctx) -> Settings:
         return c.base_settings.model_copy(update=c.prefs.workspace_overrides())
 
-    def apply_workspace(c: Ctx, effective: Settings | None = None) -> bool:
+    def apply_workspace(c: Ctx, effective: Settings) -> bool:
         """Saved workspace settings take effect immediately, without a restart. True = the embedding setup changed."""
-        effective = effective or effective_settings(c)
         switched = c.rag.refresh(effective)
         c.settings = effective
         c.prefs.set_policy(effective)
@@ -1201,7 +1201,6 @@ def register(api: FastAPI) -> None:
         c = ctx_of(request)
         view = c.prefs.view(user)
         view["reindex_pending"] = c.rag.reindex_pending and user.is_admin
-        view["files"] = len(c.db.uploads())
         return view
 
     @api.put("/api/settings/{scope}")
@@ -1341,8 +1340,8 @@ def register(api: FastAPI) -> None:
     def jobs_of(request: Request) -> EvalJobs:
         return ctx_of(request).evals
 
-    def bad(exc: Exception, status: int = 400) -> HTTPException:
-        return HTTPException(status, str(exc))
+    def bad(exc: Exception) -> HTTPException:
+        return HTTPException(400, str(exc))
 
     def run_request(body: RunBody) -> RunRequest:
         return RunRequest(
@@ -1417,7 +1416,7 @@ def register(api: FastAPI) -> None:
             if body.citations and not search and documents:
                 add_citation_estimate(est, store, citation_answers(documents, body.repeats))
             lim = evals_view.limits_view(store)["values"]
-            day = ledger(store)["today"]
+            day = ledger(store)
             blocked = []
             if over(lim["per_run_tokens"], est["tokens"]["mid"]):
                 blocked.append("over the per-run token limit")
@@ -1624,7 +1623,7 @@ def register(api: FastAPI) -> None:
         store = with_store(request)
         try:
             parsed = []
-            for raw in body.questions[:500]:
+            for raw in body.questions:  # at most 500 (ImportBody)
                 try:
                     q = parse_question({**raw, "status": "approved"})
                 except (ValueError, KeyError, TypeError) as exc:

@@ -64,9 +64,9 @@ class Built:
     failed: list[str]
 
 
-def build(settings: Settings, size: int, paths: list[Path], email: str | None = None,
-          check_permission: bool = True) -> Built:
-    """Index `paths` (the uploaded files, at their real paths so a test can scope to them) into the copy."""
+def build(settings: Settings, size: int, paths: list[Path]) -> Built:
+    """Index `paths` (the uploaded files, at their real paths so a test can scope to them) into the copy, with the
+    first admin's keys. Needs the key permission (rag eval-allow)."""
     from rag import credentials
     from rag import usage as usage_count
     from rag.api.db import AppDB
@@ -75,12 +75,11 @@ def build(settings: Settings, size: int, paths: list[Path], email: str | None = 
     from rag.app import build_app, index_paths
     from rag.eval import permission
 
-    if check_permission:
-        permission.require(settings.data_dir)
+    permission.require(settings.data_dir)
     db = AppDB(settings.data_dir / "app.db")
     try:
         prefs = SettingsService(db, load_box(settings.settings_key, settings.data_dir), settings)
-        user = db.run_as(email)
+        user = db.run_as(None)
         if user is None or user.disabled:
             raise ValueError("no such active account to index as")
         creds = prefs.service_credentials(user.id)

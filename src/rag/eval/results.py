@@ -526,8 +526,12 @@ def _change_pct(before: float, after: float) -> float | None:
     return None if before == 0 else (after - before) / before * 100
 
 
-def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, seed: int = 0,
-            resamples: int = 2000) -> dict[str, Any]:
+BOOTSTRAP_RESAMPLES = 2000  # the accuracy interval of compare (seeded: the same runs give the same interval)
+KEEP_TOLERANCE = 0.02  # verdict: accuracy may fall by at most this much (worst case of the interval)
+MIN_GAIN_PCT = 5.0  # verdict: tokens, time or cost must fall by this much, and none may rise by more
+
+
+def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord]) -> dict[str, Any]:
     """Paired comparison over the questions BOTH runs answered: every figure (accuracy, time, tokens, cost) is worked
     out on those questions only, so a run that stopped early or used a different selection cannot look cheaper or
     better for answering other questions. The accuracy interval is a bootstrap over questions: it says how far the
@@ -538,11 +542,12 @@ def compare(before: Sequence[AnswerRecord], after: Sequence[AnswerRecord], *, se
     a, b = pass_rates(before), pass_rates(after)
     common = sorted(set(a) & set(b))
     deltas = [b[q] - a[q] for q in common]
-    rng = random.Random(seed)
+    rng = random.Random(0)
     lo = hi = 0.0
     if deltas:
-        means = sorted(_mean([deltas[rng.randrange(len(deltas))] for _ in deltas]) for _ in range(resamples))
-        lo, hi = means[int(0.025 * resamples)], means[int(0.975 * resamples) - 1]
+        means = sorted(_mean([deltas[rng.randrange(len(deltas))] for _ in deltas])
+                       for _ in range(BOOTSTRAP_RESAMPLES))
+        lo, hi = means[int(0.025 * BOOTSTRAP_RESAMPLES)], means[int(0.975 * BOOTSTRAP_RESAMPLES) - 1]
     sa, sb = summarize(before), summarize(after)
     split_of = {r.qid: r.split or "-" for r in (*before, *after)}
     by_split: dict[str, dict[str, Any]] = {}
@@ -625,15 +630,14 @@ def comparison_warnings(a: dict[str, Any], b: dict[str, Any], cmp: dict[str, Any
     return [x[0].upper() + x[1:] for x in blockers], notes, time_ok
 
 
-def verdict(cmp: dict[str, Any], *, tolerance: float = 0.02, min_gain_pct: float = 5.0,
-            blockers: Sequence[str] = (), time_comparable: bool = True) -> tuple[str, str]:
+def verdict(cmp: dict[str, Any], *, blockers: Sequence[str] = (), time_comparable: bool = True) -> tuple[str, str]:
     """keep | reject | inconclusive, with the reason in words.
 
     inconclusive  first, when the runs did not measure the same thing (`blockers`: different question sets, set
                   version, scorer version or judge, an unfinished run ...)
     reject        accuracy is clearly worse (even the best case of the interval is below zero)
-    keep          accuracy is not worse by more than `tolerance` (worst case of the interval) AND at least one of
-                  tokens, time or cost fell by `min_gain_pct` or more AND none of them rose by more than `min_gain_pct`
+    keep          accuracy is not worse by more than KEEP_TOLERANCE (worst case of the interval) AND at least one of
+                  tokens, time or cost fell by MIN_GAIN_PCT or more AND none of them rose by more than MIN_GAIN_PCT
     inconclusive  anything else: the interval is too wide to rule out a loss, nothing got cheaper or faster, or one
                   figure got better while another got worse"""
     if blockers:
@@ -649,9 +653,9 @@ def verdict(cmp: dict[str, Any], *, tolerance: float = 0.02, min_gain_pct: float
     if time_comparable:
         figures.insert(0, ("time", cmp.get("seconds_median_change_pct")))
     known = [(name, v) for name, v in figures if v is not None]
-    saved = [f"{name} {-v:.0f}% lower" for name, v in known if -v >= min_gain_pct]
-    worse = [f"{name} {v:+.0f}%" for name, v in known if v > min_gain_pct]
-    if lo < -tolerance:
+    saved = [f"{name} {-v:.0f}% lower" for name, v in known if -v >= MIN_GAIN_PCT]
+    worse = [f"{name} {v:+.0f}%" for name, v in known if v > MIN_GAIN_PCT]
+    if lo < -KEEP_TOLERANCE:
         return "inconclusive", f"accuracy could be lower by up to {-lo:.1%}; more questions or repeats are needed"
     if worse:
         return "inconclusive", (f"accuracy held (worst case {lo:+.1%}) but {', '.join(worse)}"

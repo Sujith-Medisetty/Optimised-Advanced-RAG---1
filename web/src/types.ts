@@ -99,4 +99,4 @@ export type SettingItem = {
   default: unknown; lo: number | null; hi: number | null;
   set: boolean; hint?: string; source?: "saved" | "none"; value?: unknown; needed_for?: string | null;
 };
-export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null; reindex_pending?: boolean; files?: number };
+export type SettingsView = { user: SettingItem[]; workspace: SettingItem[] | null; reindex_pending?: boolean };

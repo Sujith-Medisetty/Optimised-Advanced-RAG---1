@@ -34,7 +34,6 @@ class FileRecord:
     size: int
     mtime_ns: int
     content_hash: str | None = None
-    status: str = "discovered"  # discovered | metadata_only | needs_ocr
     est_tokens: int = 0
 
 
@@ -122,7 +121,6 @@ def _record(path: Path, st: os.stat_result) -> FileRecord:
     kind, _ = classify(path)
     return FileRecord(
         path=str(path), kind=kind, ext=path.suffix.lower(), size=st.st_size, mtime_ns=st.st_mtime_ns,
-        status="metadata_only" if kind == "excluded" else "discovered",
     )
 
 
@@ -178,7 +176,7 @@ def build_report(
                 if probe is None:
                     report.unreadable.append(rec.path)
                 elif not probe.has_text_layer:
-                    rec.status, rec.est_tokens = "needs_ocr", 0
+                    rec.est_tokens = 0
                     report.needs_ocr.append(rec.path)
                 else:
                     # Page-count based estimate beats a bytes heuristic (scans are mostly images).

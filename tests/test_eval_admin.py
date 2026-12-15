@@ -699,7 +699,7 @@ def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
     assert run["judge"]["id"].startswith("judge-model@high|") and run["judge"]["effort"] == "high"
     store = AdminStore(store_path(ctx.settings.data_dir))
     try:
-        assert jobs_mod.ledger(store)["today"]["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
+        assert jobs_mod.ledger(store)["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
     finally:
         store.close()
 
@@ -961,9 +961,9 @@ def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
         assert sum(t for t, _ in store.spend_rows("ragas")) > 0, "RAGAS's tokens count in the day's spend"
         from rag.eval.jobs import forget_run, ledger, spend_of
 
-        before, own = ledger(store)["today"]["tokens"], spend_of(store.answers(run_id))["tokens"]
+        before, own = ledger(store)["tokens"], spend_of(store.answers(run_id))["tokens"]
         forget_run(store, run_id)
-        assert ledger(store)["today"]["tokens"] == before > 0, "deleting today's run does not free today's limit"
+        assert ledger(store)["tokens"] == before > 0, "deleting today's run does not free today's limit"
         assert own == 0 or any(r["kind"] == "deleted run" and r["tokens"] == own for r in store.spends())
         assert store.ragas(run_id) == (None, {}), "deleting a run deletes its RAGAS scores"
     finally:

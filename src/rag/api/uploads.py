@@ -79,11 +79,11 @@ def failure_note(exc: Exception) -> str:
 
 class UploadManager:
     def __init__(self, app: App, db: AppDB, root: Path, max_mb: int,
-                 creds: Callable[[str], Mapping[str, str]] | None = None) -> None:
+                 creds: Callable[[str], Mapping[str, str]]) -> None:
         """`creds(user_id)`: that person's own service keys. A file is read and embedded with the keys of the person it
         was uploaded for, never with anyone else's."""
         self.app, self.db = app, db
-        self._creds = creds or (lambda _uid: {})
+        self._creds = creds
         self.quota_mb = 0
         self.root = root.resolve()
         self.max_bytes = max_mb * 1024 * 1024
@@ -208,8 +208,7 @@ class UploadManager:
         self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000, user_id)
         return rec
 
-    def replace(self, upload_id: str, filename: str, stream: Any, user_id: str = "",
-                size: int | None = None) -> dict[str, Any]:
+    def replace(self, upload_id: str, filename: str, stream: Any, user_id: str = "") -> dict[str, Any]:
         """Put new content into an existing file. Only done on explicit request. The file keeps its identity and
         name; the index diffs the new text against the old and re-embeds only what changed."""
         rec = self.db.upload(upload_id)
@@ -224,7 +223,7 @@ class UploadManager:
             raise UploadError("That file is still being processed. Try again in a moment.", 409)
         # the same storage limit as a new upload; the old content's size is given back
         personal = rec["space"] == "personal"
-        room = self._room(rec["owner_id"], freed=int(rec["size"] or 0), size=size) if personal else None
+        room = self._room(rec["owner_id"], freed=int(rec["size"] or 0)) if personal else None
         began = time.perf_counter()
         size = self._write(Path(rec["stored_path"]), rec["filename"], stream, room)
         self.db.replace_upload(upload_id, size)

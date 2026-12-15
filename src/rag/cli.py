@@ -384,7 +384,7 @@ def cmd_index(args: argparse.Namespace) -> int:
         print(f"embedder={app.embedder.model} ({app.embedder.dimension}d)  index={s.index_backend}  "
               f"reranker={s.reranker}")
         run = index_paths(app, roots, prune=args.prune, workers=args.workers,
-                          on_file=(lambda p, _w: print(f"  indexed {p}")) if args.verbose else None)
+                          on_file=(lambda p: print(f"  indexed {p}")) if args.verbose else None)
     finally:
         app.close()
     print(f"documents: {run.seen} seen, {run.indexed} indexed, {run.unchanged} unchanged, "
@@ -653,7 +653,7 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
                 print("unknown run id", file=sys.stderr)
                 return 2
             records, jid = scored(run["id"])
-            print(format_summary(run, records, args.failures, judge=judge_line(store, jid),
+            print(format_summary(run, records, args.failures, judge=f"judge: {jid}" if jid else "",
                                  tables=qsets.table_question_ids(store, run["set"])))
         else:
             for r in store.runs():
@@ -661,11 +661,6 @@ def cmd_eval_report(args: argparse.Namespace) -> int:
         return 0
     finally:
         store.close()
-
-
-def judge_line(store: Any, judge_id: str | None) -> str:
-    """One line for reports: who judged."""
-    return f"judge: {judge_id}" if judge_id else ""
 
 
 def cmd_eval_judge(args: argparse.Namespace) -> int:

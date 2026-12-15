@@ -199,11 +199,9 @@ class AppDB:
     def personal_bytes(self, uid: str) -> int:
         return self.person_stats(uid)["bytes"]
 
-    def delete_user(self, uid: str) -> list[str]:
-        """Remove a person and everything that is theirs except files they uploaded for everyone. Returns the ids of
-        their personal uploads: the caller removes those from the search index and from disk."""
-        upload_ids = [r["id"] for r in self._all("SELECT id FROM uploads WHERE owner_id = ? AND space = 'personal'",
-                                                 (uid,))]
+    def delete_user(self, uid: str) -> None:
+        """Remove a person and everything that is theirs except files they uploaded for everyone. Their personal
+        uploads are removed first by the caller (from the search index and disk, UploadManager.remove)."""
         for cid in [r["id"] for r in self._all("SELECT id FROM conversations WHERE user_id = ?", (uid,))]:
             self._run("DELETE FROM messages WHERE conversation_id = ?", (cid,))
         self._run("DELETE FROM conversations WHERE user_id = ?", (uid,))
@@ -213,7 +211,6 @@ class AppDB:
         self._run("DELETE FROM runs WHERE user_id = ? AND upload_id IN (SELECT id FROM uploads WHERE owner_id = ?)",
                   (uid, uid))
         self._run("DELETE FROM users WHERE id = ?", (uid,))
-        return upload_ids
 
     # ---------------------------------------------------------------------------- sign-up requests
     def add_signup_request(self, email: str, name: str, password_hash: str) -> str:
@@ -416,9 +413,6 @@ class AppDB:
     # --------------------------------------------------------------------------------- settings
     def get_setting(self, scope: str, key: str) -> sqlite3.Row | None:
         return self._one("SELECT * FROM app_settings WHERE scope = ? AND key = ?", (scope, key))
-
-    def settings(self, scope: str) -> dict[str, sqlite3.Row]:
-        return {r["key"]: r for r in self._all("SELECT * FROM app_settings WHERE scope = ?", (scope,))}
 
     def put_setting(self, scope: str, key: str, value: str, secret: bool, by: str) -> None:
         self._run("INSERT INTO app_settings VALUES (?,?,?,?,?,?) ON CONFLICT(scope, key) DO UPDATE SET "
