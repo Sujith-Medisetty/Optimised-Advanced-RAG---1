@@ -429,6 +429,8 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
 
     from rag import usage as usage_count
     from rag.api.agent import Agent, AgentConfig, Refs
+    from rag.api.filetools import FileTools
+    from rag.api.memory import block, extract_markers
     from rag.api.prompts import system_prompt
     from rag.app import build_app
     from rag.eval import setups
@@ -470,6 +472,8 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
             raise ValueError("none of the chosen files is searchable yet")
         only_docs = frozenset(scoped)
     creds = prefs.service_credentials(user.id)
+    # as a chat of a person with no saved notes, nothing attached: the memory rules and the file finder (read-only)
+    files, memory = FileTools(db, None, user, []), block()
     uploads_root = str((settings.data_dir / "uploads").resolve()) + "/"
     agent = Agent(None, AgentConfig(settings.llm_max_tool_calls, settings.llm_price_in_per_mtok,
                                     settings.llm_price_out_per_mtok, uploads_root,
@@ -492,7 +496,7 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         refs = Refs(next_n=1 + max([s["n"] for m in history for s in m.get("sources", []) if "n" in s] or [0]))
         sent = [{"id": m["id"], "role": m["role"], "text": m["text"]} for m in history]
         with usage_count.collecting() as spent:  # this answer's own Voyage tokens, even with answers side by side
-            for ev in agent.run(question, sent, tools, refs, None, "", setup=setup, creds=creds):
+            for ev in agent.run(question, sent, tools, refs, files, "", setup=setup, creds=creds, memory=memory):
                 if ev["type"] == "final":
                     final = ev
                 elif ev["type"] == "error":
@@ -503,7 +507,8 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
         if final is None:  # what it used before failing still counts against the limits and in the spend record
             return Answer(error=error or "no answer", usage={**failed_usage, **voyage}, retrieval=got)
         used = {**final["usage"], **voyage}
-        return Answer(final["text"], with_passages(list(final["sources"]), refs), used, error, got)
+        text, _ = extract_markers(final["text"])  # proposed memory notes leave the text, as in the chat
+        return Answer(text, with_passages(list(final["sources"]), refs), used, error, got)
 
     def close() -> None:
         rag.close()

@@ -761,3 +761,38 @@ def test_a_set_whose_files_ship_here_quotes_them_word_for_word() -> None:
                 assert " ".join(quote.split()) in text, f"{path.name} {q.id}: {quote!r} is not in its files"
         checked += 1
     assert checked >= 3, "the privacy, versions and poisoned-doc sets are among them"
+
+
+def test_a_test_answer_gets_what_a_chat_answer_gets(stack: Any, monkeypatch: Any) -> None:
+    """The memory rules and the file finder are sent as in a chat of a person with no notes and nothing attached, and
+    a proposed memory note leaves the answer's text the same way."""
+    from rag.api import agent as agent_mod
+    from test_api import Scripted, as_user, says
+
+    ctx = stack[1]
+    bob = as_user(stack, "bob")
+    assert bob.put("/api/settings/user", json={"values": {"api_key": "sk-" "ant-api03-FAKE-KEY-123456",
+                                                         "model_name": "m"}}).status_code == 200
+    offered: list[list[str]] = []
+    systems: list[str] = []
+
+    class Recording(Scripted):
+        def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+            offered.append([t["name"] for t in tools])
+            return self
+
+        def _stream(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            systems.extend(str(m.content) for m in messages if m.type == "system")
+            return super()._stream(messages, *args, **kwargs)
+
+    model = Recording([says("Forty-five days [[suggest: prefers short answers]]")])
+    real = agent_mod.Agent
+    monkeypatch.setattr(agent_mod, "Agent", lambda llm, cfg: real(model, cfg))  # the scripted model answers
+    live = agent_eval.open_live(ctx.settings, email="bob@x.test", check_permission=False)
+    try:
+        got = live.answer("How long is the refund window?")
+    finally:
+        live.close()
+    assert got.text == "Forty-five days", got.error
+    assert "Memory notes" in systems[0] and "Notes: (none yet)" in systems[0]
+    assert "find_uploaded_files" in offered[0] and "replace_uploaded_file" not in offered[0]

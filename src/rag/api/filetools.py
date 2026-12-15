@@ -41,10 +41,11 @@ def describe(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 class FileTools:
-    def __init__(self, db: AppDB, uploads: UploadManager, user: User, attachments: list[str],
+    def __init__(self, db: AppDB, uploads: UploadManager | None, user: User, attachments: list[str],
                  key_gap: Callable[[str], str] | None = None) -> None:
         """`key_gap(filename)`: why this person cannot have the file read and embedded now (a missing key of theirs),
-        or "" when nothing is missing: the same check the file pages make before a replace."""
+        or "" when nothing is missing: the same check the file pages make before a replace. `uploads` may be None
+        where nothing can be attached (a test run): replacing is then never offered (Agent.run)."""
         self.db, self.uploads, self.user, self.attachments = db, uploads, user, attachments
         self.key_gap = key_gap
 
@@ -76,6 +77,7 @@ class FileTools:
             return {"error": "The attached file is still being read. Try again in a moment."}
         if self.key_gap is not None and (gap := self.key_gap(str(target["filename"]))):
             return {"error": f"{gap} Nothing was changed."}
+        assert self.uploads is not None  # an attachment exists only where uploads do
         try:  # the person replacing pays for the re-embedding, not the file's owner or the admin who added it
             rec = self.uploads.replace_from(file_id, with_attachment_id, user_id=self.user.id)
         except UploadError as exc:

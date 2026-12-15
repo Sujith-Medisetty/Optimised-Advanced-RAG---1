@@ -629,7 +629,8 @@ reviewer, P = plausible (not fully verified).
   read as a citation). `sentences.units` does it right.
 - [x] G6 (fixed 2026-12-15: a masked section or file name still matches) (C) Masking also changes `name` and `section` values the model must send back (same class as the fixed
   path bug).
-- [ ] G7 (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
+- [x] G7 (fixed 2026-12-15: a test answer gets the memory rules with no notes and the file finder, and loses
+  proposed memory notes, as a chat answer; memory.block is shared) (C) Tests and live chat differ: evals send no memory rules (169 words) and no file tool.
 - [x] G8 (fixed 2026-12-14) (C) Update notice on screen always says "was" for several files.
 - [x] G9 (fixed 2026-12-15 with tests: a summary by the summary model makes the cost unknown; the naming call and a
   late citation check count in the daily limit) (C) Cost: summary-model tokens priced at the main model's price; the

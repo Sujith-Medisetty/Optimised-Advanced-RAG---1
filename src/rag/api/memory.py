@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from rag.api.db import AppDB, new_id
@@ -92,6 +93,12 @@ class MemoryError_(Exception):
     """A note could not be saved (too long, too many, looks like a secret). The message is shown to the person."""
 
 
+def block(lines: Sequence[str] = ()) -> str:
+    """The memory part of a person's instructions: the rules, then their notes (or that there are none yet). A test
+    run sends it with no notes, as for a person who has saved none."""
+    return RULES + ("\nNotes:\n" + "\n".join(lines) if lines else "\nNotes: (none yet)")
+
+
 def extract_markers(text: str) -> tuple[str, list[tuple[str, str]]]:
     """(the answer without the marker lines, [(kind, note)]). Markers are the model's way of proposing a note. A save
     marker is only a claim by the model: see `honour_saves`."""
@@ -163,4 +170,4 @@ class MemoryService:
                 break
             lines.append(f"- {n['text']}")
             used += len(n["text"])
-        return RULES + ("\nNotes:\n" + "\n".join(lines) if lines else "\nNotes: (none yet)")
+        return block(lines)

@@ -1313,7 +1313,10 @@ floor (hit@5 ≥ 0.88 with the offline stand-ins). Against the real index, use a
 ### 13.4 Answer tests
 
 `rag agent-eval` (or the Evals page) asks real questions through the **real assistant** (the same agent, tools and
-instructions) and stores every answer in `data/eval/results.sqlite`.
+instructions) and stores every answer in `data/eval/results.sqlite`. Each answer is given what a chat answer of a person
+with no memory notes and nothing attached is given: the memory rules ("Notes: (none yet)") and the file finder
+(`find_uploaded_files`), and a proposed memory note leaves its text as in the chat (since 2026-12-15; before, test
+answers had neither, 169 words and one tool fewer than chat).
 
 #### Question sets
 
