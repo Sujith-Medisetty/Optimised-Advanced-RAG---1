@@ -51,7 +51,7 @@ class FileTools:
 
     def find_uploaded_files(self, name_contains: str = "") -> dict[str, Any]:
         """List the uploaded files the user can see whose NAME contains the given text (all of them when empty), with
-        each file's id, space, size and dates. Several files may share a name: tell them apart by id and date."""
+        each file's id, space, size and dates."""
         needle = name_contains.strip().lower()
         rows = [describe(r) for r in self.db.uploads() if can_see(r, self.user)
                 and (needle in r["filename"].lower() or needle in mask_text(r["filename"]).lower())]  # as shown masked
@@ -60,7 +60,7 @@ class FileTools:
     def replace_uploaded_file(self, file_id: str, with_attachment_id: str) -> dict[str, Any]:
         """Replace the content of the existing file `file_id` with the file the user attached to this message
         (`with_attachment_id`). Only call this when the user clearly asked to replace/update a file and exactly one
-        file matches. Chunks that did not change are reused. The attached copy is then removed."""
+        file matches. The attached copy is then removed."""
         if with_attachment_id not in self.attachments:
             return {"error": "That is not a file attached to this message. Nothing was changed."}
         if file_id == with_attachment_id:

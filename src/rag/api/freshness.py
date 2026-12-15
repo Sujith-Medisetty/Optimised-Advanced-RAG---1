@@ -151,16 +151,20 @@ def build_notice(stale: Sequence[Stale], messages: Sequence[Mapping[str, Any]],
     asked = [q for s in stale if (q := _question_before(messages, s.message_id))]
     listed = "\n".join(f'  - "{q}"' for q in asked[:MAX_NAMED])
     listed += f"\n  - and {len(asked) - MAX_NAMED} more earlier questions" if len(asked) > MAX_NAMED else ""
+    # only new or changed text can turn an earlier "found nothing" wrong; a removal cannot
+    nothing = bool(added or changed)
     # Spelled out rule by rule: a model follows "do X for these, Y for the rest" far more reliably than a hint.
     text = (f"\n[Update: {', and '.join(parts)} since earlier answers in this chat.\n"
-            f"OUT OF DATE: the answers to these earlier questions used the old content (or found nothing, which may "
-            f"no longer be true):\n{listed}\n"
-            "- Do NOT reuse facts from those answers, and do not repeat that nothing was found. If the question needs "
-            "them, Search again.\n"
+            "OUT OF DATE: the answers to these earlier questions used the old content"
+            + (" (or found nothing, which may no longer be true)" if nothing else "") + f":\n{listed}\n"
+            "- Do NOT reuse facts from those answers"
+            + (", and do not repeat that nothing was found" if nothing else "")
+            + ". If the question needs them, Search again.\n"
             "- Every other earlier answer, and every answer given AFTER this note, is still valid: reuse it without "
-            "searching when it already contains what is asked.\n"
-            "- If there are several [Update: ...] notes in this chat, the most recent one counts: it lists every "
-            "answer that is out of date now.")
+            "searching when it already contains what is asked.")
+    if _notified_at(messages):  # only when an earlier note is still in the chat
+        text += ("\n- If there are several [Update: ...] notes in this chat, the most recent one counts: it lists "
+                 "every answer that is out of date now.")
     if any(s.message_id <= summarized_upto for s in stale):
         text += "\n- The conversation summary may also contain figures from the out-of-date answers: do not trust them."
     return Notice(text + "]", "; ".join(ui), [s.message_id for s in stale])

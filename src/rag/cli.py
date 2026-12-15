@@ -1079,7 +1079,7 @@ def main(argv: list[str] | None = None) -> int:
     ae.add_argument("--spread", type=int, help="N questions taken in turn from every group (a small, even sample)")
     ae.add_argument("--max-tokens", type=int, help="stop when this many model tokens were used")
     ae.add_argument("--user", help="run as this account (default: the first admin)")
-    ae.add_argument("--prompt", help="the assistant's instructions version for this run only, for example v17")
+    ae.add_argument("--prompt", help="the assistant's instructions version for this run only, for example v19")
     ae.add_argument("--yes", action="store_true", help="do not ask before starting")
     ae.set_defaults(func=cmd_agent_eval)
     er = sub.add_parser("eval-report", help="list, show or compare stored evaluation runs")

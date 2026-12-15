@@ -51,7 +51,7 @@ OPTIONS: tuple[Option, ...] = (
            "One more model call per answer leaves out citations that back nothing.", workspace=True),
     Option("model_name", "Answering model", "text", "A model name from the same provider and key as your own setup."),
     Option("max_tool_calls", "Most lookups per question", "int", "", 1, 30),
-    Option("answer_style", "Answer style", "choice", "", choices=("concise", "balanced", "detailed")),
+    Option("answer_style", "Answer style", "choice", "", choices=("balanced", "detailed")),
     Option("thinking_effort", "Thinking effort", "choice", "How long the model thinks: lower is faster and cheaper.",
            choices=("default", "low", "medium", "high", "xhigh", "max")),
     Option("max_output_tokens", "Longest answer (tokens)", "int", "", 256, 32000),

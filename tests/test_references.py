@@ -109,7 +109,7 @@ def test_read_section_references_carry_pages_and_lines(stack: Any) -> None:
 
 def test_the_prompt_asks_for_short_grounded_answers_with_references_at_the_end_of_points() -> None:
     text, version = system_prompt()
-    assert version == "answer.v17"
+    assert version == "answer.v19"
     assert "ONLY what your tools return" in text and "only answer from their documents" in text
     assert "END of the point" in text and "middle of a sentence" in text
     assert "Lead with the answer" in text and "Never reproduce a whole document" in text
@@ -266,8 +266,8 @@ def test_table_tool_results_become_sources_whatever_their_shape() -> None:
 # ------------------------------------------------------------------ skipping passages the model already read
 def _hit(chunk_id: str, text: str) -> dict:  # type: ignore[type-arg]
     cite = {"source_path": "a.md", "doc_title": "A", "section": "S", "page_start": 1, "page_end": 1,
-            "start_line": 1, "end_line": 2, "chunk_id": chunk_id}
-    return {"citation": cite, "text": text}
+            "start_line": 1, "end_line": 2}
+    return {"chunk_id": chunk_id, "citation": cite, "text": text}
 
 
 def test_a_repeated_passage_is_sent_as_a_short_note_and_the_result_says_how_much_was_new() -> None:

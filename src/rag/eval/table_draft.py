@@ -86,7 +86,7 @@ class Table:
         for row in self.sample:
             lines.append("| " + " | ".join(_cell(v) for v in list(row)[: len(cols)]) + " |")
         if self.notes:
-            lines += ["Data notes (measured over every row):", *(f"- {n}" for n in self.notes)]
+            lines += ["Data notes:", *(f"- {n}" for n in self.notes)]  # the system text says they cover every row
         return "\n".join(lines)
 
 
@@ -196,7 +196,7 @@ _KIND = {
              "makes a natural question, write a question about the table only and leave out \"evidence\".",
     "abstain": "Write questions a reader of these tables might ask that they CANNOT answer: a needed column, measure "
                "or period is not in any of them (for example profit when there is no cost column, or a year the "
-               "dates do not cover). Plausible and on the tables' subject. Each item has \"question\" and "
+               "dates do not cover). Each item has \"question\" and "
                "\"missing\" (what is not in the tables), no \"sql\".",
 }
 

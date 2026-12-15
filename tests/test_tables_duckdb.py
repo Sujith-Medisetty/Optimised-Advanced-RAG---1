@@ -163,7 +163,7 @@ def test_describe_table_and_query_table_tools(tmp_path: Path) -> None:
         t = Tools(app, trusted=True)
         d = t.describe_table("orders.csv")
         assert d["rows"] == 3 and [c["name"] for c in d["columns"]] == ["id", "amount", "status"]
-        assert d["untrusted_content"] is True
+        assert "content_notice" in d
         q = t.query_table("orders.csv", "SELECT status, sum(amount) AS total FROM t GROUP BY 1 ORDER BY 1")
         assert q["rows"] == [["paid", 40], ["refunded", 20]]
         assert list((tmp_path / "data" / "tables").glob("*.parquet"))  # the cache lives under the data folder

@@ -258,11 +258,11 @@ def test_the_personal_limits_really_limit_the_conversation(stack: Any) -> None:
     seen: list[Any] = []
     ctx.agent.factory = lambda setup, name: (seen.append(setup), Scripted([says("ok")]))[1]
     bob = as_user(stack, "bob")
-    put(bob, "user", api_key="sk-" "ant-api03-FAKE-KEY-123456", model_name="m", max_tool_calls=2, answer_style="concise",
+    put(bob, "user", api_key="sk-" "ant-api03-FAKE-KEY-123456", model_name="m", max_tool_calls=2, answer_style="detailed",
         max_output_tokens=777, context_budget=5000)
     assert next(e for e in events(bob.post("/api/chat", json={"message": "hi"})) if e["type"] == "final")
     setup = seen[0]
-    assert (setup.max_tool_calls, setup.answer_style, setup.max_output_tokens, setup.context_budget) == (2, "concise", 777, 5000)
+    assert (setup.max_tool_calls, setup.answer_style, setup.max_output_tokens, setup.context_budget) == (2, "detailed", 777, 5000)
     opts = ctx.agent._options(setup)
     assert (opts.max_tool_calls, opts.context_budget, opts.max_output_tokens) == (2, 5000, 777)
 

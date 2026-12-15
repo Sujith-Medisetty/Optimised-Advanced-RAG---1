@@ -5,7 +5,7 @@ collection, offline embeddings: no Voyage) with one small budget file. The owner
 is used in-process and never printed). For each turn it records whether the model searched, and whether the answer
 has the current figure and none of the old ones.
 
-Usage: PYTHONPATH=src:tests python scripts/live_freshness_check.py [--prompts v17] [--repeats 3]
+Usage: PYTHONPATH=src:tests python scripts/live_freshness_check.py [--prompts v19] [--repeats 3]
 Spends the owner's model tokens: run only with their yes.
 """
 
@@ -124,7 +124,7 @@ def run_chat(owner_setup: Any, prompt: str, qdrant_url: str) -> list[dict[str, A
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--prompts", nargs="+", default=["v17"])
+    p.add_argument("--prompts", nargs="+", default=["v19"])
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--effort", default="medium")
     p.add_argument("--out", default="")

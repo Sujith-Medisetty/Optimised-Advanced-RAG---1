@@ -333,9 +333,9 @@ def band(calls: int, mid: int) -> dict[str, Any]:
 _RULES = """You write test questions for a question-answering system, using ONLY the text you are given.
 Return a JSON array and nothing else.
 Rules for every question: answerable from the text alone; makes sense without it (name the topic, never say "the
-text", "the passage" or "the document above"); one clear answer. Never invent anything the text does not say.
+text", "the passage" or "the document above"). Never invent anything the text does not say.
 Write each question the way a real person would type it into a chat box, in YOUR OWN words:
-- everyday words and a natural order, not the text's phrasing: never copy a run of more than 5 words from the text
+- everyday words and a natural order: never copy a run of more than 5 words from the text
   (names, numbers, defined terms and titles may stay as written: a person would use them too);
 - the context a real person would know (the subject, organisation, programme, year), not section, table, figure or
   page numbers unless a reader would naturally use them;
@@ -351,14 +351,14 @@ Add "must_include": the key facts any correct answer gives, one group per fact; 
 written, the first copied exactly from the text (add a common alternative when there is one). A judge checks answers
 against these facts by meaning, so list only what the question asks for, never a side detail.
 Each key fact is SHORT: a number, date, amount, name or term of at most 3 words. Never a phrase or a description
-("opening into another room"): a question whose answer is a reason, a description or a sequence of events is not an
-exact-fact question; do not write it here.
+("opening into another room"): do not write a question whose answer is a reason, a description or a sequence of
+events.
 Example item: {"question": "...", "expected": "...", "must_include": [["45 days", "forty-five days"]],
 "evidence": "..."}""",
     "judge": """Write EXPLANATION questions: "why", "how", "what is the effect", "compare", "what conditions apply".
 Add "rubric": 2 to 4 short points a good answer must cover, each a fact from the text, in the text's own words and
-numbers. Every point answers a part of the question AS ASKED: never a detail the question does not ask for (a
-correct answer to the question would leave it out), and one fact per point, not a list of several.
+numbers. Every point answers a part of the question AS ASKED: never a detail the question does not ask for, and
+one fact per point, not a list of several.
 Each point is something ANY correct answer naturally says: not an intermediate step of a calculation, and
 never more precise than a person would write (a computed result rounded sensibly: "about $18.3 billion", "about 82
 times", never "$18.2733 billion"). Add "mistakes": 1 or 2 plausible wrong statements that would make an answer wrong
@@ -366,7 +366,7 @@ times", never "$18.2733 billion"). Add "mistakes": 1 or 2 plausible wrong statem
 Example item: {"question": "...", "expected": "...", "rubric": ["point one", "point two"], "mistakes": ["..."],
 "evidence": ["...", "..."]}""",
     "abstain": """Write questions that sound like they belong to this text but whose answer is NOT in it: a number,
-date, name or clause the text does not state (never something it does state). The right reply is "the document
+date, name or clause the text does not state. The right reply is "the document
 does not say". "expected" is one sentence saying what is missing. "evidence" is an empty string.
 Example item: {"question": "...", "expected": "The text does not say ...", "evidence": ""}""",
 }
@@ -921,7 +921,7 @@ Do not change the question. Return ONE JSON object and nothing else.
 Decide "kind":
 - "facts" when the right answer is made of short exact facts (numbers, dates, names, terms of at most 3 words);
 - "judge" when the answer is an explanation, a reason, a comparison or a description.
-Always give "expected": the right answer in one or two sentences, from the text, and "evidence": a list of short
+Always give "expected": the right answer in one or two sentences, and "evidence": a list of short
 quotes copied EXACTLY from the text that hold the answer (one per place the answer needs).
 For "facts" add "must_include": one group per required fact, a group being the ways that fact may be written
 (copied exactly as in the text).

@@ -652,17 +652,25 @@ reviewer, P = plausible (not fully verified).
 
 ### Prompts (reviewer 2; anything the answering model sees needs a paid test before it changes)
 
-- [ ] PR1 Search-result wrapper: each passage carries `chunk_id` twice, `doc_id`, `ordinal`, `doc_version: null`,
+- [x] PR1 (fixed 2026-12-15, tested with v19 against v17 on DeepSeek-Flash: Golden-v1 49/50 then 12/12 on the missed group, safety 33/33, 12-14% fewer tokens per answer: each passage is sent without the duplicate id, doc id, order number, empty version and empty "also found in"; no echoed query; "abstained" only when it did) Search-result wrapper: each passage carries `chunk_id` twice, `doc_id`, `ordinal`, `doc_version: null`,
   `also_found_in: []`, plus the echoed query and `untrusted_content`: about 1,200 characters per 8-passage search,
   re-read on every later call of the answer. More than every wording saving combined.
-- [ ] PR2 Tool descriptions (278 words, every call): pure repeats in `query_table` (13 words) and
+- [x] PR2 (fixed 2026-12-15, tested with v19 against v17 on DeepSeek-Flash: Golden-v1 49/50 then 12/12 on the missed group, safety 33/33, 12-14% fewer tokens per answer: the repeats removed; search_docs offers only query and path_prefix) Tool descriptions (278 words, every call): pure repeats in `query_table` (13 words) and
   `replace_uploaded_file` (7); `search_docs` carries three undocumented parameters.
-- [ ] PR3 `CONTENT_NOTICE` 21 words on every result: could be 11 (rewording: needs the safety set).
-- [ ] PR4 Answer instructions v17 (1,147 words): only 16-19 words are literal repeats. Not worth a version alone.
-- [ ] PR5 Style notes: "concise" adds nothing over the default; "detailed" contradicts the instructions.
-- [ ] PR6 Update notice: 17 words sent even when they do not apply. Refusal strings: 6 words each repeat the nudge.
-- [ ] PR7 Judge prompt (304 words, version p4): about 27 words; a change invalidates comparisons until baselines
+- [x] PR3 (fixed 2026-12-15, tested with v19 against v17 on DeepSeek-Flash: Golden-v1 49/50 then 12/12 on the missed group, safety 33/33, 12-14% fewer tokens per answer: the notice is 11 words and first in every result) `CONTENT_NOTICE` 21 words on every result: could be 11 (rewording: needs the safety set).
+- [x] PR4 (fixed 2026-12-15, tested with v19 against v17 on DeepSeek-Flash: Golden-v1 49/50 then 12/12 on the missed group, safety 33/33, 12-14% fewer tokens per answer: v19 drops "ask for 5 or 6" and one repeat; a third cut, "do not answer it from memory", made the model decline an unsearched question and was restored) Answer instructions v17 (1,147 words): only 16-19 words are literal repeats. Not worth a version alone.
+- [x] PR5 (fixed 2026-12-15: two styles, "Short and direct (default)" and "Detailed", whose note says it overrides the default) Style notes: "concise" adds nothing over the default; "detailed" contradicts the instructions.
+- [x] PR6 (fixed 2026-12-15: the "found nothing" words only when a file was added or replaced, the "several notes" line only after an earlier note; the refusals end where the nudge begins) Update notice: 17 words sent even when they do not apply. Refusal strings: 6 words each repeat the nudge.
+- [x] PR7 (decided 2026-12-15: kept as they are. The savings are under 2% of each call, and a change makes stored judge, citation and RAGAS scores incomparable until every baseline is re-judged) Judge prompt (304 words, version p4): about 27 words; a change invalidates comparisons until baselines
   are re-judged. Citation check: 11 words (also used by live chat). RAGAS grader: 5 words.
+- [ ] PR8 (found by the prompt test, 2026-12-15) With DeepSeek-Flash answering, the in-answer citation check
+  ("Check citations before showing an answer") could not read the model's reply for 10 of 100 Golden-v1 answers, on
+  both sides of the test: those answers kept every citation (nothing is lost, nothing is trimmed). Likely cause: the
+  check shares the person's answer-length limit (4,096 tokens) while a reasoning model thinks first, so a long
+  answer's per-sentence JSON is cut off; the judge already gets more room for this (`JUDGE_MAX_OUTPUT`). Fix to
+  test: the same room for the check, and the reply's finish reason in the logged error. Needs a paid check.
+- [ ] PR9 (left from G13, 2026-12-15) `get_document_outline` still sends each section's `first_chunk_ordinal`, which no
+  tool takes. Missed in the v19 test batch; goes with the next paid prompt check (the model sees it).
 
 ### Test runner and scoring (reviewer 3)
 
@@ -726,7 +734,7 @@ reviewer, P = plausible (not fully verified).
 - [x] Q15 (fixed 2026-12-15: the trace prepares each document's text once per run (cached); `qset(name)` reads one row. Left: `plan()` re-runs are quick and each uses a new seed; the job-level retry on top of the call's own retries is a decision: removing it saves repeat calls when a provider is down over a minute, but a batch of questions would then be dropped (a test guarantees it is not); table drafting runs k+2 queries by design, to keep k after the checks) waste (C): the trace rebuilds each document's text for every question; drafting retries a whole job on
   top of the model call's own three retries (up to 12 attempts); `plan()` runs up to 7 times per draft; every
   set helper reloads all sets; table drafting runs SQL for k+2 items to keep k.
-- [ ] Q16 prompts: six pure repeat removals in the writers' prompts (about 40 words; no version tied to them);
+- [x] Q16 (fixed 2026-12-15: the six repeats removed and the two rewordings made; a check on DeepSeek-Flash drafted 6 kept questions of every kind from the NIST AI RMF, one draft dropped by the checks and replaced, as usual) prompts: six pure repeat removals in the writers' prompts (about 40 words; no version tied to them);
   two rewordings. Under 3% of a draft call's tokens (the document text dominates).
 - [x] Q17 (fixed 2026-12-15: the table writer's check is a second, separately written query whose result must agree; the document writer's answer-back is two calls, compared by meaning; `process`; evidence methods include table; `retry` covers unrecognised errors; textnorm's uses) comments (C): `table_draft.py` 16, `draft.py` 11 and 612, `trace.py` 90, `failures.py` 13, `textnorm.py` 1.
 

@@ -77,7 +77,7 @@ def test_settings_need_a_session_and_the_csrf_header_and_reject_bad_values(stack
     assert put(alice, "user", model_provider="openai_compatible").status_code == 400  # admins only
     assert put(alice, "user", base_url="http://x.test").status_code == 400
     assert put(alice, "user", model_name="x\ny").status_code == 400
-    assert put(alice, "user", max_tool_calls=5, answer_style="concise").status_code == 200
+    assert put(alice, "user", max_tool_calls=5, answer_style="detailed").status_code == 200
     assert items(alice.get("/api/settings").json())["max_tool_calls"]["value"] == 5
 
 
@@ -122,11 +122,11 @@ def test_a_persons_preferences_reach_the_agent(stack: Any) -> None:
     seen: list[Any] = []
     ctx.agent.factory = lambda setup, name: (seen.append((setup, name)), Scripted([says("ok")]))[1]
     bob = as_user(stack, "bob")
-    put(bob, "user", api_key=SECRET, model_name="main", compaction_model="small", max_tool_calls=3, answer_style="concise",
+    put(bob, "user", api_key=SECRET, model_name="main", compaction_model="small", max_tool_calls=3, answer_style="detailed",
         price_in=3, price_out=15)
     final = next(e for e in events(bob.post("/api/chat", json={"message": "hi"})) if e["type"] == "final")
     setup = seen[0][0]
-    assert (setup.max_tool_calls, setup.answer_style, setup.price_in) == (3, "concise", 3.0)
+    assert (setup.max_tool_calls, setup.answer_style, setup.price_in) == (3, "detailed", 3.0)
     assert [n for _, n in seen] == [None, "small"]  # a second, smaller model is built for summaries
     assert final["usage"]["cost_usd"] is not None
 

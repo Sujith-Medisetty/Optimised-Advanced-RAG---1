@@ -68,15 +68,13 @@ CITATION_CHECK_SECONDS = 60  # a citation check still running after this keeps e
 KEEP_RECENT = 4  # messages kept word for word when a long chat is summarised
 LIMIT_NUDGE = ("You have used all the lookups you are allowed for this question. Do not call any more tools: answer "
                "now with what you already have, and say plainly what you could not find.")
-LIMIT_REACHED = "Not run: the limit of lookups for this question was reached. Answer with what you already have."
-BUDGET_SPENT = ("Not run: the results of earlier lookups already fill the space allowed for this question. Answer with "
-                "what you already have.")
+LIMIT_REACHED = "Not run: the limit of lookups for this question was reached."  # LIMIT_NUDGE follows: answer now
+BUDGET_SPENT = "Not run: the results of earlier lookups already fill the space allowed for this question."
 ANSWER_NUDGE = ("Answer the question now in plain text, from the conversation and the lookup results above. Do not "
                 "ask for tools. If they do not hold the answer, say so plainly.")
 EMPTY_ANSWER = "The model gave no answer. Try again, or ask the question in other words."
-STYLE_NOTES = {"concise": "\n\nAnswer style: be brief. Lead with the answer; skip preamble.",
-               "balanced": "",
-               "detailed": "\n\nAnswer style: be thorough. Explain the reasoning and give the supporting details."}
+STYLE_NOTES = {"detailed": "\n\nAnswer style: the person asked for detail. Instead of keeping it short, explain the "
+                           "reasoning and give the supporting details from the documents."}  # balanced: none
 SUMMARY_PROMPT = ("Summarise this conversation so far for the assistant's own later use. Keep every fact, file name, "
                   "file id, number, decision and open question that a follow-up could depend on. Under 250 words. "
                   "Say that figures and claims come from earlier answers and may be out of date if a file has "
@@ -208,14 +206,14 @@ def annotate(tool: str, result: dict[str, Any], refs: Refs, skip_seen: bool = Fa
         items = result.get("results", [])
         for i, r in enumerate(items):
             c = r["citation"]
-            prior = refs.by_key.get(("c", c["chunk_id"]))
+            prior = refs.by_key.get(("c", r["chunk_id"]))
             seen = prior is not None and prior in refs.shown and refs.texts.get(prior) == r["text"]
             r.pop("context_before", None)  # keeps the model's input small; get_chunk_context gives neighbours
             r.pop("context_after", None)
-            r["ref"] = refs.ref(("c", c["chunk_id"]), kind="doc", path=c["source_path"], title=c["doc_title"],
+            r["ref"] = refs.ref(("c", r["chunk_id"]), kind="doc", path=c["source_path"], title=c["doc_title"],
                                 section=c["section"], page_start=c["page_start"], page_end=c["page_end"],
                                 start_line=c["start_line"], end_line=c["end_line"], snippet=_snip(r["text"]),
-                                chunk_id=c["chunk_id"], text=r["text"])
+                                chunk_id=r["chunk_id"], text=r["text"])
             if skip_seen and seen:
                 items[i] = {"ref": r["ref"], "already_shown": True}
         if skip_seen and items:

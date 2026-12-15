@@ -28,7 +28,7 @@ from rag.parsing.plain import PlainTextParser
 
 PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
-STYLES = ["concise", "balanced", "detailed"]
+STYLES = ["balanced", "detailed"]  # "concise" was the instructions' own style: no different from balanced
 LEVELS = ("low", "medium", "high", "xhigh", "max")  # how hard the model thinks (MiniMax `reasoning_effort`)
 EFFORTS = ["default", *LEVELS]
 WORKSPACE = "workspace"
@@ -71,7 +71,8 @@ SPECS: list[Spec] = [
          "each chat's name. Empty = the model above.", "Your model"),
     # ---- personal: behaviour
     Spec("answer_style", "user", "choice", "Answer style", "How long answers should be.", "Preferences",
-         tuple(STYLES), "balanced"),
+         tuple(STYLES), "balanced", labels=(("balanced", "Short and direct (default)"),
+                                            ("detailed", "Detailed: the reasoning and supporting details"))),
     Spec("thinking_effort", "user", "choice", "Thinking effort",
          "How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. "
          "Used with MiniMax models (MiniMax-M3 ignores it); other providers are not sent it.", "Preferences",

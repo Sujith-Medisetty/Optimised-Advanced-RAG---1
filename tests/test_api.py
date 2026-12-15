@@ -494,10 +494,11 @@ def test_every_tool_has_a_valid_schema() -> None:
 
 def test_sources_are_numbered_once_per_distinct_citation() -> None:
     refs = Refs()
-    cite = {"chunk_id": "c1", "doc_title": "T", "source_path": "company/a.md", "section": "S", "page_start": None,
+    cite = {"doc_title": "T", "source_path": "company/a.md", "section": "S", "page_start": None,
             "page_end": None, "start_line": 3, "end_line": 4}
-    r1 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha", "context_before": "x"}]}, refs)
-    r2 = annotate("search_docs", {"results": [{"citation": cite, "text": "alpha"}]}, refs)
+    r1 = annotate("search_docs", {"results": [{"chunk_id": "c1", "citation": cite, "text": "alpha",
+                                               "context_before": "x"}]}, refs)
+    r2 = annotate("search_docs", {"results": [{"chunk_id": "c1", "citation": cite, "text": "alpha"}]}, refs)
     assert r1["results"][0]["ref"] == r2["results"][0]["ref"] == 1 and "context_before" not in r1["results"][0]
     f = annotate("read_file_range", {"path": "company/b.md", "start_line": 1, "end_line": 2, "text": "beta"}, refs)
     assert f["ref"] == 2 and refs.sources[2]["kind"] == "doc"
@@ -728,7 +729,7 @@ def test_the_prompt_lets_the_model_decide_whether_to_search() -> None:
 
     text, version = system_prompt()
     assert "Deciding whether to search" in text and "greetings" in text and "clarifying question" in text
-    assert version == "answer.v17"
+    assert version == "answer.v19"
 
 
 def test_with_a_model_every_message_goes_to_it_and_it_decides_whether_to_use_tools(stack: Any) -> None:

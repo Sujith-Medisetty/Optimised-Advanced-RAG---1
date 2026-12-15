@@ -78,7 +78,7 @@ export type SearchHit = {
   chunk_id: string; score: number; text: string; ref: number;
   citation: { source_path: string; doc_title: string; section: string; page_start: number | null; start_line: number | null; end_line: number | null };
 };
-export type SearchResult = { query: string; reason: string | null; results: SearchHit[]; ms: number };
+export type SearchResult = { results: SearchHit[]; ms: number; abstained?: boolean; reason?: string };
 /** Server paths look like `company/f_ab12cd34ef56/orders.csv`; people only need the space and the name. */
 /** Section names from older chats can carry formatting from the parser (`<u>**1.2 Title**</u>`): show them as text. */
 export function tidy(text: string | null | undefined): string {

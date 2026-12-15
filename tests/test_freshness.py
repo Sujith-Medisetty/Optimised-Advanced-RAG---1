@@ -314,3 +314,18 @@ def test_a_second_notice_built_from_every_stale_answer_also_names_the_one_an_ear
     second = build_notice(stale_answers(msgs, uploads, ALWAYS, only_unnotified=False), msgs)
     assert second is not None and second.message_ids == [2, 4, 6]
 
+
+
+def test_the_note_says_only_what_applies() -> None:
+    """A removal cannot make an earlier "nothing found" wrong, and "the most recent note counts" needs an earlier one."""
+    from rag.api.freshness import Stale
+
+    msgs = [{"id": 1, "role": "user", "text": "What is the refund window?"}, {"id": 2, "role": "assistant", "text": "45"}]
+    removed = build_notice([Stale(2, removed=["refunds.md"])], msgs)
+    assert removed is not None and "found nothing" not in removed.text and "nothing was found" not in removed.text
+    assert "most recent one counts" not in removed.text, "the first note in a chat"
+    added = build_notice([Stale(2, added=["warranty.md"])], msgs)
+    assert added is not None and "found nothing" in added.text and "nothing was found" in added.text
+    later = [*msgs, {"id": 3, "role": "user", "text": "and now?", "notice_for": [2], "notice_at": time.time()}]
+    again = build_notice([Stale(2, changed=["refunds.md"])], later)
+    assert again is not None and "most recent one counts" in again.text

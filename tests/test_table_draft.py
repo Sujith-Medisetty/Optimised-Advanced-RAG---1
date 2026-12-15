@@ -107,7 +107,7 @@ def test_the_writer_and_the_second_query_see_the_data_notes_measured_over_every_
     write = Writer([{"question": "What is the largest single order amount?", "sql": "SELECT MAX(amount) FROM orders"}])
     draft_set(write, [], Options(n=1, kinds=("facts",)), [], drafter=TableDrafter([orders], runner(tmp_path)),
               workers=1)
-    assert all("Data notes (measured over every row):" in p for p in write.prompts)
+    assert all("Data notes:" in p for p in write.prompts)
 
 
 def test_difficulty_is_described_for_tables_not_for_reading_text(tmp_path: Path) -> None:
