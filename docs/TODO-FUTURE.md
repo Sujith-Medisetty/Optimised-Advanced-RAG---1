@@ -446,8 +446,10 @@ database (both in `test_hardening.py`). Each fails on the code from before its f
 
 Open, tidying (no behaviour change):
 
-- [ ] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two
-  RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable.
+- [x] `jobs.py` (1,450 lines): the three "work on a stored run" starters, the two estimate builders and the two
+  RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable. (Done
+  2026-12-15: split into `jobs.py`, the job, 1,170 lines, and `costs.py`, limits, ledger and estimates, 309 lines;
+  the repeats merged, see E10.)
 - [ ] `server.py`: several parameters never passed. (Done 2026-12-14, eighth batch: `Ctx.memory` / `evals` /
   `signup_limiter` are required fields, built with the context; the "not available" branches are gone.)
 - [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
@@ -673,7 +675,7 @@ reviewer, P = plausible (not fully verified).
   turned off for the whole job on any first-call error; unknown Voyage cost counts as $0; an unknown e-mail falls
   back to the first admin in two openers; a decimal for a whole-number option is cut silently.
 - [x] E9 (fixed 2026-12-15: one rule, `citable_answers`) (C) The citation estimate, the start count and the skip count disagree on which answers are checked.
-- [ ] E10 (the two unreachable steps in `_work` were removed 2026-12-14; 2026-12-15: one busy check, one launch and one token check for the starters. Still open: merging the three stored-run starters, the two estimate builders and the two RAGAS readers, with the split of `jobs.py`) `jobs.py`:
+- [x] E10 (the two unreachable steps in `_work` were removed 2026-12-14; 2026-12-15: one busy check, one launch and one token check for the starters; then the split of `jobs.py`: the limits, ledger and estimates moved to `costs.py`; the three stored-run starters share `_start_on_run`; the estimates share one low/mid/high range (`_band`) and one measured tokens-per-answer reader; the two RAGAS readers share `_follow`. 161 estimates on a copy of the real results checked identical, old code against new) `jobs.py`:
   the sequential judge and citation steps were unreachable (`start()`
   resets them for search); three stored-run starters, two estimate builders and two RAGAS readers repeat;
   `check_permission` of the three starters is never passed; five copies each of the busy check, the launch tail

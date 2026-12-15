@@ -1,4 +1,5 @@
-"""Starting evaluations from the Evals page: limits, estimates, the spend ledger and the background job.
+"""Starting evaluations from the Evals page: the background job (one at a time) for a run, the judge, the citation
+check, RAGAS and question drafting. The limits, the spend ledger and the estimates it checks are in `costs.py`.
 
 Everything that spends the owner's saved keys goes through here and is guarded two ways:
   1. limits the admin sets (per run and per day, in tokens and, when prices are known, in dollars), checked before a
@@ -13,9 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 import os
-import statistics
 import subprocess
 import sys
 import threading
@@ -23,7 +22,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,109 +29,31 @@ from rag.config import Settings
 from rag.eval import citations, permission, qsets, setups
 from rag.eval.agent_eval import LiveAgent, LiveSearch, missing_files, open_live, open_search, run_eval
 from rag.eval.agent_metrics import is_table_question
+from rag.eval.costs import (
+    CHECK_WORKERS,
+    JUDGE_TOKENS_PER_CALL,
+    JobError,
+    add_citation_estimate,
+    add_ragas_estimate,
+    check_ragas,
+    citable_answers,
+    citation_answers,
+    citation_tokens_per_answer,
+    estimate,
+    judge_effort,
+    judge_repeats,
+    ledger,
+    limits,
+    over,
+    priced,
+    ragas_answers,
+    ragas_count,
+    ragas_tokens_per_answer,
+    spend_of,
+)
 from rag.eval.judge import to_judge
 from rag.eval.questions import EvalQuestion, spread
-from rag.eval.results import AdminStore, AnswerCost, AnswerRecord, is_answered, tokens_of
-
-# 0 = no limit (the owner's choice for tokens: runs are never stopped by a token count unless a limit is set)
-DEFAULT_LIMITS: dict[str, float] = {"per_run_usd": 5.0, "per_day_usd": 20.0, "per_run_tokens": 0,
-                                    "per_day_tokens": 0, "confirm_over_usd": 1.0}
-LIMIT_LABELS = {"per_run_usd": "Most one run may cost (USD)", "per_day_usd": "Most all runs may cost in a day (USD)",
-                "per_run_tokens": "Most model tokens one run may use (0 = no limit)",
-                "per_day_tokens": "Most model tokens in a day (0 = no limit)",
-                "confirm_over_usd": "Ask for a second confirmation above (USD)"}
-ASSUMED_TOKENS_PER_ANSWER = 17_000.0  # model tokens, read + written, when no earlier run says otherwise
-ASSUMED_RERANK_TOKENS_PER_ANSWER = 70_000.0  # Voyage rerank tokens: about 5 searches of 40 passages
-ASSUMED_SECONDS_PER_ANSWER = 22.0
-ASSUMED_RERANK_TOKENS_PER_SEARCH = 14_000.0  # search-only tests: one search of 40 passages
-ASSUMED_SECONDS_PER_SEARCH = 1.5
-JUDGE_TOKENS_PER_CALL = 2_500
-
-
-class JobError(Exception):
-    """A run cannot start (or an action cannot be done); the message is shown to the admin. `code` tells the page
-    what to offer: "permission" shows the Allow button."""
-
-    def __init__(self, message: str, code: str = "invalid") -> None:
-        super().__init__(message)
-        self.code = code
-
-
-# ------------------------------------------------------------------------------------------------ limits and ledger
-def limits(store: AdminStore) -> dict[str, float]:
-    saved = store.cfg("limits", {}) or {}
-    return {k: float(saved.get(k, v)) for k, v in DEFAULT_LIMITS.items()}
-
-
-def over(limit: float, amount: float) -> bool:
-    """`amount` goes over `limit`; a limit of 0 means there is none."""
-    return limit > 0 and amount > limit
-
-
-def set_limits(store: AdminStore, values: dict[str, Any]) -> dict[str, float]:
-    cur = limits(store)
-    for key, raw in values.items():
-        if key not in DEFAULT_LIMITS:
-            raise JobError(f"“{key}” is not a limit.")
-        try:
-            num = float(raw)
-        except (TypeError, ValueError):
-            raise JobError(f"{LIMIT_LABELS[key]}: give a number.") from None
-        if num < 0 or num > 1_000_000_000:
-            raise JobError(f"{LIMIT_LABELS[key]}: give a number from 0 up.")
-        cur[key] = num
-    store.set_cfg("limits", cur)
-    return cur
-
-
-MAX_JUDGE_REPEATS = 5
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
-def judge_effort(judge: dict[str, Any]) -> str | None:
-    """The judge's thinking effort chosen for this run, or None for the one saved in Settings."""
-    raw = str(judge.get("effort") or "").strip()
-    if not raw or raw == "default":
-        return None
-    if raw not in EFFORTS:
-        raise JobError(f"Judge thinking effort: choose one of {', '.join(EFFORTS)}.")
-    return raw
-
-
-def judge_repeats(judge: dict[str, Any]) -> int:
-    """How many times the judge grades each answer: a whole number from 1 to MAX_JUDGE_REPEATS (a clear message, not
-    a server error, for anything else)."""
-    raw = judge.get("repeats", 1)
-    try:
-        if isinstance(raw, bool) or not float(raw).is_integer():  # 2.5 is a typo: say so, never cut it to 2
-            raise ValueError
-        n = int(float(raw))
-    except (TypeError, ValueError):
-        raise JobError(f"Judge repeats: give a whole number from 1 to {MAX_JUDGE_REPEATS}.") from None
-    if not 1 <= n <= MAX_JUDGE_REPEATS:
-        raise JobError(f"Judge repeats: give a whole number from 1 to {MAX_JUDGE_REPEATS}.")
-    return n
-
-
-def priced(rec: AnswerRecord) -> bool:
-    """Whether an answer's dollar cost is known: the model's price, and Voyage's when it used Voyage (a missing Voyage
-    price is unknown, not $0). An answer that errored before the model replied costs nothing."""
-    if rec.cost_usd is None and rec.verdict != "error":
-        return False
-    return rec.voyage_cost_usd is not None or not (rec.rerank_tokens or rec.embed_tokens)
-
-
-def spend_of(records: list[AnswerRecord]) -> dict[str, Any]:
-    """What one run's answers used: model tokens (fresh in + cache writes + out), Voyage rerank tokens, and dollars when
-    every answer had a price."""
-    tokens = sum(tokens_of(r) for r in records)
-    priced_all = bool(records) and all(priced(r) for r in records)
-    usd = sum((r.cost_usd or 0) + (r.voyage_cost_usd or 0) for r in records) if priced_all else None
-    return {"tokens": tokens, "input_tokens": sum(r.input_tokens for r in records),
-            "output_tokens": sum(r.output_tokens for r in records),
-            "cache_read_tokens": sum(r.cache_read_tokens for r in records),
-            "cache_write_tokens": sum(r.cache_write_tokens for r in records),
-            "rerank_tokens": sum(r.rerank_tokens for r in records), "usd": usd, "answers": len(records)}
+from rag.eval.results import AdminStore, AnswerRecord, is_answered, tokens_of
 
 
 def forget_run(store: AdminStore, run_id: str) -> None:
@@ -148,107 +68,7 @@ def forget_run(store: AdminStore, run_id: str) -> None:
     store.delete_run(run_id)
 
 
-def ledger(store: AdminStore) -> dict[str, Any]:
-    """Spend today ({tokens, usd}), from the stored answers and the recorded judge and drafting calls (never an
-    estimate). Only today's runs are read: this is asked before every job starts. Unpriced spend adds no dollars."""
-    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    today: dict[str, Any] = {"tokens": 0, "usd": 0.0}
-    for run in store.runs():
-        if run["created"] < midnight:
-            continue
-        spent = spend_of(store.answers(run["id"]))
-        today["tokens"] += spent["tokens"]
-        today["usd"] += spent["usd"] or 0.0
-    for row in store.spends(midnight):  # the judge and question drafting
-        today["tokens"] += row["tokens"]
-        today["usd"] += row["usd"] or 0.0
-    return today
-
-
 # ------------------------------------------------------------------------------------------------ estimate
-def estimate(store: AdminStore, questions: list[EvalQuestion], repeats: int, *, set_name: str, workers: int,
-             judge_repeats: int, price_in: float | None, price_out: float | None, voyage_rerank_price: float | None,
-             voyage_embed_price: float | None, search_only: bool = False) -> dict[str, Any]:
-    """What a run will roughly use, with a range, from what earlier runs of the same set used (or from assumptions,
-    which it says so about). Dollars appear only when the prices needed are known."""
-    if search_only:
-        return estimate_search(store, len(questions) * repeats, workers, voyage_rerank_price, voyage_embed_price)
-    answers = len(questions) * repeats
-    history: list[AnswerCost] = []
-    same: list[AnswerCost] = []
-    for run in store.runs()[:12]:
-        # a search-only run and a failed answer used no model tokens: averaging them in estimates a real run at ~0
-        if run["status"] not in ("done", "stopped") or run["fingerprint"].get("mode") == "search":
-            continue
-        recs = [r for r in store.answer_costs(run["id"]) if not r.error]
-        history += recs
-        if run["set"] == set_name:
-            same += recs
-    base = same or history
-    assumed = not base
-    per_tokens = statistics.fmean(tokens_of(r) for r in base) if base else ASSUMED_TOKENS_PER_ANSWER
-    per_rerank = statistics.fmean(r.rerank_tokens for r in base) if base and any(r.rerank_tokens for r in base) \
-        else ASSUMED_RERANK_TOKENS_PER_ANSWER
-    per_seconds = statistics.median(r.seconds for r in base if r.seconds) if base and any(r.seconds for r in base) \
-        else ASSUMED_SECONDS_PER_ANSWER
-    # every answer is judged (since scorer 8; the injection answers whose code word shows are not, but that is not known
-    # before the run); a fail is judged CONFIRM_FAILS more times (about a fifth of answers is assumed to fail)
-    from rag.eval.judge import CONFIRM_FAILS, EXPECTED_FAIL_SHARE
-
-    judged = (math.ceil(len(questions) * repeats * (max(1, judge_repeats) + CONFIRM_FAILS * EXPECTED_FAIL_SHARE))
-              if judge_repeats else 0)
-    tokens = answers * per_tokens + judged * JUDGE_TOKENS_PER_CALL
-    in_share = (statistics.fmean(r.input_tokens + r.cache_write_tokens for r in base) / per_tokens
-                if base and per_tokens else 0.9)
-    per_cached = statistics.fmean(r.cache_read_tokens for r in base) if base else 0.0
-    out: dict[str, Any] = {"answers": answers, "judge_calls": judged, "assumed": assumed,
-                           "tokens_per_answer": per_tokens,
-                           "tokens": {"low": int(tokens * 0.7), "mid": int(tokens), "high": int(tokens * 1.5)},
-                           # the same total told apart: in, out, and what is re-read from cache (not in the total)
-                           "split": {"input": int(tokens * in_share), "output": int(tokens * (1 - in_share)),
-                                     "cached": int(answers * per_cached)},
-                           "rerank_tokens": int(answers * per_rerank)}
-    # the judge's calls run beside the answers (Alongside): the run takes the longer of the two, plus the last checks
-    answering = answers * per_seconds / max(1, workers) / 60
-    checking = judged * 6 / 60 / Alongside.WORKERS
-    minutes = max(answering, checking) + (1.0 if judged else 0.0)
-    out["minutes"] = {"low": round(minutes * 0.7, 1), "mid": round(minutes, 1), "high": round(minutes * 1.5, 1)}
-    usd: float | None = None
-    if price_in is not None and price_out is not None:
-        model_usd = tokens * (in_share * price_in + (1 - in_share) * price_out) / 1_000_000
-        usd = None  # without a Voyage price the figure would leave out a real cost: say nothing instead
-        if voyage_rerank_price is not None:
-            usd = model_usd + out["rerank_tokens"] * voyage_rerank_price / 1_000_000
-            if voyage_embed_price is not None:
-                usd += answers * 5 * 40 * voyage_embed_price / 1_000_000  # about five short question embeddings
-    out["usd"] = None if usd is None else {"low": round(usd * 0.7, 4), "mid": round(usd, 4),
-                                          "high": round(usd * 1.5, 4)}
-    notes = []
-    if assumed:
-        notes.append("No earlier run to learn from: these figures are rough assumptions. Run a quick check first.")
-    if out["usd"] is None:
-        notes.append("Prices are not all set, so no dollar figure is shown. Tokens still tell you the size.")
-    out["notes"] = notes
-    return out
-
-
-def check_ragas(opts: dict[str, Any]) -> None:
-    """RAGAS was asked for: it must be installed, with known metrics."""
-    from rag.eval import ragas_eval
-
-    if not ragas_eval.available():
-        raise JobError('RAGAS is not installed on this server. Install it with: pip install -e ".[ragas]"', "ragas")
-    try:
-        ragas_eval.check_metrics(opts.get("metrics") or [])
-    except ValueError as exc:
-        raise JobError(str(exc)) from exc
-
-
-def ragas_answers(questions: list[EvalQuestion], repeats: int) -> int:
-    """Answers a run will have that RAGAS scores (not-in-the-document ones are not)."""
-    return sum(q.kind != "abstain" for q in questions) * repeats
-
-
 def document_questions(plans: list[Plan]) -> list[EvalQuestion]:
     """The questions the citation check and RAGAS are for: all but those about spreadsheets."""
     return [q for p in plans for q in p.questions if not is_table_question(q, p.requires)]
@@ -258,92 +78,6 @@ TABLES_NOT_CITED = ("{n} answers to table questions were not citation-checked: t
                     "computed answer instead.")
 TABLES_ONLY = ("Every question is about a table, so the citation check and RAGAS were left out: each answer is checked "
                "against the answer its question's query computed.")
-
-
-def citable_answers(store: AdminStore, run_id: str) -> tuple[list[AnswerRecord], int]:
-    """The stored answers the citation check reads (answered, no error, not about a table), and how many answered
-    ones were left out for being about a table. The one rule for the check, its start count and its skip note."""
-    answered = [r for r in store.answers(run_id) if is_answered(r)]
-    run = store.run(run_id)
-    tables = qsets.table_question_ids(store, run["set"]) if run else set()
-    records = [r for r in answered if not citations.from_tables(r.qid, r.sources, tables)]
-    return records, len(answered) - len(records)
-
-
-def citation_answers(questions: list[EvalQuestion], repeats: int) -> int:
-    """How many answers a new run's citation check will read: every answer to a document question (a declined one too:
-    the check reads every answered question, as citable_answers does)."""
-    return len(questions) * repeats
-
-
-def ragas_count(store: AdminStore, run_id: str) -> int:
-    """Stored answers of a run that RAGAS can score (answered, no error, not a not-in-the-document question, not
-    about a table)."""
-    run = store.run(run_id)
-    tables = qsets.table_question_ids(store, run["set"]) if run else set()
-    return sum(1 for r in store.answers(run_id) if is_answered(r) and r.kind != "abstain"
-               and not citations.from_tables(r.qid, r.sources, tables))
-
-
-def ragas_tokens_per_answer(store: AdminStore) -> int:
-    """From earlier RAGAS scoring (the spend ledger), or the assumed figure."""
-    from rag.eval import ragas_eval
-
-    rows = [(t, (d or {}).get("answers", 0)) for t, d in store.spend_rows("ragas")]
-    answers = sum(n for _, n in rows)
-    return int(sum(t for t, _ in rows) / answers) if answers else ragas_eval.TOKENS_PER_ANSWER
-
-
-def add_ragas_estimate(est: dict[str, Any], store: AdminStore, answers: int) -> None:
-    """Adds RAGAS's tokens to a run estimate (graded by the judge model: no dollar figure is known for it)."""
-    tokens = answers * ragas_tokens_per_answer(store)
-    est["ragas"] = {"answers": answers, "tokens": tokens}
-    for k, f in (("low", 0.7), ("mid", 1.0), ("high", 1.5)):
-        est["tokens"][k] = int(est["tokens"][k] + tokens * f)
-    est["minutes"] = {k: round(v + answers * 20 / 3 / 60, 1) for k, v in est["minutes"].items()}
-    est.setdefault("notes", []).append(f"RAGAS scores about {answers} answers with the judge model: about "
-                                       f"{tokens:,} tokens more (included above).")
-
-
-def citation_tokens_per_answer(store: AdminStore) -> int:
-    """Measured from earlier citation checks (their spend), or a starting guess."""
-    rows = [(t, (d or {}).get("answers", 0)) for t, d in store.spend_rows("citations")]
-    answers = sum(a for _, a in rows)
-    return int(sum(t for t, _ in rows) / answers) if answers else citations.TOKENS_PER_ANSWER
-
-
-def add_citation_estimate(est: dict[str, Any], store: AdminStore, answers: int) -> None:
-    """Adds the citation check's judge tokens to a run estimate."""
-    tokens = answers * citation_tokens_per_answer(store)
-    est["citations"] = {"answers": answers, "tokens": tokens}
-    for k, f in (("low", 0.7), ("mid", 1.0), ("high", 1.5)):
-        est["tokens"][k] = int(est["tokens"][k] + tokens * f)
-    est.setdefault("notes", []).append(f"The citation check reads about {answers} answers with the judge model: "
-                                       f"about {tokens:,} tokens more (included above).")
-
-
-def estimate_search(store: AdminStore, searches: int, workers: int, voyage_rerank_price: float | None,
-                    voyage_embed_price: float | None) -> dict[str, Any]:
-    """A search-only test: no model tokens, one search (an embedding and a rerank) per question."""
-    seen = [r for run in store.runs()[:30] if run["fingerprint"].get("mode") == "search"
-            and run["status"] in ("done", "stopped") for r in store.answer_costs(run["id"]) if r.rerank_tokens]
-    per_rerank = statistics.fmean(r.rerank_tokens for r in seen) if seen else ASSUMED_RERANK_TOKENS_PER_SEARCH
-    per_seconds = statistics.median(r.seconds for r in seen) if seen else ASSUMED_SECONDS_PER_SEARCH
-    rerank = int(searches * per_rerank)
-    minutes = searches * per_seconds / max(1, workers) / 60
-    usd = None
-    if voyage_rerank_price is not None:
-        usd = rerank * voyage_rerank_price / 1_000_000 + searches * 40 * (voyage_embed_price or 0) / 1_000_000
-    notes = ["Search only: no chat model is used. Only the embedding and the reranker (Voyage) cost anything."]
-    if usd is None:
-        notes.append("Set the Voyage prices under More options to see a dollar figure.")
-    return {"answers": searches, "judge_calls": 0, "assumed": not seen, "tokens_per_answer": 0.0,
-            "tokens": {"low": 0, "mid": 0, "high": 0}, "split": {"input": 0, "output": 0, "cached": 0},
-            "rerank_tokens": rerank,
-            "minutes": {"low": round(minutes * 0.7, 1), "mid": round(minutes, 1), "high": round(minutes * 1.5, 1)},
-            "usd": None if usd is None else {"low": round(usd * 0.7, 4), "mid": round(usd, 4),
-                                             "high": round(usd * 1.5, 4)},
-            "notes": notes, "search_only": True}
 
 
 # ------------------------------------------------------------------------------------------------ the job
@@ -463,7 +197,7 @@ class Alongside:
     run ends soon after its last answer instead of judging and checking everything afterwards. Only the model calls
     run in the background; every read and write of the stores stays on the job's own thread (`add`, `finish`)."""
 
-    WORKERS = 2  # checks at once, beside the answers at once: about as many calls as the judging step alone made
+    WORKERS = CHECK_WORKERS
 
     def __init__(self, jobs: EvalJobs, state: JobState, store: AdminStore, set_name: str, judge: dict[str, Any] | None,
                  cite: dict[str, Any] | None, email: str, check_permission: bool) -> None:
@@ -1132,6 +866,34 @@ class EvalJobs:
         proc = self._spawn({"data_dir": str(self.settings.data_dir), "email": email, "pieces": pieces, "n": n},
                            "rag.eval.ragas_draft")
         samples: list[dict[str, Any]] = []
+
+        def handle(msg: dict[str, Any]) -> bool:
+            kind = msg.get("type")
+            if "tokens" in msg:
+                used["ragas"] = int(msg["tokens"])
+                state.tokens = used["ragas"]
+            if "embed_tokens" in msg:  # Voyage tokens RAGAS used to build its map of the text
+                used["ragas_embed"] = int(msg["embed_tokens"])
+            if kind == "start":
+                state.message = (f"RAGAS is reading {msg.get('passages')} passages and building its map of the "
+                                 f"text, then writes about {msg.get('asked')} questions. This takes minutes.")
+            elif kind == "sample":
+                samples.append({k: msg.get(k) for k in ("question", "reference", "contexts", "synthesizer")})
+            return kind in ("progress", "start", "sample")
+
+        try:
+            why = self._follow(proc, state, f"ragas-draft-watch-{state.id}", guard, handle)
+        finally:
+            for old in (Path(self.settings.data_dir) / "eval").glob("ragas-draft-*.json"):
+                old.unlink(missing_ok=True)
+        return samples, why
+
+    @staticmethod
+    def _follow(proc: subprocess.Popen[str], state: JobState, name: str, guard: Callable[[], Any],
+                handle: Callable[[dict[str, Any]], bool]) -> str:
+        """Read a RAGAS process's JSON lines until it ends. `handle` takes each message and says whether to check the
+        guard (Stop, the token limits, the permission) now; Stop pressed during a call ends the process at once.
+        Returns why it stopped early ("" when it did not): the error it reported, or the guard's refusal."""
         why = ""
         done = threading.Event()
 
@@ -1140,7 +902,7 @@ class EvalJobs:
                 if state.cancel.is_set() and proc.poll() is None:
                     proc.terminate()
 
-        threading.Thread(target=watch, daemon=True, name=f"ragas-draft-watch-{state.id}").start()
+        threading.Thread(target=watch, daemon=True, name=name).start()
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
@@ -1148,20 +910,9 @@ class EvalJobs:
                     msg = json.loads(line)
                 except ValueError:
                     continue
-                kind = msg.get("type")
-                if "tokens" in msg:
-                    used["ragas"] = int(msg["tokens"])
-                    state.tokens = used["ragas"]
-                if "embed_tokens" in msg:  # Voyage tokens RAGAS used to build its map of the text
-                    used["ragas_embed"] = int(msg["embed_tokens"])
-                if kind == "start":
-                    state.message = (f"RAGAS is reading {msg.get('passages')} passages and building its map of the "
-                                     f"text, then writes about {msg.get('asked')} questions. This takes minutes.")
-                elif kind == "sample":
-                    samples.append({k: msg.get(k) for k in ("question", "reference", "contexts", "synthesizer")})
-                elif kind == "error":
+                if msg.get("type") == "error":
                     why = f"RAGAS stopped: {str(msg.get('text', ''))[:200]}"
-                if kind in ("progress", "start", "sample"):
+                if handle(msg):
                     try:
                         guard()
                     except permission.EvalPermissionError as exc:
@@ -1175,9 +926,7 @@ class EvalJobs:
             done.set()
             if proc.poll() is None:
                 proc.kill()
-            for old in (Path(self.settings.data_dir) / "eval").glob("ragas-draft-*.json"):
-                old.unlink(missing_ok=True)
-        return samples, why
+        return why
 
     def _ragas(self, state: JobState, store: AdminStore, run_id: str, opts: dict[str, Any], email: str,
                check_permission: bool = False) -> None:
@@ -1198,47 +947,26 @@ class EvalJobs:
         live = {"tokens": 0, "embed_tokens": 0}  # model tokens, and Voyage tokens (answer relevancy embeds)
         guard = self._guard(state, lambda: live["tokens"])
         proc = self._spawn(args)
-        done = threading.Event()
-        why = {"text": ""}
-
-        def watch() -> None:  # Stop pressed while a grading call is under way: end the process at once
-            while not done.wait(0.5):
-                if state.cancel.is_set() and proc.poll() is None:
-                    proc.terminate()
-
-        threading.Thread(target=watch, daemon=True, name=f"ragas-watch-{state.id}").start()
         graded, finished = 0, False
+
+        def handle(msg: dict[str, Any]) -> bool:
+            nonlocal graded, finished
+            kind = msg.get("type")
+            live["embed_tokens"] = int(msg.get("embed_tokens", live["embed_tokens"]))
+            if kind == "progress":
+                graded = int(msg.get("done", graded))
+                state.done = graded
+                live["tokens"] = int(msg.get("tokens", 0))
+                return True
+            if kind == "done":
+                finished = True
+                live["tokens"] = int(msg.get("tokens", live["tokens"]))
+            return False
+
+        why = ""
         try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                try:
-                    msg = json.loads(line)
-                except ValueError:
-                    continue
-                kind = msg.get("type")
-                live["embed_tokens"] = int(msg.get("embed_tokens", live["embed_tokens"]))
-                if kind == "progress":
-                    graded = int(msg.get("done", graded))
-                    state.done = graded
-                    live["tokens"] = int(msg.get("tokens", 0))
-                    try:
-                        guard()
-                    except permission.EvalPermissionError as exc:
-                        why["text"] = str(exc)
-                        proc.terminate()
-                        break
-                elif kind == "done":
-                    finished = True
-                    live["tokens"] = int(msg.get("tokens", live["tokens"]))
-                elif kind == "error":
-                    why["text"] = f"RAGAS stopped: {str(msg.get('text', ''))[:200]}"
-            proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+            why = self._follow(proc, state, f"ragas-watch-{state.id}", guard, handle)
         finally:
-            done.set()
-            if proc.poll() is None:
-                proc.kill()
             spent = live["tokens"]
             state.tokens += spent
             if spent:
@@ -1246,60 +974,30 @@ class EvalJobs:
             if state.kind == "run":
                 state.total, state.done = saved
         stopped = state.cancel.is_set()
-        if not finished and not stopped and not why["text"]:  # it died without a word (out of memory, killed)
-            why["text"] = f"The RAGAS process ended before it finished (exit code {proc.returncode})."
+        if not finished and not stopped and not why:  # it died without a word (out of memory, killed)
+            why = f"The RAGAS process ended before it finished (exit code {proc.returncode})."
         note = (f"RAGAS scored {graded} of {todo} answers" + ("; stopped" if stopped else "")
-                + (f". {why['text']}" if why["text"] else "."))
+                + (f". {why}" if why else "."))
         state.message = f"{state.message} {note}".strip() if state.kind == "run" else note
 
     def start_ragas(self, run_id: str, opts: dict[str, Any], email: str, who: str,
                     check_permission: bool = False) -> dict[str, Any]:
         """RAGAS-score an already stored run (again, or with other metrics or another grader)."""
-        with self._lock:
-            self._refuse_if_busy()
-            store = self.store()
-            try:
-                run = store.run(run_id)
-                if run is None:
-                    raise JobError("Unknown run.")
-                if (run["fingerprint"].get("mode") or "answers") == "search":
-                    raise JobError("A search-only run has no answers to score.")
-                check_ragas(opts)
-                judge_effort(opts.get("judge") or {})
-                n = ragas_count(store, run_id)
-                if not n:
-                    raise JobError("This run has no answers RAGAS can score.")
-                lim = limits(store)
-                tokens = n * ragas_tokens_per_answer(store)
-                day = self._within_tokens(store, lim, tokens,
-                                          f"That is about {tokens:,} tokens, over the per-run token limit.")
-                state = JobState(id=_job_id(), kind="ragas", label=f"RAGAS {run['label']}",
-                                 set_name=run["set"], run_id=run_id, run_ids=[run_id], total=n,
-                                 check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
-                                 day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),
-                                 day_cap_tokens=int(lim["per_day_tokens"]), day_cap_usd=lim["per_day_usd"])
-                store.add_audit(who, "ragas started", {"run": run_id, "answers": n, "metrics": opts.get("metrics"),
-                                                        "judge": opts.get("judge")})
-            finally:
-                store.close()
-            self._thread = None
-            self._job = state
+        def prepare(store: AdminStore, run: dict[str, Any]) -> tuple[int, int, str | None, str, dict[str, Any]]:
+            check_ragas(opts)
+            judge_effort(opts.get("judge") or {})
+            n = ragas_count(store, run_id)
+            if not n:
+                raise JobError("This run has no answers RAGAS can score.")
+            tokens = n * ragas_tokens_per_answer(store)
+            return (n, tokens, f"That is about {tokens:,} tokens, over the per-run token limit.", "ragas started",
+                    {"run": run_id, "answers": n, "metrics": opts.get("metrics"), "judge": opts.get("judge")})
 
-            def work() -> None:
-                st = self.store()
-                try:
-                    self._ragas(state, st, run_id, opts, email, check_permission)
-                    state.status = "stopped" if state.cancel.is_set() else "done"
-                except Exception as exc:
-                    state.status, state.message = "failed", f"RAGAS stopped unexpectedly ({type(exc).__name__})"
-                finally:
-                    state.finished = time.time()
-                    try:
-                        st.add_audit(who, f"ragas {state.status}", {"run": run_id, "tokens": state.tokens})
-                    finally:
-                        st.close()
-
-            return self._launch(work, f"ragas-{state.id}", state)
+        return self._start_on_run(
+            run_id, "ragas", "RAGAS", who, check_permission, prepare,
+            lambda state, st: self._ragas(state, st, run_id, opts, email, check_permission),
+            no_answers="A search-only run has no answers to score.", require=False,
+            failed="RAGAS stopped unexpectedly", ended="ragas")
 
     def _citations(self, state: JobState, store: AdminStore, run_id: str, judge: dict[str, Any], email: str,
                    check_permission: bool = False) -> None:
@@ -1385,56 +1083,47 @@ class EvalJobs:
     def start_citations(self, run_id: str, judge: dict[str, Any], email: str, who: str,
                         check_permission: bool = False) -> dict[str, Any]:
         """Check the citations of an already stored run (again, or for a run made before the check existed)."""
-        with self._lock:
-            self._refuse_if_busy()
-            store = self.store()
-            try:
-                run = store.run(run_id)
-                if run is None:
-                    raise JobError("Unknown run.")
-                if (run.get("fingerprint") or {}).get("mode") == "search":
-                    raise JobError("A search-only run has no answers to check.")
-                if check_permission:
-                    try:
-                        permission.require(self.settings.data_dir, ("model",))
-                    except permission.EvalPermissionError as exc:
-                        raise JobError(str(exc), "permission") from exc
-                n = len(citable_answers(store, run_id)[0])
-                if not n:
-                    raise JobError("This run has no answers to check (table answers are checked against their "
-                                   "computed answer instead).")
-                lim = limits(store)
-                judge_effort(judge)
-                tokens = n * citation_tokens_per_answer(store)
-                day = self._within_tokens(store, lim, tokens)
-                state = JobState(id=_job_id(), kind="citations",
-                                 label=f"Citations {run['label']}", set_name=run["set"], run_id=run_id,
-                                 run_ids=[run_id], total=n, check_permission=check_permission,
-                                 cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
-                                 day_usd=float(day["usd"]), day_cap_tokens=int(lim["per_day_tokens"]),
-                                 day_cap_usd=lim["per_day_usd"])
-                store.add_audit(who, "citation check started", {"run": run_id, "answers": n, "judge": judge})
-            finally:
-                store.close()
-            self._thread = None
-            self._job = state
+        def prepare(store: AdminStore, run: dict[str, Any]) -> tuple[int, int, str | None, str, dict[str, Any]]:
+            n = len(citable_answers(store, run_id)[0])
+            if not n:
+                raise JobError("This run has no answers to check (table answers are checked against their "
+                               "computed answer instead).")
+            judge_effort(judge)
+            return (n, n * citation_tokens_per_answer(store), None, "citation check started",
+                    {"run": run_id, "answers": n, "judge": judge})
 
-            def work() -> None:
-                st = self.store()
-                try:
-                    self._citations(state, st, run_id, judge, email, check_permission)
-                    state.status = "stopped" if state.cancel.is_set() else "done"
-                except Exception as exc:
-                    state.status, state.message = "failed", f"the citation check stopped ({type(exc).__name__})"
-                finally:
-                    state.finished = time.time()
-                    st.close()
-
-            return self._launch(work, f"citations-{state.id}", state)
+        return self._start_on_run(
+            run_id, "citations", "Citations", who, check_permission, prepare,
+            lambda state, st: self._citations(state, st, run_id, judge, email, check_permission),
+            no_answers="A search-only run has no answers to check.", failed="the citation check stopped")
 
     def start_judging(self, run_id: str, judge: dict[str, Any], email: str, who: str,
                       check_permission: bool = False) -> dict[str, Any]:
         """Judge an already stored run (again, or with another judge)."""
+        def prepare(store: AdminStore, run: dict[str, Any]) -> tuple[int, int, str | None, str, dict[str, Any]]:
+            todo = to_judge(store.answers(run_id), qsets.questions_by_id(store, run["set"]))
+            if not todo:
+                raise JobError("This run has no answers waiting for the judge.")
+            judge_effort(judge)
+            return (len(todo), len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL, None, "judge started",
+                    {"run": run_id, "answers": len(todo), "judge": judge})
+
+        def judging(state: JobState, st: AdminStore) -> None:
+            state.status = "judging"
+            self._judge(state, st, run_id, judge, email, state.set_name, check_permission)
+
+        return self._start_on_run(run_id, "judge", "Judge", who, check_permission, prepare, judging,
+                                  failed="the judge stopped unexpectedly")
+
+    def _start_on_run(self, run_id: str, kind: str, label: str, who: str, check_permission: bool,
+                      prepare: Callable[[AdminStore, dict[str, Any]], tuple[int, int, str | None, str, dict[str, Any]]],
+                      body: Callable[[JobState, AdminStore], None], *, no_answers: str = "", require: bool = True,
+                      failed: str, ended: str = "") -> dict[str, Any]:
+        """The start shared by the jobs on an already stored run (judge, citations, RAGAS): one job at a time; the run
+        must exist (and, when `no_answers` is given, not be search-only); the time-limited permission when asked for
+        and `require`; then `prepare` checks the request and gives (items, estimated tokens, the per-run limit message
+        or None, the audit action and its details); the token limits; the job and its worker. `ended` adds an audit
+        line with the outcome."""
         with self._lock:
             self._refuse_if_busy()
             store = self.store()
@@ -1442,25 +1131,23 @@ class EvalJobs:
                 run = store.run(run_id)
                 if run is None:
                     raise JobError("Unknown run.")
-                if check_permission:
+                if no_answers and (run.get("fingerprint") or {}).get("mode") == "search":
+                    raise JobError(no_answers)
+                if check_permission and require:
                     try:
                         permission.require(self.settings.data_dir, ("model",))
                     except permission.EvalPermissionError as exc:
                         raise JobError(str(exc), "permission") from exc
-                questions = qsets.questions_by_id(store, run["set"])
-                todo = to_judge(store.answers(run_id), questions)
-                if not todo:
-                    raise JobError("This run has no answers waiting for the judge.")
+                n, tokens, per_run, action, detail = prepare(store, run)
                 lim = limits(store)
-                judge_effort(judge)
-                tokens = len(todo) * judge_repeats(judge) * JUDGE_TOKENS_PER_CALL
-                day = self._within_tokens(store, lim, tokens)
-                state = JobState(id=_job_id(), kind="judge", label=f"Judge {run['label']}",
-                                 set_name=run["set"], run_id=run_id, run_ids=[run_id], total=len(todo),
-                                 check_permission=check_permission, cap_tokens=int(lim["per_run_tokens"]),
-                                 day_tokens=int(day["tokens"]), day_usd=float(day["usd"]),
-                                 day_cap_tokens=int(lim["per_day_tokens"]), day_cap_usd=lim["per_day_usd"])
-                store.add_audit(who, "judge started", {"run": run_id, "answers": len(todo), "judge": judge})
+                day = (self._within_tokens(store, lim, tokens, per_run) if per_run
+                       else self._within_tokens(store, lim, tokens))
+                state = JobState(id=_job_id(), kind=kind, label=f"{label} {run['label']}", set_name=run["set"],
+                                 run_id=run_id, run_ids=[run_id], total=n, check_permission=check_permission,
+                                 cap_tokens=int(lim["per_run_tokens"]), day_tokens=int(day["tokens"]),
+                                 day_usd=float(day["usd"]), day_cap_tokens=int(lim["per_day_tokens"]),
+                                 day_cap_usd=lim["per_day_usd"])
+                store.add_audit(who, action, detail)
             finally:
                 store.close()
             self._thread = None  # the previous job's worker is not this job's
@@ -1469,13 +1156,16 @@ class EvalJobs:
             def work() -> None:
                 st = self.store()
                 try:
-                    state.status = "judging"
-                    self._judge(state, st, run_id, judge, email, run["set"], check_permission)
+                    body(state, st)
                     state.status = "stopped" if state.cancel.is_set() else "done"
                 except Exception as exc:
-                    state.status, state.message = "failed", f"the judge stopped unexpectedly ({type(exc).__name__})"
+                    state.status, state.message = "failed", f"{failed} ({type(exc).__name__})"
                 finally:
                     state.finished = time.time()
-                    st.close()
+                    try:
+                        if ended:
+                            st.add_audit(who, f"{ended} {state.status}", {"run": run_id, "tokens": state.tokens})
+                    finally:
+                        st.close()
 
-            return self._launch(work, f"judge-{state.id}", state)
+            return self._launch(work, f"{kind}-{state.id}", state)

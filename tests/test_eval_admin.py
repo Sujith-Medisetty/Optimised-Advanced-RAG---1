@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from rag.api import evals_view
+from rag.eval import costs, permission
 from rag.eval import jobs as jobs_mod
-from rag.eval import permission
 from rag.eval.agent_eval import Answer, LiveAgent
 from rag.eval.results import AdminStore, store_path
 from test_api import H, as_user
@@ -288,7 +288,7 @@ def test_started_from_code_with_the_permission_check_on_it_still_refuses_without
     fake_live(monkeypatch)
     make_set(admin(stack))
     req = jobs_mod.RunRequest(set_name="mine", acknowledged=True, check_permission=True)
-    with pytest.raises(jobs_mod.JobError) as err:
+    with pytest.raises(costs.JobError) as err:
         ctx.evals.start(req, "admin@x.test", "admin")
     assert err.value.code == "permission"
 
@@ -549,7 +549,7 @@ def test_after_the_last_answer_the_bar_counts_checks_two_per_answer_not_answers(
 
 def test_answers_drawn_only_from_tables_are_judged_but_not_citation_checked_or_ragas_scored(
         stack: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from rag.eval import jobs, live_judge
+    from rag.eval import live_judge
 
     _, ctx = stack
     prompts: list[str] = []
@@ -582,7 +582,7 @@ def test_answers_drawn_only_from_tables_are_judged_but_not_citation_checked_or_r
         kept = {r.qid: r.sources[0] for r in store.answers(job["run_id"])}
         assert kept["q0"].get("kind") == "table" and kept["q1"].get("kind") != "table", \
             "a stored answer keeps which of its sources are table query results"
-        assert jobs.ragas_count(store, job["run_id"]) == 1, "RAGAS reads passages: the table answer is left out"
+        assert costs.ragas_count(store, job["run_id"]) == 1, "RAGAS reads passages: the table answer is left out"
     finally:
         store.close()
 
@@ -699,7 +699,7 @@ def test_the_judge_keeps_its_own_effort_and_its_tokens_count_in_the_days_ledger(
     assert run["judge"]["id"].startswith("judge-model@high|") and run["judge"]["effort"] == "high"
     store = AdminStore(store_path(ctx.settings.data_dir))
     try:
-        assert jobs_mod.ledger(store)["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
+        assert costs.ledger(store)["tokens"] == 2 * 1100 + 5000, "two answers and the judge"
     finally:
         store.close()
 
@@ -959,7 +959,8 @@ def test_a_stored_run_can_be_scored_with_ragas_and_the_scores_show_in_results(
     store = AdminStore(path)
     try:
         assert sum(t for t, _ in store.spend_rows("ragas")) > 0, "RAGAS's tokens count in the day's spend"
-        from rag.eval.jobs import forget_run, ledger, spend_of
+        from rag.eval.costs import ledger, spend_of
+        from rag.eval.jobs import forget_run
 
         before, own = ledger(store)["tokens"], spend_of(store.answers(run_id))["tokens"]
         forget_run(store, run_id)
@@ -1118,7 +1119,7 @@ def test_a_citation_check_ended_by_a_limit_says_how_many_answers_it_skipped(
     c = admin(stack)
     store = AdminStore(store_path(ctx.settings.data_dir))
     try:
-        n = len(jobs.citable_answers(store, run_id)[0])
+        n = len(costs.citable_answers(store, run_id)[0])
     finally:
         store.close()
     assert n > 0

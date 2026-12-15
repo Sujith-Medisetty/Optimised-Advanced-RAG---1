@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from rag.eval import permission
-from rag.eval.jobs import EvalJobs, JobError, judge_repeats, spend_of
+from rag.eval.costs import JobError, judge_repeats, spend_of
+from rag.eval.jobs import EvalJobs
 from rag.eval.judge import judge_run
 from rag.eval.qsets import content_hash
 from rag.eval.questions import parse_question
@@ -148,7 +149,7 @@ def test_a_run_left_running_by_a_restart_is_marked_failed_when_the_server_starts
 
 
 def test_tokens_have_no_limit_unless_one_is_set(tmp_path: Path) -> None:
-    from rag.eval.jobs import DEFAULT_LIMITS, limits, over, set_limits
+    from rag.eval.costs import DEFAULT_LIMITS, limits, over, set_limits
 
     assert DEFAULT_LIMITS["per_run_tokens"] == 0 and DEFAULT_LIMITS["per_day_tokens"] == 0
     assert not over(0, 10**12) and over(100, 101) and not over(100, 100)

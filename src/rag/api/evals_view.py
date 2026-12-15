@@ -19,7 +19,7 @@ from typing import Any
 
 from rag.config import Settings
 from rag.eval import agent_metrics, citations, qsets, ragas_eval, retrieval, targets
-from rag.eval.jobs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
+from rag.eval.costs import DEFAULT_LIMITS, LIMIT_LABELS, limits, spend_of
 from rag.eval.judge import criteria
 from rag.eval.questions import EvalQuestion, question_dict
 from rag.eval.results import (
