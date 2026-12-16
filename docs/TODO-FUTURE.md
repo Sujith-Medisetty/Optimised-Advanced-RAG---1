@@ -14,13 +14,13 @@ standards in section 2, the VM deploy in section 3, the improvements in 4c, web 
 listed here) is a **future enhancement**, not a blocker.
 
 - **Langfuse tracing** (item 23), through Langfuse's LangChain plug-in. The owner creates the account first.
-- **The owner runs:** re-upload tests (17, 17b), the injection-memo upload (section 0), a pilot with real users (50),
-  then an A/B test on real traffic (48, after Langfuse and the pilot).
+- **The owner runs:** re-upload tests (17, 17b) and the injection-memo upload (section 0).
 - **Claude builds and runs** (each paid run asked for first): MCP door security tests (43), memory tests (46), noise
   and distractor tests (45), library size (26), messy PDFs including scans (12), tables checked cell by cell (1b.2b).
 
-A pilot needs the app reachable by the pilot users, so it needs the smallest part of section 3 that makes that safe
-(HTTPS and a private link, or a hosted copy), to be chosen when the pilot is planned.
+Moved to future enhancements the same day: the pilot with real users (50) and the A/B test on real traffic (48),
+since the owner is the only user for now (the A/B test needs the pilot's traffic). Both need the app reachable by
+others, so they come with the deploy (section 3).
 
 ---
 
