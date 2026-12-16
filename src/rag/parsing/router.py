@@ -47,8 +47,11 @@ class ParserRouter:
         config: RouterConfig,
         probe: Callable[[Path], PdfProbe | None] = probe_pdf,
         upload_blocker: Callable[[Path], str | None] | None = None,
+        secret_reader: Parser | None = None,
     ) -> None:
         self._upload_blocker = upload_blocker
+        # reads a file the blocker kept from the paid parsers, when secrets are to be masked rather than refused
+        self._secret_reader = secret_reader
         self._parsers = parsers
         self._cfg = config
         self._probe = probe
@@ -124,6 +127,8 @@ class ParserRouter:
                 return self._parsers[name].parse(path)
             except ParserError as exc:
                 errors.append(f"{name}: {exc}")
+        if blocked and self._secret_reader and self._secret_reader.supports(path):
+            return self._secret_reader.parse(path)  # its secrets are masked after parsing, like any other text
         if blocked:
             raise ParserError(blocked + (f" (Other readers failed too: {' | '.join(errors)}.)" if errors else ""))
         raise ParserError(f"all parsers failed for {path.name}: " + " | ".join(errors))

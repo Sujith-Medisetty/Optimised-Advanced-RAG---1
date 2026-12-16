@@ -84,6 +84,35 @@ def test_files_with_secrets_are_not_uploaded_to_managed_parsers(tmp_path: Path) 
         router.parse(page)
     assert Managed.calls == 0
 
+    # under the redact rule the file is read on this machine instead; the pipeline then masks the key
+    from rag.parsing.local import LocalTextParser
+
+    page.write_text(f"<html><style>p {{color: red}}</style><body><h1>Deploy</h1><p>key {FAKE_KEY}</p>"
+                    "<p>Rotate &amp; store it.</p></body></html>")
+    local = ParserRouter({"azure": Managed()}, RouterConfig(default="azure"), upload_blocker=upload_blocker,
+                         secret_reader=LocalTextParser())
+    doc = local.parse(page)
+    assert Managed.calls == 0 and doc.parser == "local"
+    assert doc.markdown.split() == ["Deploy", "key", FAKE_KEY, "Rotate", "&", "store", "it."]  # text, no markup
+
+
+def test_only_the_redact_rule_reads_a_secret_file_on_this_machine(tmp_path: Path) -> None:
+    from rag.parsing.factory import build_router
+
+    for action, reads in (("redact", True), ("skip", False), ("off", False)):
+        router = build_router(settings(tmp_path, secrets_action=action))
+        assert (router._secret_reader is not None) is reads, action
+
+
+def test_a_secret_in_an_indexed_html_file_is_masked_and_the_file_stays_searchable(tmp_path: Path) -> None:
+    root = tmp_path / "kb"
+    root.mkdir()
+    (root / "deploy.html").write_text(f"<h1>Deploy</h1><p>Use the key {FAKE_KEY} for the build robot.</p>")
+    app = build_app(settings(tmp_path, parser_default="llamaparse", llamaparse_api_key="test-key-not-used"))
+    index_paths(app, [root])
+    hits = Tools(app).search_docs("build robot key")["results"]
+    assert hits and FAKE_KEY not in json.dumps(hits) and "[REDACTED]" in json.dumps(hits)
+
 
 # ------------------------------------------------------------------------- pruning and removal
 def test_prune_does_not_touch_a_sibling_folder_with_a_shared_prefix(tmp_path: Path) -> None:

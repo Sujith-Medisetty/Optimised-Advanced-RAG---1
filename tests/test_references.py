@@ -3,12 +3,14 @@ open the page of the original PDF a passage came from."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from rag.api.agent import renumber
 from rag.api.prompts import system_prompt
 from rag.ingest.headings import clean_heading
 from rag.ingest.pipeline import chunk_markdown
+from rag.interfaces import ParsedDocument
 from rag.parsing.llamaparse import paged_markdown
 from rag.tools import Tools
 from test_api import POLICY, as_user, upload
@@ -347,3 +349,51 @@ def test_a_stub_does_not_count_as_a_delivery() -> None:
     second = annotate("search_docs", {"results": [_hit("c1", "alpha")]}, refs, skip_seen=True)
     assert second["results"][0].get("already_shown") and mark_shown("search_docs", second, refs) is None
     assert refs.shown == {1}
+
+
+OLD_VERSION = "# Report\n\n## Scope\n\n" + BODY + "\n\n## Results\n\n" + BODY.replace("Some", "Other") + "\n"
+# the next read of a new version: the parser put "Results" one level deeper, so it would sit inside "Scope"
+NEW_VERSION = OLD_VERSION.replace("## Results", "### Results").replace("Other body", "Changed body", 1)
+
+
+def test_a_new_version_keeps_the_last_versions_heading_levels() -> None:
+    from rag.ingest.pipeline import heading_levels
+
+    def path_of(chunks: list, word: str) -> tuple[str, ...]:  # type: ignore[type-arg]
+        return next(c.section_path for c in chunks if word in c.text)
+
+    assert path_of(chunk_markdown(NEW_VERSION), "Changed body") == ("Report", "Scope", "Results")  # the flip
+    kept = chunk_markdown(NEW_VERSION, prior_levels=heading_levels(OLD_VERSION))
+    assert path_of(kept, "Changed body") == ("Report", "Results")
+    assert path_of(kept, "Some body") == ("Report", "Scope")
+
+
+def test_indexing_a_new_version_keeps_section_names_so_unchanged_passages_are_not_embedded_again(
+        tmp_path: Path) -> None:
+    from rag.app import build_app, index_paths
+    from rag.config import Settings
+    from rag.parsing.router import ParserRouter, RouterConfig
+
+    class Reader:  # stands in for a paid parser: the file's text is its "parse"
+        name, version = "llamaparse", "1"
+
+        def supports(self, path: Path) -> bool:
+            return True
+
+        def parse(self, path: Path) -> ParsedDocument:
+            return ParsedDocument(path.read_text(), self.name, self.version)
+
+    root = tmp_path / "kb"
+    root.mkdir()
+    app = build_app(Settings(_env_file=None, data_dir=tmp_path / "data", index_backend="memory",  # type: ignore[call-arg]
+                             hashing_dimension=128))
+    app.router = ParserRouter({"llamaparse": Reader()}, RouterConfig(default="llamaparse"))
+    page = root / "report.html"
+    page.write_text(OLD_VERSION)
+    index_paths(app, [root])
+    page.write_text(NEW_VERSION.replace("### Results", "### Results\n\nA new line.", 1))
+    run = index_paths(app, [root])
+    (meta, _), = app.manifest.docs()
+    paths = {tuple(c.section_path) for c in app.manifest.chunks(meta.doc_id)}
+    assert ("Report", "Results") in paths and ("Report", "Scope", "Results") not in paths
+    assert run.embedded <= 2, run  # only the changed passage(s) under Results, not every passage below the flip

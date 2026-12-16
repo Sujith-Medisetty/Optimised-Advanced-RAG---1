@@ -8,13 +8,13 @@ line, so line numbers (and therefore citations) never shift.
 
 from __future__ import annotations
 
-import html
 import math
 import re
-import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+from rag.parsing.local import pdf_pages, readable_text
 
 REDACTED = "[REDACTED]"
 
@@ -108,24 +108,6 @@ KIND_NAMES = {"private-key": "a private key", "aws-access-key": "an AWS access k
               "credential-assignment": "a password or key written as a setting"}
 
 
-def _pdf_pages(path: Path) -> list[str]:
-    from pypdf import PdfReader
-
-    return [page.extract_text() or "" for page in PdfReader(str(path)).pages]
-
-
-def _readable_text(path: Path) -> str:
-    """Best-effort local text of a file, without any external parser."""
-    ext = path.suffix.lower()
-    if ext == ".pdf":
-        return "\n".join(_pdf_pages(path))
-    if ext in (".docx", ".pptx", ".xlsx"):
-        with zipfile.ZipFile(path) as z:
-            xml = "\n".join(z.read(n).decode("utf-8", errors="replace") for n in z.namelist() if n.endswith(".xml"))
-        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</(?:w:p|a:p|row|si)>", "\n", xml)))
-    return path.read_text(encoding="utf-8", errors="replace")
-
-
 def _listed(words: list[str]) -> str:
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
 
@@ -140,13 +122,14 @@ def upload_blocker(path: Path) -> str | None:
     """Why this file must not be sent to an external service, in words for the person who uploaded it, or None. If the
     file cannot be checked it is blocked. Where the secret is: pages for a PDF, lines for text files (a Word,
     PowerPoint or Excel file has no lines to point to). A scanned PDF has no local text, so nothing in its images can
-    be detected."""
+    be detected. Under the *redact* rule the router then reads the file on this machine instead (parsing/local.py)
+    and masks the secret; under *skip* this message is the reason it is refused."""
     try:
         if path.suffix.lower() == ".pdf":
-            found = [(f.kind, n) for n, page in enumerate(_pdf_pages(path), 1) for f in scan(page)]
+            found = [(f.kind, n) for n, page in enumerate(pdf_pages(path), 1) for f in scan(page)]
             where = _where("page", [n for _k, n in found])
         else:
-            hits = scan(_readable_text(path))
+            hits = scan(readable_text(path))
             found = [(f.kind, f.line) for f in hits]
             where = "" if path.suffix.lower() in (".docx", ".pptx", ".xlsx") else _where("line", [f.line for f in hits])
     except Exception as exc:  # unreadable or malformed file

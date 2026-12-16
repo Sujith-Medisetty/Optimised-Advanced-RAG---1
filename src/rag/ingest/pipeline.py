@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from rag.config import Settings
 from rag.ingest.chunker import Chunk, ChunkerConfig, chunk_units
 from rag.ingest.diff import DiffPolicy
 from rag.ingest.normalize import NormalizeConfig, normalize_markdown
-from rag.ingest.units import split_units
+from rag.ingest.units import heading_tags, split_units
 
 
 @dataclass(frozen=True)
@@ -25,13 +26,25 @@ _AUTHORED = {"plain", "table-summary"}
 def for_parser(cfg: IngestConfig, parser: str) -> IngestConfig:
     if parser not in _AUTHORED:
         return cfg
-    return replace(cfg, normalize=replace(cfg.normalize, strip_repeated_lines=False, dehyphenate=False))
+    return replace(cfg, normalize=replace(cfg.normalize, strip_repeated_lines=False, dehyphenate=False,
+                                          drop_icon_captions=False))
 
 
-def chunk_markdown(markdown: str, cfg: IngestConfig | None = None) -> list[Chunk]:
+def authored(parser: str) -> bool:
+    """Text a person wrote (Markdown, plain text) or a table summary, not a parser's reading of a file."""
+    return parser in _AUTHORED
+
+
+def chunk_markdown(markdown: str, cfg: IngestConfig | None = None,
+                   prior_levels: Mapping[str, int] | None = None) -> list[Chunk]:
+    """`prior_levels`: the previous version's heading levels (`heading_levels`), kept by a new version."""
     cfg = cfg or IngestConfig()
     doc = normalize_markdown(markdown, cfg.normalize)
-    return chunk_units(split_units(doc), cfg.chunker)
+    return chunk_units(split_units(doc, prior_levels), cfg.chunker)
+
+
+def heading_levels(markdown: str, cfg: IngestConfig | None = None) -> dict[str, int]:
+    return heading_tags(normalize_markdown(markdown, (cfg or IngestConfig()).normalize))
 
 
 def ingest_config(s: Settings) -> IngestConfig:

@@ -206,8 +206,9 @@ Changing a password or resetting it signs out every other device.
   keeps only the new version (old text and vectors no passage uses any more are deleted).
 * **What can be added.** PDF, Word (.docx), PowerPoint (.pptx), HTML, Markdown, reStructuredText and text are read
   as documents; CSV, TSV and Excel (.xlsx) as tables (answered with exact SQL; each table's data notes, measured
-  over every row at upload, tell the assistant which values need cleaning, such as "4,618.44" or "N/A"). Email (.eml) and old Excel (.xls) are
-  refused at upload, before any key check: save them as PDF, text or .xlsx.
+  over every row at upload, tell the assistant which values need cleaning, such as "4,618.44" or "N/A"). An old Excel
+  (.xls) file is converted to .xlsx on upload. Email (.eml) is refused at upload, before any key check: save it as PDF
+  or text.
 * **Attach files in chat** with the paperclip (or drop or paste them; up to 5 per message). They are added to your own
   files, and the question waits (up to 4 minutes) until they have been read.
 * **Pipeline** shows every file's steps and times (upload, fingerprint, parse, scan for secrets, chunk, diff, embed,

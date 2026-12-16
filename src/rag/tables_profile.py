@@ -137,6 +137,10 @@ def profile(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             dup = con.execute(f"SELECT count(*), sum(k) FROM (SELECT count(*) k FROM t WHERE {c} IS NOT NULL "
                               f"GROUP BY {c} HAVING count(*) > 1)").fetchall()[0]
             col["repeated"] = [int(dup[0] or 0), int(dup[1] or 0)]
+            if dup[0]:  # how many different rows those repeats hold: as many as repeated values means exact copies
+                col["repeated"].append(int(con.execute(
+                    f"SELECT count(*) FROM (SELECT DISTINCT * FROM t WHERE {c} IN "
+                    f"(SELECT {c} FROM t GROUP BY {c} HAVING count(*) > 1))").fetchall()[0][0]))
         elif n not in kind and (col.get("distinct") or 0) <= SHORT and col.get("filled"):
             col["values"] = [[plain(v), k] for v, k in con.execute(
                 f"SELECT {c}, count(*) k FROM t WHERE {c} IS NOT NULL GROUP BY 1 ORDER BY k DESC, 1 "

@@ -8,6 +8,7 @@ from rag.config import Settings
 from rag.interfaces import Parser
 from rag.parsing.azure_di import AzureDocIntelParser
 from rag.parsing.llamaparse import LlamaParseParser
+from rag.parsing.local import LocalTextParser
 from rag.parsing.plain import PlainTextParser
 from rag.parsing.router import ParserRouter, RouterConfig
 from rag.security.secrets import upload_blocker
@@ -60,4 +61,5 @@ def build_router(s: Settings, deferred: bool = False) -> ParserRouter:
         managed_max_pages=s.parser_managed_max_pages,
     )
     blocker = upload_blocker if s.secrets_action != "off" else None
-    return ParserRouter(build_parsers(s, deferred), cfg, upload_blocker=blocker)
+    reader = LocalTextParser() if s.secrets_action == "redact" else None  # mask the secret and read the file here
+    return ParserRouter(build_parsers(s, deferred), cfg, upload_blocker=blocker, secret_reader=reader)

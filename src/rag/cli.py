@@ -302,7 +302,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
     """Show what updating from OLD to NEW would do: kept / added / removed chunks and embeddings needed."""
     from rag.ingest.diff import plan_update
     from rag.ingest.hashing import embedding_key
-    from rag.ingest.pipeline import chunk_markdown, diff_policy, for_parser, ingest_config
+    from rag.ingest.pipeline import authored, chunk_markdown, diff_policy, for_parser, heading_levels, ingest_config
     from rag.interfaces import ParserError
 
     s = workspace_settings()
@@ -314,7 +314,9 @@ def cmd_diff(args: argparse.Namespace) -> int:
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1
     old = chunk_markdown(old_md, for_parser(cfg, old_parser))
-    new = chunk_markdown(new_md, for_parser(cfg, new_parser))
+    same_reader = old_parser == new_parser and not authored(new_parser)  # as indexing does: keep the heading levels
+    new = chunk_markdown(new_md, for_parser(cfg, new_parser),
+                         heading_levels(old_md, for_parser(cfg, old_parser)) if same_reader else None)
     from rag.ingest.hashing import identity_hash  # the writer's diff: formatting-only changes keep their chunks
 
     plan = plan_update([identity_hash(c.text) for c in old], [identity_hash(c.text) for c in new], diff_policy(s))

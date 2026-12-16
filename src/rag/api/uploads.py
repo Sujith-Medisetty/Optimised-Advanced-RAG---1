@@ -166,10 +166,34 @@ class UploadManager:
         if kind in ("code_python", "code_other"):
             raise UploadError("Source code files are not accepted: this workspace answers from documents and "
                               "tables.", 415)
-        # .eml has no parser in the web app and old .xls cannot be converted: refuse them now instead of failing later
-        if kind not in ("doc", "data") or Path(name).suffix.lower() in (".eml", ".xls"):
+        # .eml has no parser in the web app: refuse it now instead of failing later (an old .xls is converted)
+        if kind not in ("doc", "data") or Path(name).suffix.lower() == ".eml":
             raise UploadError(f"{Path(name).suffix or 'this'} files are not supported. Use PDF, Word, PowerPoint, "
-                              "Markdown, text, HTML, CSV, TSV or Excel (.xlsx).", 415)
+                              "Markdown, text, HTML, CSV, TSV or Excel (.xlsx or .xls).", 415)
+
+    def _write_old_excel(self, dest: Path, stream: Any, room: int | None) -> int:
+        """Receive an old .xls and keep it as the .xlsx at `dest` (see rag/xls.py). The .xls is not kept, and an
+        .xlsx already at `dest` (a file being replaced) stays as it was if this fails."""
+        from rag.xls import to_xlsx
+
+        raw, part = dest.with_suffix(".xls"), dest.with_name(dest.name + ".part")
+        try:
+            self._write(raw, raw.name, stream, room)
+            try:
+                to_xlsx(raw, part)
+            except ValueError as exc:
+                raise UploadError(str(exc), 415) from None
+            size = part.stat().st_size
+            if room is not None and size > room:
+                raise UploadError(self._quota_message(room), 413)
+            part.replace(dest)
+        finally:
+            raw.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
+            if dest.parent.is_dir() and not any(dest.parent.iterdir()):
+                dest.parent.rmdir()  # a new upload that failed leaves no empty folder
+        dest.chmod(0o600)
+        return size
 
     def _quota_message(self, room: int) -> str:
         if room <= 0:
@@ -197,12 +221,15 @@ class UploadManager:
         began = time.perf_counter()
         name = safe_filename(filename)
         self.check_type(name)
+        old_excel = Path(name).suffix.lower() == ".xls"
+        if old_excel:  # kept as .xlsx, which the table tools and parsers read
+            name = Path(name).with_suffix(".xlsx").name
         upload_id = new_id("f")
         folder = self.root / space / (user_id if space == "personal" else "") / upload_id
         dest = (folder / name).resolve()
         if self.root not in dest.parents:
             raise UploadError("invalid file name")
-        size = self._write(dest, name, stream, room)
+        size = self._write_old_excel(dest, stream, room) if old_excel else self._write(dest, name, stream, room)
         rec = self.db.add_upload(upload_id, name, str(dest), space, user_id if space == "personal" else "", size)
         self._enqueue(upload_id, name, size, (time.perf_counter() - began) * 1000, user_id)
         return rec
@@ -215,7 +242,8 @@ class UploadManager:
             raise UploadError("no such file", 404)
         incoming = safe_filename(filename)
         self.check_type(incoming)
-        if Path(incoming).suffix.lower() != Path(rec["filename"]).suffix.lower():
+        old_excel = Path(incoming).suffix.lower() == ".xls" and Path(rec["filename"]).suffix.lower() == ".xlsx"
+        if not old_excel and Path(incoming).suffix.lower() != Path(rec["filename"]).suffix.lower():
             raise UploadError(f"To replace {rec['filename']} the new file must also be a {Path(rec['filename']).suffix}"
                               " file. Add it as a new file instead.")
         if rec["status"] in BUSY:
@@ -224,7 +252,9 @@ class UploadManager:
         personal = rec["space"] == "personal"
         room = self._room(rec["owner_id"], freed=int(rec["size"] or 0)) if personal else None
         began = time.perf_counter()
-        size = self._write(Path(rec["stored_path"]), rec["filename"], stream, room)
+        stored = Path(rec["stored_path"])
+        size = (self._write_old_excel(stored, stream, room) if old_excel
+                else self._write(stored, rec["filename"], stream, room))
         self.db.replace_upload(upload_id, size)
         self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000,
                       user_id or self._payer(rec))

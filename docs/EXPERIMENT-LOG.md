@@ -826,3 +826,18 @@ found no run of 12-19 digits and no IBAN: card, ID and bank numbers appear only 
 fully backed by their citations and 2 worked out from them, 15 only partly (the cited passage states part of the
 sentence) and 10 had no citation at all; precision stays at 100% (no citation points at a passage that does not
 back it).
+
+## 2026-12-15 · csv-stress after the number fixes, and gs-05 four times (keys used, owner's yes)
+DeepSeek-Flash at thinking low answering (instructions v19), judged by MiniMax-M3.1-Flash at medium. Table answers are
+checked against the answer each question's query computed (no citation check or RAGAS for them).
+
+| Run | Right | Tokens | Median time | At the lookup limit | Run id |
+|---|---|---|---|---|---|
+| csv-stress (21 table questions over 21M rows) | 18/21 (2026-12-14 on MiniMax: 15/21) | 194,229 (was 355,204) | 18 s (was 72 s) | 1 (was 8) | `20261215-222308-1d01` |
+| Golden-v1 gs-05 (the twins' age), 4 times | 4/4 (24 each time) | 29,668 | 8 s | 0 | `20261215-222708-a0a2` |
+
+The 3 table misses (csv-07, csv-13, csv-20) were all off by repeated orders counted twice (1,158,118 orders against
+1,156,371; 40 against 39; 180,255 against 179,642). Measured on the table: 70,859 order ids repeat over 141,718 rows,
+and those rows hold 70,859 distinct rows, so every repeat is an exact copy. **Decision:** the data notes now measure
+whether repeats are exact copies and, when they are, say to count each once (`tables_profile.py`, profile version 4);
+eval items 6d and 10b closed; a keyed re-run of the 3 would confirm the notes fix.

@@ -71,7 +71,7 @@ SECRET_COLUMN = re.compile(r"(pass(word|wd)?|pwd|secret|token|api_?key|private_?
                            r"card_?(no|num))", re.IGNORECASE)
 SAMPLE_ROWS = 5
 PROFILER = Path(__file__).with_name("tables_profile.py")
-PROFILE_VERSION = 3  # bump when tables_profile.py measures something new: profiles are then worked out again
+PROFILE_VERSION = 4  # bump when tables_profile.py measures something new: profiles are then worked out again
 PROFILE_MEMORY = "600MB"  # measured: 21M rows, 19 columns took 20 s and peaked at 0.9 GB with this limit
 PROFILE_TIMEOUT_SECONDS = 1800.0
 _SUPPORTED = set(TABLES)
@@ -382,8 +382,18 @@ def data_notes(prof: dict[str, Any]) -> list[str]:
         elif c.get("kind") is None and c.get("min") is not None:
             bits.append(f"from {_n(c['min'])} to {_n(c['max'])}")
         if c.get("repeated") and c["repeated"][0]:
-            bits.append(f"{_n(c['repeated'][0])} values appear on more than one row ({_n(c['repeated'][1])} rows): "
-                        "repeats may be duplicates; say whether each counts once")
+            values, on_rows, *different = c["repeated"]
+            said = f"{_n(values)} values appear on more than one row ({_n(on_rows)} rows)"
+            if different and different[0] == values:  # every repeat is the same record again, column for column
+                bits.append(f"{said}, and those rows are exact copies (the same record listed more than once): "
+                            "count each once (SELECT DISTINCT * FROM t first)")
+            elif different:
+                copies = on_rows - different[0]
+                bits.append(f"{said}: " + (f"{_n(copies)} of them are exact copies of another row (remove them with "
+                                           "SELECT DISTINCT * FROM t); the others" if copies else "they")
+                            + " differ in other columns, so say which row counts")
+            else:
+                bits.append(f"{said}: repeats may be duplicates; say whether each counts once")
         missing = rows - filled + int(c.get("empty") or 0)
         if missing > 0 and bits:
             bits.append(f"empty in {_n(missing)} rows")

@@ -13,6 +13,10 @@ What it does (each step can be switched off in NormalizeConfig):
   * remove running headers/footers and bare page numbers (lines repeating many times)
   * re-join a paragraph that was split by a page break or a removed header/footer
   * join a raised ordinal the parser split off its number ("3 rd" -> "3rd"), only when the suffix fits the number
+  * drop a parser's short description of a decorative icon standing alone ("icon: maple leaf"): it is not the
+    document's text and is worded differently each time the file is read. An icon that is a label ("icon: Emergency
+    shelter"), pictures, maps and logos are kept (they can name a thing, a company or a place), and so is an icon glued
+    to a sentence (where it ends cannot be told)
 Fenced code blocks and tables are never reflowed.
 """
 
@@ -35,6 +39,9 @@ class NormalizeConfig:
     repeat_min_len: int = 12  # shorter repeated lines ("Note", "Example") are kept
     merge_across_breaks: bool = True
     join_ordinals: bool = True  # "3 rd March" (a raised ordinal the parser split off) -> "3rd March"
+    # off for text people wrote (Markdown, plain text). Left out of the repr, which is part of the pipeline version:
+    # adding it does not make every indexed file count as changed (a file gets it when it is next read)
+    drop_icon_captions: bool = field(default=True, repr=False)
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,9 @@ _HTML = re.compile(r"^\s*<[A-Za-z/!]")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿­"), None)
 _SENTENCE_END = re.compile(r"[.!?:;…][\"')\]”’»]*$")
+# a parser's lower-case words for a decorative icon, as a line of its own ("icon: hand holding a dollar coin"); a label
+# drawn as an icon ("icon: Emergency shelter", "icon: 4 **UTILITY COMPANIES**") starts otherwise and is kept
+_ICON_CAPTION = re.compile(r"^icon: [a-z][a-z ,'’-]{0,72}$")
 _PAGE_NUMBER_KEYS = {"#", "- # -", "– # –", "page #", "page # of #", "# / #", "[#]", "(#)"}
 
 
@@ -148,6 +158,12 @@ def _mask_code_spans(line: str) -> tuple[str, list[str]]:
 
 def _unmask(line: str, spans: list[str]) -> str:
     return re.sub("\x00(\\d+)\x00", lambda g: spans[int(g.group(1))], line)
+
+
+def _alone(pieces: list[tuple[int, str]], index: int) -> bool:
+    """A line with a blank line (or a page break, or the edge of the file) on both sides."""
+    return all(not (0 <= k < len(pieces)) or not pieces[k][1].strip() or pieces[k][1] == "\f"
+               for k in (index - 1, index + 1))
 
 
 def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
@@ -228,6 +244,8 @@ def _first_pass(raw: str, cfg: NormalizeConfig) -> tuple[list[_Ln], int]:
                 masked = masked.split("<!--", 1)[0]
             line = _unmask(masked, spans)
         cleaned = _clean_line(line, cfg.join_ordinals)
+        if cfg.drop_icon_captions and _ICON_CAPTION.match(cleaned) and _alone(pieces, index):
+            cleaned = ""  # still a blank line: the blocks around it stay apart
         out.append(_Ln(cleaned, page, None, break_before=pending_break and bool(cleaned), src=number))
         if cleaned:
             pending_break = False

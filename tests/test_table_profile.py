@@ -33,7 +33,8 @@ def test_the_notes_say_what_a_query_must_clean_skip_or_decide(tmp_path: Path) ->
            '"1,234.50")' in notes
     assert '1 are not numbers ("N/A" x1): treat them as missing' in notes and "empty in 1 rows" in notes
     assert "order_date: dates as text in 3 formats" in notes and '"05/01/2024"' in notes
-    assert "order_id: 1 values appear on more than one row (2 rows)" in notes
+    assert "order_id: 1 values appear on more than one row (2 rows): they differ in other columns, so say which row " \
+           "counts" in notes  # O3 twice, with another date and amount
     assert "currency: 2 values: USD 4; EUR 2; amounts in different currencies cannot be added together" in notes
     assert "status: 2 values: completed 4; refunded 2" in notes
 
@@ -99,3 +100,20 @@ def test_the_data_notes_read_a_number_the_way_the_table_is_typed() -> None:
     got = dict(con.execute(f"SELECT x, {tables_profile.number('x')} FROM t").fetchall())
     assert got == {"12,50": None, "1.234,56": None, "$4,618.44": 4618.44, "1,00,000": 100000.0, " 7 ": 7.0,
                    "-2,500.5": -2500.5, "N/A": None}
+
+
+def test_repeats_that_are_exact_copies_are_named_as_such_and_counted_once(tmp_path: Path) -> None:
+    # the csv-stress orders table (2026-12-15): every repeated order id was the same row listed twice, and answers that
+    # counted the copies were wrong; the notes only said "repeats may be duplicates"
+    path = tmp_path / "orders.csv"
+    path.write_text("order_id,amount,status\nA1,10,completed\nA1,10,completed\nA2,5,refunded\nA3,7,completed\n"
+                    "A3,7,completed\nA3,7,completed\nB9,1,completed\nB9,2,completed\nB9,2,completed\n")
+    notes = "\n".join(tables.describe(path, cache_dir=tmp_path / "cache")["data_notes"])
+    assert ("order_id: 3 values appear on more than one row (8 rows): 4 of them are exact copies of another row "
+            "(remove them with SELECT DISTINCT * FROM t); the others differ in other columns, so say which row counts"
+            ) in notes
+    copies = tmp_path / "copies.csv"
+    copies.write_text("order_id,amount\nA1,10\nA1,10\nA2,5\n")
+    notes = "\n".join(tables.describe(copies, cache_dir=tmp_path / "cache2")["data_notes"])
+    assert ("order_id: 1 values appear on more than one row (2 rows), and those rows are exact copies (the same record "
+            "listed more than once): count each once (SELECT DISTINCT * FROM t first)") in notes

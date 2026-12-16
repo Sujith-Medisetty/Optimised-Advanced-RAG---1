@@ -18,9 +18,11 @@ The app answers questions from three kinds of content, each handled the way that
 | Content | Examples | How a question is answered |
 |---|---|---|
 | **Documents** | PDF, Word (.docx), PowerPoint (.pptx), HTML, Markdown, reStructuredText, text | Parsed to Markdown, cut into passages (chunks), embedded, and found by meaning **and** by exact words. |
-| **Tables** | CSV, TSV, Excel (.xlsx) | A short summary is indexed so search finds the right file; the answer comes from **exact SQL** (DuckDB) over the whole file. Rows are never embedded. |
+| **Tables** | CSV, TSV, Excel (.xlsx; an old .xls is converted to .xlsx on upload) | A short summary is indexed so search finds the right file; the answer comes from **exact SQL** (DuckDB) over the whole file. Rows are never embedded. |
 
-`.eml` and `.xls` are refused at upload (415), before any key check.
+`.eml` is refused at upload (415), before any key check. An old Excel `.xls` is converted to `.xlsx` as it arrives
+(`rag/xls.py`: every sheet and its values, dates as dates; formatting and charts are not kept) and listed under the
+`.xlsx` name; one that cannot be read is refused with the reason. Replacing an `.xlsx` with an `.xls` works the same.
 
 **One core, three doors.** `rag/app.py` and the modules under it do all the work. The web app, the command line
 (`rag …`) and the MCP server (for outside AI clients) are thin doors onto that core and share its search, tools and
@@ -218,8 +220,10 @@ A file that changes while it is being read fails that run and is picked up on th
 
 **What reads what.** In the web app, **LlamaParse** (paid per page, on the file owner's key) reads PDF, Word,
 PowerPoint and HTML; Markdown, reStructuredText and text are read directly on the server (free, never sent); tables
-go to the table path (section 5). The command line can also use **Azure Document Intelligence**; there is no local
-PDF reader (`PARSER_DEFAULT=llamaparse`). A router decides:
+go to the table path (section 5). The command line can also use **Azure Document Intelligence**. A file holding a
+secret is never sent to a paid parser: under the *redact* rule it is read on this machine instead (`parsing/local.py`:
+a PDF's text layer page by page, the words of Word, PowerPoint and Excel, HTML's text; plainer, no table structure)
+and the secret is masked (section 4.4). A router decides:
 
 ```
 PARSER_FORCE (path rule) → PARSER_BY_EXT (extension rule) → plain text formats (read directly, never sent)
@@ -253,10 +257,12 @@ file's row while they run.
 Pattern-based (`security/`), at three points:
 
 1. **Before a paid parser** (unless the rule is *off*; a parse-cache hit sends nothing and is not checked). A file
-   with a detectable secret, or one that cannot be checked, is refused before it is uploaded to the parser, in plain
-   words: "This file contains an AWS access key (page 3). It was not sent to the parser. Remove it and upload again."
-   (pages for a PDF, lines for text files, no place for Word, PowerPoint or Excel). The previous version, if any,
-   stays searchable. Text inside images and scanned pages cannot be checked.
+   with a detectable secret, or one that cannot be checked, is never uploaded to the parser. Under **redact** it is
+   read on this machine instead (section 4.3) and step 2 masks the secret, so the file stays searchable; the Pipeline
+   page shows the reader as *local*. Under **skip** it is refused in plain words: "This file contains an AWS access
+   key (page 3). It was not sent to the parser. Remove it and upload again." (pages for a PDF, lines for text files,
+   no place for Word, PowerPoint or Excel). The previous version, if any, stays searchable. Text inside images and
+   scanned pages cannot be checked.
 2. **After parsing, before embedding.** The workspace rule applies to the parsed text: **redact** (default) replaces
    each match inside its line, so line numbers and citations never shift; **skip** refuses the file (status *Not
    searchable*); **off** disables the scan.
@@ -276,9 +282,10 @@ an edit. Normalization is deterministic and idempotent, and it records which pag
 | Running headers and footers, and bare page numbers: short lines (12–90 characters) repeating 8 or more times | Curly and straight quotes as they are (not unified) |
 | Hyphenation across line wraps; text running across a page break is joined | |
 | A raised ordinal the parser split off its number: "3 rd March" becomes "3rd March" (only when the suffix fits the number, never in inline code) | "5 st Main", "1.3 rd" |
+| A parser's lower-case description of a decorative icon on a line of its own ("icon: hand holding a dollar coin"): worded differently on every read | An icon that is a label ("icon: Emergency shelter"), pictures, maps, logos, an icon glued to a sentence |
 
-For Markdown and text files and for table summaries, header stripping and de-hyphenation are off: their text is
-written by a person, not printed.
+For Markdown and text files and for table summaries, header stripping, de-hyphenation and icon dropping are off:
+their text is written by a person, not printed.
 
 ### 4.6 Units and section paths
 
@@ -287,8 +294,12 @@ table, code, quote, HTML. Any run of lines the parser gives no unit becomes a pa
 tables from the parser become pipe tables, one row per line; spans are expanded.
 
 Each unit carries its **section path** from the headings above it, for example `Billing > Refunds`. Heading text is
-cleaned of formatting (bold, links, stray marks). When a parser's heading levels are inconsistent, dotted numbering
-decides nesting: "1.2" goes under "1", "2.4.1" under "2.4". A document with no headings is a single section.
+cleaned of formatting (bold, links, a stray opening quote mark or bullet). When a parser's heading levels are
+inconsistent, dotted numbering decides nesting: "1.2" goes under "1", "2.4.1" under "2.4"; a labelled heading
+("Article 7", "Chapter II", "Section 4") sits at the level of the first heading with the same label. A **new version**
+read by the same parser keeps the previous version's level for every heading it shares with it (`heading_tags`):
+parsers flip a heading's level between reads, and since section names are part of what is embedded, a flip would
+otherwise re-embed every passage below it. A document with no headings is a single section.
 
 ### 4.7 Chunking
 
@@ -495,7 +506,8 @@ Embedding rows is wasteful and imprecise: "total refunds in March" needs arithme
   beside the Parquet copy: numbers stored as text and how many are written with separators ("4,618.44") or are not
   numbers ("N/A", or a decimal comma such as "12,50");
   dates as text and every format used ("2019-01-02", "31/12/2025", "Sep 30, 2025"); empty cells;
-  ids in the first column that repeat; the values of columns with at most 30 of them (statuses, currencies, with a
+  ids in the first column that repeat, and whether those rows are exact copies (then the notes say to count each
+  once, `SELECT DISTINCT *`; otherwise how many are copies and that the rest differ); the values of columns with at most 30 of them (statuses, currencies, with a
   warning that different currencies cannot be added). Worked out at upload, or on the first `describe_table` for a
   file uploaded before 2026-12-14; 21M rows took 20 s and 0.9 GB, a 1.5M-row file 1 s. A file that cannot be
   profiled is still described, without notes. The question writer's table cards show the same notes (section 13.7).
@@ -1201,8 +1213,9 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 #### Known weak spots
 
-- **Multi-step calculations** (to-do 6d): the twins' age (Golden-v1 gs-05) is right in 1 of 3 runs; the answer needs a
-  third fact the assistant does not look for.
+- **Multi-step calculations** (to-do 6d, closed 2026-12-15): the twins' age (Golden-v1 gs-05) was right in 1 of 3
+  runs on earlier setups; on v19 with DeepSeek-Flash at low it was right 4 times out of 4, each answer writing its
+  steps out.
 - **False premises** were the other recurring miss (gn-07); v12 opens with the correction.
 - **Parts the documents do not answer** (Multi-Questions, 12-13: 9 of 10 messages and 78 of 79 points right, six
   parts in one message handled): the assistant keeps re-searching such a part until the 12 lookups run out, costing
@@ -1212,8 +1225,8 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 
 | Phase | Items |
 |---|---|
-| 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations |
-| 3 | The hard table questions csv-stress still gets wrong (15 of 21 right on 2026-12-14); parser consistency; messy PDFs |
+| 1–2 | Parse quality of tables cell by cell and of scans |
+| 3 | csv-stress: 18 of 21 right on 2026-12-15; the 3 misses counted repeated orders twice, which the data notes now explain (re-run to confirm); messy PDFs |
 | 4 | Promptfoo red-team run |
 | 5 | Re-uploads; mid-chat replace |
 | 6 | Langfuse tracing |
@@ -1818,6 +1831,10 @@ files in the app on 2026-12-14, every key fact holds. Each question names the fi
 - **The model's own failures:** four answers used every lookup without the final figure, re-checking what the data
   notes already said, with 15 failed queries (most failed within 3 s, so wrong SQL; one hit the 10 s limit), and one
   summed only the orders paid in USD instead of converting every order (to-do 10b).
+- **2026-12-15, DeepSeek-Flash at low** (`20261215-222308-1d01`): 18 of 21 right, one answer at the lookup limit (and
+  right), 194k tokens (355k before), median 18 s (72 s before), every currency converted. The 3 misses (csv-07, 13,
+  20) counted repeated orders twice. Every repeated order id in orders.csv is the same row listed again, so the data
+  notes now measure that and say to count each once (profile version 4).
 
 #### Drafted by RAGAS
 
@@ -2324,7 +2341,8 @@ activity view of an answer (every model call, tool call and result), and the ser
 | Error | Cause |
 |---|---|
 | 400 "Add your LlamaParse / Voyage API key in Settings first" | The uploader lacks a key the workspace needs. |
-| 415 "… files are not supported" | `.eml`, `.xls` or another unsupported type. |
+| 415 "… files are not supported" | `.eml` or another unsupported type. |
+| 415 "… could not be read as an old Excel (.xls) workbook" | A damaged `.xls`, or another format named `.xls`: save it as `.xlsx`. |
 | 409 "This file is being processed right now" (replace: "That file is still being processed") | Replace, re-read or delete while `queued` or `indexing`. |
 | 429 "The assistant is busy" | All 8 answer slots are taken. |
 | 429 "You have asked … in the last 24 hours" | A member reached a daily limit (Settings → People, storage and limits). |
@@ -2377,7 +2395,8 @@ activity view of an answer (every model call, tool call and result), and the ser
   (`docs/TODO-before-deploy.md`; everything still to do is in `docs/TODO-FUTURE.md`).
 - **One server process, SQLite, one indexing worker.** Fine for a small team; not built for several servers. Answers in
   progress end on restart.
-- **Parsers:** PDF heading levels can be inconsistent; the Azure and Cohere adapters are tested with mocked HTTP only,
+- **Parsers:** PDF heading levels can be inconsistent (numbering, labels and the previous version's levels correct
+  most of it); LlamaParse drops small text in page margins, which the parse check shows as lost words; the Azure and Cohere adapters are tested with mocked HTTP only,
   and Voyage and LlamaParse are mocked in the automated suite (they are used with real keys in the app and evaluation
   runs). The app does no OCR of its own: scanned pages are read only by the parser (LlamaParse reads them;
   not yet checked on scanned files).
@@ -2388,8 +2407,8 @@ activity view of an answer (every model call, tool call and result), and the ser
 - **Evaluations:** the judge is checked by re-judging every fail and by RAGAS, not against a person's grades, and it
   is the same model family as the answering model unless changed in Settings. Sets are small (Golden-v1 50 questions,
   EBA 13 test questions), so differences under about 5 points are noise. Answers on spreadsheets were first
-  graded on 2026-12-14 (a drafted table set: 20 of 20; csv-stress: 15 of 21; see "First graded run" above).
-  Multi-step calculations that need a fact the question does not name are not reliable (to-do 6d).
+  graded on 2026-12-14 (a drafted table set: 20 of 20; csv-stress: 15 of 21, then 18 of 21 on 2026-12-15; see
+  "First graded run" above).
 - **Passages far apart:** an answer that needs a passage sharing no words with the question depends on the assistant
   searching again after reading the first one. It misses one when it does not notice a step is missing (the Ramayana
   answer that merged two events). A link graph was tried for this and removed (EXPERIMENT-LOG, 2026-12-13).

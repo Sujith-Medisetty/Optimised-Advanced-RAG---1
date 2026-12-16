@@ -8,6 +8,7 @@ and a safety net so that NO text is ever lost: any non-blank line the parser pro
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from markdown_it import MarkdownIt
@@ -55,7 +56,20 @@ def _slice(lines: list[str], start: int, end: int) -> str:
     return "\n".join(chunk)
 
 
-def split_units(doc: NormalizedDoc) -> list[Unit]:
+def heading_tags(doc: NormalizedDoc) -> dict[str, int]:
+    """Each heading's name and the level its tag gives it (first use), for the next version of the file to reuse."""
+    tokens = _MD.parse(doc.text)
+    out: dict[str, int] = {}
+    for i, tok in enumerate(tokens):
+        if tok.type == "heading_open" and tok.level == 0:
+            out.setdefault(clean_heading(tokens[i + 1].content), int(tok.tag[1]))
+    return out
+
+
+def split_units(doc: NormalizedDoc, prior_levels: Mapping[str, int] | None = None) -> list[Unit]:
+    """`prior_levels`: the tag levels of the previous version's headings (`heading_tags`). A heading found there keeps
+    its old level, so a parser that reads one heading a level deeper this time does not move the sections below it,
+    and their passages (whose section names are part of what is embedded) are not paid for again."""
     lines = doc.text.split("\n") if doc.text else []
     tokens = _MD.parse(doc.text)
 
@@ -105,7 +119,8 @@ def split_units(doc: NormalizedDoc) -> list[Unit]:
     for start, end, kind, extra, heading_text in spans:
         if kind == "heading":
             name = clean_heading(heading_text)
-            level = effective_level(name, int(extra[1]) if extra else 1, numbers)  # extra holds the tag, e.g. "h2"
+            tag = int(extra[1]) if extra else 1  # extra holds the tag, e.g. "h2"
+            level = effective_level(name, (prior_levels or {}).get(name, tag), numbers)
             repeated = bool(stack) and stack[-1] == (level, name)  # the same heading again at a page top
             while stack and stack[-1][0] >= level:
                 stack.pop()

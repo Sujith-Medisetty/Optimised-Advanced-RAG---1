@@ -41,7 +41,15 @@ from rag.index.qdrant_launcher import stop as stop_qdrant
 from rag.index.text import TOKENIZER_VERSION, SparseEncoder
 from rag.ingest.chunker import Chunk
 from rag.ingest.headings import clean_heading
-from rag.ingest.pipeline import IngestConfig, chunk_markdown, diff_policy, for_parser, ingest_config
+from rag.ingest.pipeline import (
+    IngestConfig,
+    authored,
+    chunk_markdown,
+    diff_policy,
+    for_parser,
+    heading_levels,
+    ingest_config,
+)
 from rag.ingest.sync import UpdateReport
 from rag.ingest.trace import StageTrace, span
 from rag.ingest.writer import IndexWriter
@@ -533,8 +541,14 @@ def prepare(app: App, rec: FileRecord, versions: dict[str, str], owner_id: str =
             redacted = len(findings) + len(table_secrets)
         step.update(found=redacted, action=s.secrets_action)
 
+    prior_levels = None  # a new version keeps the last one's heading levels (a parser can flip some between reads)
+    if (existing and existing[0].parser == parser and not authored(parser)
+            and (existing[0].file_hash, existing[0].parser_version) != (file_hash, parser_version)):
+        old = app.parse_cache.get(existing[0].file_hash, existing[0].parser, existing[0].parser_version)
+        if old is not None:
+            prior_levels = heading_levels(old.markdown, for_parser(app.ingest, parser))
     with span(trace, "chunk") as step:
-        chunks = chunk_markdown(text, for_parser(app.ingest, parser))
+        chunks = chunk_markdown(text, for_parser(app.ingest, parser), prior_levels)
         step.update(chunks=len(chunks), strategy=("one short summary per file (per sheet for Excel)"
                                                   if source_kind == "data" else
                                                   "sections are hard walls, about 500 tokens (120-800)"))

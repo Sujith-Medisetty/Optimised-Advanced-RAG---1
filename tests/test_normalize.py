@@ -173,3 +173,17 @@ def test_headings_and_quotes_kept_separate() -> None:
 def test_normalization_is_idempotent(parts: list[str]) -> None:
     once = norm("\n\n".join(parts))
     assert norm(once) == once
+
+
+def test_a_parsers_icon_description_standing_alone_is_dropped_and_other_captions_are_kept() -> None:
+    # LlamaParse on the Canada budget (2026-12): 198 such lines, worded differently on each read
+    md = ("# Benefits\n\nicon: row of seven person figures, the last three highlighted in light blue\n\n"
+          "icon: maple leaf Budget 2026 proposes to enhance this benefit.\n\nlogo: PEPSICO\n\n"
+          "map: Map of Canada showing Build Canada Homes investments by province\n\nicon: Emergency shelter\n\n"
+          "icon: house\n")
+    text = normalize_markdown(md).text
+    assert "person figures" not in text and "icon: house" not in text
+    assert "icon: maple leaf Budget 2026 proposes" in text  # glued to a sentence: kept whole
+    assert "logo: PEPSICO" in text and "map: Map of Canada" in text and "icon: Emergency shelter" in text  # a label
+    assert "icon: house" in normalize_markdown(md, NormalizeConfig(drop_icon_captions=False)).text
+    assert repr(NormalizeConfig()) == repr(NormalizeConfig(drop_icon_captions=False))  # not part of the version
