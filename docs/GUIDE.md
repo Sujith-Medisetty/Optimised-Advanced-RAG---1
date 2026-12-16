@@ -1564,7 +1564,13 @@ answer. Each level is a normal run of the set `Noise-B8` and is graded by the ju
 While a level runs, every search returns that level's passages and nothing else can be read: the test measures how
 the assistant handles noise, not how well it searches. A question is left out when its quote spans two passages, the
 search does not find its evidence, or fewer than 9 passages lack the answer. `--plan-only` prints the questions that
-fit (one Voyage search each) without asking the model.
+fit (one Voyage search each) without asking the model. A passage counts as holding the answer when it states the
+quote or any key fact, singular or plural ("competent authorities" holds "competent authority").
+
+**Result (2026-12-16, DeepSeek-Flash, 11 questions):** 11/11 right at 0, 50, 75 and 90% noise, with the same answer
+time and more input tokens as passages were added. At 100% nothing was invented; 9/11 by the judge. The other two
+gave only what the passages did say and named what was missing. With nothing to find, the assistant searched about 8
+times before saying so (about 10 times the tokens).
 
 #### Comparing two runs
 

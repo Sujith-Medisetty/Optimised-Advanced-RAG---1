@@ -41,11 +41,20 @@ class Plan:
         return [c for c in self.order if c in chosen]
 
 
+def _forms(fact: str) -> set[str]:
+    """A fact as it may be written in a passage: as given, and in the plural ("competent authority" is also
+    "competent authorities")."""
+    n = loose(fact)
+    if not n:
+        return set()
+    return {n, n + "s", n[:-1] + "ies"} if n.endswith("y") else {n, n + "s", n + "es"}
+
+
 def holds_answer(text: str, q: EvalQuestion, quote: str) -> bool:
-    """True when the passage states a key fact (any of its spellings) or holds the question's quote."""
+    """True when the passage states any key fact (any of its spellings, singular or plural) or holds the quote: a
+    passage that states even one of two facts is no distractor."""
     t = loose(text)
-    needles = [loose(v) for group in q.must_include for v in group] + [loose(quote)]
-    return any(n and n in t for n in needles)
+    return any(form in t for fact in [v for group in q.must_include for v in group] + [quote] for form in _forms(fact))
 
 
 def plan(q: EvalQuestion, ev: Evidence, ranked: Sequence[tuple[str, str, float]],

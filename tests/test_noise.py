@@ -30,6 +30,10 @@ def test_distractors_are_the_best_ranked_passages_that_do_not_hold_the_answer() 
     assert p.passages(3, evidence=False) == ["d1", "d2", "d3"]
     assert p.scores["e"] == 0.88
     assert holds_answer("Refunds within 45 DAYS.", Q, "") and not holds_answer("Refunds within 4 days.", Q, "")
+    two = EvalQuestion(id="t", group="g", question="?", kind="facts", must_include=(("immediately",),
+                                                                                   ("competent authority",)))
+    assert holds_answer("They notify their national competent authorities.", two, ""), (
+        "one fact of two, in the plural, is still part of the answer (found by the 2026-12-16 run)")
 
 
 @pytest.mark.parametrize("q,ev,ranked", [

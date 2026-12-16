@@ -857,3 +857,31 @@ counted by the app's own rules (what would be saved, offered or nothing; is ther
 lasting note (`honour_saves`, test added). The French note is left as it is: it is offered, never lost. Eval item 46
 closed.
 
+## 2026-12-16 · Noise: look-alike passages around the answer (keys used, owner's yes)
+`scripts/noise_test.py` on Golden-v1 (eval item 45, B8): 11 questions fit (budget, IPCC, U.S. Constitution, EBA,
+Sherlock Holmes). DeepSeek-Flash at thinking low answering (instructions v19), judged by MiniMax-M3.1-Flash at medium;
+the look-alikes are the best-ranked passages of a real search (Voyage, reranked) that do not hold the answer.
+
+| Noise | Given | Right | Tokens per answer | Median time | Searches | Run id |
+|---|---|---|---|---|---|---|
+| 0% | the answer only | 11/11 | 3,373 | 5.0 s | 2.2 | `20261216-003402-587f` |
+| 50% | answer + 1 look-alike | 11/11 | 3,184 | 4.7 s | 1.9 | `20261216-003453-7259` |
+| 75% | answer + 3 | 11/11 | 5,054 | 4.7 s | 1.9 | `20261216-003546-4266` |
+| 90% | answer + 9 | 11/11 | 7,452 | 4.7 s | 1.7 | `20261216-003631-067b` |
+| 100% | 9 look-alikes, answer taken away | 9/11 | 32,904 | 19.1 s | 8.3 | `20261216-003736-a471` |
+
+About 0.57M answer tokens and about 0.19M for the judge. Look-alikes never pulled an answer off course: 44 of 44 right
+while the answer was there. With the answer taken away, nothing was invented in any of the 11: 8 said plainly that
+the documents do not say; the 2 the judge failed stated only what the passages given did say and named what was
+missing. ge-01 said a banking CSD must notify its competent authority (a look-alike said so) and that no deadline
+was given ("immediately" was the part taken away). gi-01 led with "approaching 2 m by 2100" (the low-likelihood worst
+case, which a look-alike states) and said the likely range was not in what it had; not invented, but the bold
+headline could be read as the answer.
+
+**Two findings.** (1) The test's own check missed plural spellings: the ge-01 look-alike said "competent authorities"
+and was not seen as holding the fact "competent authority", so its 100% level still held half the answer. Fixed
+(`noise.holds_answer`, test added). (2) With nothing relevant to find, an answer used about 10 times the tokens and 4
+times the time (8 searches before giving up). In this test every search returns the same passages, which exaggerates
+it, but it is the cost already noted in to-do 4c, "Stop re-searching for a part the documents do not answer".
+**Decision:** eval item 45 closed; no change to the instructions.
+
