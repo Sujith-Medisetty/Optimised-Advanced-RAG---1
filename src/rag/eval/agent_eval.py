@@ -17,7 +17,7 @@ import hashlib
 import sqlite3
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -382,6 +382,40 @@ def recording_tools(base: type) -> type:
     return Recording
 
 
+NO_READING = "reading is switched off in this test: answer from the passages the search gave"
+
+
+def fixed_tools(base: type) -> type:
+    """A toolbox whose every search returns the given passages (chunk ids, in order, with the given scores) and
+    nothing else, and which reads nothing else: the noise test (eval/noise.py) decides what the assistant sees."""
+    from rag.search.searcher import Citation, SearchResponse, SearchResult
+    from rag.tools import READ_TOOLS
+
+    class Fixed(base):  # type: ignore[misc]
+        def __init__(self, *args: Any, fixed: Sequence[str] = (), scores: Mapping[str, float] | None = None,
+                     **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.fixed, self.scores = list(fixed), dict(scores or {})
+
+        def search_docs(self, query: str, path_prefix: str | None = None, *,
+                        top_k: int | None = None) -> dict[str, Any]:
+            hits = {h.chunk_id: h for h in self.app.index.get(self.fixed)}
+            results = tuple(SearchResult(c, hits[c].text, self.scores.get(c, 0.0), Citation.from_hit(hits[c]))
+                            for c in self.fixed if c in hits)
+            resp = SearchResponse(query, results, debug={"fused": [r.chunk_id for r in results]})
+            self._local.search = resp
+            out: dict[str, Any] = self._response(resp)
+            return out
+
+    def refuse(self: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"error": NO_READING}
+
+    for name in READ_TOOLS:
+        if name != "search_docs":
+            setattr(Fixed, name, refuse)
+    return Fixed
+
+
 @dataclass
 class LiveAgent:
     answer: AnswerFn
@@ -417,12 +451,15 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
               price_out: float | None = None, overrides: dict[str, Any] | None = None,
               scope_files: Sequence[str] | None = None, voyage_rerank_price: float | None = None,
               voyage_embed_price: float | None = None, check_permission: bool = True,
-              use_judge_model: bool = False) -> LiveAgent:
+              use_judge_model: bool = False,
+              fixed: Mapping[str, tuple[Sequence[str], Mapping[str, float]]] | None = None) -> LiveAgent:
     """Build the answering function from the app's saved settings. Needs the owner's valid permission.
     `price_in` / `price_out` (USD per million model tokens) override the saved prices, to show cost in dollars.
     `overrides` (validated, see setups.py) change the assistant for this run only; `scope_files` (upload ids) limit
     which files may be searched and read. `use_judge_model` tests the judge model saved in Settings (its own provider
-    and key) instead of the chat model; everything else about the assistant stays the person's own."""
+    and key) instead of the chat model; everything else about the assistant stays the person's own. `fixed` (question
+    text -> passage ids and their scores) gives each question exactly those passages and nothing else to read: the
+    noise test (eval/noise.py)."""
     if check_permission:  # the command line needs the owner's time-limited permission; the Evals page is the owner
         permission.require(settings.data_dir)
     from dataclasses import replace
@@ -483,12 +520,16 @@ def open_live(settings: Settings, email: str | None = None, price_in: float | No
                                     mask_ids=effective.mask_personal_ids, prompt_version=prompt_version))
     groups = ("admin",) if user.is_admin else ()
 
-    recording = recording_tools(Tools)
+    recording = recording_tools(fixed_tools(Tools) if fixed is not None else Tools)
 
     def answer(question: str, history: Sequence[dict[str, Any]] = ()) -> Answer:
         got = Retrieval()
         # one toolbox per answer: answers may run side by side
-        tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got)
+        given: dict[str, Any] = {}
+        if fixed is not None:  # the noise test: this question's passages, nothing else (a question not given: none)
+            ids, scores = fixed.get(question, ((), {}))
+            given = {"fixed": ids, "scores": scores}
+        tools = recording(rag, groups, viewer=user.id, only_docs=only_docs, got=got, **given)
         final: dict[str, Any] | None = None
         error = ""
         failed_usage: dict[str, Any] = {}

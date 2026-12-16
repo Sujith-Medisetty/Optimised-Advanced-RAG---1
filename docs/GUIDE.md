@@ -1547,6 +1547,25 @@ the model). **First words**, measured on the csv-stress run (MiniMax-M3.1-Flash,
 417 ms and 587 ms. The slowest answers ran many queries over 21M rows before writing anything, so their first words
 came late.
 
+#### Noise: when most passages are no help
+
+`scripts/noise_test.py` (rules in `eval/noise.py`; eval item 45, the RGB benchmark's noise test) asks whether answers
+stay right when the passages around the answer are close to the question but no help. For each facts question (taken
+in turn from every group of the set, Golden-v1 by default) one real search ranks the candidates. The **evidence** is
+the one passage that holds the question's quote; the **distractors** are the best-ranked passages that hold neither
+the quote nor any key fact, in any of its spellings: the hardest noise, about the same thing and worded like the
+answer. Each level is a normal run of the set `Noise-B8` and is graded by the judge:
+
+| Level | Given | A right answer |
+|---|---|---|
+| 0%, 50%, 75%, 90% | the evidence and 0, 1, 3 or 9 distractors, in the search's order with its scores | the facts, as usual |
+| 100% | 9 distractors, no evidence | says the documents given do not say; stating the real value is wrong (it did not come from them) |
+
+While a level runs, every search returns that level's passages and nothing else can be read: the test measures how
+the assistant handles noise, not how well it searches. A question is left out when its quote spans two passages, the
+search does not find its evidence, or fewer than 9 passages lack the answer. `--plan-only` prints the questions that
+fit (one Voyage search each) without asking the model.
+
 #### Comparing two runs
 
 `eval-report --compare A B`, or Compare in Results, over the questions both answered:
@@ -1942,6 +1961,7 @@ runs lint, types and tests against real Postgres and Qdrant.
 | `regrade.py` | re-marks a stored run with the current scorer |
 | `guide_appendix.py` | Appendices A and B of this guide |
 | `regression_gate.py` | the regression check (section 13.12) |
+| `noise_test.py` | answers with 0-100% look-alike passages around the answer (section 13.4) |
 | `dependency_scan.py` | known security holes in the installed libraries (section 12) |
 | `load_test.py` | people chatting at once with the real server, no keys (section 14) |
 | `split_fake_secrets.py`, `make_sample_corpus.py` | sample data for the README quick start |

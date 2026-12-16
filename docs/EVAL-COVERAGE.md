@@ -192,7 +192,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | Done (the `versions` set over `eval/versions/`: 6/6 on 2026-12-15) |
 | B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
-| B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | To build |
+| B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | Built 2026-12-16 (`scripts/noise_test.py`: 0/50/75/90/100%); first paid run pending |
 | B9 | Several questions in one message: every part answered, within the lookup limit (one document or several, with "not in the document" parts mixed in) | Multi-Questions set: 10 natural, unnumbered messages of 3-6 verified Golden-v1 parts, judged per part | Ours (decides whether sub-agents are needed) | Built (2026-12-13: 9/10 messages, 78/79 points; up to six parts handled by one agent; not-in-document parts exhaust the lookup limit, to-do 4c) |
 
 ## 14b. Other capabilities (outside the document pipeline; not yet in the matrix)
