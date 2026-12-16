@@ -341,13 +341,30 @@ To do:
   1. **Compare chat models** on the same sets (Golden-v1, Multi-Questions, safety; answers judged by the same judge):
      accuracy, tokens and dollars per answer, median and slowest time. Candidates: today's MiniMax, a cheaper small
      model, a stronger one. The Evals page already does this (Run a test, model to test; then Compare); only the keys
-     and runs are needed.
+     and runs are needed. **Started 2026-12-15:** DeepSeek-Flash at low thinking chosen (Golden-v1 49/50, safety 33/33,
+     Pride 16/20, about $0.01 an answer); MiniMax-M3.1-Flash Golden-v1 48/50 at about twice the tokens; Sonnet 5.5
+     Pride 15/20, 2.3× faster, about 4× the cost (EXPERIMENT-LOG). Still to try: Claude Haiku 5.5.
   2. **Automatic routing**, only if step 1 shows a cheap model that matches on easy questions but not on hard ones: a
      small model answers simple look-ups, the strong one takes calculations, multi-part, cross-document and
      not-in-the-document questions. Decide by rule from what the question needs (or let the cheap model hand over
      when it is unsure), never by guessing difficulty from length. Gate: overall accuracy and the safety set hold
      while the cost per answer falls; a wrong route costs accuracy, so measure the routing itself (share sent each way,
      accuracy per route).
+- [ ] **Fewer tokens and less waiting on heavy questions** (measured 2026-12-15, EXPERIMENT-LOG). A few answers of
+  7-9 lookups use 28-60% of all tokens and take 50-100 s. To build, then a paid before-and-after test on Golden-v1 and
+  Far-Links (accuracy must hold): (1) later calls get a short stand-in for old search results the answer did not use;
+  (2) a budget per answer (lookups or tokens), after which the assistant answers with what it found; (3) for Claude,
+  a cache marker on the growing conversation, not only the instructions (Sonnet reused 32% of its input, DeepSeek
+  52-75%).
+- [ ] **Citation check without thinking** (measured 2026-12-15: 1.3 s against 23 s, 1,582 against 42,267 output
+  tokens, same keep-or-remove on 65 of 66 citations). Owner's decision pending. The "Off" thinking choice for answers
+  (DeepSeek-Flash, MiniMax-M3; never the judge) is built and tested in a working copy, not merged.
+- [ ] **Cheaper or purpose-built checkers** (2026-12-15): MiniCheck-style fact checkers lead the LLM-AggreFact
+  leaderboard; try Claude Haiku 5.5 as the cheapest citation checker, and a judge from another company than the
+  answering model (Claude) so the judge does not favour its own style.
+- [ ] **The six far-apart questions every model misses** (nh-3-04, nh-3-08, nh-4-05, nh-4-10, fl-02, fl-09; DeepSeek
+  low and medium, Sonnet 5.5 misses three of them): a search problem, see "Stop re-searching" above and the link graph
+  note in section 0.
 - [ ] **Busy server: queue instead of refusing** (found by the load test, 2026-12-14; owner's decision). The server
   answers at most 8 questions at once (`MAX_CHATS_AT_ONCE`, there to protect the provider's rate limits and the bill)
   and tells a ninth person "busy" with no queue, so they retry at random: at 30 people a 3 s answer took 6 s from

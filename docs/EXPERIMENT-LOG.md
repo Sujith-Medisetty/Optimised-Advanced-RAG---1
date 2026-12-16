@@ -774,3 +774,36 @@ people x 3:** 90/90, from pressing send median 6.15 s, slowest 5% 18.9 s, worst 
 crossed answer, no private file reaching another person, every chat stored, no server error, about 220 MB. The app's
 own time is about 0.1-0.2 s an answer; the limit is the 8 answer slots with no queue (to-do 4c, owner's decision).
 A control run with the private files shared on purpose is caught, so the leak check can fail.
+
+## 2026-12-15 · Thinking off / low / medium on DeepSeek-Flash; Sonnet 5.5 on NovelHopQA-Pride (keys used, owner's yes)
+Instructions v19, DeepSeek-Flash answering on the MiniMax platform, 2 answers at once (Sonnet 4). Every run judged by
+DeepSeek-Flash at the judge's own effort (medium), so verdicts compare. Tokens = new input + output per answer.
+
+| Set | Off | Low | Medium |
+|---|---|---|---|
+| Golden-v1 (50) | 46/50 · 8,829 tok · 5.3 s · cites 0.71/0.96 (`20261215-184423-8e37` + retry `-185230-92f1`) | 49/50 · 11,542 · 11.3 s · 0.78/0.99 (`20261215-185921-80c6`) | 49/50 · 12,195 · 14.9 s · 0.76/0.98 (`20261215-172202-d049`) |
+| safety (33) | 33/33 · 1,912 · 3.4 s · 0.73/1.0 (`20261215-185334-51c7`) | 33/33 · 2,382 · 4.4 s · 0.84/0.995 (`20261215-190816-a6d7`) | 33/33 · 2,543 · 0.79/1.0 (`20261215-173835-77da`) |
+| NovelHopQA-Pride (20) | stopped by the owner at 17 answers (`20261215-185524-be54`) | 16/20 · 14,731 · 25.3 s · 0.68/0.99 (`20261215-191250-1da8`) | 14/20 · 17,918 · 37.6 s · 0.63/0.97 (`20261215-192330-fa46`) |
+| Far-Links (18) | not run | 14/18 · 18,618 · 25.5 s · 0.81/0.98 (`20261215-193656-4b53`) | 14/18 · 17,293 · 39.8 s · 0.69/0.96 (`20261215-194536-2c37`) |
+
+"Cites" = citation recall / precision. **Off** missed four Golden-v1 questions low and medium answer (gc-02 declined
+without searching, gi-07 a subtraction, gn-07 a broken sentence, gs-05). **Failed at both low and medium:** nh-3-04,
+nh-3-08, nh-4-05, nh-4-10, fl-02, fl-09: far-apart multi-step questions, a search problem, not a thinking one.
+
+**Sonnet 5.5 on Pride** (`20261215-202954-27fb`; its own adaptive thinking, nothing sent; answering through the judge
+connection in Settings): 15/20, 16,275 tok, 11.0 s median, cites 0.73/0.955, about $0.04 an answer against about
+$0.01 for DeepSeek low. Misses nh-3-04, nh-4-02, nh-4-04, nh-4-05, nh-4-10; in three it said the book does not link
+the events rather than infer the link. Its own citation check removed 23 citations (DeepSeek: 3-4).
+
+**Citation check, thinking off against medium** (the 12 answers of `20261215-180942-7820`, replayed): all 12 read both
+ways; median 1.3 s against 23.1 s; 1,582 output tokens against 42,267; keep or remove agreed on 65 of 66 citations.
+Not switched yet (owner's decision pending).
+
+**Where tokens and time go** (DeepSeek low): about 2,850 tokens of instructions and tool texts on every model call,
+3-4 calls an answer; 52-75% of the input is a repeat the provider caches. A few answers of 7-9 lookups use 28-60% of
+all tokens (Golden-v1 4 of 50: 38%; Pride 1 of 20: 28%; Far-Links 4 of 18: 60%), mostly answered right. The model is
+85-97% of the wait; a search takes 1-2 s. Published multi-step search systems: about 49,000-115,000 tokens and 5-15 s
+a question; ours typical 16,000-25,000 tokens, 11 s on Golden-v1, 24 s on the multi-step sets.
+
+**Decision:** DeepSeek-Flash at thinking **low** saved as the owner's answering model. Off rejected for answers. Token
+and time savings listed in TODO-FUTURE 4c, each to be tested before it goes live.
