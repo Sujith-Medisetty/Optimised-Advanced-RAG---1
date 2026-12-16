@@ -1,9 +1,26 @@
 # The future to-do list (master)
 
 One place for everything still to do. Status: `[ ]` not started, `[~]` partly, `[x]` done, `[-]` dropped.
-Last updated: 2026-12-07. Owner decisions are marked **Decided**.
+Last updated: 2026-12-15. Owner decisions are marked **Decided**.
 
 Detail for sign-in and production standards stays in `docs/TODO-before-deploy.md`; this file points to it.
+
+---
+
+## Finish line (owner's decision, 2026-12-15)
+
+The app is finished when the items below are done. Everything else open in this file (sign-in and production
+standards in section 2, the VM deploy in section 3, the improvements in 4c, web search in 4b, and the eval items not
+listed here) is a **future enhancement**, not a blocker.
+
+- **Langfuse tracing** (item 23), through Langfuse's LangChain plug-in. The owner creates the account first.
+- **The owner runs:** re-upload tests (17, 17b), the injection-memo upload (section 0), a pilot with real users (50),
+  then an A/B test on real traffic (48, after Langfuse and the pilot).
+- **Claude builds and runs** (each paid run asked for first): MCP door security tests (43), memory tests (46), noise
+  and distractor tests (45), library size (26), messy PDFs including scans (12), tables checked cell by cell (1b.2b).
+
+A pilot needs the app reachable by the pilot users, so it needs the smallest part of section 3 that makes that safe
+(HTTPS and a private link, or a hosted copy), to be chosen when the pilot is planned.
 
 ---
 
