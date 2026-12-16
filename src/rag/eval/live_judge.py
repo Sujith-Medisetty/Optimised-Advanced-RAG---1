@@ -15,7 +15,6 @@ from rag.eval.failures import explain
 from rag.eval.judge import Ask
 
 JUDGE_TIMEOUT = 300.0  # seconds for one judge call
-JUDGE_MAX_OUTPUT = 16000  # tokens the judge may write (including hidden reasoning)
 
 
 @dataclass
@@ -66,7 +65,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from rag.api.db import AppDB
-    from rag.api.models import build_chat_model
+    from rag.api.models import ROOM_TO_THINK, build_chat_model
     from rag.api.settings import SettingsService
     from rag.api.vault import load_box
 
@@ -85,7 +84,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
         effort = effort or prefs.judge_effort(user)
         setup = replace(setup, thinking_effort=effort)
         # a reasoning model can spend a small output limit thinking and return nothing: the judge gets room to finish
-        chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, JUDGE_MAX_OUTPUT)), model)
+        chat = build_chat_model(replace(setup, max_output_tokens=max(setup.max_output_tokens, ROOM_TO_THINK)), model)
     except BaseException:  # no account, or the model could not be built: the database is not left open
         db.close()
         raise

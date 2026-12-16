@@ -687,7 +687,7 @@ ignored.
 |---|---|
 | `search_docs` | The retrieval pipeline (section 7). |
 | `get_chunk_context` | A passage with up to 5 neighbours each side. |
-| `get_document_outline`, `read_section`, `read_file_range` | Navigate a long document; a section up to 12,000 characters; up to 400 lines. |
+| `get_document_outline`, `read_section`, `read_file_range` | Navigate a long document (the outline is the list of section names, in order); a section up to 12,000 characters; up to 400 lines. |
 | `list_documents` | What exists, by folder or kind. In chat the model sees paths without the server's uploads folder (`company/…`); a folder it gives (`path_prefix`, here and in `search_docs`) is read under that folder. |
 | `describe_table`, `query_table`, `query_tables` | Schema, then exact SQL (section 5). |
 | `find_uploaded_files`, `replace_uploaded_file` | Web only (`api/filetools.py`). Replacing needs a file attached to the very message that asks, the right to change the target, and a question back when names are ambiguous. The attached copy is removed after the replace; the person replacing pays for re-embedding. |
@@ -798,9 +798,13 @@ that scores test runs (13.10):
 
 One limit: an unbacked sentence right before a backed one on the same line still reads as covered by the next
 citation, since a citation cannot be written as "none". Numbers with no passage text are left as written, and so is
-a sentence the judge's reply leaves out. If the check fails or takes longer than 60 seconds, the answer is shown
-unchanged. Keeping every citation gives back every one of the 2,018 stored test answers unchanged, character for
-character. The activity panel shows the call ("checked the citations: took out N…"), where N counts the citations
+a sentence the judge's reply leaves out. The check may write up to 16,000 tokens, hidden reasoning included
+(`ROOM_TO_THINK` in `api/models.py`, the same room the judge gets), whatever the person's answer limit: on the
+4,096-token answer limit DeepSeek-Flash spent every token thinking on a 12-sentence answer and wrote no verdict (10 of
+100 Golden-v1 answers, 2026-12-15). With the room, the check read 11 of the 12 hardest replies (the twelfth took
+longer than 60 seconds), with no rise in tokens per answer. A reply cut off at the limit is named in the error. If the check fails or takes
+longer than 60 seconds, the answer is shown unchanged. Keeping every citation gives back every one of the 2,018
+stored test answers unchanged, character for character. The activity panel shows the call ("checked the citations: took out N…"), where N counts the citations
 that no longer cover a sentence they covered (a heading that still reads as covered counts nothing). Test answers
 store what the check saw before it took any out (`citation_check`: claims, citations, helpful, removed), so one test
 run shows citation precision before the check (from these numbers) and after it (the run's own citation check of the

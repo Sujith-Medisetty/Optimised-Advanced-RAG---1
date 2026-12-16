@@ -34,6 +34,7 @@ class LLMTurn:
     tool_calls: list[ToolCall]
     usage: dict[str, int]
     content: Any = None
+    meta: dict[str, Any] | None = None  # the reply's response_metadata, such as {"finish_reason": "length"}
 
 
 def as_plain(m: BaseMessage) -> dict[str, Any] | None:
@@ -86,7 +87,7 @@ class Scripted(BaseChatModel):
         meta = {"input_tokens": u["input_tokens"] + read + write, "output_tokens": u["output_tokens"],
                 "total_tokens": 0, "input_token_details": {"cache_read": read, "cache_creation": write}}
         yield ChatGenerationChunk(message=AIMessageChunk(
-            content="", usage_metadata=meta,  # type: ignore[arg-type]
+            content="", usage_metadata=meta, response_metadata=out.meta or {},  # type: ignore[arg-type]
             tool_call_chunks=[{"name": c.name, "args": json.dumps(c.input), "id": c.id, "index": i,
                                "type": "tool_call_chunk"} for i, c in enumerate(out.tool_calls)]))
 

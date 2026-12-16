@@ -126,3 +126,35 @@ def test_only_citations_that_stop_covering_a_sentence_are_counted_as_taken_out()
     assert place("**Jane.** She trusts the letter [4][5].", keeping(set(), {4, 5}))[1] == 0
     assert place("Rent rose. Pay fell [1]. Tax held [2].", keeping({1}, set(), {2})) == (
         "Rent rose [1]. Pay fell. Tax held [2].", 1)
+
+
+def test_a_check_cut_off_at_the_output_limit_says_so(stack: Any) -> None:
+    """PR8: a reasoning model that spends its whole output limit thinking returns no verdict; the error says why."""
+    final, _ = chat(stack, lambda m, a: LLMTurn("", [], {"input_tokens": 400, "output_tokens": 4096},
+                                                meta={"finish_reason": "length"}))
+    assert final["text"] == ANSWER and "cut off at the output limit" in final["usage"]["citation_check"]["error"]
+
+
+def test_the_check_gets_room_to_think_beyond_the_answer_limit(stack: Any) -> None:
+    """PR8: the check runs on the person's model with the judge's output room (16,000), the answer on its own limit."""
+    from rag.api.models import ROOM_TO_THINK
+
+    _, ctx = stack
+    upload(as_user(stack, "admin"), ctx, "refunds.md", POLICY, "company")
+    bob = as_user(stack, "bob")
+    assert bob.put("/api/settings/user", json={"values": {"api_key": "sk-" "ant-api03-FAKE-KEY-123456",
+                                                         "model_name": "m"}}).status_code == 200
+    ctx.agent.cfg.check_citations = True
+    main = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund window"})), says(ANSWER)])
+    checker = Scripted([verdict])
+    built: list[int] = []
+
+    def factory(setup: Any, name: Any) -> Any:
+        built.append(setup.max_output_tokens)
+        return checker if setup.max_output_tokens >= ROOM_TO_THINK else main
+
+    ctx.agent.factory = factory
+    evs = events(bob.post("/api/chat", json={"message": "What is the refund window?"}))
+    final = next(e for e in evs if e["type"] == "final")
+    assert sorted(built) == [4096, ROOM_TO_THINK]
+    assert final["usage"]["citation_check"]["removed"] == 1 and len(checker.seen) == 1

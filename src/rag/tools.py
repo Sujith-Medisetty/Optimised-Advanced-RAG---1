@@ -153,11 +153,8 @@ class Tools:
         found = self._doc_by_path(path)
         if not found:
             return {"error": f"{path!r} is not an indexed document you can access"}
-        seen: dict[tuple[str, ...], int] = {}
-        for c in self.app.manifest.chunks(found[0].doc_id):
-            seen.setdefault(c.section_path, c.ordinal)
-        return {"path": found[0].source_path, "title": found[0].title,
-                "sections": [{"section": " > ".join(sp), "first_chunk_ordinal": o} for sp, o in seen.items()]}
+        paths = dict.fromkeys(c.section_path for c in self.app.manifest.chunks(found[0].doc_id))
+        return {"path": found[0].source_path, "title": found[0].title, "sections": [" > ".join(sp) for sp in paths]}
 
     def read_section(self, path: str, section: str) -> dict[str, Any]:
         """Read a whole section of a document, including its subsections. Use a name from get_document_outline."""

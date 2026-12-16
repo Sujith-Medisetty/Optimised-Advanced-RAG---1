@@ -663,13 +663,13 @@ reviewer, P = plausible (not fully verified).
 - [x] PR6 (fixed 2026-12-15: the "found nothing" words only when a file was added or replaced, the "several notes" line only after an earlier note; the refusals end where the nudge begins) Update notice: 17 words sent even when they do not apply. Refusal strings: 6 words each repeat the nudge.
 - [x] PR7 (decided 2026-12-15: kept as they are. The savings are under 2% of each call, and a change makes stored judge, citation and RAGAS scores incomparable until every baseline is re-judged) Judge prompt (304 words, version p4): about 27 words; a change invalidates comparisons until baselines
   are re-judged. Citation check: 11 words (also used by live chat). RAGAS grader: 5 words.
-- [ ] PR8 (found by the prompt test, 2026-12-15) With DeepSeek-Flash answering, the in-answer citation check
+- [x] PR8 (fixed 2026-12-15 with two tests: the check gets `ROOM_TO_THINK`, 16,000 output tokens, shared with the judge; a cut-off reply is named in the error. Paid check on the 12 Golden-v1 questions whose check had failed or that read an outline, DeepSeek-Flash, all 12 judged right; the check read 11 of 12 replies (6 and 4 failed in the two earlier runs), the twelfth took longer than the 60 seconds an answer waits and kept its citations; ALCE recall 0.61 to 0.63, precision 0.96 to 0.97; 19,600 tokens per answer against 21,100) (found by the prompt test, 2026-12-15) With DeepSeek-Flash answering, the in-answer citation check
   ("Check citations before showing an answer") could not read the model's reply for 10 of 100 Golden-v1 answers, on
   both sides of the test: those answers kept every citation (nothing is lost, nothing is trimmed). Likely cause: the
   check shares the person's answer-length limit (4,096 tokens) while a reasoning model thinks first, so a long
   answer's per-sentence JSON is cut off; the judge already gets more room for this (`JUDGE_MAX_OUTPUT`). Fix to
   test: the same room for the check, and the reply's finish reason in the logged error. Needs a paid check.
-- [ ] PR9 (left from G13, 2026-12-15) `get_document_outline` still sends each section's `first_chunk_ordinal`, which no
+- [x] PR9 (fixed 2026-12-15: the outline is a plain list of section names. Paid check: the same run, the three questions that read an outline were judged right) (left from G13, 2026-12-15) `get_document_outline` still sends each section's `first_chunk_ordinal`, which no
   tool takes. Missed in the v19 test batch; goes with the next paid prompt check (the model sees it).
 
 ### Test runner and scoring (reviewer 3)

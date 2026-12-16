@@ -40,6 +40,11 @@ def effort_body(setup: ModelSetup) -> dict[str, str] | None:
     return None
 
 
+# Output tokens a check or the judge may use, hidden reasoning included: a reasoning model can spend a smaller limit
+# thinking and return nothing (DeepSeek-Flash spent all 4,096 on a 12-sentence citation check, 2026-12-15).
+ROOM_TO_THINK = 16000
+
+
 def build_chat_model(setup: ModelSetup, model: str | None = None) -> BaseChatModel:
     name = model or setup.model
     provider = setup.provider

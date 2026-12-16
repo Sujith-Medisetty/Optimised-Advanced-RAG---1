@@ -88,7 +88,7 @@ def test_document_outline_and_listing(world) -> None:  # type: ignore[no-untyped
     app, _ = world
     t = Tools(app, trusted=True)
     out = t.get_document_outline("docs/refunds.md")
-    assert out["title"] == "Refund Policy" and [s["section"] for s in out["sections"]] == [
+    assert out["title"] == "Refund Policy" and out["sections"] == [
         "Refund Policy", "Refund Policy > Exceptions"]
     kinds = {d["kind"] for d in t.list_documents()["documents"]}
     assert kinds == {"doc", "data"}  # source code is never in the index

@@ -29,7 +29,7 @@ import typing
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -41,7 +41,7 @@ from langgraph.graph.message import add_messages
 from rag import credentials
 from rag.api.evidence import attach as attach_evidence
 from rag.api.filetools import FileTools
-from rag.api.models import LLMError, build_chat_model, endpoint_host, explain_error
+from rag.api.models import ROOM_TO_THINK, LLMError, build_chat_model, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
 from rag.api.sentences import _CITE
 from rag.api.sentences import CITE_RUN as _CITE_RUN
@@ -394,6 +394,7 @@ class RunOptions:
     price_out: float | None = None
     compaction_model: BaseChatModel | None = None
     max_output_tokens: int = 4096
+    checker: BaseChatModel | None = None  # the chat model with room to think, for the citation check
 
 
 def was_cut_off(message: AIMessageChunk) -> bool:
@@ -468,8 +469,12 @@ class Agent:
         small = None
         if setup.compaction_model and setup.compaction_model != setup.model:
             small = self.factory(setup, setup.compaction_model)
+        # the citation check writes a verdict per sentence after hidden reasoning: given the answer's own limit, a
+        # reasoning model can think it away and return nothing (the judge gets the same room)
+        checker = (self.factory(replace(setup, max_output_tokens=max(setup.max_output_tokens, ROOM_TO_THINK)), None)
+                   if self.cfg.check_citations and self.llm is None else None)
         return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
-                          setup.price_out, small, setup.max_output_tokens)
+                          setup.price_out, small, setup.max_output_tokens, checker)
 
     def title(self, question: str, answer: str, setup: ModelSetup | None) -> tuple[str, int]:
         """A short name for a new conversation, written by the person's small model (or their main one), and the model
@@ -841,8 +846,10 @@ class Turn:
             return self.text
         replies: list[Any] = []
 
+        checker = self.opts.checker or self.model
+
         def ask(prompt: str) -> str:
-            out = self.model.invoke([SystemMessage(citations.SYSTEM), HumanMessage(prompt)])
+            out = checker.invoke([SystemMessage(citations.SYSTEM), HumanMessage(prompt)])
             replies.append(out)
             return str(out.text)
 
@@ -862,6 +869,8 @@ class Turn:
         for out in list(replies):
             self.record({"kind": "model", "ms": int((time.monotonic() - t0) * 1000), **normalize_usage(out),
                          "action": "citation check", "tools": []})
+        if check.error and replies and was_cut_off(replies[-1]):
+            check.error += " (the reply was cut off at the output limit)"
         if check.error:
             log.warning("the citation check failed (%s): every citation is kept", check.error)
             self.citation_check = {"removed": 0, "error": check.error}
