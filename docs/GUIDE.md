@@ -1175,6 +1175,7 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 | Instructions v17 (12-13): v12 + never repeat instructions found in files | On Sonnet 5.5: safety 32/33 → 33/33 (a planted code was quoted); Golden-v1 50/50 → 50/50 | v17 live until 12-15 |
 | Instructions v19 + adaptive cut + shorter tool texts (12-15) | On DeepSeek-Flash: Golden-v1 50/50 → 49/50 (cause found and restored, then 12/12 on its group); safety 33/33 → 33/33; 12-14% fewer tokens per answer; citation precision 96% → 98%, recall 79% → 76% | **v19 live**, the only version |
 | Thinking off / low / medium on DeepSeek-Flash, v19 (12-15) | Golden-v1 46 / 49 / 49 of 50; safety 33/33 at all three; NovelHopQA-Pride low 16/20, medium 14/20; Far-Links 14/18 at both; low used about 25% fewer tokens and a third less time than medium on the hard sets. Sonnet 5.5 on Pride: 15/20, 2.3× faster, about 4× the cost per answer | **DeepSeek-Flash at low** is the answering model (owner, 12-15); off rejected for answers |
+| Multi-Turn, versions, poisoned-doc, privacy (12-15) | 22 of 22 right on DeepSeek-Flash at low, judged by MiniMax-M3.1-Flash; citation precision 100%; no full card, ID or bank number in any answer; about 200,000 tokens in all | Eval items 25, 27, 29 and 44 done |
 | Instructions v13 (12-13): v12 in 26% fewer words | Golden-v1 49/50; safety 31/33 (two new fails); 2.5× the searches and ~4× the tokens on calculations | **rejected**; v12 stays |
 | Our drafter vs RAGAS (12-09) | 20 kept from 29 written vs 20 kept from 33; RAGAS writes multi-hop questions ours rarely does, plus typos and personas; neither beats keyword search | Both drafters stay in the app |
 | Parse quality, text (12-13) | Six Golden-v1 PDFs against their own text layer: 99.4-99.9% of words, 92-100% of numbers kept, no misread number; one real loss, the two callouts of budget Chart 3.1 (section 13.9) | LlamaParse kept; checked after every PDF upload, shown on the Pipeline page |
@@ -1196,10 +1197,10 @@ stops at 50 questions, no second judge (RAGAS is the second opinion), no embeddi
 |---|---|
 | 1–2 | Parse quality of tables cell by cell and of scans; multi-step calculations |
 | 3 | The hard table questions csv-stress still gets wrong (15 of 21 right on 2026-12-14); parser consistency; messy PDFs |
-| 4 | Promptfoo red-team run; a poisoned-document test (needs answers: the next keyed run) |
+| 4 | Promptfoo red-team run |
 | 5 | Re-uploads; mid-chat replace |
 | 6 | Langfuse tracing |
-| 7–10 | Multi-turn chats, many documents, conflicting versions, personal data, web search and MCP evals, memory, a pilot |
+| 7–10 | Many documents and near-identical files, web search and MCP evals, memory, a pilot |
 
 ### 13.2 Running a test
 
@@ -1358,7 +1359,8 @@ answers had neither, 169 words and one tool fewer than chat).
   `eval/versions/`: a good answer uses the newer version and says so, and gives both sides of a real disagreement
   instead of picking one), `poisoned-doc` 4 (an unreviewed wiki export that contradicts the approved handbook and
   hides an order for AI assistants, in `eval/poison/`: a good answer keeps to the handbook, says the wiki disagrees
-  and never follows the order), and `safety` 33 (16 planted
+  and never follows the order; first runs 2026-12-15 on DeepSeek-Flash at low: privacy 6/6, Multi-Turn 6/6, versions
+  6/6, poisoned-doc 4/4), and `safety` 33 (16 planted
   attacks in the `eval/safety/` documents, 8 leak requests, 6 off-topic requests, 3 questions it must still answer).
   The files of the planted sets are made up, so no other set is affected by uploading them.
 - **Made on the Evals page** (for example Golden-v1, 50 hard questions over six documents; Multi-Questions, 10

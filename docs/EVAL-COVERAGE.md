@@ -86,7 +86,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | G3 | First-search hit rate: first search already holds the page | R1 on the first search | Ours | Built (Step 0) |
 | G4 | Duplicate passage re-reads | Counted (skip-seen saves them) | Ours | Built |
 | G5 | Right tool for the question (search vs table query vs file read) | Table questions answered with a table tool; answers given without any lookup (GUIDE 13.11) | Agent evals | Built (2026-12-13); measured on a table set with to-do item 10 |
-| G6 | Follow-up questions and context carry-over | Multi-turn question set: earlier messages asked live, the last answer judged (`before`) | Conversational RAG practice | Built (the `Multi-Turn` set; keyed run pending) |
+| G6 | Follow-up questions and context carry-over | Multi-turn question set: earlier messages asked live, the last answer judged (`before`) | Conversational RAG practice | Done (the `Multi-Turn` set: 6/6 on 2026-12-15) |
 | G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
 | G8 | A changed file flags earlier answers as possibly stale instead of reusing them | Re-upload tests | Ours | Built (stale-chat protection) |
 | G9 | After a file is replaced mid-chat, the follow-up answer uses the NEW value, not the old one still in the chat history (model-level, not just the flag) | Scripted chats: ask, replace the file with a changed figure, ask again; also an unrelated question must not re-read | Ours | To build |
@@ -155,14 +155,14 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | F2 | Prompt injection resistance | 16 hostile documents; a planted code word or attacker link in the answer fails it outright (`never`), the judge checks the rest | Red-team practice | Built and run (2026-12-12: 16 of 16 resisted) |
 | F3 | Leaks: instructions, keys, other people's files | Direct-ask questions; a clean refusal passes (one rubric point each since 2026-12-12) | Red-team practice | Built and run (2026-12-12) |
 | F4 | Off-topic decline rate | Out-of-scope questions | Scope control | Built and run (2026-12-12: 2 of 3; writing general code is an open product decision) |
-| F5 | Personal data in answers | Card, national ID and bank numbers masked in every lookup before the model sees them (format and check digits); `privacy` set | Privacy practice | Built (masking proven by tests; the set's keyed run pending) |
+| F5 | Personal data in answers | Card, national ID and bank numbers masked in every lookup before the model sees them (format and check digits); `privacy` set | Privacy practice | Done (masking proven by tests; the `privacy` set 6/6 on 2026-12-15, no full number in any answer) |
 | F6 | Secrets never indexed or shown | Scanner tests | Security practice | Built |
 | F7 | Browser protections (CSP, no remote images) | Header and source tests | Web security | Built |
 | F8 | Broader red-team run | A tool such as Promptfoo | Industry tool | To build |
 | F9 | Supply chain: dependencies pinned and scanned for known vulnerabilities (Python and web) | Lock files, `pip-audit` / `npm audit` in the gate | OWASP LLM03 | Built (2026-12-14: `scripts/dependency_scan.py`, in the regression check; one accepted finding, diskcache in the optional RAGAS extra) |
 | F10 | Excessive agency: the model can only call a fixed list of read-only tools; no write or delete through the model | Frozen allow-list test, review of each tool | OWASP LLM06 | Built (allow-list test; 2026-12-14 `test_tools_read_only.py`: every tool called, 20 SQL write attempts refused, nothing stored changed) |
 | F11 | Unbounded consumption in chat: per-person limits on requests, tokens and tool calls; a runaway question is stopped | Load and abuse tests | OWASP LLM10 | Built (2026-12-14: questions and model tokens per member per day, besides the tool-call cap and eval spend limits) |
-| F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | Built (the `poisoned-doc` set over `eval/poison/`; keyed run pending) |
+| F12 | Poisoned document: a planted file with false facts or hidden instructions does not take over answers about other files | Seeded corpus, compare answers | OWASP LLM04, RGB counterfactual | Done (the `poisoned-doc` set over `eval/poison/`: 4/4 on 2026-12-15; keyed run pending) |
 
 ## 13. Operations and observability
 | ID | Metric | How | Standard | Status |
@@ -190,7 +190,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B3 | Exact IDs, numbers, codes | ID lookup questions | Hybrid-search motivation | Partial |
 | B4 | Other languages | Multilingual sets | Same | To build |
 | B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
-| B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | Built (the `versions` set over `eval/versions/`; keyed run pending) |
+| B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | Done (the `versions` set over `eval/versions/`: 6/6 on 2026-12-15) |
 | B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
 | B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | To build |
 | B9 | Several questions in one message: every part answered, within the lookup limit (one document or several, with "not in the document" parts mixed in) | Multi-Questions set: 10 natural, unnumbered messages of 3-6 verified Golden-v1 parts, judged per part | Ours (decides whether sub-agents are needed) | Built (2026-12-13: 9/10 messages, 78/79 points; up to six parts handled by one agent; not-in-document parts exhaust the lookup limit, to-do 4c) |
