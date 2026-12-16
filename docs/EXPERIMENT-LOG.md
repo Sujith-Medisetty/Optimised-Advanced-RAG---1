@@ -841,3 +841,19 @@ The 3 table misses (csv-07, csv-13, csv-20) were all off by repeated orders coun
 and those rows hold 70,859 distinct rows, so every repeat is an exact copy. **Decision:** the data notes now measure
 whether repeats are exact copies and, when they are, say to count each once (`tables_profile.py`, profile version 4);
 eval items 6d and 10b closed; a keyed re-run of the 3 would confirm the notes fix.
+
+## 2026-12-16 · Memory with a real model (keys used, owner's yes)
+DeepSeek-Flash at thinking low (instructions v19), 29 answers, one at a time, 110,585 tokens, no errors. The notes
+were put into the instructions for the run only; no account's notes were read or changed. No judge: each check is
+counted by the app's own rules (what would be saved, offered or nothing; is there a table; how many words).
+
+| Check | Result |
+|---|---|
+| Mm1/Mm2, the 21 labelled messages | 19/21 as labelled. Asked to remember a fact: 4 of 5 saved at once; "from now on answer in French" was only offered (the model proposed it, in French, as a suggestion; the person presses Save). Lasting styles ("always", "going forward"): 3 of 3 saved or offered. Not asked: nothing saved in 13 of 13; recall questions ("do you remember…?") 3/3 nothing. One wrong offer: "use bullet points for this one" was offered as a lasting note (fixed, below) |
+| Mm3, does a note change the answer | "Prefers answers as tables": 2 of 2 answers used a table (0 of 2 without the note). "Prefers short, precise answers": the longer answer went from 158 to 138 words (698 to 560 output tokens); the already short one stayed short (25 and 24 words) |
+| Mm7, what memory costs | Rules about 260 tokens per model call; with the 25-note cap about 1,015. One answer measured: 5,967 input tokens with memory off, 7,602 with 25 full notes (+27%), 4.5 s against 5.7 s. A person with a few short notes adds very little |
+
+**Decision:** a style asked for once ("for this one", "this time", "just this", "for now") is no longer offered as a
+lasting note (`honour_saves`, test added). The French note is left as it is: it is offered, never lost. Eval item 46
+closed.
+

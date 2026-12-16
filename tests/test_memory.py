@@ -15,6 +15,7 @@ from rag.api.memory import (
     block,
     contradicted,
     extract_markers,
+    honour_saves,
     style_suggestions,
 )
 from test_api import Scripted, as_user, events, says
@@ -266,6 +267,16 @@ def test_the_model_is_told_the_newest_note_wins_and_gets_the_notes_oldest_first(
     system = fake.systems[-1]
     assert "the later one is the person's current wish" in system
     assert system.index("Works on CSDR rules") < system.index("Now works on MiCA rules")
+
+
+def test_a_style_asked_for_once_is_not_offered_as_a_lasting_note() -> None:
+    """Found by the real model (2026-12-16): "use bullet points for this one" came back as a suggested note."""
+    marks = [("suggest", "Prefers answers as bullet points."), ("suggest", "Works on CSDR rules")]
+    assert honour_saves(marks, "use bullet points for this one") == [("suggest", "Works on CSDR rules")]
+    assert honour_saves(marks, "just this time keep it short") == [("suggest", "Works on CSDR rules")]
+    assert honour_saves(marks, "I prefer bullet points") == marks  # no one-off wording: still offered
+    assert honour_saves([("save", "Prefers answers as bullet points.")], "remember: always use bullet points") == [
+        ("save", "Prefers answers as bullet points.")]
 
 
 def test_memory_adds_a_small_fixed_cost_to_each_answer() -> None:

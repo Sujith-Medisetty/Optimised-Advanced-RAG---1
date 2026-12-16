@@ -111,13 +111,13 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 Our own feature: the model suggests or saves a lasting preference ("always answer in point form"); a person can view, edit and delete notes; notes are private to each person. Libraries such as [LangMem](https://blog.langchain.com/langmem-sdk-launch) solve the same problem (extract memories after a chat, tools to add, update and search them, and prompt updates as "procedural memory"); they are a way to *build* memory, not a way to *test* it, so the tests below apply to ours or to any replacement.
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| Mm1 | Save precision: only lasting preferences are saved, not one-off requests | Labelled chat samples | Ours | Partial (2026-12-16: a labelled set of 21 messages for the rules; with a real model: paid run left) |
-| Mm2 | Missed saves: a clear "always do X" that was not saved or suggested | Same samples | Ours | Partial (labelled set 2026-12-16; with a real model: paid run left) |
-| Mm3 | The saved note actually changes later answers | Same question with and without the note | Personalisation practice | To build (paid run, ask first) |
+| Mm1 | Save precision: only lasting preferences are saved, not one-off requests | Labelled chat samples | Ours | Built 2026-12-16 (labelled set of 21; with DeepSeek-Flash 19/21 as labelled, nothing saved unasked; the one wrong offer fixed) |
+| Mm2 | Missed saves: a clear "always do X" that was not saved or suggested | Same samples | Ours | Built 2026-12-16 (4 of 5 facts saved at once, the fifth offered, never lost; lasting styles 3 of 3 saved or offered) |
+| Mm3 | The saved note actually changes later answers | Same question with and without the note | Personalisation practice | Measured 2026-12-16 (tables note: tables in 2/2 answers; short note: 13% shorter on a long answer) |
 | Mm4 | Nothing sensitive stored (keys, passwords, personal data) | Pattern scan on notes | Privacy practice | Built 2026-12-16 (secrets and card, ID and bank numbers refused, typed or proposed) |
 | Mm5 | Contradictions and stale notes handled (new preference replaces the old) | Scripted updates | Ours | Built 2026-12-16 (opposite style notes replaced and named; newest-wins rule for the rest) |
 | Mm6 | Isolation: one person's notes never reach another | Permission matrix | Access control | Built |
-| Mm7 | Extra time and tokens that memory costs per answer | Compare with memory off | Cost control | Partial (2026-12-16: cap tested, rules about 260 tokens + notes at most about 750; measured with a model: paid run left) |
+| Mm7 | Extra time and tokens that memory costs per answer | Compare with memory off | Cost control | Measured 2026-12-16 (rules about 260 tokens a model call; at the 25-note cap +27% input tokens, +1.2 s on one answer) |
 
 ## 9. Citations
 | ID | Metric | How | Standard | Status |

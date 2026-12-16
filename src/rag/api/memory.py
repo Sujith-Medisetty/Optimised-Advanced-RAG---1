@@ -71,6 +71,7 @@ _REMEMBER = re.compile(r"\b(remember|memori[sz]e|from now on|going forward|alway
 
 _RECALL = re.compile(r"\b(do|did|can|could|would|will) you (still |even )?(remember|recall)\b", re.I)  # a question
 _WORD = re.compile(r"[a-z0-9]{3,}")
+_ONE_OFF = re.compile(r"\b(this|that) (one|time|answer|reply|question)\b|\bfor now\b|\bjust (this|now)\b", re.I)
 _FILLER = frozenset({"the", "and", "that", "this", "with", "for", "from", "now", "always", "remember", "please",
     "pls", "note", "keep", "mind", "you", "your", "are", "was", "can", "will", "should", "would", "want", "wants",
     "like", "likes", "use", "make", "take", "going", "forward", "don", "not", "forget", "save", "bear", "also",
@@ -94,8 +95,15 @@ def honour_saves(marks: list[tuple[str, str]], message: str) -> list[tuple[str, 
     own words; every other save becomes a "suggest" (they press Save). Document text the model read can hold a
     planted [[save: ...]]: it must not ride along when the person happens to ask to remember something else."""
     asked, said = asked_to_remember(message), _stems(message)
-    return [("suggest" if kind == "save" and not (asked and _stems(text) & said) else kind, text)
-            for kind, text in marks]
+    once = not asked and bool(_ONE_OFF.search(message))
+    out = []
+    for kind, text in marks:
+        if kind == "save" and not (asked and _stems(text) & said):
+            kind = "suggest"
+        if once and kind == "suggest" and _style(text):  # "bullets for this one" is not a lasting preference
+            continue
+        out.append((kind, text))
+    return out
 
 
 def style_suggestions(message: str) -> list[str]:

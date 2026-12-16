@@ -897,7 +897,8 @@ same file also warns.
   asked to remember. A save marker is honoured only when the person's own message asks to remember ("do you remember
   …?" is a question, not a request) **and** the note restates their own words (`honour_saves`: a shared meaningful
   word); any other save, such as one planted in a document that rides along with a real request, becomes a
-  suggestion. Markers are stripped from the text.
+  suggestion. A style the person asks for once ("bullet points for this one", "this time", "for now") is not
+  offered as a lasting note. Markers are stripped from the text.
 - **Style preferences:** if the model proposes nothing but the person states a lasting style preference (short,
   detailed or plain answers; bullets or tables only when said to be lasting, such as "always"), the server offers it
   as a suggestion.
@@ -907,10 +908,12 @@ same file also warns.
   the model that notes are oldest first and the later one is the person's current wish.
 - **Limits:** 200 characters per note, 25 notes, 3,000 in all (every note costs tokens in every chat); duplicates,
   anything that looks like a secret, and card, ID or bank numbers are refused.
-- **Cost:** the rules add about 250 tokens to every answer; notes at most about 750 more (the 3,000-character cap).
+- **Cost:** the rules add about 260 tokens to every model call; notes at most about 750 more (the 3,000-character
+  cap). Measured on one answer: +27% input tokens and about a second with 25 full notes.
 - **Tests** (`test_memory.py`, item 46): a labelled set of 21 messages (remember, offer, or nothing), numbers refused
-  typed or proposed, a planted save that rides along, contradictions, the newest-wins rule, the cost cap. The parts
-  that need a real model (does it propose the right notes, does a note change the answer) are a small paid run.
+  typed or proposed, a planted save that rides along, a style asked for once, contradictions, the newest-wins rule,
+  the cost cap. With a real model (DeepSeek-Flash, 2026-12-16): 19 of the 21 labelled messages as labelled, nothing
+  saved unasked, and a "tables" note put tables in every answer (EXPERIMENT-LOG).
 
 ### 8.7 Cost, tokens and chat names
 
