@@ -352,12 +352,17 @@ To do:
      when it is unsure), never by guessing difficulty from length. Gate: overall accuracy and the safety set hold
      while the cost per answer falls; a wrong route costs accuracy, so measure the routing itself (share sent each way,
      accuracy per route).
-- [ ] **Fewer tokens and less waiting on heavy questions** (measured 2026-12-15, EXPERIMENT-LOG). A few answers of
-  7-9 lookups use 28-60% of all tokens and take 50-100 s. To build, then a paid before-and-after test on Golden-v1 and
-  Far-Links (accuracy must hold): (1) later calls get a short stand-in for old search results the answer did not use;
-  (2) a budget per answer (lookups or tokens), after which the assistant answers with what it found; (3) for Claude,
-  a cache marker on the growing conversation, not only the instructions (Sonnet reused 32% of its input, DeepSeek
-  52-75%).
+- [ ] **Fewer tokens and less waiting on heavy questions** (measured 2026-12-15, EXPERIMENT-LOG). A few answers of 7-9
+  lookups use 28-60% of all tokens and take 50-100 s. (3) **Done 2026-12-15:** for Claude, automatic caching of the
+  growing conversation on every call besides the marker on the instructions (`Turn.stream`, `test_claude_cache.py`;
+  Sonnet had reused 32% of its input, DeepSeek 52-75%); its effect is to be measured on the next Claude run. (1) a
+  short stand-in for old search results and (2) a budget per answer: **not built, on the evidence (2026-12-15):**
+  all seven heavy answers of the DeepSeek-low runs (over 60,000 input tokens: ge-02, ge-05, ge-08; fl-03, fl-10,
+  fl-15, fl-18) are the hard groups (not in the document, multi-part, near-miss trap, hidden link, count across a
+  document) and six were judged right (fl-15 wrong); they need what earlier lookups found, so dropping it or
+  stopping early would trade right answers for tokens that DeepSeek already bills mostly at the cached rate (heavy
+  answers: 46% of Golden-v1's cached input but 19% of its new input). The lever that remains is fewer lookups where
+  a search brings nothing new: see "Stop re-searching" above.
 - [x] **Citation check without thinking** (measured 2026-12-15: 1.3 s against 23 s, 1,582 against 42,267 output
   tokens, same keep-or-remove on 65 of 66 citations). **Done 2026-12-15 (owner's yes):** the in-answer check runs with
   thinking off on DeepSeek-Flash and MiniMax-M3 (`models.can_skip_thinking`), at the person's level on other models;
