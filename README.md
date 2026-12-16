@@ -227,7 +227,7 @@ Changing a password or resetting it signs out every other device.
 `rag agent-eval` asks real questions through the real assistant and stores every answer in `data/eval/results.sqlite`:
 
 * **Question sets** in `eval/sets/` (EBA 49, budget 18, CSV stress 21, unseen 15, two readings 6, privacy 6,
-  multi-turn 6, versions 6, poisoned document 4, safety 33); each answer is graded by the judge model, by meaning,
+  multi-turn 6, versions 6, poisoned document 4, injection memo 4, safety 33); each answer is graded by the judge model, by meaning,
   against the points written with its question (a "the document does not say" question must be declined). A set lists the files it needs
   and the runner refuses to start without them. A stable dev / test split (from the question id) keeps tuning honest. Tests from the Evals page are capped (by
   default $5 per run and $20 per day, no token limit unless one is set, a second confirmation above $1), checked before the run
