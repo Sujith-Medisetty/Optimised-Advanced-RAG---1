@@ -44,6 +44,19 @@ def test_heading_formatting_is_removed() -> None:
     assert clean_heading("<u>**1.2 The Valiant Princes**</u>") == "1.2 The Valiant Princes"
     assert clean_heading("[Docs](http://x.io) and `get_chunk_context`") == "Docs and `get_chunk_context`"
     assert clean_heading("snake_case_name and __bold__") == "snake_case_name and bold"
+    assert clean_heading("*‘Article 5*") == "Article 5", "a stray opening quote mark is not part of the name"
+    assert clean_heading("• Scope") == "Scope" and clean_heading("“”") == "“”"
+
+
+def test_quoted_articles_sit_side_by_side_whatever_level_the_parser_gave_them() -> None:
+    # the EBA draft standards as LlamaParse returned them (2026-12): Articles 7, 8 and 18a one level deeper than 5
+    parsed = ("# COMMISSION DELEGATED REGULATION\n\n## *Article 1*\n\nAmendments.\n\n## *‘Article 5*\n\nText five."
+              "\n\n### ‘Article 7\n\nText seven.\n\n### ‘Article 18a\n\nText eighteen.\n\n## ‘Article 24\n\nText.\n")
+    paths = set(paths_of(parsed))
+    seven = next(p for p in paths if p and p[-1] == "Article 7")
+    assert "Article 5" not in seven and seven[0] == "COMMISSION DELEGATED REGULATION"
+    assert any(p and p[-1] == "Article 18a" and "Article 5" not in p for p in paths)
+    assert not any(part.startswith("‘") for p in paths for part in p)
 
 
 def test_sections_come_out_readable_and_a_numbered_section_stays_below_its_parent() -> None:

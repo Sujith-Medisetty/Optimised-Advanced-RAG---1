@@ -253,9 +253,10 @@ file's row while they run.
 Pattern-based (`security/`), at three points:
 
 1. **Before a paid parser** (unless the rule is *off*; a parse-cache hit sends nothing and is not checked). A file
-   with a detectable secret, or one that cannot be checked, is refused before it is
-   uploaded to the parser ("not uploaded: contains secrets (…)"). The previous version, if any, stays searchable.
-   Text inside images and scanned pages cannot be checked.
+   with a detectable secret, or one that cannot be checked, is refused before it is uploaded to the parser, in plain
+   words: "This file contains an AWS access key (page 3). It was not sent to the parser. Remove it and upload again."
+   (pages for a PDF, lines for text files, no place for Word, PowerPoint or Excel). The previous version, if any,
+   stays searchable. Text inside images and scanned pages cannot be checked.
 2. **After parsing, before embedding.** The workspace rule applies to the parsed text: **redact** (default) replaces
    each match inside its line, so line numbers and citations never shift; **skip** refuses the file (status *Not
    searchable*); **off** disables the scan.
@@ -936,8 +937,11 @@ The browser is only a viewer. Deleting the chat or the person cancels its run, a
 that no longer exists. Writing the answer and Stop share one lock (`LiveRun.reply` / `cancel`): a Stop that lands
 while the answer is being saved leaves either the answer or "stopped", never both, and a deleted chat gets no stray
 message. A finished run stays replayable for two minutes, then the saved messages are the record. An
-idle stream sends a comment every 15 seconds so proxies keep it open. **Limit:** runs live in memory, so restarting the
-server ends any answer in progress.
+idle stream sends a comment every 15 seconds so proxies keep it open. **Slow replies:** each model call waits up to 90 s
+and is tried twice more on a timeout or provider error, so one slow call can take minutes. When a live answer shows
+nothing new for 20 s, the chat says so under it ("Still working: nothing new for 35 s. The model is slow to reply…",
+or "A lookup is taking a while." when a tool is still running), counts up, and reminds the person that Stop works.
+**Limit:** runs live in memory, so restarting the server ends any answer in progress.
 
 ---
 

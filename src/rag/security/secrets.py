@@ -100,13 +100,25 @@ def redact(text: str) -> tuple[str, list[Finding]]:
     return "".join(out), [Finding(k, text.count("\n", 0, s) + 1, _mask(r)) for k, s, _e, r in matches]
 
 
+# what each kind is called in a message to a person
+KIND_NAMES = {"private-key": "a private key", "aws-access-key": "an AWS access key", "github-token": "a GitHub token",
+              "slack-token": "a Slack token", "google-api-key": "a Google API key",
+              "anthropic-or-openai-key": "an Anthropic or OpenAI API key", "jwt": "a sign-in token (JWT)",
+              "connection-string-password": "a password in a connection address",
+              "credential-assignment": "a password or key written as a setting"}
+
+
+def _pdf_pages(path: Path) -> list[str]:
+    from pypdf import PdfReader
+
+    return [page.extract_text() or "" for page in PdfReader(str(path)).pages]
+
+
 def _readable_text(path: Path) -> str:
     """Best-effort local text of a file, without any external parser."""
     ext = path.suffix.lower()
     if ext == ".pdf":
-        from pypdf import PdfReader
-
-        return "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        return "\n".join(_pdf_pages(path))
     if ext in (".docx", ".pptx", ".xlsx"):
         with zipfile.ZipFile(path) as z:
             xml = "\n".join(z.read(n).decode("utf-8", errors="replace") for n in z.namelist() if n.endswith(".xml"))
@@ -114,13 +126,34 @@ def _readable_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def _listed(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def _where(unit: str, numbers: list[int]) -> str:
+    shown = sorted(set(numbers))
+    more = f" and {len(shown) - 5} more" if len(shown) > 5 else ""
+    return f"{unit}{'s' if len(shown) > 1 else ''} {', '.join(map(str, shown[:5]))}{more}"
+
+
 def upload_blocker(path: Path) -> str | None:
-    """Why this file must not be sent to an external service, or None. If the file cannot be checked it is
-    blocked. A scanned PDF has no local text, so nothing in its images can be detected."""
+    """Why this file must not be sent to an external service, in words for the person who uploaded it, or None. If the
+    file cannot be checked it is blocked. Where the secret is: pages for a PDF, lines for text files (a Word,
+    PowerPoint or Excel file has no lines to point to). A scanned PDF has no local text, so nothing in its images can
+    be detected."""
     try:
-        findings = scan(_readable_text(path))
+        if path.suffix.lower() == ".pdf":
+            found = [(f.kind, n) for n, page in enumerate(_pdf_pages(path), 1) for f in scan(page)]
+            where = _where("page", [n for _k, n in found])
+        else:
+            hits = scan(_readable_text(path))
+            found = [(f.kind, f.line) for f in hits]
+            where = "" if path.suffix.lower() in (".docx", ".pptx", ".xlsx") else _where("line", [f.line for f in hits])
     except Exception as exc:  # unreadable or malformed file
-        return f"could not check for secrets before upload ({type(exc).__name__})"
-    if findings:
-        return f"not uploaded: contains secrets ({', '.join(sorted({f.kind for f in findings}))})"
-    return None
+        return (f"This file could not be checked for secrets ({type(exc).__name__}), so it was not sent to the parser. "
+                "Check that it opens, then upload it again.")
+    if not found:
+        return None
+    kinds = _listed([KIND_NAMES.get(k, k) for k in sorted({k for k, _n in found})])
+    return (f"This file contains {kinds}{f' ({where})' if where else ''}. It was not sent to the parser. Remove it "
+            "and upload again.")

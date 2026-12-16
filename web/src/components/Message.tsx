@@ -1,6 +1,6 @@
 import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, FileText, Paperclip, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, errText } from "../api";
@@ -199,12 +199,29 @@ function TurnSummary({ m, open, toggle }: { m: ChatMsg; open: boolean; toggle: (
   );
 }
 
+/** Seconds since a live answer last moved (new words, a step started or finished), once that reaches 20; else 0. A
+ *  slow model reply showed only the three dots for minutes and looked like a hang (the app waits up to 90 s for each
+ *  try and tries twice more), so the person is told what is happening and that Stop works. */
+function useSilence(live: boolean, activity: string) {
+  const [quiet, setQuiet] = useState(0);
+  useEffect(() => {
+    setQuiet(0);
+    if (!live) return;
+    const since = Date.now();
+    const t = setInterval(() => { const s = Math.floor((Date.now() - since) / 1000); setQuiet(s >= 20 ? s : 0); }, 5000);
+    return () => clearInterval(t);
+  }, [live, activity]);
+  return quiet;
+}
+
 // memo: typing in the composer redraws no message, as long as onCite and onRetry stay the same functions (Chat)
 export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (msgId: string, f: FailedFile) => void }) {
   const text = useMemo(() => withCitations(m.text), [m.text]);
   const [openSteps, setOpenSteps] = useState(false);
   const live = !!m.streaming;
   const modelCalls = (m.timeline ?? []).filter((t) => t.kind === "model").length;
+  const lastStep = m.timeline?.[m.timeline.length - 1];
+  const quiet = useSilence(live && !m.error, `${m.text.length}|${m.timeline?.length ?? 0}|${(m.tools ?? []).filter((s) => s.ok !== undefined).length}`);
   if (m.role === "user") {
     return (
       <>
@@ -261,6 +278,9 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
         ) : m.streaming && !m.error ? (
           <div className="flex gap-1 py-2" aria-label="Thinking"><span className="dot" /><span className="dot" /><span className="dot" /></div>
         ) : null}
+        {quiet > 0 && <p className="text-xs text-muted mt-1" role="status">Still working: nothing new for {quiet} s. {lastStep?.kind === "tool" && lastStep.ok === undefined
+          ? "A lookup is taking a while."
+          : "The model is slow to reply; the app waits up to 90 s for each try and tries twice more."} You can keep waiting or press Stop.</p>}
         <TurnSummary m={m} open={openSteps} toggle={() => setOpenSteps((o) => !o)} />
       </div>
     </motion.div>

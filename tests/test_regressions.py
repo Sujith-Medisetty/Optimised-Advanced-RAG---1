@@ -79,7 +79,8 @@ def test_files_with_secrets_are_not_uploaded_to_managed_parsers(tmp_path: Path) 
     page = tmp_path / "page.html"
     page.write_text(f"<p>key {FAKE_KEY}</p>")
     router = ParserRouter({"azure": Managed()}, RouterConfig(default="azure"), upload_blocker=upload_blocker)
-    with pytest.raises(Exception, match="not uploaded"):
+    with pytest.raises(Exception, match=r"^This file contains an AWS access key \(line 1\)\. It was not "
+                                        r"sent to the parser\. Remove it and upload again\.$"):
         router.parse(page)
     assert Managed.calls == 0
 
@@ -260,3 +261,15 @@ def test_every_worksheet_is_searchable_and_queryable(tmp_path: Path) -> None:
     assert "sheets are" in tools.query_table("book.xlsx", "select 1", sheet="Nope")["error"]
 
 
+
+
+def test_a_secret_refusal_names_the_kind_and_where_and_says_what_to_do(tmp_path: Path) -> None:
+    from rag.security.secrets import upload_blocker
+
+    notes = tmp_path / "notes.md"
+    notes.write_text("# Setup\n\nThe old key was " + FAKE_KEY + "\n\nand the bot used " + "ghp_" + "a1" * 20 + "\n")
+    assert upload_blocker(notes) == ("This file contains an AWS access key and a GitHub token (lines 3, 5). It was not "
+                                     "sent to the parser. Remove it and upload again.")
+    clean = tmp_path / "clean.md"
+    clean.write_text("# Fine\n\nNothing secret here.\n")
+    assert upload_blocker(clean) is None

@@ -112,9 +112,10 @@ class ParserRouter:
         if not decision.chain:
             raise ParserError(f"no parser available for {path.name}: {decision.reason}")
         errors: list[str] = []
+        blocked = ""  # the plain-words reason a paid parser was not used (a secret in the file): said first
         for name in decision.chain:
             if name in MANAGED and self._upload_blocker and (why := self._upload_blocker(path)):
-                errors.append(f"{name}: {why}")
+                blocked = blocked or why
                 continue
             if name in MANAGED and (why := self._too_big(path)):
                 errors.append(f"{name}: {why}")
@@ -123,6 +124,8 @@ class ParserRouter:
                 return self._parsers[name].parse(path)
             except ParserError as exc:
                 errors.append(f"{name}: {exc}")
+        if blocked:
+            raise ParserError(blocked + (f" (Other readers failed too: {' | '.join(errors)}.)" if errors else ""))
         raise ParserError(f"all parsers failed for {path.name}: " + " | ".join(errors))
 
     def _too_big(self, path: Path) -> str | None:
