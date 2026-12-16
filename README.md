@@ -44,9 +44,8 @@ diagrams, the design decisions, and every setting and web route in the appendice
       in one chat (`scripts/live_freshness_check.py`)
 - [ ] Not verified: Azure and Cohere adapters (mocked HTTP only), OCR of scanned pages. Voyage and LlamaParse (the v2
       API with modes) are used with real keys in the app and evaluation runs, but the automated suite mocks their HTTP
-- [~] Langfuse tracing of chat answers, off by default (Settings → Monitoring; masked before anything leaves) and
-      thumbs up/down under answers: built and tested offline; the first real trace waits for the owner's Langfuse keys
-      (`docs/GUIDE.md` 10.8)
+- [x] Langfuse tracing of chat answers, off by default (Settings → Monitoring; masked before anything leaves) and
+      thumbs up/down under answers: built, tested, and checked with real answers in Langfuse Cloud on 2026-12-15 (`docs/GUIDE.md` 10.8)
 
 ## Quick start
 ```bash

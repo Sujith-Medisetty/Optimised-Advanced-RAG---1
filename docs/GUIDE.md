@@ -1094,7 +1094,11 @@ it asks Langfuse once whether it accepts them and says so; the plug icon next to
   Sessions pages and its cost by user and day work; the tag `chat`.
 
 Test answers (Evals page and commands) and chat names are never traced, so the free plan's 50,000 units a month go to
-chat. Langfuse prices a model call only for the models it knows: for DeepSeek or MiniMax, add their prices once under
+chat. Langfuse counts one unit per trace, per step inside it and per score: a follow-up answer with one search is about
+12 (chat answer, compact, model and its call twice, tools, citation check and the small "which way next" steps), a rating
+adds 1, so 50,000 is roughly 4,000 answers a month. Usage so far: Organization Settings → Billing in Langfuse (owner
+only); traces per day: the project's Dashboards → Langfuse Usage Management. Answers written before tracing was
+switched on were never traced and cannot be added later: a trace is recorded while the answer is written. Langfuse prices a model call only for the models it knows: for DeepSeek or MiniMax, add their prices once under
 Settings → Models in Langfuse.
 
 **What leaves the app:** every text goes through the app's own maskers first (`tracing.clean`): secrets are replaced

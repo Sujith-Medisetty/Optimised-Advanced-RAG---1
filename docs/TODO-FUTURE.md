@@ -13,7 +13,7 @@ The app is finished when the items below are done. Everything else open in this 
 standards in section 2, the VM deploy in section 3, the improvements in 4c, web search in 4b, and the eval items not
 listed here) is a **future enhancement**, not a blocker.
 
-- **Langfuse tracing** (item 23), through Langfuse's LangChain plug-in. The owner creates the account first.
+- ~~**Langfuse tracing** (item 23)~~ **done 2026-12-15**, through Langfuse's LangChain plug-in.
 - **The owner runs:** re-upload tests (17, 17b) and the injection-memo upload (section 0).
 - **Claude builds and runs** (each paid run asked for first): MCP door security tests (43), memory tests (46), noise
   and distractor tests (45), library size (26), messy PDFs including scans (12), tables checked cell by cell (1b.2b).
@@ -139,7 +139,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 
 ### Phase 6: Make it permanent
 - [x] 22. (done 2026-12-14: `scripts/regression_gate.py`, rules in `eval/gate.py`; our own tests instead of DeepEval, which was dropped; no keys unless `--with-models`, which needs the owner's yes; GUIDE 13.12) Regression gate: one command re-runs Phases 1, 2 and 4 on every change (DeepEval + our own tests) and fails if a score drops past a threshold.
-- [~] 23. **Langfuse** tracing and monitoring for real requests (Cloud for public test documents with masking, self-hosted before any private document; one-day trial first); thumbs up/down in the app; sample traces scored; cost by person and day. See `docs/EVAL-COVERAGE.md` 15c. **How (decided 2026-12-14):** through Langfuse's own LangChain plug-in (its callback handler, passed when the agent graph runs), so every model call, step, token count and cost is traced without hand-written tracing; only search, rerank and Voyage steps get a few manual spans. Langfuse's SDK is built on OpenTelemetry, so switching tools stays a setting. **Built 2026-12-15 (GUIDE 10.8):** Settings → Monitoring (Langfuse), off by default, admin only, secret stored encrypted, a connection check on save; every chat answer traced through Langfuse's own LangChain plug-in (graph steps, model calls with tokens, the citation check on the same trace), the person as an account id and the chat as the session; every text masked by our own maskers first, or not sent at all ("send text" off); test answers never traced; thumbs up/down under answers, saved and sent as the score `user-feedback`. Tested offline (`test_tracing.py`, spans kept in memory). **Left:** the owner pastes the project's keys; one real chat answer checked in Langfuse; model prices for DeepSeek/MiniMax added in Langfuse; sampled traces scored (later).
+- [x] 23. **Langfuse** tracing and monitoring for real requests (Cloud for public test documents with masking, self-hosted before any private document; one-day trial first); thumbs up/down in the app; sample traces scored; cost by person and day. See `docs/EVAL-COVERAGE.md` 15c. **How (decided 2026-12-14):** through Langfuse's own LangChain plug-in (its callback handler, passed when the agent graph runs), so every model call, step, token count and cost is traced without hand-written tracing; only search, rerank and Voyage steps get a few manual spans. Langfuse's SDK is built on OpenTelemetry, so switching tools stays a setting. **Built 2026-12-15 (GUIDE 10.8):** Settings → Monitoring (Langfuse), off by default, admin only, secret stored encrypted, a connection check on save; every chat answer traced through Langfuse's own LangChain plug-in (graph steps, model calls with tokens, the citation check on the same trace), the person as an account id and the chat as the session; every text masked by our own maskers first, or not sent at all ("send text" off); test answers never traced; thumbs up/down under answers, saved and sent as the score `user-feedback`. Tested offline (`test_tracing.py`, spans kept in memory). **Done 2026-12-15:** the owner connected a Langfuse Cloud project (Hobby) and checked real chat answers: one trace per answer with compact, model, tools and the citation check, the person as an id, the chat as the session. Later (future enhancements): DeepSeek/MiniMax prices added in Langfuse so cost shows in dollars; sampled traces scored.
 - [x] 24. (done 2026-12-14: Evals → Scorecard, and `?format=md` to share; GUIDE 13.12) One-page scorecard with the latest numbers and the date.
 
 ### Phase 7: Gaps found when comparing with what production teams usually evaluate
@@ -261,7 +261,7 @@ Nothing here is built yet. Do it in this order.
 
 **Operations**
 - [ ] Health checks (`/api/health`), uptime monitoring, error alerts, disk/RAM alerts.
-- [ ] Langfuse tracing and cost/usage dashboards (eval item 23).
+- [x] Langfuse tracing and cost/usage dashboards (eval item 23, done 2026-12-15).
 - [ ] Update procedure: pull, test, build, restart, check health; rollback steps written down.
 - [ ] **Tests never run against the production Qdrant.** The test suite creates `pytest_*` collections and only deletes them when it finishes; a killed run left 282 of them (45 GB). Use a separate Qdrant instance or port for tests and make cleanup survive interrupts.
 - [ ] Test runs can exhaust file handles (Qdrant holds thousands of open files): run the suite in batches or raise limits.
