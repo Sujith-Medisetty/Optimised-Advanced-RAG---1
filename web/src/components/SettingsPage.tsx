@@ -79,8 +79,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       setShown({}); setConfirm(null);
       // Langfuse saved and on: say whether it accepts the address and keys, instead of a plain "Saved"
       const tracing = Object.keys(draft).some((k) => k.startsWith("langfuse_"));
-      const tracingOn = get(view?.workspace?.find((x) => x.key === "langfuse_enabled") ?? ({ key: "langfuse_enabled" } as SettingItem)) === true;
-      if (tracing && tracingOn) void checkLangfuse();
+      if (tracing && tracingOn()) void checkLangfuse();
       else toast("ok", reindexed ? `Saved. Embedding ${reindexed} file${reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved");
       onSaved();
     } catch (e) {
@@ -103,6 +102,8 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   }
   const typedKey = (k: string) => (typeof draft[k] === "string" && draft[k] !== "" ? (draft[k] as string) : undefined);
   const itemOf = (k: string) => view?.user.find((x) => x.key === k);
+  // the Langfuse switch as shown (unsaved change included): off greys out its address, keys and text switch
+  const tracingOn = () => { const sw = view?.workspace?.find((x) => x.key === "langfuse_enabled"); return sw !== undefined && get(sw) === true; };
   // a key counts when one is typed, or one is saved and not being removed (an emptied box means "remove it")
   const hasKey = (k: string) => Boolean(typedKey(k) || (itemOf(k)?.set && draft[k] !== ""));
   const urlOf = (k: string) => String((k in draft ? draft[k] : itemOf(k)?.value) ?? "").trim();
@@ -238,6 +239,8 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
           {!url && <p className="text-xs text-warn flex items-center gap-1.5"><AlertTriangle className="size-3.5 shrink-0" /> Required: without it chat stays off (the key would otherwise go to OpenAI and be rejected).</p>}
         </div>);
     }
+    if (i.key.startsWith("langfuse_") && i.key !== "langfuse_enabled" && !tracingOn())  // kept for next time, not used
+      control = <fieldset disabled className="min-w-0 opacity-50" data-tip="Used only while Trace chat answers in Langfuse is on. Kept for when you turn it back on.">{control}</fieldset>;
     return <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-6 py-3.5">{label}<div className="flex-1 min-w-0">{control}</div></div>;
   }
 

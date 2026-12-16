@@ -1083,7 +1083,9 @@ memory notes only sealed. Saved secrets are never sent back to the page.
 
 **Off by default.** An admin turns it on in Settings → Monitoring (Langfuse) with the project's address, public key and
 secret key (from the project's API keys page in Langfuse; the secret is stored encrypted like every other key). Saving
-it asks Langfuse once whether it accepts them and says so; the plug icon next to the switch asks again.
+it asks Langfuse once whether it accepts them and says so; the plug icon next to the switch asks again. Switched off,
+nothing is sent from the next answer on; the address, keys and *send text* stay saved but greyed out, ready for when it
+is turned back on.
 
 **What is traced** (`api/tracing.py`): every **chat answer**, as one trace, through Langfuse's own LangChain plug-in
 (its callback handler, given to the agent's graph when it runs), so nothing is traced by hand:
@@ -2538,7 +2540,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Questions each member may ask a day | `member_questions_per_day` | admin | 0 | Counted over the last 24 hours, per person; deleting a chat does not give its questions back. A question past it is refused with when the next one is allowed. Admins have no limit. 0 = no limit. |
 | Model tokens each member may use a day | `member_tokens_per_day` | admin | 0 | What the model reads and writes for the member's answers over the last 24 hours (a stopped answer counts what it used). Once reached, new questions wait until older ones are a day old. Admins have no limit. 0 = no limit. |
 | **Monitoring (Langfuse)** (admins) | | | | |
-| Trace chat answers in Langfuse | `langfuse_enabled` | admin | False | Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the person as their account id and the chat as the session. Off by default. Use Langfuse's hosted service only for documents that may leave this server; host Langfuse yourself before private documents are traced. |
+| Trace chat answers in Langfuse | `langfuse_enabled` | admin | False | Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the person as their account id and the chat as the session. Off by default; off, nothing is sent, and the address and keys below are kept (greyed out) for when you turn it back on. Use Langfuse's hosted service only for documents that may leave this server; host Langfuse yourself before private documents are traced. |
 | Langfuse address | `langfuse_base_url` | admin | none | From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or https://cloud.langfuse.com (EU), or your own server's address. |
 | Public key | `langfuse_public_key` | admin | none | From your Langfuse project's API keys page. |
 | Secret key | `langfuse_secret_key` | admin | none | From the same page (shown once when the key is made). Stored encrypted. |

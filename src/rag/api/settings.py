@@ -266,8 +266,9 @@ SPECS: list[Spec] = [
     # are traced (tracing.py), never test runs.
     Spec("langfuse_enabled", "workspace", "bool", "Trace chat answers in Langfuse",
          "Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the "
-         "person as their account id and the chat as the session. Off by default. Use Langfuse's hosted service only "
-         "for documents that may leave this server; host Langfuse yourself before private documents are traced.",
+         "person as their account id and the chat as the session. Off by default; off, nothing is sent, and the "
+         "address and keys below are kept (greyed out) for when you turn it back on. Use Langfuse's hosted service "
+         "only for documents that may leave this server; host Langfuse yourself before private documents are traced.",
          "Monitoring (Langfuse)", default=False),
     Spec("langfuse_base_url", "workspace", "text", "Langfuse address",
          "From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or "
