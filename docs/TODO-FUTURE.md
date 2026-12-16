@@ -476,13 +476,24 @@ Open, tidying (no behaviour change):
   RAGAS readers repeat the same blocks; the sequential judge and citation steps in `_work` are unreachable. (Done
   2026-12-15: split into `jobs.py`, the job, 1,170 lines, and `costs.py`, limits, ledger and estimates, 309 lines;
   the repeats merged, see E10.)
-- [ ] `server.py`: several parameters never passed. (Done 2026-12-14, eighth batch: `Ctx.memory` / `evals` /
-  `signup_limiter` are required fields, built with the context; the "not available" branches are gone.)
-- [ ] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
-  already disagree on an unreadable check reply). (`ragas_draft` `cached()` / `where()` are used: not dead.)
-- [ ] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
+- [x] `server.py`: several parameters never passed. (Done 2026-12-14, eighth batch: `Ctx.memory` / `evals` /
+  `signup_limiter` are required fields, built with the context; the "not available" branches are gone. Checked and
+  ticked 2026-12-15.)
+- [x] `draft.py` / `table_draft.py`: the write call, the first checks and the answer-back parse exist twice (and
+  already disagree on an unreadable check reply). (`ragas_draft` `cached()` / `where()` are used: not dead.) **Done
+  2026-12-15:** one write call (`draft.write_items`, asked once more on an unreadable reply), one reader of numbered
+  check replies (`draft.ask_numbered`: None for an unreadable or empty reply, so the questions are kept, labelled
+  unchecked, in both writers) and one answer-back (`draft.answer_back`), used by the document writer, the RAGAS
+  conversion, the comparison and the table writer's second query. Same behaviour; `test_draft.py` and
+  `test_table_draft.py` pass.
+- [x] Dead fields and parameters (check each against the page before removing: one such claim was wrong):
   `User.groups`, `uploads.acl_groups`, `signup_requests.decided*`, `ParsedDocument.meta`, `_Block.page`,
-  `ModelSetup.source` (a test reads it), `recall@all`.
+  `ModelSetup.source` (a test reads it), `recall@all`. **Done 2026-12-15:** each checked against the code and the
+  page. Removed: `User.groups` and `add_user(groups=)` (nothing passed or read them), `ParsedDocument.meta` (no parser
+  filled it; old parse-cache files still read), `_Block.page` (blocks carry `pages`), `ModelSetup.source` (only a test
+  read it), `recall@all` (in the page's type, never sent). Kept on purpose: the database columns `users.groups` and
+  `uploads.acl_groups` (written empty; dropping a column from existing databases gains nothing), and
+  `signup_requests.decided` / `decided_by` (the record of who turned a request down, and when).
   (Removed 2026-12-14, seventh batch: `PipeTable.columns`, `App.refresh(ephemeral=)`, and the week bucket of
   `ledger()`: only today's runs are read now, before every job.)
 - [x] Page, checked 2026-12-14 (ninth batch): the `Judge` type holds only what the server sends. Not dead after

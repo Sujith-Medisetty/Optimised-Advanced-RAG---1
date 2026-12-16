@@ -5,9 +5,9 @@ rag.index and rag.search.)"""
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,6 @@ class ParsedDocument:
     parser: str
     parser_version: str  # includes the settings that affect output, so config changes bust the cache
     pages: int | None = None
-    meta: dict[str, Any] = field(default_factory=dict)
 
 
 class ParserError(Exception):

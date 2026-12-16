@@ -62,7 +62,6 @@ class User:
     email: str
     name: str
     role: str
-    groups: tuple[str, ...]
     disabled: bool = False
     created: float = 0.0
     must_change: bool = False  # an admin set a temporary password: nothing works until the person chooses their own
@@ -126,17 +125,17 @@ class AppDB:
     # ------------------------------------------------------------------------------------ users
     @staticmethod
     def _user(r: sqlite3.Row) -> User:
-        return User(r["id"], r["email"], r["name"], r["role"], tuple(g for g in r["groups"].split(",") if g),
-                    bool(r["disabled"]), float(r["created"] or 0), bool(r["must_change"]), int(r["session_version"]),
-                    r["reset_requested"])
+        return User(r["id"], r["email"], r["name"], r["role"], bool(r["disabled"]), float(r["created"] or 0),
+                    bool(r["must_change"]), int(r["session_version"]), r["reset_requested"])
 
-    def add_user(self, email: str, name: str, password_hash: str, role: str = "user",
-                 groups: tuple[str, ...] = ()) -> User:
+    def add_user(self, email: str, name: str, password_hash: str, role: str = "user") -> User:
+        """A new account. The table's `groups` column is kept for older databases and always written empty: access
+        is by space (company or personal) and role, not by group."""
         uid = new_id("u")
         now = time.time()
         self._run("INSERT INTO users (id, email, name, password_hash, role, groups, created) VALUES (?,?,?,?,?,?,?)",
-                  (uid, email.strip().lower(), name, password_hash, role, ",".join(groups), now))
-        return User(uid, email.strip().lower(), name, role, groups, created=now)
+                  (uid, email.strip().lower(), name, password_hash, role, "", now))
+        return User(uid, email.strip().lower(), name, role, created=now)
 
     def user_by_email(self, email: str) -> tuple[User, str] | None:
         r = self._one("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))

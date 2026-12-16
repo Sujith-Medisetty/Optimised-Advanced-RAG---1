@@ -87,7 +87,6 @@ class _Ln:
 class _Block:
     kind: str  # fence | heading | table | para | list_item | quote | html | indented
     lines: list[str]
-    page: int
     blank_before: bool
     break_before: bool = False
     bridge: bool = False  # a header/footer was removed just before this block
@@ -290,7 +289,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
     i, n = 0, len(lines)
     blank_pending = False
 
-    def mk(k: str, text_lines: list[str], page: int, brk: bool, first: int, end: int) -> None:
+    def mk(k: str, text_lines: list[str], brk: bool, first: int, end: int) -> None:
         nonlocal blank_pending
         if len(text_lines) == end - first:  # kept line for line (not necessarily adjacent in the input)
             srcs = [(x.src, x.src) for x in lines[first:end]]
@@ -298,7 +297,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
         else:  # joined into one line
             srcs = [(lines[first].src, lines[end - 1].src)]
             pages = [(lines[first].page, max(x.page for x in lines[first:end]))]
-        blocks.append(_Block(k, text_lines, page, blank_pending, brk, srcs=srcs, pages=pages))
+        blocks.append(_Block(k, text_lines, blank_pending, brk, srcs=srcs, pages=pages))
         blank_pending = False
 
     while i < n:
@@ -307,7 +306,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
             j = i
             while j < n and lines[j].fence_id == ln.fence_id:
                 j += 1
-            mk("fence", [x.text for x in lines[i:j]], ln.page, ln.break_before, i, j)
+            mk("fence", [x.text for x in lines[i:j]], ln.break_before, i, j)
             i = j
             continue
         if not ln.text.strip():
@@ -324,11 +323,11 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
         after_list = bool(blocks) and blocks[-1].kind == "list_item" and not blank_pending
         if kind == "para" and ln.text.startswith("    ") and not after_list:
             kind = "indented"
-        start, page = i, ln.page
+        start = i
         brk = ln.break_before
 
         if kind in ("heading", "hr"):
-            mk(kind, [ln.text.strip()], page, brk, i, i + 1)
+            mk(kind, [ln.text.strip()], brk, i, i + 1)
             i += 1
         elif kind == "table":
             j = i
@@ -336,19 +335,19 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 "|" in lines[j].text
             ):
                 j += 1
-            mk("table", [x.text.strip() for x in lines[start:j]], page, brk, start, j)
+            mk("table", [x.text.strip() for x in lines[start:j]], brk, start, j)
             i = j
         elif kind == "quote":
             j = i
             while j < n and lines[j].fence_id is None and _QUOTE.match(lines[j].text):
                 j += 1
-            mk("quote", [x.text.strip() for x in lines[start:j]], page, brk, start, j)
+            mk("quote", [x.text.strip() for x in lines[start:j]], brk, start, j)
             i = j
         elif kind == "html":
             j = i
             while j < n and lines[j].fence_id is None and lines[j].text.strip():
                 j += 1
-            mk("html", [lines[start].text.strip(), *(x.text for x in lines[start + 1:j])], page, brk, start, j)
+            mk("html", [lines[start].text.strip(), *(x.text for x in lines[start + 1:j])], brk, start, j)
             i = j
         elif kind == "indented":
             j = i
@@ -358,7 +357,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 j += 1
             while j > i and not lines[j - 1].text.strip():
                 j -= 1
-            mk("indented", [x.text for x in lines[start:j]], page, brk, start, j)
+            mk("indented", [x.text for x in lines[start:j]], brk, start, j)
             i = j
         elif kind == "list_item":
             j = i + 1
@@ -366,7 +365,7 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 _classify(lines[j].text) == "para"
             ):
                 j += 1
-            mk("list_item", [_join([x.text for x in lines[start:j]], cfg)], page, brk, start, j)
+            mk("list_item", [_join([x.text for x in lines[start:j]], cfg)], brk, start, j)
             i = j
         else:  # para
             j = i + 1
@@ -380,10 +379,10 @@ def _build_blocks(lines: list[_Ln], cfg: NormalizeConfig) -> list[_Block]:
                 j += 1
             joined = _join([x.text for x in lines[start:j]], cfg)
             if level:
-                mk("heading", [f"{'#' * level} {joined.strip()}"], page, brk, start, j + 1)
+                mk("heading", [f"{'#' * level} {joined.strip()}"], brk, start, j + 1)
                 j += 1
             else:
-                mk("para", [joined], page, brk, start, j)
+                mk("para", [joined], brk, start, j)
             i = j
     return blocks
 

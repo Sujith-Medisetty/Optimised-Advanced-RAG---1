@@ -44,7 +44,6 @@ class ParseCache:
             parser=meta["parser"],
             parser_version=meta["parser_version"],
             pages=meta.get("pages"),
-            meta=meta.get("meta", {}),
         )
 
     def check_path(self, file_hash: str, parser: str, version: str) -> Path:
@@ -63,7 +62,7 @@ class ParseCache:
         self._atomic_write(
             meta_path,
             json.dumps({"parser": doc.parser, "parser_version": doc.parser_version,
-                        "pages": doc.pages, "meta": doc.meta, "file_hash": file_hash}),
+                        "pages": doc.pages, "file_hash": file_hash}),
         )
 
     def forget(self, file_hash: str, parser: str = "", version: str = "") -> int:

@@ -290,7 +290,7 @@ class _Db:
 
 def _user() -> Any:
     from rag.api.db import User
-    return User(id="u1", email="u@x.test", name="U", role="admin", groups=())
+    return User(id="u1", email="u@x.test", name="U", role="admin")
 
 
 def test_the_person_replacing_a_file_pays_and_needs_their_own_key() -> None:

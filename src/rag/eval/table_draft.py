@@ -44,7 +44,6 @@ from rag.eval.draft import (
     contains,
     largest_remainder,
     owner_note,
-    parse_json_list,
 )
 from rag.eval.questions import parse_question, question_dict
 
@@ -313,14 +312,7 @@ class TableDrafter:
     def process(self, ask: Ask, job: TableJob, opts: Options, taken: Sequence[str],
                 step: Callable[[], None]) -> Result:
         out = Result(asked=job.k)
-        items: list[dict[str, Any]] | None = None
-        for _attempt in range(2):  # an unreadable reply is usually a one-off
-            try:
-                items = [i for i in parse_json_list(ask(self._system(job, opts), self._user(job, taken)))
-                         if isinstance(i, dict)]
-                break
-            except ValueError:
-                continue
+        items = draft.write_items(ask, self._system(job, opts), self._user(job, taken))
         if items is None:
             out.dropped["the model's reply could not be read"] += job.k
             for _ in range(self.calls(job, opts.check)):
@@ -407,13 +399,7 @@ class TableDrafter:
         doc = f"\n\nDocument passage ({job.unit.file}, {job.unit.label}):\n\n{job.unit.text}" if job.unit else ""
         listed = "\n".join(f"{n}. {' '.join(str(it['question']).split())}" for n, it in enumerate(kept, 1))
         cards = "\n\n".join(t.card() for t in job.tables)
-        try:
-            got = {int(a["n"]): a for a in parse_json_list(ask(_SECOND, f"Tables:\n\n{cards}{doc}\n\nQuestions:\n\n"
-                                                                         + listed))
-                   if isinstance(a, dict) and "n" in a}
-        except (ValueError, TypeError):
-            return None
-        return got or None
+        return draft.ask_numbered(ask, _SECOND, f"Tables:\n\n{cards}{doc}\n\nQuestions:\n\n" + listed)
 
     def _agrees(self, job: TableJob, it: dict[str, Any], second: dict[str, Any] | None) -> str:
         """Why the second query does not confirm a draft, or "" when it does."""

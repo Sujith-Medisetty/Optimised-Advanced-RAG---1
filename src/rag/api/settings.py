@@ -276,7 +276,6 @@ class ModelSetup:
     model: str
     api_key: str = field(repr=False)
     base_url: str
-    source: str = "you"
     compaction_model: str = ""
     max_tool_calls: int = 12
     max_output_tokens: int = 4096
@@ -452,7 +451,7 @@ class SettingsService:
             model = self._saved(user.id, "model_name") or DEFAULT_MODELS.get(provider, "")
             if not model or (provider == "openai_compatible" and not self._saved(user.id, "base_url")):
                 return None  # (no server URL would send the key to OpenAI)
-            return ModelSetup(provider, model, own_key, self._saved(user.id, "base_url"), "you", **prefs)
+            return ModelSetup(provider, model, own_key, self._saved(user.id, "base_url"), **prefs)
         return None
 
     def judge_model(self, user: User) -> ModelSetup | None:
@@ -466,7 +465,7 @@ class SettingsService:
         base = self._saved(user.id, "judge_base_url")
         if not model or (provider == "openai_compatible" and not base):
             return None
-        return ModelSetup(provider, model, key, base, "judge")
+        return ModelSetup(provider, model, key, base)
 
     def judge_connection(self, user: User) -> tuple[str, str, str]:
         """(provider, key, server url) the judge uses, for listing its models: its own when an admin saved a judge

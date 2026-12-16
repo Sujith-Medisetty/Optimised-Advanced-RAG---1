@@ -4,7 +4,7 @@ import { Badge, Card, Segmented, cx } from "../../ui";
 import { pct, rankText } from "./shared";
 
 /** Search-only runs (eval/retrieval.py): did the search find the passage holding the answer, and how high? */
-type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: number; "hit@10"?: number; "recall@5"?: number; "recall@10"?: number; mrr?: number; "ndcg@10"?: number; "precision@5"?: number; "recall@all"?: number; complete?: number; not_found?: number };
+type ListMetrics = { n: number; "hit@1"?: number; "hit@3"?: number; "hit@5"?: number; "hit@10"?: number; "recall@5"?: number; "recall@10"?: number; mrr?: number; "ndcg@10"?: number; "precision@5"?: number; complete?: number; not_found?: number };
 export type SearchSummary = {
   questions: number; scored: number; abstain: number; unplaced: { qid: string; why: string }[]; not_parsed: string[];
   lists: Record<string, ListMetrics>; labels: Record<string, string>; order: string[];

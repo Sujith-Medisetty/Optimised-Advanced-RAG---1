@@ -62,7 +62,7 @@ def test_an_admin_can_save_a_separate_judge_model_and_members_cannot(stack: Any)
     assert put(admin, "user", judge_provider="anthropic", judge_api_key="sk-" "ant-api03-FAKE-JUDGE-123456",
                judge_model_name="claude-opus-5-5").status_code == 200
     judge = ctx.prefs.judge_model(me)
-    assert judge is not None and (judge.provider, judge.model, judge.source) == ("anthropic", "claude-opus-5-5", "judge")
+    assert judge is not None and (judge.provider, judge.model) == ("anthropic", "claude-opus-5-5")
     assert put(alice, "user", judge_model_name="x").status_code == 400
     assert ctx.prefs.judge_effort(me) == "medium", "the judge thinks at medium unless changed"
     assert put(admin, "user", judge_thinking_effort="high").status_code == 200 and ctx.prefs.judge_effort(me) == "high"

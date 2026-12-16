@@ -461,12 +461,36 @@ def agreement(ask: Ask, kind: str, items: Sequence[tuple[int, dict[str, Any], st
             lines.append("POINTS: " + "; ".join(str(p) for p in _as_list(it.get("rubric"))))
         lines.append(f"INDEPENDENT: {answer.strip()[:1500]}")
         blocks.append("\n".join(lines))
+    got = ask_numbered(ask, _AGREE, "\n\n".join(blocks))
+    return {n: a.get("agrees") is True for n, a in got.items()} if got else None
+
+
+def write_items(ask: Ask, system: str, user: str) -> list[dict[str, Any]] | None:
+    """The call that writes drafts (documents and tables alike): its list of items, or None when the reply could not
+    be read. An unreadable reply is usually a one-off, so it is asked once more before giving up."""
+    for _attempt in range(2):
+        try:
+            return [i for i in parse_json_list(ask(system, user)) if isinstance(i, dict)]
+        except ValueError:
+            continue
+    return None
+
+
+def ask_numbered(ask: Ask, system: str, user: str) -> dict[int, dict[str, Any]] | None:
+    """A check call whose reply lists numbered items: {question number: its item}, or None when the reply could not be
+    read or holds none. Every check (answer-back, comparison, second query) reads its reply here, so an unreadable
+    reply means the same everywhere: the questions are kept, labelled unchecked."""
     try:
-        got = {int(a["n"]): a.get("agrees") is True for a in parse_json_list(ask(_AGREE, "\n\n".join(blocks)))
-               if isinstance(a, dict) and "n" in a}
+        got = {int(a["n"]): a for a in parse_json_list(ask(system, user)) if isinstance(a, dict) and "n" in a}
     except (ValueError, TypeError):
         return None
-    return got if got else None
+    return got or None
+
+
+def answer_back(ask: Ask, text: str, numbered: str) -> dict[int, str]:
+    """The answer-back: each numbered question answered from the text alone ({} when the reply could not be read)."""
+    got = ask_numbered(ask, _CHECK, f"Text:\n\n{text}\n\nQuestions:\n{numbered}")
+    return {n: str(a.get("answer", "")) for n, a in (got or {}).items()}
 
 
 # ------------------------------------------------------------------------------------------------ model replies
@@ -652,13 +676,7 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
     its comparison. For "not in the document" questions the answer-back also reads the passages of every file most like
     them (`library`)."""
     out = Result(asked=job.k)
-    items: list[dict[str, Any]] | None = None
-    for _attempt in range(2):  # an unreadable reply is usually a one-off: ask once more before giving up
-        try:
-            items = [i for i in parse_json_list(ask(_system(job, opts), _user(job, taken))) if isinstance(i, dict)]
-            break
-        except ValueError:
-            continue
+    items = write_items(ask, _system(job, opts), _user(job, taken))
     if items is None:
         out.dropped["the model's reply could not be read"] += job.k
         step()
@@ -687,11 +705,7 @@ def process(ask: Ask, job: Job, opts: Options, taken: Sequence[str], step: Calla
         if job.kind == "abstain" and library is not None:
             more = library.related([str(it["question"]) for it in kept], skip=job.text)
             text = f"{job.text}\n\n=====\n\n{more}" if more else job.text
-        try:
-            answers = {int(a["n"]): str(a.get("answer", "")) for a in parse_json_list(
-                ask(_CHECK, f"Text:\n\n{text}\n\nQuestions:\n{numbered}")) if isinstance(a, dict) and "n" in a}
-        except (ValueError, TypeError):
-            answers = {}
+        answers = answer_back(ask, text, numbered)
         step()
         agrees: dict[int, bool] | None = {}
         if answers and job.kind != "abstain":
@@ -970,11 +984,7 @@ def check_ragas(ask: Ask, sample: dict[str, Any], job: Job, opts: Options) -> tu
     if copied_run(question, job.text) >= COPIED_RUN:
         return None, "copies the document's wording"
     if opts.check:
-        try:
-            answers = {int(a["n"]): str(a.get("answer", "")) for a in parse_json_list(
-                ask(_CHECK, f"Text:\n\n{job.text}\n\nQuestions:\n1. {question}")) if isinstance(a, dict) and "n" in a}
-        except (ValueError, TypeError):
-            answers = {}
+        answers = answer_back(ask, job.text, f"1. {question}")
         if not answers:  # the answer-back reply could not be read: kept, labelled not double-checked (one rule, Q12)
             item["_checked"] = False
         else:
