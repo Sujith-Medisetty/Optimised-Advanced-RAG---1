@@ -251,7 +251,8 @@ Changing a password or resetting it signs out every other device.
 * **Scripts:** `scripts/live_freshness_check.py` checks a file replaced twice in one chat with the real model
   (it uses the owner's saved model key, so it needs the owner's permission first: `rag eval-allow`);
   `scripts/chunk_experiment.py` compares passage sizes on copies of the index; `scripts/noise_test.py` checks answers
-  when look-alike passages crowd out the answer (0-100%). They spend the owner's keys and need their yes. Results and
+  when look-alike passages crowd out the answer (0-100%); `scripts/library_test.py` checks search as the library grows
+  to 500 extra files and with old drafts. They spend the owner's keys and need their yes. Results and
   decisions are in `docs/EXPERIMENT-LOG.md`; the rest of the plan is in `docs/TODO-FUTURE.md`.
 
 ## Layout
@@ -277,5 +278,5 @@ Changing a password or resetting it signs out every other device.
   `.github/workflows/ci.yml`: lint, types, tests against real Postgres and Qdrant
 - `migrations/001_init.sql`: manifest schema (hash-partitioned chunk table)
 - `scripts/`: `make_sample_corpus.py` (synthetic pilot data), `guide_appendix.py` (the Guide's settings and routes
-  appendices), `regrade.py`, `live_freshness_check.py`, `chunk_experiment.py`, `noise_test.py` (see above),
+  appendices), `regrade.py`, `live_freshness_check.py`, `chunk_experiment.py`, `noise_test.py`, `library_test.py` (see above),
   `split_fake_secrets.py` (writes test fake keys as two joined strings)

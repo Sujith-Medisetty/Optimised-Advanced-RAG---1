@@ -6,10 +6,13 @@ Qdrant collection (evalchunks_<size>), so the live index, its collection and its
 or changed. Parsing is reused from the live parse cache (the parse does not depend on chunk size), so only the
 embedding of the new passages is paid for. `clean` deletes a copy and its collection.
 
-Sizes are the chunker's target in tokens; max and min keep the live ratios (800/500 and 120/500)."""
+Sizes are the chunker's target in tokens; max and min keep the live ratios (800/500 and 120/500). A copy may also
+carry a `name` instead of its size (the library test, eval/library.py: "library", "drafts"), for copies at the live
+size that hold other files."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -19,24 +22,31 @@ from typing import Any
 from rag.config import Settings
 
 PREFIX = "evalchunks_"
+NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 
 
-def copy_dir(settings: Settings, size: int) -> Path:
-    return settings.data_dir / "eval" / "chunk-exp" / str(size)
+def _label(size: int, name: str) -> str:
+    if name and not NAME.fullmatch(name):
+        raise ValueError("a copy's name: lower-case letters, digits and dashes")
+    return name or str(size)
 
 
-def collection(size: int) -> str:
-    return f"{PREFIX}{size}"
+def copy_dir(settings: Settings, size: int, name: str = "") -> Path:
+    return settings.data_dir / "eval" / "chunk-exp" / _label(size, name)
 
 
-def copy_settings(settings: Settings, size: int) -> dict[str, Any]:
+def collection(size: int, name: str = "") -> str:
+    return f"{PREFIX}{_label(size, name)}"
+
+
+def copy_settings(settings: Settings, size: int, name: str = "") -> dict[str, Any]:
     """The settings of one copy: its own folder and collection, and the chunk size (min/max at the live ratios)."""
     if not 100 <= size <= 2000:
         raise ValueError("chunk size: choose from 100 to 2000 tokens")
-    if collection(size) == settings.qdrant_collection:
+    if collection(size, name) == settings.qdrant_collection:
         raise ValueError("the copy's collection would be the live one")
-    d = copy_dir(settings, size)
-    return {"data_dir": d, "store_path": d / "store.sqlite", "qdrant_collection": collection(size),
+    d = copy_dir(settings, size, name)
+    return {"data_dir": d, "store_path": d / "store.sqlite", "qdrant_collection": collection(size, name),
             "trace_path": None, "chunk_target_tokens": size, "chunk_max_tokens": round(size * 1.6),
             "chunk_min_tokens": round(size * 0.24)}
 
@@ -64,9 +74,10 @@ class Built:
     failed: list[str]
 
 
-def build(settings: Settings, size: int, paths: list[Path]) -> Built:
+def build(settings: Settings, size: int, paths: list[Path], name: str = "") -> Built:
     """Index `paths` (the uploaded files, at their real paths so a test can scope to them) into the copy, with the
-    first admin's keys. Needs the key permission (rag eval-allow)."""
+    first admin's keys. Building again with more paths adds only the new files (unchanged ones are skipped). Needs
+    the key permission (rag eval-allow)."""
     from rag import credentials
     from rag import usage as usage_count
     from rag.api.db import AppDB
@@ -83,7 +94,7 @@ def build(settings: Settings, size: int, paths: list[Path]) -> Built:
         if user is None or user.disabled:
             raise ValueError("no such active account to index as")
         creds = prefs.service_credentials(user.id)
-        effective = settings.model_copy(update={**prefs.workspace_overrides(), **copy_settings(settings, size)})
+        effective = settings.model_copy(update={**prefs.workspace_overrides(), **copy_settings(settings, size, name)})
     finally:
         db.close()
     _share_parse_cache(settings, effective.data_dir)
@@ -101,20 +112,33 @@ def build(settings: Settings, size: int, paths: list[Path]) -> Built:
     return Built(size, files, passages, tokens, round(time.monotonic() - started, 1), failed)
 
 
-def clean(settings: Settings, size: int) -> None:
+def uploaded_files(settings: Settings, names: set[str]) -> dict[str, Path]:
+    """File name (lower case) -> its uploaded path, from the live passages database (read only)."""
+    from rag.store.manifest import SqliteManifest, SqliteStore
+
+    m = SqliteManifest(SqliteStore(settings.store_path or settings.data_dir / "store.sqlite"))
+    out: dict[str, Path] = {}
+    for doc_id in m.doc_ids():
+        state = m.get_doc(doc_id)
+        if state and Path(state[0].source_path).name.lower() in names:
+            out[Path(state[0].source_path).name.lower()] = Path(state[0].source_path)
+    return out
+
+
+def clean(settings: Settings, size: int, name: str = "") -> None:
     """Delete one copy: its Qdrant collection and its folder (never the live ones)."""
-    name = collection(size)
-    if not name.startswith(PREFIX) or name == settings.qdrant_collection:
+    coll = collection(size, name)
+    if not coll.startswith(PREFIX) or coll == settings.qdrant_collection:
         raise ValueError("refusing to delete a collection that is not an experiment copy")
     if settings.index_backend == "qdrant" and settings.qdrant_url:
         from qdrant_client import QdrantClient
 
         client = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None, timeout=30)
         try:
-            if client.collection_exists(name):
-                client.delete_collection(name)
+            if client.collection_exists(coll):
+                client.delete_collection(coll)
         finally:
             client.close()
-    d = copy_dir(settings, size)
+    d = copy_dir(settings, size, name)
     if d.is_dir() and d.parent.name == "chunk-exp":
         shutil.rmtree(d)

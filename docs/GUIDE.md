@@ -1420,6 +1420,24 @@ Results as "Chunks 300 · …" and can be compared.
 - **500 stays.** 300 would need an answers test first: smaller passages give the model less context, which a
   search-only test cannot see.
 
+#### Library size and old drafts
+
+`scripts/library_test.py` (rules in `eval/library.py`; eval item 26) asks whether search still gives the assistant
+the right passage when the library grows, or when it holds an old draft of a document with other numbers. It builds
+two experiment copies at the live passage size (the live index untouched; `clean` deletes them):
+
+| Copy | Holds | Runs |
+|---|---|---|
+| `library` | the set's own files, then + 50, + 200, + 500 articles | Golden-v1 search-only at each step |
+| `drafts` | the set's files and an old draft of each: the same text with every number changed (45 is 46, 2023 is 2024) | Golden-v1 search-only, and how many passages given came from a draft |
+
+The articles are Wikipedia pages on the six documents' subjects (`fetch`: about one request a second, saved in a fixed
+order under `data/eval/library/articles/`, so each step holds the one before). Only the subject searches are sent.
+They are hard extra files: same subjects, other wording, and some state the same facts as a document (the U.S. Senate
+page gives a senator's minimum age), which a search may rightly rank first, so a drop is read question by question.
+Every search runs over the whole copy, not only the set's files. `run` embeds the articles once (Voyage) and makes
+one search per question per step; no chat model.
+
 #### From the command line
 
 `rag eval GOLDEN` runs golden files of questions with expected sources (`eval/orderflow_golden.json`, 60;
@@ -1968,6 +1986,7 @@ runs lint, types and tests against real Postgres and Qdrant.
 | `guide_appendix.py` | Appendices A and B of this guide |
 | `regression_gate.py` | the regression check (section 13.12) |
 | `noise_test.py` | answers with 0-100% look-alike passages around the answer (section 13.4) |
+| `library_test.py` | search as the library grows to 500 extra files, and with old drafts (section 13.3) |
 | `dependency_scan.py` | known security holes in the installed libraries (section 12) |
 | `load_test.py` | people chatting at once with the real server, no keys (section 14) |
 | `split_fake_secrets.py`, `make_sample_corpus.py` | sample data for the README quick start |

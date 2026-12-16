@@ -14,24 +14,11 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from pathlib import Path
 
 from rag.config import Settings
 from rag.eval import chunk_exp, qsets
 from rag.eval.agent_eval import open_search, run_eval
 from rag.eval.results import AdminStore, store_path
-from rag.store.manifest import SqliteManifest, SqliteStore
-
-
-def uploads(settings: Settings, names: set[str]) -> dict[str, Path]:
-    """File name (lower case) -> its uploaded path, from the live passages database (read only)."""
-    m = SqliteManifest(SqliteStore(settings.store_path or settings.data_dir / "store.sqlite"))
-    out: dict[str, Path] = {}
-    for doc_id in m.doc_ids():
-        state = m.get_doc(doc_id)
-        if state and Path(state[0].source_path).name.lower() in names:
-            out[Path(state[0].source_path).name.lower()] = Path(state[0].source_path)
-    return out
 
 
 def main() -> int:
@@ -50,7 +37,7 @@ def main() -> int:
             return 0
         sets = {name: qsets.load(store, name) for name in args.sets}
         names = {f.lower() for _, requires, _ in sets.values() for f in requires}
-        files = uploads(settings, names)
+        files = chunk_exp.uploaded_files(settings, names)
         missing = names - set(files)
         if missing:
             print("not indexed in the live app:", ", ".join(sorted(missing)))

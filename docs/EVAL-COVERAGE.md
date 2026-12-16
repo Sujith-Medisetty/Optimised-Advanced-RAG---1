@@ -189,7 +189,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B2 | Typos and abbreviations | Perturbed questions | Same | Partial (RAGAS-drafted questions carry deliberate typos) |
 | B3 | Exact IDs, numbers, codes | ID lookup questions | Hybrid-search motivation | Partial |
 | B4 | Other languages | Multilingual sets | Same | To build |
-| B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | To build |
+| B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | Built 2026-12-16 (`scripts/library_test.py`: 6, 56, 206, 506 files, and old drafts); first paid run pending |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | Done (the `versions` set over `eval/versions/`: 6/6 on 2026-12-15) |
 | B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
 | B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | Done 2026-12-16 (`scripts/noise_test.py`: 11/11 at 0, 50, 75, 90%; at 100% nothing invented, 9/11 by the judge) |
