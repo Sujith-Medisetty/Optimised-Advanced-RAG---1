@@ -41,7 +41,7 @@ from langgraph.graph.message import add_messages
 from rag import credentials
 from rag.api.evidence import attach as attach_evidence
 from rag.api.filetools import FileTools
-from rag.api.models import ROOM_TO_THINK, LLMError, build_chat_model, endpoint_host, explain_error
+from rag.api.models import ROOM_TO_THINK, LLMError, build_chat_model, can_skip_thinking, endpoint_host, explain_error
 from rag.api.prompts import system_prompt
 from rag.api.sentences import _CITE
 from rag.api.sentences import CITE_RUN as _CITE_RUN
@@ -470,9 +470,13 @@ class Agent:
         if setup.compaction_model and setup.compaction_model != setup.model:
             small = self.factory(setup, setup.compaction_model)
         # the citation check writes a verdict per sentence after hidden reasoning: given the answer's own limit, a
-        # reasoning model can think it away and return nothing (the judge gets the same room)
-        checker = (self.factory(replace(setup, max_output_tokens=max(setup.max_output_tokens, ROOM_TO_THINK)), None)
-                   if self.cfg.check_citations and self.llm is None else None)
+        # reasoning model can think it away and return nothing (the judge gets the same room). A model that may skip
+        # thinking does: on DeepSeek-Flash the same verdicts on 65 of 66 citations, 1.3 s instead of 23 s (2026-12-15)
+        checker = None
+        if self.cfg.check_citations and self.llm is None:
+            effort = "none" if can_skip_thinking(setup) else setup.thinking_effort
+            checker = self.factory(replace(setup, max_output_tokens=max(setup.max_output_tokens, ROOM_TO_THINK),
+                                           thinking_effort=effort), None)
         return RunOptions(setup.max_tool_calls, setup.context_budget, setup.answer_style, setup.price_in,
                           setup.price_out, small, setup.max_output_tokens, checker)
 

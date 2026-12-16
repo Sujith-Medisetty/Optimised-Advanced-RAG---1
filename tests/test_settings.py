@@ -424,7 +424,31 @@ def test_thinking_effort_is_sent_only_to_minimax_and_only_when_chosen() -> None:
     assert effort_body(ModelSetup("openai", "gpt", "k", "", thinking_effort="low")) is None
     chat = build_chat_model(low)
     assert chat.extra_body == {"reasoning_effort": "low"}  # type: ignore[attr-defined]
+    off = ModelSetup("openai_compatible", "DeepSeek-Flash", "sk-test-key", mm, thinking_effort="none")
+    assert effort_body(off) == {"reasoning_effort": "none"}, "off is sent as MiniMax's 'none'"
     assert build_chat_model(ModelSetup("openai_compatible", "m", "k", mm)).extra_body is None  # type: ignore[attr-defined]
+
+
+def test_only_deepseek_flash_and_minimax_m3_through_minimax_may_skip_thinking() -> None:
+    from rag.api.models import can_skip_thinking
+    from rag.api.settings import ModelSetup
+
+    mm = "https://api.minimax.io/v1"
+    assert can_skip_thinking(ModelSetup("openai_compatible", "DeepSeek-Flash", "k", mm))
+    assert can_skip_thinking(ModelSetup("openai_compatible", "MiniMax-M3", "k", mm))
+    assert not can_skip_thinking(ModelSetup("openai_compatible", "MiniMax-M3.1-Flash", "k", mm)), "always thinks"
+    assert not can_skip_thinking(ModelSetup("openai_compatible", "MiniMax-M4", "k", mm)), "always thinks"
+    assert not can_skip_thinking(ModelSetup("openai_compatible", "DeepSeek-Flash", "k", "https://api.deepseek.com"))
+    assert not can_skip_thinking(ModelSetup("anthropic", "claude-sonnet-5-5", "k", ""))
+
+
+def test_thinking_off_is_offered_for_answers_but_never_for_the_judge() -> None:
+    from rag.api.settings import SPECS
+    from rag.eval import setups
+
+    by_key = {s.key: s for s in SPECS}
+    assert "none" in by_key["thinking_effort"].choices and "none" in setups.BY_KEY["thinking_effort"].choices
+    assert "none" not in by_key["judge_thinking_effort"].choices
 
 
 def test_the_judge_lists_models_with_its_own_key_or_else_the_answering_ones(stack: Any,

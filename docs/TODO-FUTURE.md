@@ -358,9 +358,11 @@ To do:
   (2) a budget per answer (lookups or tokens), after which the assistant answers with what it found; (3) for Claude,
   a cache marker on the growing conversation, not only the instructions (Sonnet reused 32% of its input, DeepSeek
   52-75%).
-- [ ] **Citation check without thinking** (measured 2026-12-15: 1.3 s against 23 s, 1,582 against 42,267 output
-  tokens, same keep-or-remove on 65 of 66 citations). Owner's decision pending. The "Off" thinking choice for answers
-  (DeepSeek-Flash, MiniMax-M3; never the judge) is built and tested in a working copy, not merged.
+- [x] **Citation check without thinking** (measured 2026-12-15: 1.3 s against 23 s, 1,582 against 42,267 output
+  tokens, same keep-or-remove on 65 of 66 citations). **Done 2026-12-15 (owner's yes):** the in-answer check runs with
+  thinking off on DeepSeek-Flash and MiniMax-M3 (`models.can_skip_thinking`), at the person's level on other models;
+  the "Off" thinking choice for answers is in Settings and test runs (never for the judge). Tests in
+  `test_citation_check.py` and `test_settings.py`.
 - [ ] **Cheaper or purpose-built checkers** (2026-12-15): MiniCheck-style fact checkers lead the LLM-AggreFact
   leaderboard; try Claude Haiku 5.5 as the cheapest citation checker, and a judge from another company than the
   answering model (Claude) so the judge does not favour its own style.

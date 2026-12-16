@@ -781,7 +781,10 @@ from the documents). Test answers keep the same quotes, and Results lists the fl
 
 **Citation check before showing an answer** (*Check citations before showing an answer*). After the model has
 written the answer, one more call to the **chat model** checks it sentence by sentence. This is the same ALCE check
-that scores test runs (13.10):
+that scores test runs (13.10). On a model that may skip thinking (DeepSeek-Flash and MiniMax-M3 through MiniMax's
+server, `models.can_skip_thinking`) the check runs with thinking **off**, whatever the answer's own level: on
+DeepSeek-Flash it gave the same verdict on 65 of 66 citations, in 1.3 s instead of 23 s at medium (2026-12-15). Other
+models check at the person's thinking level, with 16,000 output tokens of room:
 
 1. `api/sentences.py` splits the answer into sentences in code. List items and table rows are one unit each; "Mr.",
    "U.S." and decimals do not end a sentence; code is never read for citations. Each sentence gets the citations that
@@ -896,7 +899,9 @@ same file also warns.
 - **Chat names.** While a chat is still called by its first line, a side thread asks the summary model for a 3–6 word
   title in parallel with the answer. It is applied only if the title is still the first line, so a typed name is
   never overwritten. The call's tokens count in the person's daily limit, with the question that started it.
-- **Thinking effort** is sent only to MiniMax models.
+- **Thinking effort** is sent only to MiniMax models. **Off** (MiniMax's `reasoning_effort: "none"`) works with
+  DeepSeek-Flash and MiniMax-M3; MiniMax-M4 and M3.1-Flash always think and refuse it. The judge has its own effort,
+  which cannot be off.
 - **No model configured:** the chat explains how to add one; search still works.
 
 ## 9. Answers that outlive the tab
@@ -2399,7 +2404,7 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Model for summaries | `compaction_model` | person | none | Optional, usually a smaller and cheaper model. It shortens old messages when a chat gets long and writes each chat's name. Empty = the model above. |
 | **Preferences** (each person) | | | | |
 | Answer style | `answer_style` | person | balanced | How long answers should be. |
-| Thinking effort | `thinking_effort` | person | default | How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. Used with MiniMax models (MiniMax-M3 ignores it); other providers are not sent it. |
+| Thinking effort | `thinking_effort` | person | default | How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. Used with MiniMax models (MiniMax-M3 ignores the levels); other providers are not sent it. Off works only with DeepSeek-Flash and MiniMax-M3: MiniMax-M4 and M3.1-Flash always think. |
 | Most lookups per question | `max_tool_calls` | person | 12 | After this many searches or reads the assistant must answer. |
 | Longest answer (tokens) | `max_output_tokens` | person | 4096 | Includes the hidden thinking some models do, so keep it generous. |
 | Shorten the chat after (tokens) | `context_budget` | person | 24000 | When a conversation grows past this, older messages are summarised so it stays fast and cheap. |

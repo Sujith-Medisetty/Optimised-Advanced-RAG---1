@@ -30,7 +30,10 @@ PROVIDERS = ["anthropic", "openai", "google", "openai_compatible"]
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5"}  # nothing is guessed for other providers: pick from the list
 STYLES = ["balanced", "detailed"]  # "concise" was the instructions' own style: no different from balanced
 LEVELS = ("low", "medium", "high", "xhigh", "max")  # how hard the model thinks (MiniMax `reasoning_effort`)
-EFFORTS = ["default", *LEVELS]
+EFFORTS = ["default", *LEVELS]  # the judge's choices: a judge always thinks
+# the answering model may also think not at all: MiniMax takes "none" for DeepSeek-Flash and MiniMax-M3, and refuses it
+# for MiniMax-M4 and M3.1-Flash, which always think (platform.minimax.io docs, 2026-12-15)
+ANSWER_EFFORTS = ["default", "none", *LEVELS]
 WORKSPACE = "workspace"
 
 
@@ -75,8 +78,11 @@ SPECS: list[Spec] = [
                                             ("detailed", "Detailed: the reasoning and supporting details"))),
     Spec("thinking_effort", "user", "choice", "Thinking effort",
          "How long the model thinks before answering. Lower is faster and uses fewer tokens; higher is more careful. "
-         "Used with MiniMax models (MiniMax-M3 ignores it); other providers are not sent it.", "Preferences",
-         tuple(EFFORTS), "default", labels=(("default", "The model's own default (max)"), ("low", "Low: fastest"),
+         "Used with MiniMax models (MiniMax-M3 ignores the levels); other providers are not sent it. Off works only "
+         "with DeepSeek-Flash and MiniMax-M3: MiniMax-M4 and M3.1-Flash always think.", "Preferences",
+         tuple(ANSWER_EFFORTS), "default", labels=(("default", "The model's own default"),
+                                                   ("none", "Off: no thinking (DeepSeek-Flash, MiniMax-M3)"),
+                                                   ("low", "Low: fastest that still thinks"),
                                             ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"),
                                             ("max", "Max: slowest, most thorough"))),
     Spec("max_tool_calls", "user", "number", "Most lookups per question",

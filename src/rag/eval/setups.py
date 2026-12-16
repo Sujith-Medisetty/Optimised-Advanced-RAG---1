@@ -53,7 +53,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("max_tool_calls", "Most lookups per question", "int", "", 1, 30),
     Option("answer_style", "Answer style", "choice", "", choices=("balanced", "detailed")),
     Option("thinking_effort", "Thinking effort", "choice", "How long the model thinks: lower is faster and cheaper.",
-           choices=("default", "low", "medium", "high", "xhigh", "max")),
+           choices=("default", "none", "low", "medium", "high", "xhigh", "max")),
     Option("max_output_tokens", "Longest answer (tokens)", "int", "", 256, 32000),
     Option("context_budget", "Shorten the chat after (tokens)", "int", "", 4000, 200000),
     Option("prompt_version", "Instructions version", "choice", "Which version of the assistant's instructions.",

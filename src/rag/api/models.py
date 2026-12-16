@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from langchain_core.language_models.chat_models import BaseChatModel
 from pydantic import SecretStr
 
-from rag.api.settings import LEVELS, ModelSetup
+from rag.api.settings import ANSWER_EFFORTS, ModelSetup
 
 
 class LLMError(Exception):
@@ -35,9 +35,19 @@ def effort_body(setup: ModelSetup) -> dict[str, str] | None:
     """The thinking-depth field, only for MiniMax (other servers may refuse a field they do not know). The default
     sends nothing, so the model keeps its own (max). MiniMax-M3 ignores the field."""
     host = endpoint_host(setup.provider, setup.base_url)
-    if setup.thinking_effort in LEVELS and "minimax" in host:
+    if setup.thinking_effort in ANSWER_EFFORTS[1:] and "minimax" in host:
         return {"reasoning_effort": setup.thinking_effort}
     return None
+
+
+# Models that answer with thinking switched off ("none"); MiniMax-M4 and M3.1-Flash refuse it
+# (platform.minimax.io, 2026-12-15)
+THINKING_OPTIONAL = ("deepseek-flash", "minimax-m3")
+
+
+def can_skip_thinking(setup: ModelSetup) -> bool:
+    """Whether this model may be asked not to think: only through MiniMax's server, for the models above."""
+    return "minimax" in endpoint_host(setup.provider, setup.base_url) and setup.model.lower() in THINKING_OPTIONAL
 
 
 # Output tokens a check or the judge may use, hidden reasoning included: a reasoning model can spend a smaller limit

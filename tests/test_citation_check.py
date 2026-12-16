@@ -135,6 +135,34 @@ def test_a_check_cut_off_at_the_output_limit_says_so(stack: Any) -> None:
     assert final["text"] == ANSWER and "cut off at the output limit" in final["usage"]["citation_check"]["error"]
 
 
+@pytest.mark.parametrize(("model", "expected"), [("DeepSeek-Flash", "none"), ("MiniMax-M3.1-Flash", "low")])
+def test_the_check_skips_thinking_where_the_model_may(stack: Any, model: str, expected: str) -> None:
+    """The check runs without thinking on a model that allows it (same verdicts, about 20x faster on DeepSeek-Flash);
+    a model that always thinks keeps the person's level. (Only admins may use an OpenAI-compatible server.)"""
+    _, ctx = stack
+    admin = as_user(stack, "admin")
+    upload(admin, ctx, "refunds.md", POLICY, "company")
+    assert admin.put("/api/settings/user", json={"values": {
+        "model_provider": "openai_compatible", "base_url": "https://api.minimax.io/v1", "model_name": model,
+        "api_key": "sk-test-key-123456", "thinking_effort": "low"}}).status_code == 200
+    ctx.agent.cfg.check_citations = True
+    main = Scripted([calls(ToolCall("t1", "search_docs", {"query": "refund window"})), says(ANSWER)])
+    checker = Scripted([verdict])
+    efforts: dict[str, str] = {}
+
+    def factory(setup: Any, name: Any) -> Any:
+        checking = setup.max_output_tokens >= ROOM_TO_THINK
+        efforts["check" if checking else "answer"] = setup.thinking_effort
+        return checker if checking else main
+
+    from rag.api.models import ROOM_TO_THINK
+
+    ctx.agent.factory = factory
+    events(admin.post("/api/chat", json={"message": "What is the refund window?"}))
+    assert efforts == {"answer": "low", "check": expected}
+    assert len(checker.seen) == 1
+
+
 def test_the_check_gets_room_to_think_beyond_the_answer_limit(stack: Any) -> None:
     """PR8: the check runs on the person's model with the judge's output room (16,000), the answer on its own limit."""
     from rag.api.models import ROOM_TO_THINK

@@ -222,7 +222,7 @@ export function RunPage({ job, refreshJob, onStarted, createSetFor, goSets, pref
           </Field2>
           <Field2 label="Thinking effort of the model to test" hint="Lower = faster and fewer tokens, maybe less careful. Run once at each and compare in Results.">
             <select className={inputCls} aria-label="Thinking effort of the model to test" value={effort} onChange={(e) => setEffort(e.target.value)}>
-              {[["default", "Same as my Settings"], ...EFFORTS].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              {[["default", "Same as my Settings"], ["none", "Off (DeepSeek-Flash, MiniMax-M3)"], ...EFFORTS].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field2>
           <Field2 label="Judge" hint="The judge model grades every answer by meaning: facts, explanations and “not in the document” answers alike.">
