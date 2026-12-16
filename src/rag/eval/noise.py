@@ -82,14 +82,16 @@ def without_answer(q: EvalQuestion) -> EvalQuestion:
 def plans_for(settings: Settings, email: str | None, questions: Sequence[EvalQuestion], want: int,
               top_k: int = 30) -> list[Plan]:
     """Up to `want` questions that fit the test, taken in turn from every group, each with its passages: one real
-    search per question tried (the person's own, with their permissions; uses the Voyage key)."""
+    search per question tried, as the person's chat would make it (their permissions, their own Voyage key)."""
+    from rag import credentials
     from rag.app import build_app
     from rag.eval.agent_eval import _open_as
     from rag.eval.questions import spread
     from rag.eval.trace import docs_from_manifest, locate
     from rag.tools import Tools
 
-    db, _, effective, user = _open_as(settings, email, {}, None, None, "no such active account (use --user EMAIL)")
+    db, prefs, effective, user = _open_as(settings, email, {}, None, None,
+                                          "no such active account (use --user EMAIL)")
     try:
         rag = build_app(effective, deferred=True)
         try:
@@ -97,16 +99,17 @@ def plans_for(settings: Settings, email: str | None, questions: Sequence[EvalQue
             tools = Tools(rag, ("admin",) if user.is_admin else (), viewer=user.id)
             out: list[Plan] = []
             facts = [q for q in questions if q.kind == "facts" and q.evidence]
-            for q in spread(facts, len(facts)):
-                ev = locate(q, docs)
-                if ev.method != "quote" or len(ev.groups) != 1 or len(ev.groups[0]) != 1:
-                    continue  # decided without a search
-                got = tools.search_docs(q.question, top_k=top_k)
-                found = plan(q, ev, [(r["chunk_id"], r["text"], r["score"]) for r in got.get("results", [])])
-                if found:
-                    out.append(found)
-                if len(out) >= want:
-                    break
+            with credentials.using(prefs.service_credentials(user.id)):
+                for q in spread(facts, len(facts)):
+                    ev = locate(q, docs)
+                    if ev.method != "quote" or len(ev.groups) != 1 or len(ev.groups[0]) != 1:
+                        continue  # decided without a search
+                    got = tools.search_docs(q.question, top_k=top_k)
+                    found = plan(q, ev, [(r["chunk_id"], r["text"], r["score"]) for r in got.get("results", [])])
+                    if found:
+                        out.append(found)
+                    if len(out) >= want:
+                        break
             return out
         finally:
             rag.close()
