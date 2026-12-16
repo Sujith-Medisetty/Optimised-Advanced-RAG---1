@@ -1116,8 +1116,8 @@ thumb again) clears it in the app only. A live answer learns its saved id from t
 
 | Action | Removed | Kept on purpose |
 |---|---|---|
-| **Delete a file** | Its points in Qdrant, its manifest rows, its parsed text (unless another file has the same content), a table's Parquet copy, the file, its record and run history, its cached vectors, also those a failed update embedded (unless another file uses the same embedding key) | Chat messages that already quoted it |
-| **Replace a file** | The old version's parsed text and the cached vectors no chunk uses any more (also those of a failed attempt). Replacing with a file attached in chat moves the attachment's vectors to the file first: those that fit are reused, the rest are deleted | Id, name, path, and the chunks that did not change (same ids and vectors) |
+| **Delete a file** | Its points in Qdrant, its manifest rows, its parsed text (unless another file has the same content; also for a file that failed after it was read but before it was indexed, found by hashing the file), a table's Parquet copy, the file, its record and run history, its cached vectors, also those a failed update embedded (unless another file uses the same embedding key) | Chat messages that already quoted it |
+| **Replace a file** | The old version's parsed text (also of a version that failed before it was indexed, unless the new file is the same bytes) and the cached vectors no chunk uses any more (also those of a failed attempt). Replacing with a file attached in chat moves the attachment's vectors to the file first: those that fit are reused, the rest are deleted | Id, name, path, and the chunks that did not change (same ids and vectors) |
 | **Delete a chat / all chats** | Every message and the summary; a running answer is stopped | Files |
 | **Delete a person** | Account, sealed keys and settings, memory notes, chats, personal files (as above), running answers; their vectors are forgotten once at the end | Files they added for everyone |
 | **Change the embedding model** | The old Qdrant collection and every cached vector | Files, parsed text, chats |

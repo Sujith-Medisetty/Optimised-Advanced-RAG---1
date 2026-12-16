@@ -286,3 +286,54 @@ def test_attaching_a_file_with_another_title_leaves_none_of_its_vectors_behind(s
     assert source_keys - now["keys"], "the titles were the same: this test checks nothing"
     assert not source_keys - now["keys"] & set(ctx.rag.cache.all_keys()), "the attachment's vectors were left behind"
     assert not ctx.rag.manifest.staged()
+
+
+def _fail_at_the_index(ctx: Any) -> Any:
+    """Make the next upload stop after it was read and embedded, before it is indexed (no manifest entry)."""
+    real = ctx.rag.writer.index.upsert
+
+    def broken(records: Any) -> None:
+        raise RuntimeError("the index is down")
+
+    ctx.rag.writer.index.upsert = broken
+    return real
+
+
+def _readings_of(ctx: Any, path: Path) -> list[Path]:
+    from rag.discovery.scanner import sha256_file
+    content = sha256_file(path)
+    return [m for m in (ctx.rag.settings.data_dir / "parse_cache").glob("*/*.json")
+            if json.loads(m.read_text()).get("file_hash") == content]
+
+
+def test_deleting_a_file_that_failed_before_it_was_indexed_removes_its_parsed_text(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    real = _fail_at_the_index(ctx)
+    try:
+        rec = upload(alice, ctx, "zebra.md", TEXT)
+    finally:
+        ctx.rag.writer.index.upsert = real
+    path = Path(rec["stored_path"])
+    assert ctx.db.upload(rec["id"])["status"] == "failed" and ctx.rag.manifest.get_doc(doc_id_for(path)) is None
+    readings = _readings_of(ctx, path)
+    assert readings, "the test needs a saved reading to start with (a retry reuses it)"
+    assert alice.delete(f"/api/documents/{rec['id']}").status_code == 200
+    assert not [m for m in readings if m.exists()], "the parsed text of a file that never finished was left behind"
+
+
+def test_replacing_a_file_that_failed_before_it_was_indexed_forgets_the_old_parsed_text(stack: Any) -> None:
+    _, ctx = stack
+    alice = as_user(stack, "alice")
+    real = _fail_at_the_index(ctx)
+    try:
+        rec = upload(alice, ctx, "zebra.md", TEXT + "\n\n## Secret\n\nThe old budget was 4,000,000 EUR.")
+    finally:
+        ctx.rag.writer.index.upsert = real
+    old = _readings_of(ctx, Path(rec["stored_path"]))
+    assert old and ctx.db.upload(rec["id"])["status"] == "failed"
+    from test_api import replace
+
+    assert replace(alice, ctx, rec["id"], "zebra.md", TEXT).status_code == 202
+    assert not [m for m in old if m.exists()], "the failed version's parsed text was left behind"
+    assert ctx.db.upload(rec["id"])["status"] == "ready" and _readings_of(ctx, Path(rec["stored_path"]))

@@ -27,6 +27,7 @@ from rag.api.db import AppDB, new_id
 from rag.api.overview import BLUEPRINT
 from rag.app import App, doc_id_for, index_one, pipeline_versions
 from rag.discovery.classify import TABLES, classify
+from rag.discovery.scanner import sha256_file
 from rag.eval import parse_check
 from rag.index.base import SEARCH_DB_DOWN, unreachable
 from rag.ingest.trace import Plan, StageTrace
@@ -253,8 +254,11 @@ class UploadManager:
         room = self._room(rec["owner_id"], freed=int(rec["size"] or 0)) if personal else None
         began = time.perf_counter()
         stored = Path(rec["stored_path"])
+        unfinished = self._unindexed_hash(stored)  # a version that failed before it was indexed: found by content only
         size = (self._write_old_excel(stored, stream, room) if old_excel
                 else self._write(stored, rec["filename"], stream, room))
+        if unfinished and unfinished != sha256_file(stored):  # the same bytes again would reuse that (paid) reading
+            self._forget_parsed(unfinished)
         self.db.replace_upload(upload_id, size)
         self._enqueue(upload_id, rec["filename"], size, (time.perf_counter() - began) * 1000,
                       user_id or self._payer(rec))
@@ -367,10 +371,13 @@ class UploadManager:
     def _wipe(self, path: Path, keep_parsed: bool = False) -> set[str]:
         doc_id = doc_id_for(path)
         state = self.app.manifest.get_doc(doc_id)
+        unfinished = "" if keep_parsed else self._unindexed_hash(path)
         keys = self.app.writer.vector_keys(doc_id)  # also those of an update that failed (kept for a retry)
         self.app.writer.remove(doc_id, forget=False)
         if state is not None and not keep_parsed:
-            self._forget_parsed(state[0])
+            self._forget_parsed(state[0].file_hash, state[0].parser, state[0].parser_version)
+        elif unfinished:
+            self._forget_parsed(unfinished)
         if tables.supports(path):
             tables.forget(path, self.app.settings.data_dir / "tables")
         path.unlink(missing_ok=True)
@@ -380,20 +387,24 @@ class UploadManager:
                 folder.rmdir()
         return keys
 
-    def _forget_parsed(self, old: DocMeta) -> None:
+    def _forget_parsed(self, file_hash: str, parser: str = "", version: str = "") -> None:
         """The parsed text is a copy of the file: drop it, unless an indexed file still has this exact content."""
-        if not old.file_hash:
-            return
-        shared = any(o.file_hash == old.file_hash for o, _ in self.app.manifest.docs())
-        if not shared:
-            self.app.parse_cache.forget(old.file_hash, old.parser, old.parser_version)
+        if file_hash and not any(o.file_hash == file_hash for o, _ in self.app.manifest.docs()):
+            self.app.parse_cache.forget(file_hash, parser, version)
+
+    def _unindexed_hash(self, path: Path) -> str:
+        """The content hash of a file that stopped after it was read but before it was indexed (a failed embedding or
+        index write): it has a saved reading but no manifest entry to find it by. "" for an indexed or missing file."""
+        if self.app.manifest.get_doc(doc_id_for(path)) is not None or not path.is_file():
+            return ""
+        return sha256_file(path)
 
     def _forget_old_parse(self, doc_id: str, before: DocMeta | None) -> None:
         """After a file got new content (a replace): the old version's parsed text is a copy of content that is gone.
         (Vectors the new version does not use are deleted by the writer when it saves the update.)"""
         state = self.app.manifest.get_doc(doc_id)
         if before is not None and before.file_hash != (state[0].file_hash if state else None):
-            self._forget_parsed(before)
+            self._forget_parsed(before.file_hash, before.parser, before.parser_version)
 
     def _check_parse(self, doc_id: str) -> None:
         """Check a document's new reading against the file's own text (shown on the Pipeline page). In the background,
