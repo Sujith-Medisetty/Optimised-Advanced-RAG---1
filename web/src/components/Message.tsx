@@ -5,7 +5,7 @@ import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, errText } from "../api";
 import type { ChatMsg, FailedFile, SearchTrace, Step, TimelineItem, Usage } from "../types";
-import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum, useToast } from "../ui";
+import { Badge, Button, Spinner, cx, ease, fmtCost, fmtMs, fmtNum, replacing, useToast } from "../ui";
 
 /** `[3]` becomes a link with our own scheme, which the renderer turns into a citation chip. Code is left alone. */
 function withCitations(text: string) {
@@ -312,7 +312,10 @@ function NoteOffers({ m }: { m: ChatMsg }) {
   async function save(text: string) {
     if (saving) return;
     setSaving(text);
-    try { await api("/api/memory", { method: "POST", json: { text, suggested: true } }); setDone((d) => ({ ...d, [text]: "saved" })); toast("ok", "Saved to your notes"); }
+    try {
+      const r = await api<{ note: { replaced?: string[] } }>("/api/memory", { method: "POST", json: { text, suggested: true } });
+      setDone((d) => ({ ...d, [text]: "saved" })); toast("ok", "Saved to your notes" + replacing(r.note.replaced));
+    }
     catch (e) { toast("bad", errText(e, "Could not save")); }
     finally { setSaving(null); }
   }

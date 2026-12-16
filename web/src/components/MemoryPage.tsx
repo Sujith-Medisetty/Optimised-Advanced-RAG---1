@@ -1,7 +1,7 @@
 import { BookMarked, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, errText } from "../api";
-import { Button, Card, Empty, PageHeader, Skeleton, fmtAgo, runChange, useToast } from "../ui";
+import { Button, Card, Empty, PageHeader, Skeleton, fmtAgo, replacing, runChange, useToast } from "../ui";
 
 type Note = { id: string; text: string; source: string; created: number; updated: number };
 type Limits = { note_chars: number; notes: number; total_chars: number };
@@ -26,7 +26,10 @@ export function MemoryPage() {
     try { await runChange(toast, fn, ok, load, "Something went wrong"); }
     finally { setBusy(false); }
   }
-  const add = () => run(async () => { await api("/api/memory", { method: "POST", json: { text: draft } }); setDraft(""); }, "Note saved");
+  const add = () => run(async () => {
+    const r = await api<{ note: { replaced?: string[] } }>("/api/memory", { method: "POST", json: { text: draft } });
+    setDraft(""); toast("ok", "Note saved" + replacing(r.note.replaced));
+  });
   const save = () => editing && run(async () => { await api(`/api/memory/${editing.id}`, { method: "PATCH", json: { text: editing.text } }); setEditing(null); }, "Note updated");
   const remove = (n: Note) => run(() => api(`/api/memory/${n.id}`, { method: "DELETE" }), "Note deleted");
   const clear = () => { if (confirm("Delete all your notes?")) void run(() => api("/api/memory", { method: "DELETE" }), "All notes deleted"); };

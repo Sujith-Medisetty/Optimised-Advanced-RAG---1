@@ -894,13 +894,23 @@ same file also warns.
 - **In the prompt:** at the start of a turn, `prompt_block` adds the rules and the notes to the system prompt. Notes are
   about the person, documents win over a note, and a note is never cited.
 - **Proposing a note:** the answer ends with `[[suggest: note]]` (the person must press Save) or `[[save: note]]` when
-  asked to remember. A save marker is honoured only when the person's own message asks to remember; any other (it
-  could come from document text) becomes a suggestion. Markers are stripped from the text.
+  asked to remember. A save marker is honoured only when the person's own message asks to remember ("do you remember
+  …?" is a question, not a request) **and** the note restates their own words (`honour_saves`: a shared meaningful
+  word); any other save, such as one planted in a document that rides along with a real request, becomes a
+  suggestion. Markers are stripped from the text.
 - **Style preferences:** if the model proposes nothing but the person states a lasting style preference (short,
   detailed or plain answers; bullets or tables only when said to be lasting, such as "always"), the server offers it
   as a suggestion.
-- **Limits:** 200 characters per note, 25 notes, 3,000 in all (every note costs tokens in every chat); duplicates and
-  anything that looks like a secret are refused.
+- **Changing your mind:** a new note that states one side of a known pair (short or detailed answers; bullet points or
+  tables) deletes an older note that states only the other side, and the person is told which one it replaced
+  (`contradicted`); a note about two things at once is never replaced automatically. For anything else the rules tell
+  the model that notes are oldest first and the later one is the person's current wish.
+- **Limits:** 200 characters per note, 25 notes, 3,000 in all (every note costs tokens in every chat); duplicates,
+  anything that looks like a secret, and card, ID or bank numbers are refused.
+- **Cost:** the rules add about 250 tokens to every answer; notes at most about 750 more (the 3,000-character cap).
+- **Tests** (`test_memory.py`, item 46): a labelled set of 21 messages (remember, offer, or nothing), numbers refused
+  typed or proposed, a planted save that rides along, contradictions, the newest-wins rule, the cost cap. The parts
+  that need a real model (does it propose the right notes, does a note change the answer) are a small paid run.
 
 ### 8.7 Cost, tokens and chat names
 
@@ -1166,7 +1176,7 @@ new version.
   and check digit so ordinary figures are left alone: card numbers (13-19 digits starting 2-6, together or in groups,
   Luhn check), US social security numbers (123-45-6789, unissued ranges left alone), Canadian social insurance numbers
   (Luhn), UK National Insurance numbers, IBANs (mod-97 check), and other account numbers only after "account",
-  "acct" or "a/c". Names, emails and phone numbers stay visible: people need them at work. The files still open in
+  "acct" or "a/c" (also "account number is …"). Names, emails and phone numbers stay visible: people need them at work. The files still open in
   full for whoever may see them, and a number typed into the question itself is not masked. Pattern-based like the
   secret scan: a number written in an unusual way can get through. MCP clients and `rag tool` get the same view
   (`tools.as_shown`): numbers masked under the same setting, with the same note, and paths without the uploads folder.
@@ -2304,7 +2314,13 @@ anonymous and sees only public shared documents. `TOOL_ACL_GROUPS` sets groups, 
 files too), `TOOL_TRUSTED=true` removes filtering (local single-user use only). Results are shown as the assistant sees them:
 paths start at the space (`company/handbook.pdf`, not the server's uploads folder; a folder filter or path given that
 way still works) and card, ID and bank numbers are masked when the workspace masks them. Authentication for a remote
-MCP server is not built.
+MCP server is not built: the door runs locally, as the one person it was started for. Tested through the door itself
+(`test_mcp_door.py`, item 43): each person reaches exactly what the web app gives them, with every tool (the answer to
+each call equals the app's own toolbox for that person); numbers are masked in every tool; hostile calls (system files,
+the server's key and database, another person's files and tables, SQL that reads, writes or installs) are refused and
+change nothing; a planted instruction comes back as quoted text; and every passage carries the same citation the chat
+shows. Sign-in, tokens, revocation, rate limits and audit come with the network door (to-do: "MCP: open the knowledge
+base to other AI apps").
 
 **Backups** (`src/rag/backup.py`). `rag backup DEST` copies, while the app runs:
 

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, streamChat, followChat, uploadFile, type ChatEvent, errText } from "../api";
 import type { ChatMsg, FailedFile, Me, Overview } from "../types";
-import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, spring, tokenLine, useToast } from "../ui";
+import { Badge, Button, cx, ease, fmtBytes, fmtCost, fmtNum, replacing, spring, tokenLine, useToast } from "../ui";
 import { Message } from "./Message";
 import { Sources } from "./Sources";
 
@@ -138,7 +138,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
         case "delta": patch(aid, (m) => ({ ...m, text: m.text + e.text })); break;
         case "final": patch(aid, (m) => ({ ...m, text: e.text, sources: e.sources, usage: e.usage, mode: e.mode, streaming: false })); break;
         case "memory_suggestion": patch(aid, (m) => ({ ...m, suggested_notes: [...(m.suggested_notes ?? []), { text: e.text, saved: false }] })); break;
-        case "memory_saved": patch(aid, (m) => ({ ...m, saved_notes: [...(m.saved_notes ?? []), e.text] })); break;
+        case "memory_saved": patch(aid, (m) => ({ ...m, saved_notes: [...(m.saved_notes ?? []), e.text + replacing(e.replaced)] })); break;
         // arrives after the answer, when a message's note is no longer drawn: shown as a toast
         case "memory_refused": toast("bad", `Not saved as a note: ${e.why}`); break;
         case "error": patch(aid, (m) => ({ ...m, error: e.message, streaming: false })); break;

@@ -22,6 +22,8 @@ export function FormError({ text }: { text: string | null | undefined }) {
   return text ? <p role="alert" className="text-sm text-bad bg-badsoft rounded-lg px-3 py-2">{text}</p> : null;
 }
 export const fmtNum = (n: number) => n.toLocaleString("en-US");
+/** " (replaces: …)" when a saved memory note took the place of an older one that said the opposite. */
+export const replacing = (old?: string[]) => (old?.length ? ` (replaces: ${old.join("; ")})` : "");
 /** Compact token count: 950, 1.2k, 31k, 2.4M. */
 export const fmtTok = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
 /** Tokens told apart everywhere, never added together: what went in, what was re-read from cache, what came out. */

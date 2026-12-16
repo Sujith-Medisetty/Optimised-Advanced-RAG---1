@@ -29,7 +29,8 @@ _SIN = re.compile(r"(?<![\w-])[1-79]\d{2}([ -])\d{3}\1\d{3}(?![\w-])")
 _NINO = re.compile(r"(?<![\w])(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]"
                    r" ?\d{2} ?\d{2} ?\d{2} ?[A-D](?!\w)")
 _IBAN = re.compile(r"(?<![\w])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
-_ACCOUNT = re.compile(r"(?i)\b(?:account|acct|a/c)(?:\s+(?:no|number|num|#))?\.?\s*[:#]?\s*(\d[\d -]{4,22}\d)(?![\w-])")
+_ACCOUNT = re.compile(r"(?i)\b(?:account|acct|a/c)(?:\s+(?:no|number|num|#))?\.?\s*(?:(?:is|was|=)\s+)?[:#]?\s*"
+                      r"(\d[\d -]{4,22}\d)(?![\w-])")  # "account no. 12345678", "account number is 12345678"
 
 
 def _luhn(digits: str) -> bool:

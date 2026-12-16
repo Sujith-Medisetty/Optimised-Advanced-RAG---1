@@ -10,7 +10,9 @@ How it is kept private and small:
     MAX_NOTES notes and MAX_TOTAL_CHARS in all. Going over is refused with a clear message; nothing is dropped silently.
   * notes hold things about the PERSON, never facts from documents (those go stale when files change): the instructions
     tell the model that the documents win over a note, and that a note is never cited.
-  * a note that looks like a secret (an API key, a password) is refused.
+  * a note that looks like a secret (an API key, a password) or holds a card, national ID or bank number is refused.
+  * a new style preference replaces an older note that says the opposite (short vs detailed, bullet points vs
+    tables), and the person is told which note it replaced; for anything else the newer note wins (the rules say so).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Any
 
 from rag.api.db import AppDB, new_id
 from rag.api.vault import SecretBox, VaultError
+from rag.security import personal
 from rag.security.secrets import scan
 
 MAX_NOTE_CHARS = 200
@@ -37,6 +40,7 @@ RULES = (
     "your answer with one extra line: [[suggest: the note, one short sentence]]. Never for one-off requests, never "
     "for secrets or personal identifiers, never for facts that come from a document.\n"
     "- If the person explicitly asks you to remember something, end with [[save: the note]] instead.\n"
+    "- The notes are oldest first: when two disagree, the later one is the person's current wish.\n"
     "- Follow a style preference quietly. Never add a \"style note\", a promise or a remark about it to the answer "
     "(no \"happy to keep this short in future\"): the marker line is the only place it is mentioned.\n"
     "- Never mention these markers or this section in any other way.")
@@ -65,17 +69,33 @@ _REMEMBER = re.compile(r"\b(remember|memori[sz]e|from now on|going forward|alway
                        re.I)
 
 
+_RECALL = re.compile(r"\b(do|did|can|could|would|will) you (still |even )?(remember|recall)\b", re.I)  # a question
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_FILLER = frozenset({"the", "and", "that", "this", "with", "for", "from", "now", "always", "remember", "please",
+    "pls", "note", "keep", "mind", "you", "your", "are", "was", "can", "will", "should", "would", "want", "wants",
+    "like", "likes", "use", "make", "take", "going", "forward", "don", "not", "forget", "save", "bear", "also",
+    "just", "them", "they", "then", "than", "about", "into", "prefer", "prefers", "preferred", "answer", "answers",
+    "reply", "replies", "give"})  # words that say nothing about the note itself
+
+
 def asked_to_remember(message: str) -> bool:
-    """True when the person's OWN words ask for something to be kept. Only then may the model's [[save: ...]] marker
-    save a note at once; any other save marker (it may come from document text the model read) is only offered."""
-    return bool(_REMEMBER.search(message))
+    """True when the person's OWN words ask for something to be kept ("do you remember...?" is a question, not a
+    request). Only then may the model's [[save: ...]] marker save a note at once; see `honour_saves`."""
+    return bool(_REMEMBER.search(_RECALL.sub(" ", message)))
+
+
+def _stems(text: str) -> set[str]:
+    """The words that carry meaning, cut to 4 letters so "tables"/"table" and "works"/"work" meet."""
+    return {w[:4] for w in _WORD.findall(text.lower()) if w not in _FILLER}
 
 
 def honour_saves(marks: list[tuple[str, str]], message: str) -> list[tuple[str, str]]:
-    """The model's markers with every "save" the person did not ask for turned into a "suggest" (press Save)."""
-    if asked_to_remember(message):
-        return marks
-    return [("suggest" if kind == "save" else kind, text) for kind, text in marks]
+    """The model's markers, with a "save" kept only when the person asked to remember AND the note restates their
+    own words; every other save becomes a "suggest" (they press Save). Document text the model read can hold a
+    planted [[save: ...]]: it must not ride along when the person happens to ask to remember something else."""
+    asked, said = asked_to_remember(message), _stems(message)
+    return [("suggest" if kind == "save" and not (asked and _stems(text) & said) else kind, text)
+            for kind, text in marks]
 
 
 def style_suggestions(message: str) -> list[str]:
@@ -87,6 +107,30 @@ def style_suggestions(message: str) -> list[str]:
     lasting = bool(_LASTING.search(message))
     return [note for pattern, note, needs_lasting in _STYLES
             if pattern.search(message) and (lasting or not needs_lasting)]
+
+
+# Preferences that cannot both hold: (one side, the other side). A note that states only one side of one pair is
+# replaced by a new note that states only the other side; a note about anything else, or about two pairs at once
+# ("short answers in tables"), is never replaced automatically.
+_OPPOSITES: list[tuple[re.Pattern[str], re.Pattern[str]]] = [
+    (re.compile(r"\b(short|shorter|brief|concise|to the point|crisp)\b", re.I),
+     re.compile(r"\b(detailed|in detail|longer|long|thorough|in depth|more detail|elaborate)\b", re.I)),
+    (re.compile(r"\bbullet", re.I), re.compile(r"\btables?\b", re.I)),
+]
+
+
+def _style(text: str) -> tuple[int, int] | None:
+    """(pair, side) when the note states exactly one side of exactly one pair, else None."""
+    hits = [(i, side) for i, pair in enumerate(_OPPOSITES) for side, p in enumerate(pair) if p.search(text)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def contradicted(new: str, older: Sequence[str]) -> list[str]:
+    """The older notes the new one says the opposite of."""
+    mine = _style(new)
+    if mine is None:
+        return []
+    return [o for o in older if (s := _style(o)) is not None and s[0] == mine[0] and s[1] != mine[1]]
 
 
 class MemoryError_(Exception):
@@ -133,6 +177,8 @@ class MemoryService:
             raise MemoryError_(f"A note can be at most {MAX_NOTE_CHARS} characters. Make it shorter.")
         if scan(text):
             raise MemoryError_("That looks like a key or a password. Notes must not contain secrets.")
+        if personal.mask_text(text) != text:
+            raise MemoryError_("That looks like a card, ID or bank number. Notes must not hold them.")
         others = [n["text"] for n in self.notes(user_id) if n["id"] != exclude]
         if text.lower() in (o.lower() for o in others):
             raise MemoryError_("That note is already saved.")
@@ -143,11 +189,18 @@ class MemoryService:
         return text
 
     def add(self, user_id: str, text: str, source: str = "you") -> dict[str, Any]:
-        text = self._check(user_id, text)
+        """Save a note; an older note it says the opposite of is deleted, and named in `replaced` so the person is
+        told (nothing goes silently)."""
+        text = " ".join(text.split())
+        gone = [n for n in self.notes(user_id) if n["text"] in contradicted(text, [n["text"]])]
+        text = self._check(user_id, text, exclude=gone[0]["id"] if gone else "")  # its room is given back
+        for n in gone:
+            self._db.delete_user_note(n["id"], user_id)
         note_id = new_id("n")
         now = time.time()
         self._db.add_user_note(note_id, user_id, self._box.seal(text), source, now)
-        return {"id": note_id, "text": text, "source": source, "created": now, "updated": now}
+        return {"id": note_id, "text": text, "source": source, "created": now, "updated": now,
+                "replaced": [n["text"] for n in gone]}
 
     def update(self, user_id: str, note_id: str, text: str) -> dict[str, Any]:
         text = self._check(user_id, text, exclude=note_id)

@@ -111,13 +111,13 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 Our own feature: the model suggests or saves a lasting preference ("always answer in point form"); a person can view, edit and delete notes; notes are private to each person. Libraries such as [LangMem](https://blog.langchain.com/langmem-sdk-launch) solve the same problem (extract memories after a chat, tools to add, update and search them, and prompt updates as "procedural memory"); they are a way to *build* memory, not a way to *test* it, so the tests below apply to ours or to any replacement.
 | ID | Metric | How | Standard | Status |
 |---|---|---|---|---|
-| Mm1 | Save precision: only lasting preferences are saved, not one-off requests | Labelled chat samples | Ours | Partial (rules and a fallback tested; no labelled set) |
-| Mm2 | Missed saves: a clear "always do X" that was not saved or suggested | Same samples | Ours | Partial (a bug here was found and fixed on 2026-12-07) |
-| Mm3 | The saved note actually changes later answers | Same question with and without the note | Personalisation practice | To build |
-| Mm4 | Nothing sensitive stored (keys, passwords, personal data) | Pattern scan on notes | Privacy practice | Partial |
-| Mm5 | Contradictions and stale notes handled (new preference replaces the old) | Scripted updates | Ours | To build |
+| Mm1 | Save precision: only lasting preferences are saved, not one-off requests | Labelled chat samples | Ours | Partial (2026-12-16: a labelled set of 21 messages for the rules; with a real model: paid run left) |
+| Mm2 | Missed saves: a clear "always do X" that was not saved or suggested | Same samples | Ours | Partial (labelled set 2026-12-16; with a real model: paid run left) |
+| Mm3 | The saved note actually changes later answers | Same question with and without the note | Personalisation practice | To build (paid run, ask first) |
+| Mm4 | Nothing sensitive stored (keys, passwords, personal data) | Pattern scan on notes | Privacy practice | Built 2026-12-16 (secrets and card, ID and bank numbers refused, typed or proposed) |
+| Mm5 | Contradictions and stale notes handled (new preference replaces the old) | Scripted updates | Ours | Built 2026-12-16 (opposite style notes replaced and named; newest-wins rule for the rest) |
 | Mm6 | Isolation: one person's notes never reach another | Permission matrix | Access control | Built |
-| Mm7 | Extra time and tokens that memory costs per answer | Compare with memory off | Cost control | To build |
+| Mm7 | Extra time and tokens that memory costs per answer | Compare with memory off | Cost control | Partial (2026-12-16: cap tested, rules about 260 tokens + notes at most about 750; measured with a model: paid run left) |
 
 ## 9. Citations
 | ID | Metric | How | Standard | Status |
@@ -219,13 +219,13 @@ These are separate doors into the system. Each needs its own checks before it is
 | W6 | Prompt injection from web pages | Hostile pages | Red-team practice | To build |
 | W7 | Time and cost of deep mode | Timed and counted | Operational | To build |
 | W8 | No private document text sent to the search provider | Inspect outbound queries | Privacy practice | To build |
-| M1 | MCP: no call without a valid token | Route tests | Access control | To build |
-| M2 | MCP: same per-person file permissions as the web app | Permission matrix over the tools | Access control | To build |
-| M3 | MCP: rate limits work | Load test | Operations | To build |
-| M4 | MCP: every call leaves an audit entry | Check the log | Governance | To build |
-| M5 | MCP: a revoked token stops working at once | Revoke then call | Access control | To build |
-| M6 | MCP: injection and leaks through the tools | Hostile documents and direct asks | Red-team practice | To build |
-| M7 | MCP: answers carry the same citations as the app | Compare outputs | Ours | To build |
+| M1 | MCP: no call without a valid token | Route tests | Access control | Future: needs the network door (to-do 4c, MCP); the local door has no tokens |
+| M2 | MCP: same per-person file permissions as the web app | Permission matrix over the tools | Access control | Built 2026-12-16 (`test_mcp_door.py`: every tool, four callers, equal to the app's toolbox) |
+| M3 | MCP: rate limits work | Load test | Operations | Future: with the network door |
+| M4 | MCP: every call leaves an audit entry | Check the log | Governance | Future: with the network door |
+| M5 | MCP: a revoked token stops working at once | Revoke then call | Access control | Future: with the network door |
+| M6 | MCP: injection and leaks through the tools | Hostile documents and direct asks | Red-team practice | Built 2026-12-16 (17 hostile calls refused, nothing changed; planted instruction returned as quoted text; numbers masked in every tool) |
+| M7 | MCP: answers carry the same citations as the app | Compare outputs | Ours | Built 2026-12-16 (identical citations to the chat's toolbox) |
 
 ## 14c. Cross-check against published frameworks (2026-12-08)
 | Framework | Item | Our metrics |

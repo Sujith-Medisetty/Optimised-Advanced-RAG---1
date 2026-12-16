@@ -27,6 +27,8 @@ RECORD = (f"# Customer record\n\nJane Roe, jane.roe@example.com, phone +1 416 55
     ("IBAN GB82 WEST 1234 5698 7654 32 or DE89370400440532013000", "IBAN •••• 5432 or •••• 3000", {"bank account": 2}),
     ("Account number: 12345678 and acct #0012-3456-78", "Account number: •••• 5678 and acct #•••• 5678",
      {"bank account": 2}),
+    ("My account number is 12345678; the old account was 87654321", "My account number is •••• 5678; the old "
+     "account was •••• 4321", {"bank account": 2}),
 ])
 def test_each_kind_is_masked_to_its_last_four_characters(text: str, masked: str, kinds: dict[str, int]) -> None:
     found: Counter[str] = Counter()
