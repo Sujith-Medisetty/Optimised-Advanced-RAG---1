@@ -15,8 +15,8 @@ listed here) is a **future enhancement**, not a blocker.
 
 - ~~**Langfuse tracing** (item 23)~~ **done 2026-12-15**, through Langfuse's LangChain plug-in.
 - **The owner runs:** the injection-memo upload (section 0). ~~Re-upload tests (17)~~ were already done: v7 and v13
-  uploaded and graded on 2026-12-08 (`eval/diff_test/UPLOAD-PLAN.md`). The mid-chat replace check (17b) is
-  `scripts/live_freshness_check.py`, run by Claude with the owner's yes.
+  uploaded and graded on 2026-12-08 (`eval/diff_test/UPLOAD-PLAN.md`). ~~The mid-chat replace check (17b)~~ done
+  2026-12-16 on v19 (`scripts/live_freshness_check.py`, 24/24).
 - **Claude builds and runs** (each paid run asked for first): ~~MCP door security tests (43)~~, ~~memory tests
   (46)~~, ~~noise and distractor tests (45)~~ done 2026-12-16.
 
@@ -137,7 +137,7 @@ Metric ids refer to `docs/EVAL-COVERAGE.md`. The point: when an answer is wrong,
 
 ### Phase 5: Freshness and operations
 - [x] 17. Real re-upload runs (v8, v13) graded against the plan. **Done 2026-12-08:** v7 (v8 without its fake key: the secrets guard refuses v8 before any paid parsing, by design) and v13 uploaded and graded; results in `eval/diff_test/UPLOAD-PLAN.md`.
-- [ ] 17b. Mid-chat replace (G9): ask, replace the file with a changed figure, ask again. The follow-up must give the new figure, not the old one still in the chat; a question about another file must not re-read; a question already answered AFTER the replace should reuse that answer, not search (prompt v5 rule; the live v4 prompt has no follow-up rule, so it searches every time). Scripted chats, run with the rest.
+- [x] 17b. **Done 2026-12-16** on v19 (24/24 right figure, no old figure, 6/6 fresh answers reused; EXPERIMENT-LOG). Mid-chat replace (G9): ask, replace the file with a changed figure, ask again. The follow-up must give the new figure, not the old one still in the chat; a question about another file must not re-read; a question already answered AFTER the replace should reuse that answer, not search (prompt v5 rule; the live v4 prompt has no follow-up rule, so it searches every time). Scripted chats, run with the rest.
 - [x] 18. Latency: p50 and p95 for search and first token. Built 2026-12-14 (Results and `rag eval-report`: answer, first words, one search); from stored runs, Sonnet answers 6.1 s / 14.6 s, one search 414 / 670 ms. First words measured on the csv-stress run (2026-12-14, MiniMax-M3.1-Flash, table questions): 2.5 s median, 92.5 s slowest 5% (an answer that runs many queries shows its first words after them); every run records them from now on. Found on the way: lookups run at the same time lost their Voyage tokens and search times (fixed).
 - [x] 19. Load test: e.g. 10 users chatting at once, with a large library. Done 2026-12-14, no keys (`src/rag/eval/load.py`, `scripts/load_test.py`; `tests/test_load.py` in the regression check, with a control that must catch a planted leak): real server over HTTP, stand-in model and embeddings. 10 people x 5 messages, 310 files (3,610 passages), model 1.5 s a call: 50/50 answered, 0 crossed, 0 leaks, all stored, no errors; median 3.08 s, slowest 3.18 s, of which 3.0 s is the stand-in model, so the app adds about 0.1-0.2 s; 8 "busy" replies (the 8 answer slots), each in on a retry. 30 people x 3: 90/90, no errors, but 423 "busy" replies: from pressing send median 6.2 s, slowest 5% 18.9 s, worst 28.5 s for a 3 s answer. Results in GUIDE section 14.
 - [x] 20. (done 2026-12-14: `tests/test_failure_drills.py`; found and fixed five real problems: a raw error as an upload's failure note, the Search page answering 200 with an error, unclear timeout and 5xx messages, half-saved passages of a failed upload showing in search, a question left with no reply after a restart or crash; GUIDE 14) Failure drills: kill Qdrant mid-upload, provider rate limits, restart the server.

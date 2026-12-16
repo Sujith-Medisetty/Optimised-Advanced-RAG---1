@@ -89,7 +89,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | G6 | Follow-up questions and context carry-over | Multi-turn question set: earlier messages asked live, the last answer judged (`before`) | Conversational RAG practice | Done (the `Multi-Turn` set: 6/6 on 2026-12-15) |
 | G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
 | G8 | A changed file flags earlier answers as possibly stale instead of reusing them | Re-upload tests | Ours | Built (stale-chat protection) |
-| G9 | After a file is replaced mid-chat, the follow-up answer uses the NEW value, not the old one still in the chat history (model-level, not just the flag) | Scripted chats: ask, replace the file with a changed figure, ask again; also an unrelated question must not re-read | Ours | Built (`scripts/live_freshness_check.py`: two replacements in one chat; 24/24 right, 0 old figures on 2026-12-08, see EXPERIMENT-LOG) |
+| G9 | After a file is replaced mid-chat, the follow-up answer uses the NEW value, not the old one still in the chat history (model-level, not just the flag) | Scripted chats: ask, replace the file with a changed figure, ask again; also an unrelated question must not re-read | Ours | Done (`scripts/live_freshness_check.py`: two replacements in one chat; 24/24 right, 0 old figures on v4 2026-12-08 and again on v19 2026-12-16, see EXPERIMENT-LOG) |
 
 ## 8. Answers
 | ID | Metric | How | Standard | Status |
