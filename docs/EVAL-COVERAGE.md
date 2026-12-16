@@ -27,7 +27,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 |---|---|---|---|---|
 | P1 | Files that reached "ready" vs failed or skipped | Counted from the ingest log | Operational | Built |
 | P2 | Text fidelity | Normalised edit distance between parsed text and a reference | [OmniDocBench](https://openaccess.thecvf.com/content/CVPR2025/papers/Ouyang_OmniDocBench_Benchmarking_Diverse_PDF_Document_Parsing_with_Comprehensive_Annotations_CVPR_2025_paper.pdf) | Built (`rag parse-check`, 2026-12-13: words kept against the file's own text: PDF page by page, PowerPoint slide by slide, Word and HTML whole; shown per file on the Pipeline page; 99.4-99.9% on the six Golden-v1 PDFs) |
-| P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | To build |
+| P3 | Table fidelity | TEDS (tree-edit similarity of the table structure) | OmniDocBench | Future (owner's decision 2026-12-16; needs a table typed in by hand) |
 | P4 | Reading order (multi-column pages) | Edit distance of the block order | OmniDocBench | Built (`rag parse-check`: order of the shared words per page; 0.99-1.0 median on five PDFs, the sixth's text layer is itself out of order) |
 | P5 | **Evidence present**: the answer sentence exists in the parsed text | Gold quote searched in the parse | Ours | Built (evidence trace, "parsed"); only meaningful for quotes taken from the original file: drafted quotes come from our parse and always pass. Next: a second parser (PyMuPDF / pdfplumber) compared page by page, and drafting from the text only it has |
 | P6 | Parser variance: same file parsed twice, how many passages differ | Compare two parses | Ours | Built (2026-12-14, `rag parse-twice`, standing test; 17 of 17 unpaid files the same; LlamaParse PDFs not run: paid) |
@@ -89,7 +89,7 @@ Twelve numbers (accuracy, speed and cost are three of them), each linking to its
 | G6 | Follow-up questions and context carry-over | Multi-turn question set: earlier messages asked live, the last answer judged (`before`) | Conversational RAG practice | Done (the `Multi-Turn` set: 6/6 on 2026-12-15) |
 | G7 | Long-chat summary keeps the key facts | Facts before vs after compaction | Ours | To build |
 | G8 | A changed file flags earlier answers as possibly stale instead of reusing them | Re-upload tests | Ours | Built (stale-chat protection) |
-| G9 | After a file is replaced mid-chat, the follow-up answer uses the NEW value, not the old one still in the chat history (model-level, not just the flag) | Scripted chats: ask, replace the file with a changed figure, ask again; also an unrelated question must not re-read | Ours | To build |
+| G9 | After a file is replaced mid-chat, the follow-up answer uses the NEW value, not the old one still in the chat history (model-level, not just the flag) | Scripted chats: ask, replace the file with a changed figure, ask again; also an unrelated question must not re-read | Ours | Built (`scripts/live_freshness_check.py`: two replacements in one chat; 24/24 right, 0 old figures on 2026-12-08, see EXPERIMENT-LOG) |
 
 ## 8. Answers
 | ID | Metric | How | Standard | Status |
@@ -189,7 +189,7 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | B2 | Typos and abbreviations | Perturbed questions | Same | Partial (RAGAS-drafted questions carry deliberate typos) |
 | B3 | Exact IDs, numbers, codes | ID lookup questions | Hybrid-search motivation | Partial |
 | B4 | Other languages | Multilingual sets | Same | To build |
-| B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | Built 2026-12-16 (`scripts/library_test.py`: 6, 56, 206, 506 files, and old drafts); first paid run pending |
+| B5 | Corpus scale and near-duplicates (5 to 500 files) | Add files, re-measure | Scale testing | Built 2026-12-16 (`scripts/library_test.py`: 6, 56, 206, 506 files, and old drafts); its paid run is a future enhancement (owner's decision 2026-12-16) |
 | B6 | Versions and contradictions: which is newer, or flag the conflict | Two-version sets | Same | Done (the `versions` set over `eval/versions/`: 6/6 on 2026-12-15) |
 | B7 | Information integration: answers that need two or more passages or files | Multi-part, three-place and RAGAS multi-hop questions, each reported as its own group | RGB | Built |
 | B8 | Noise robustness: accuracy as the share of related-but-useless passages rises | Inject distractor passages at 0-100% | RGB, Magic Mushroom | Done 2026-12-16 (`scripts/noise_test.py`: 11/11 at 0, 50, 75, 90%; at 100% nothing invented, 9/11 by the judge) |
