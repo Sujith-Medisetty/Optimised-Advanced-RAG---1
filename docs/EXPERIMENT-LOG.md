@@ -842,22 +842,6 @@ and those rows hold 70,859 distinct rows, so every repeat is an exact copy. **De
 whether repeats are exact copies and, when they are, say to count each once (`tables_profile.py`, profile version 4);
 eval items 6d and 10b closed; a keyed re-run of the 3 would confirm the notes fix.
 
-## 2026-12-16 · Mid-chat replace (G9, item 17b) on instructions v19
-
-`scripts/live_freshness_check.py --prompts v19 --repeats 3 --effort low`, the owner's DeepSeek-Flash at thinking low
-(owner's yes), throwaway workspace with offline embeddings (no Voyage), one travel policy replaced twice in one chat:
-q1 q2 | replace | q3 q4 q5 | replace | q6 q7 q8, 3 chats.
-
-| Instructions | Right figure | Old figure as the answer | Searched when it had to | Reused a fresh answer | Tokens (24 turns) | Time per turn |
-|---|---|---|---|---|---|---|
-| v19 (live) | 24/24 | 0 | 14/15 * | 6/6 | 15,400 | 1-3.5 s |
-
-\* Run 3 q7 ("meal allowance?") reused q6's answer, which had searched the newest version and already said the
-meal allowance stays at 40 EUR: a correct reuse, as with v7 q2 on 2026-12-08. So every turn behaved as intended.
-
-Verdict: v19 keeps the behaviour measured for v4 on 2026-12-08 (24/24, no old figure) at 38% fewer tokens (15,400 vs
-24,805 for the same 24 turns). Item 17b closed.
-
 ## 2026-12-16 · Memory with a real model (keys used, owner's yes)
 DeepSeek-Flash at thinking low (instructions v19), 29 answers, one at a time, 110,585 tokens, no errors. The notes
 were put into the instructions for the run only; no account's notes were read or changed. No judge: each check is
@@ -901,3 +885,18 @@ times the time (8 searches before giving up). In this test every search returns 
 it, but it is the cost already noted in to-do 4c, "Stop re-searching for a part the documents do not answer".
 **Decision:** eval item 45 closed; no change to the instructions.
 
+## 2026-12-16 · Mid-chat replace (G9, item 17b) on instructions v19
+
+`scripts/live_freshness_check.py --prompts v19 --repeats 3 --effort low`, the owner's DeepSeek-Flash at thinking low
+(owner's yes), throwaway workspace with offline embeddings (no Voyage), one travel policy replaced twice in one chat:
+q1 q2 | replace | q3 q4 q5 | replace | q6 q7 q8, 3 chats.
+
+| Instructions | Right figure | Old figure as the answer | Searched when it had to | Reused a fresh answer | Tokens (24 turns) | Time per turn |
+|---|---|---|---|---|---|---|
+| v19 (live) | 24/24 | 0 | 14/15 * | 6/6 | 15,400 | 1-3.5 s |
+
+\* Run 3 q7 ("meal allowance?") reused q6's answer, which had searched the newest version and already said the
+meal allowance stays at 40 EUR: a correct reuse, as with v7 q2 on 2026-12-08. So every turn behaved as intended.
+
+Verdict: v19 keeps the behaviour measured for v4 on 2026-12-08 (24/24, no old figure) at 38% fewer tokens (15,400 vs
+24,805 for the same 24 turns). Item 17b closed.
