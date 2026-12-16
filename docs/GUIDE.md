@@ -899,8 +899,11 @@ same file also warns.
 - **Prompt caching.** OpenAI-compatible servers (MiniMax, DeepSeek) cache repeated input by themselves. For Claude
   the app asks: a cache marker on the instructions, and on every call automatic caching of the conversation so far
   (`Turn.stream`), so the next call of the same answer, and the next message within 5 minutes, reads it back at a tenth
-  of the price. Writing to Claude's cache costs 25% more than plain input, so a one-call answer pays a little extra on
-  its question; answers of two or more calls save. `test_claude_cache.py`.
+  of the price or less (Sonnet 5.5: $0.10 against $2 per million). Writing to Claude's cache costs 25% more than plain
+  input, so a one-call answer pays a little extra on its question; answers of two or more calls save.
+  `test_claude_cache.py`. The other calls (judge, citation check, chat titles, summaries) are not marked: their fixed
+  instructions are 16-431 tokens, under Claude's 512-token minimum, and the rest is new on every call. The judge's
+  cache reads are recorded apart from its token total, as an answer's are.
 - **Chat names.** While a chat is still called by its first line, a side thread asks the summary model for a 3–6 word
   title in parallel with the answer. It is applied only if the title is still the first line, so a typed name is
   never overwritten. The call's tokens count in the person's daily limit, with the question that started it.

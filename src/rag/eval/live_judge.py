@@ -26,7 +26,8 @@ class LiveJudge:
     same_as_answerer: bool = False  # the judge is the model that wrote the answers: less independent
     effort: str = "medium"  # the judge's own thinking effort (part of its id: a judge at another effort is another)
     used: dict[str, int] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0,
-                                                          "cache_write_tokens": 0, "calls": 0})
+                                                          "cache_write_tokens": 0, "cache_read_tokens": 0,
+                                                          "calls": 0})
 
     @property
     def judge_id_name(self) -> str:
@@ -38,12 +39,14 @@ class LiveJudge:
 
 
 def usage_of(message: Any) -> dict[str, int]:
-    """Tokens one reply used, from LangChain's usage metadata (0 when the provider does not say)."""
+    """Tokens one reply used, from LangChain's usage metadata (0 when the provider does not say). Cache reads are kept
+    apart, as for answers (`results.tokens_of`): recorded, not in the judge's token total."""
     meta = getattr(message, "usage_metadata", None) or {}
     details = meta.get("input_token_details") or {}
     read, write = int(details.get("cache_read") or 0), int(details.get("cache_creation") or 0)
     return {"input_tokens": max(int(meta.get("input_tokens") or 0) - read - write, 0),
-            "output_tokens": int(meta.get("output_tokens") or 0), "cache_write_tokens": write}
+            "output_tokens": int(meta.get("output_tokens") or 0), "cache_write_tokens": write,
+            "cache_read_tokens": read}
 
 
 def judge_choice(judge: dict[str, Any]) -> tuple[str | None, bool]:
@@ -91,7 +94,7 @@ def open_judge(settings: Settings, email: str | None = None, model: str | None =
     patient = chat.bind(timeout=JUDGE_TIMEOUT)  # a reasoning model may think for minutes before it answers
     cold = patient.bind(temperature=0)  # the same answer for the same input, where the provider allows it
     state = {"fixed": True}
-    used = {"input_tokens": 0, "output_tokens": 0, "cache_write_tokens": 0, "calls": 0}
+    used = {"input_tokens": 0, "output_tokens": 0, "cache_write_tokens": 0, "cache_read_tokens": 0, "calls": 0}
     lock = threading.Lock()
 
     def count(message: Any) -> str:

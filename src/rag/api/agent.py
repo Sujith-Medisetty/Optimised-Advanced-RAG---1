@@ -629,7 +629,7 @@ class Turn:
     def stream(self, runnable: Any, prompt: list[BaseMessage], write: Callable[[Any], None]) -> AIMessageChunk:
         """One model call, its words passed on as they come. For Claude the request also asks for automatic caching:
         Claude caches the conversation up to its last block, so the next call of this answer (and the next message
-        of the chat, within 5 minutes) reads it back at a tenth of the price instead of paying for it again. With the
+        of the chat, within 5 minutes) reads it back at a tenth of the price or less (Sonnet 5.5: a twentieth). With the
         marker on the instructions (`system_message`) that is two of Claude's four cache points."""
         acc: AIMessageChunk | None = None
         seen = ""  # this call's words so far, until the first ones a reader sees have come

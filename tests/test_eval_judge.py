@@ -352,3 +352,17 @@ def test_the_judge_sees_the_earlier_messages_of_a_chat() -> None:
     assert prompt.index("EARLIER MESSAGES") < prompt.index("QUESTION: And for a couple")
     alone = EvalQuestion(id="q", group="g", question="And for a couple?", kind="judge", rubric=("$679",))
     assert build_prompt(alone, "$679", []).startswith("QUESTION:"), "a single question's prompt is unchanged"
+
+
+def test_a_judge_replys_cache_reads_are_recorded_apart_from_its_token_total() -> None:
+    from langchain_core.messages import AIMessage
+
+    from rag.eval.live_judge import LiveJudge, usage_of
+
+    reply = AIMessage(content="ok", usage_metadata={"input_tokens": 1000, "output_tokens": 50, "total_tokens": 1050,
+                                                    "input_token_details": {"cache_read": 600, "cache_creation": 100}})
+    assert usage_of(reply) == {"input_tokens": 300, "output_tokens": 50, "cache_write_tokens": 100,
+                               "cache_read_tokens": 600}
+    judge = LiveJudge(lambda s, u: "", "m", lambda: None)
+    judge.used.update({"input_tokens": 300, "output_tokens": 50, "cache_write_tokens": 100, "cache_read_tokens": 600})
+    assert judge.tokens == 450, "reads are kept apart, as for answers (results.tokens_of)"
