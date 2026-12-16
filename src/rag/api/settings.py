@@ -272,9 +272,10 @@ SPECS: list[Spec] = [
     Spec("langfuse_base_url", "workspace", "text", "Langfuse address",
          "From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or "
          "https://cloud.langfuse.com (EU), or your own server's address.", "Monitoring (Langfuse)"),
-    Spec("langfuse_public_key", "workspace", "text", "Public key", "Starts with pk-lf-.", "Monitoring (Langfuse)"),
-    Spec("langfuse_secret_key", "workspace", "secret", "Secret key", "Starts with sk-lf-. Stored encrypted.",
+    Spec("langfuse_public_key", "workspace", "text", "Public key", "From your Langfuse project's API keys page.",
          "Monitoring (Langfuse)"),
+    Spec("langfuse_secret_key", "workspace", "secret", "Secret key",
+         "From the same page (shown once when the key is made). Stored encrypted.", "Monitoring (Langfuse)"),
     Spec("langfuse_send_text", "workspace", "bool", "Send the question, passages and answer",
          "Card, national ID and bank numbers and any secret are masked first, as they are for the assistant. Off: "
          "Langfuse gets only the steps, timings, tokens and models, no text.", "Monitoring (Langfuse)",
@@ -417,9 +418,6 @@ class SettingsService:
         text = str(value).strip()
         if len(text) > 600 or re.search(r"[\r\n\0]", text):
             raise SettingsError(f"{label}: that value is not valid.")
-        prefix = {"langfuse_public_key": "pk-lf-", "langfuse_secret_key": "sk-lf-"}.get(spec.key)
-        if prefix and text and not text.startswith(prefix):
-            raise SettingsError(f"{label}: a Langfuse {label.lower()} starts with {prefix}.")
         if spec.key.endswith("base_url"):
             parts = urlsplit(text)
             if text and (parts.scheme not in _URL_OK or not parts.hostname):

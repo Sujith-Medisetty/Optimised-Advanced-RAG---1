@@ -111,13 +111,11 @@ def test_off_means_no_trace_and_a_rating_is_still_saved_and_another_persons_chat
                       json={"good": False}).status_code == 404, "only answers are rated, not questions"
 
 
-def test_langfuse_settings_are_admin_only_checked_and_switch_the_tracer(stack: Any, monkeypatch: Any) -> None:
+def test_langfuse_settings_are_admin_only_and_switch_the_tracer(stack: Any, monkeypatch: Any) -> None:
     _, ctx = stack
     built: list[TraceSettings] = []
     monkeypatch.setattr(ctx.tracer, "_build", lambda conf: built.append(conf) or object())
     admin, alice = as_user(stack, "admin"), as_user(stack, "alice")
-    swapped = admin.put("/api/settings/workspace", json={"values": {"langfuse_public_key": "sk-lf-oops"}})
-    assert swapped.status_code == 400 and "pk-lf-" in swapped.text
     bad_url = admin.put("/api/settings/workspace", json={"values": {"langfuse_base_url": "us.cloud.langfuse.com"}})
     assert bad_url.status_code == 400
     r = admin.put("/api/settings/workspace", json={"values": {

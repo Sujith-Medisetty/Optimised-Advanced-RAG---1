@@ -2536,8 +2536,8 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | **Monitoring (Langfuse)** (admins) | | | | |
 | Trace chat answers in Langfuse | `langfuse_enabled` | admin | False | Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the person as their account id and the chat as the session. Off by default. Use Langfuse's hosted service only for documents that may leave this server; host Langfuse yourself before private documents are traced. |
 | Langfuse address | `langfuse_base_url` | admin | none | From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or https://cloud.langfuse.com (EU), or your own server's address. |
-| Public key | `langfuse_public_key` | admin | none | Starts with pk-lf-. |
-| Secret key | `langfuse_secret_key` | admin | none | Starts with sk-lf-. Stored encrypted. |
+| Public key | `langfuse_public_key` | admin | none | From your Langfuse project's API keys page. |
+| Secret key | `langfuse_secret_key` | admin | none | From the same page (shown once when the key is made). Stored encrypted. |
 | Send the question, passages and answer | `langfuse_send_text` | admin | True | Card, national ID and bank numbers and any secret are masked first, as they are for the assistant. Off: Langfuse gets only the steps, timings, tokens and models, no text. |
 
 ## Appendix B · Web routes
