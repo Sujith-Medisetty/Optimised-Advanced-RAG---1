@@ -56,6 +56,7 @@ export type ChatEvent =
   | { type: "error"; message: string }
   | { type: "naming"; id: string }
   | { type: "title"; id: string; title: string | null }
+  | { type: "saved"; id: number }
   | { type: "done" };
 
 /** Streams a chat answer as server-sent events. */

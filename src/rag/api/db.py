@@ -441,11 +441,24 @@ class AppDB:
         self._run("DELETE FROM conversations WHERE user_id = ?", (user_id,))
         return len(ids)
 
-    def add_message(self, cid: str, role: str, body: dict[str, Any]) -> None:
+    def add_message(self, cid: str, role: str, body: dict[str, Any]) -> int:
         now = time.time()
-        self._run("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",
-                  (cid, role, json.dumps(body, default=str), now))
-        self._run("UPDATE conversations SET updated=? WHERE id=?", (now, cid))
+        with self._lock:
+            mid = self._conn.execute("INSERT INTO messages (conversation_id, role, body, created) VALUES (?,?,?,?)",
+                                     (cid, role, json.dumps(body, default=str), now)).lastrowid
+            self._conn.execute("UPDATE conversations SET updated=? WHERE id=?", (now, cid))
+        return int(mid or 0)
+
+    def update_answer(self, cid: str, mid: int, changes: dict[str, Any]) -> dict[str, Any] | None:
+        """Merge `changes` into one saved answer of chat `cid` (its rating); None when there is no such answer."""
+        with self._lock:
+            row = self._conn.execute("SELECT body FROM messages WHERE id = ? AND conversation_id = ? AND "
+                                     "role = 'assistant'", (mid, cid)).fetchone()
+            if row is None:
+                return None
+            body = {**json.loads(row["body"]), **changes}
+            self._conn.execute("UPDATE messages SET body = ? WHERE id = ?", (json.dumps(body, default=str), mid))
+        return body
 
     # ------------------------------------------------------------------- chat use (per-person daily limits)
     # One row per question, kept apart from the chats so deleting a chat does not give its questions back. Only the

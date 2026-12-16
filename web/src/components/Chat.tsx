@@ -101,6 +101,18 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
 
   const patch = useCallback((id: string, fn: (m: ChatMsg) => ChatMsg) => setMsgs((all) => all.map((m) => (m.id === id ? fn(m) : m))), []);
 
+  // thumbs up or down on a saved answer (null takes it back); stable, like retryFile below
+  const chatRef = useRef(convId);
+  chatRef.current = convId;
+  const rate = useCallback(async (msgId: string, savedId: number, good: boolean | null) => {
+    const cid = chatRef.current;
+    if (!cid) return;
+    try {
+      await api(`/api/conversations/${cid}/messages/${savedId}/rating`, { method: "POST", json: { good } });
+      patch(msgId, (m) => ({ ...m, rating: good === null ? null : good ? "good" : "bad" }));
+    } catch (err) { toast("bad", errText(err, "Could not save the rating")); }
+  }, [patch, toast]);
+
   // stable (patch and toast never change), so every message's memo holds while the person types
   const retryFile = useCallback(async (msgId: string, f: FailedFile) => {
     const fileId = f.id;
@@ -132,6 +144,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
         case "error": patch(aid, (m) => ({ ...m, error: e.message, streaming: false })); break;
         case "naming": onNaming(e.id); break;
         case "title": onTitle(e.id, e.title); break;
+        case "saved": patch(aid, (m) => ({ ...m, saved_id: e.id })); break;
         case "done": patch(aid, (m) => ({ ...m, streaming: false })); break;
       }
     };
@@ -220,7 +233,7 @@ export function Chat({ me, overview, convId, title, onConv, onConvsChanged, onNa
               </motion.div>
             </div>
           ) : (
-            <div key={shown} className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8 fade-in">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={retryFile} />)}</div>
+            <div key={shown} className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-8 fade-in">{msgs.map((m) => <Message key={m.id} m={m} onCite={cite} onRetry={retryFile} onRate={rate} />)}</div>
           )}
         </div>
 

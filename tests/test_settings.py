@@ -87,8 +87,10 @@ def test_members_cannot_see_or_change_workspace_rules(stack: Any) -> None:
     assert put(alice, "workspace", signup_mode="open").status_code == 400
     assert put(admin, "workspace", signup_mode="open").status_code == 200
     assert items(admin.get("/api/settings").json(), "workspace")["signup_mode"]["value"] == "open"
-    assert not any(k.endswith("_api_key") or k.endswith("_key") for k in items(admin.get("/api/settings").json(),
-                                                                               "workspace"))  # no shared keys
+    # no shared keys: whoever asks pays with their own. The one exception is Langfuse, the workspace's own monitoring
+    # (one project for every answer, admins only): no answer is paid with it
+    assert not any((k.endswith("_api_key") or k.endswith("_key")) and not k.startswith("langfuse_")
+                   for k in items(admin.get("/api/settings").json(), "workspace"))
     assert put(admin, "workspace", voyage_api_key=SECRET).status_code == 400  # keys are personal, not workspace-wide
 
 

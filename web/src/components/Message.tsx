@@ -1,4 +1,4 @@
-import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, FileText, Paperclip, ListTree, Search, Sparkles, Table2, Wrench } from "lucide-react";
+import { AlertTriangle, BookMarked, Check, ChevronRight, RefreshCw, FileText, Paperclip, ListTree, Search, Sparkles, Table2, ThumbsDown, ThumbsUp, Wrench } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
@@ -215,7 +215,7 @@ function useSilence(live: boolean, activity: string) {
 }
 
 // memo: typing in the composer redraws no message, as long as onCite and onRetry stay the same functions (Chat)
-export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (msgId: string, f: FailedFile) => void }) {
+export const Message = memo(function Message({ m, onCite, onRetry, onRate }: { m: ChatMsg; onCite: (m: ChatMsg, n: number) => void; onRetry: (msgId: string, f: FailedFile) => void; onRate: (msgId: string, savedId: number, good: boolean | null) => void }) {
   const text = useMemo(() => withCitations(m.text), [m.text]);
   const [openSteps, setOpenSteps] = useState(false);
   const live = !!m.streaming;
@@ -281,11 +281,27 @@ export const Message = memo(function Message({ m, onCite, onRetry }: { m: ChatMs
         {quiet > 0 && <p className="text-xs text-muted mt-1" role="status">Still working: nothing new for {quiet} s. {lastStep?.kind === "tool" && lastStep.ok === undefined
           ? "A lookup is taking a while."
           : "The model is slow to reply; the app waits up to 90 s for each try and tries twice more."} You can keep waiting or press Stop.</p>}
+        {!live && m.text && <Rating m={m} onRate={onRate} />}
         <TurnSummary m={m} open={openSteps} toggle={() => setOpenSteps((o) => !o)} />
       </div>
     </motion.div>
   );
 });
+
+/** Thumbs up or down on a saved answer; pressing the chosen one again takes it back. Sent to Langfuse when it is on. */
+function Rating({ m, onRate }: { m: ChatMsg; onRate: (msgId: string, savedId: number, good: boolean | null) => void }) {
+  const savedId = m.saved_id ?? (/^\d+$/.test(m.id) ? Number(m.id) : undefined);
+  if (savedId === undefined) return null;
+  const good = m.rating === "good", bad = m.rating === "bad";
+  return (
+    <div className="mt-2 flex gap-0.5">
+      <Button size="icon" variant="ghost" aria-pressed={good} className={cx(good && "!text-accent")} title={good ? "You rated this a good answer (click to take it back)" : "Good answer"}
+        aria-label="Good answer" onClick={() => onRate(m.id, savedId, good ? null : true)}><ThumbsUp className="size-4" /></Button>
+      <Button size="icon" variant="ghost" aria-pressed={bad} className={cx(bad && "!text-bad")} title={bad ? "You rated this a bad answer (click to take it back)" : "Bad answer"}
+        aria-label="Bad answer" onClick={() => onRate(m.id, savedId, bad ? null : false)}><ThumbsDown className="size-4" /></Button>
+    </div>
+  );
+}
 
 /** Notes the assistant suggests keeping about the person: nothing is saved until they press Save. */
 function NoteOffers({ m }: { m: ChatMsg }) {

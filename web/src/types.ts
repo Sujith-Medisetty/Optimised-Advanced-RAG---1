@@ -68,6 +68,8 @@ export type Usage = {
 export type ChatMsg = {
   id: string; role: "user" | "assistant"; text: string; attachments?: { id: string; filename: string }[]; notice_ui?: string; note?: string; sources?: Source[]; changed_files?: string[]; suggested_notes?: { text: string; saved: boolean }[]; saved_notes?: string[]; tools?: Step[]; timeline?: TimelineItem[]; usage?: Usage;
   mode?: "answer" | "no_model"; error?: string; streaming?: boolean;
+  /** the saved answer's id (sent once a live answer is saved; a loaded answer's `id` is it) and the person's thumbs */
+  saved_id?: number; rating?: "good" | "bad" | null;
   /** files that were still being read, or had failed, when this answer was written */
   pending?: { id: string; filename: string; status: string }[]; failedFiles?: FailedFile[];
 };

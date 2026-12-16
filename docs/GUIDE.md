@@ -994,7 +994,9 @@ or "A lookup is taking a while." when a tool is still running), counts up, and r
 
 ### 10.3 Keys and who pays
 
-- Each person's keys are sealed with Fernet (`vault.py`) and revealed only to their owner.
+- Each person's keys are sealed with Fernet (`vault.py`) and revealed only to their owner. The one workspace key is
+  Langfuse's (section 10.8): the workspace's own monitoring, sealed the same way, seen and changed by admins only; no
+  answer is paid with it.
 - `credentials.py` carries *whose* key a call runs with, in a per-request context: the asker while they search; while
   a file is read and embedded, its owner (for an everyone file, whoever last uploaded, replaced, retried or re-read it).
 - The embedder, reranker and parsers are built once, without keys, and read the key from that context. Re-embedding
@@ -1011,7 +1013,7 @@ default, help text. Every setting has a one-line explanation on the page.
 | Who | Sections |
 |---|---|
 | Each person | Your model · Answers · Your service keys · Summaries and tests |
-| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · People, storage and limits |
+| Admins (workspace) | Reading files (LlamaParse) · Embeddings · Search · Passages and safety · Prices (for cost display) · Monitoring (Langfuse) · People, storage and limits |
 
 **Model fields** (model, summary model, judge model) are one box each:
 
@@ -1077,6 +1079,39 @@ memory notes only sealed. Saved secrets are never sent back to the page.
   closes them; the section being read opens by itself. A click jumps straight to the heading (no scrolling through the
   sections in between), and the highlight holds still while it lands.
 
+### 10.8 Monitoring (Langfuse) and answer ratings
+
+**Off by default.** An admin turns it on in Settings → Monitoring (Langfuse) with the project's address, public key and
+secret key (from the project's API keys page in Langfuse; the secret is stored encrypted like every other key). Saving
+it asks Langfuse once whether it accepts them and says so; the plug icon next to the switch asks again.
+
+**What is traced** (`api/tracing.py`): every **chat answer**, as one trace, through Langfuse's own LangChain plug-in
+(its callback handler, given to the agent's graph when it runs), so nothing is traced by hand:
+
+- each step of the graph (compact, model, tools) and each model call with its tokens, time and model name;
+- the citation check, outside the graph, joins the same trace (the handler carries the answer's trace id);
+- the person as their account id (never a name or an email) and the chat as the session, so Langfuse's Users and
+  Sessions pages and its cost by user and day work; the tag `chat`.
+
+Test answers (Evals page and commands) and chat names are never traced, so the free plan's 50,000 units a month go to
+chat. Langfuse prices a model call only for the models it knows: for DeepSeek or MiniMax, add their prices once under
+Settings → Models in Langfuse.
+
+**What leaves the app:** every text goes through the app's own maskers first (`tracing.clean`): secrets are replaced
+(section 4.4) and card, national ID and bank numbers keep their last 4 characters (section 12). With *Send the
+question, passages and answer* off, every text becomes `[not sent]` and Langfuse sees only the shape of each answer.
+Langfuse's hosted service is for documents that may leave this server; host Langfuse yourself before private
+documents are traced (to-do 23). Langfuse runs on its own OpenTelemetry tracer and never replaces the process's own.
+
+**A Langfuse failure never stops an answer:** a bad address or key, or Langfuse being down, is logged and the answer
+goes on untraced. Changing the settings takes effect at once; traces still waiting are sent when the server stops.
+
+**Thumbs up / down** under every saved answer (`POST /api/conversations/{cid}/messages/{mid}/rating`): saved with the
+answer (`rating`), and sent to Langfuse as the score `user-feedback` (1 good, 0 bad) on the answer's trace when tracing
+is on. A changed rating replaces the earlier score (one score id per answer); taking it back (pressing the chosen
+thumb again) clears it in the app only. A live answer learns its saved id from the `saved` event. Tests:
+`test_tracing.py` (spans kept in memory, nothing sent).
+
 ## 11. Deleting and replacing
 
 | Action | Removed | Kept on purpose |
@@ -1137,6 +1172,8 @@ new version.
 - **Resource limits:** upload size, per-member storage, parser page limit, 8 answers at once, lookups per question,
   table query time (10 s) and memory, tool output (14,000 characters each, 120,000 per answer).
 - **MCP is deny-by-default** (section 14).
+- **Langfuse tracing is off by default** (section 10.8). When on, secrets and card, ID and bank numbers are masked
+  before a trace leaves, the person is sent as an id only, and with *send text* off no text leaves at all.
 - **Honest limits:** whoever can read both the database and the sealing key can read saved keys and memory notes.
   Secret scanning is pattern-based. A scanned PDF has no text to check before it goes to the parser.
 - **Known holes in libraries:** `scripts/dependency_scan.py` checks every installed Python package (`pip-audit`) and
@@ -2496,6 +2533,12 @@ Each person's settings are theirs alone. Admin settings apply to the whole works
 | Storage for each member's own files (MB) | `member_storage_mb` | admin | 500 | Counts personal files only (chat attachments included); company files, which only admins add, have no limit. A file that does not fit what is left is refused with how much is left, and a replaced file's old size is given back. Lowering it keeps files already stored but stops new ones. 0 = no limit. |
 | Questions each member may ask a day | `member_questions_per_day` | admin | 0 | Counted over the last 24 hours, per person; deleting a chat does not give its questions back. A question past it is refused with when the next one is allowed. Admins have no limit. 0 = no limit. |
 | Model tokens each member may use a day | `member_tokens_per_day` | admin | 0 | What the model reads and writes for the member's answers over the last 24 hours (a stopped answer counts what it used). Once reached, new questions wait until older ones are a day old. Admins have no limit. 0 = no limit. |
+| **Monitoring (Langfuse)** (admins) | | | | |
+| Trace chat answers in Langfuse | `langfuse_enabled` | admin | False | Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the person as their account id and the chat as the session. Off by default. Use Langfuse's hosted service only for documents that may leave this server; host Langfuse yourself before private documents are traced. |
+| Langfuse address | `langfuse_base_url` | admin | none | From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or https://cloud.langfuse.com (EU), or your own server's address. |
+| Public key | `langfuse_public_key` | admin | none | Starts with pk-lf-. |
+| Secret key | `langfuse_secret_key` | admin | none | Starts with sk-lf-. Stored encrypted. |
+| Send the question, passages and answer | `langfuse_send_text` | admin | True | Card, national ID and bank numbers and any secret are masked first, as they are for the assistant. Off: Langfuse gets only the steps, timings, tokens and models, no text. |
 
 ## Appendix B · Web routes
 
@@ -2531,6 +2574,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/search` | signed in | Search your files without the assistant. |
 | `GET /api/source` | signed in | The exact lines a citation points to, with a little context. |
 | `GET /api/conversations` | signed in | Your chats (with which ones are answering right now). |
+| `POST /api/conversations/{cid}/messages/{mid}/rating` | signed in | Thumbs up or down on one of your answers (or take it back); sent to Langfuse when tracing is on. |
 | `GET /api/conversations/{cid}` | signed in | One chat's messages, and whether an answer is being written. |
 | `GET /api/conversations/{cid}/stream` | signed in | Join the answer being written for a chat: replay from the start, then follow live. |
 | `POST /api/conversations/{cid}/stop` | signed in | Stop the answer being written for a chat. |
@@ -2541,6 +2585,7 @@ All write routes (everything except GET) also need the `X-Requested-With: rag-ui
 | `GET /api/settings` | signed in | The settings you may see, with current values (secrets are never included). |
 | `PUT /api/settings/{scope}` | signed in | Save settings (`user` or `workspace`; workspace is admin only). All or nothing; applied live. |
 | `POST /api/settings/reindex` | admin | Embed every file again with the current setup. |
+| `POST /api/settings/langfuse/check` | admin | Admin: does Langfuse accept the saved address and keys (one request). |
 | `POST /api/settings/reveal` | signed in | Show one of your own saved secrets. |
 | `POST /api/settings/models` | signed in | List the models a key can use. |
 | `GET /api/guide` | signed in | This guide, as text. |

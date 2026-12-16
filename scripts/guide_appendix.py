@@ -46,6 +46,8 @@ ROUTES = {  # "METHOD path": what it does
     "GET /api/source": "The exact lines a citation points to, with a little context.",
     "GET /api/conversations": "Your chats (with which ones are answering right now).",
     "GET /api/conversations/{cid}": "One chat's messages, and whether an answer is being written.",
+    "POST /api/conversations/{cid}/messages/{mid}/rating":
+        "Thumbs up or down on one of your answers (or take it back); sent to Langfuse when tracing is on.",
     "GET /api/conversations/{cid}/stream": "Join the answer being written for a chat: replay from the start, "
                                            "then follow live.",
     "POST /api/conversations/{cid}/stop": "Stop the answer being written for a chat.",
@@ -58,6 +60,7 @@ ROUTES = {  # "METHOD path": what it does
                                  "applied live.",
     "POST /api/settings/reindex": "Embed every file again with the current setup.",
     "POST /api/settings/reveal": "Show one of your own saved secrets.",
+    "POST /api/settings/langfuse/check": "Admin: does Langfuse accept the saved address and keys (one request).",
     "POST /api/settings/models": "List the models a key can use.",
     "GET /api/guide": "This guide, as text.",
     "GET /api/memory": "Your memory notes, and the limits (notes, characters). Only you can read them.",

@@ -172,9 +172,9 @@ Our own feature: the model suggests or saves a lasting preference ("always answe
 | O3 | Backup and restore round trip | Test | Operations | Built (2026-12-14: all of `data/` with checksums, `test_backup_drill.py`; the live data restored with every count identical, Qdrant rebuilt with no embedding call) |
 | O4 | Rate-limit handling (8 workers failed, 4 fine) | Observed | Operations | Built (measured) |
 | O5 | Regression gate: one command, fails when a score drops | Compare to baseline | CI practice | Built (2026-12-14: `scripts/regression_gate.py` against the scorecard's runs, GUIDE 13.12) |
-| O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Partial (timeline, search trace) |
+| O6 | End-to-end trace of every request, with each stage's input, output and time | Tracing (Langfuse) | Observability | Built 2026-12-15, off by default (GUIDE 10.8: every chat answer through Langfuse's LangChain plug-in, masked; tested offline, first real trace waits for the owner's keys); timeline and search trace in the app as before |
 | O7 | Sampled live answers scored | Live scoring | Observability | To build |
-| O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | To build |
+| O8 | User feedback (thumbs, "no result" rate) | In-app | Observability | Thumbs built 2026-12-15 (saved with the answer, sent to Langfuse as `user-feedback`); "no result" rate to build |
 | O9 | Drift: a parser, model or embedding change quietly moves results | Re-run the sets, alert on drops | Observability | Partial (2026-12-14: every run records the index state of its files; the Scorecard marks runs made on an older index and the regression check compares before and after; no automatic re-run) |
 | O10 | Replay a bad conversation on a new setup | Replay tool | Observability | To build |
 | O11 | Audit trail | Activity log | Governance | Built |

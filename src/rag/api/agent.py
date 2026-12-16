@@ -49,6 +49,7 @@ from rag.api.sentences import SPACED_RUN as _SPACED_RUN
 from rag.api.sentences import place as place_citations
 from rag.api.sentences import prose_parts as _prose_parts
 from rag.api.settings import ModelSetup
+from rag.api.tracing import TraceRun
 from rag.security import personal
 from rag.thinking import shown_so_far, strip_thinking
 from rag.tools import LOOKUP_KEYS, READ_TOOLS, Tools, masked_note, relativize, with_root
@@ -506,8 +507,11 @@ class Agent:
     def run(self, question: str, history: list[dict[str, Any]], tools: Tools, refs: Refs,
             files: FileTools | None = None, note: str = "", *, setup: ModelSetup | None = None,
             summary: str = "", creds: Mapping[str, str] | None = None, memory: str = "",
-            late_tokens: Callable[[int], None] | None = None) -> Iterator[dict[str, Any]]:
+            late_tokens: Callable[[int], None] | None = None,
+            trace: TraceRun | None = None) -> Iterator[dict[str, Any]]:
         """`creds`: the asking person's own service keys (Voyage ...), used only while their tools run.
+        `trace`: the chat answer's Langfuse trace (tracing.py), given to the graph and the citation check; None = not
+        traced (tracing off, and every test answer).
         `history` items are {id, role, text}; `summary` covers everything before them (see the `compacted` event).
         `late_tokens` is told the model tokens of a call that ended after the answer (a citation check past its time
         limit), so the person's daily count still has them."""
@@ -525,12 +529,13 @@ class Agent:
         turn = Turn(self, model, opts, host, question=question, history=history, tools=tools, refs=refs, files=files,
                     creds=creds, memory=memory, started=started)
         turn.late_tokens = late_tokens
+        turn.trace = trace
         past = [to_message(m) for m in history if m.get("text")]
         initial: GraphState = {"messages": [*past, HumanMessage(question + note)], "history_len": len(past),
                                "summary": summary, "keep_from": 0, "calls_made": 0, "tool_chars": 0}
         try:
-            yield from turn.graph().stream(initial, {"recursion_limit": 2 * opts.max_tool_calls + 12},
-                                           stream_mode="custom")
+            config = {"recursion_limit": 2 * opts.max_tool_calls + 12, **(trace.config("chat answer") if trace else {})}
+            yield from turn.graph().stream(initial, config, stream_mode="custom")
         except LLMError as exc:
             yield {"type": "error", "message": str(exc), "usage": turn.spent()}
             return
@@ -606,6 +611,7 @@ class Turn:
         self.small = opts.compaction_model or model
         self.unpriced = False  # a summary was written by the summary model, whose price is not known: cost unknown
         self.late_tokens: Callable[[int], None] | None = None  # see Agent.run
+        self.trace: TraceRun | None = None  # see Agent.run
         self.cacheable = getattr(model, "_llm_type", "") == "anthropic-chat"
         self.timeline: list[dict[str, Any]] = []
         self.totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
@@ -856,8 +862,10 @@ class Turn:
 
         checker = self.opts.checker or self.model
 
+        traced = self.trace.config("citation check") if self.trace else None  # outside the graph: given its trace
+
         def ask(prompt: str) -> str:
-            out = checker.invoke([SystemMessage(citations.SYSTEM), HumanMessage(prompt)])
+            out = checker.invoke([SystemMessage(citations.SYSTEM), HumanMessage(prompt)], traced)
             replies.append(out)
             return str(out.text)
 

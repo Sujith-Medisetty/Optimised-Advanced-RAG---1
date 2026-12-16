@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, KeyRound, ListFilter, Loader2, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, KeyRound, ListFilter, Loader2, PlugZap, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, errText } from "../api";
@@ -52,6 +52,7 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       { id: "search", title: "Search", hint: "The reranker, and how passages are found, combined and handed to the assistant.", scope: "workspace", open: false, has: (i) => ["Reranking", "Search tuning"].includes(i.group) },
       { id: "passages", title: "Passages and safety", hint: "How files are cut into passages, and what happens to passwords found in them.", scope: "workspace", open: false, has: (i) => ["Passages", "Safety"].includes(i.group) },
       { id: "prices", title: "Prices (for cost display)", hint: "Voyage and LlamaParse prices, so answers and file uploads show what they cost. Empty = tokens only, never a guessed price.", scope: "workspace", open: false, has: (i) => i.group === "Prices" },
+      { id: "monitoring", title: "Monitoring (Langfuse)", hint: "Send a timeline of every chat answer to your Langfuse project: steps, model calls, tokens, time, and the thumbs up or down. Masked first; off by default.", scope: "workspace", open: false, has: (i) => i.group === "Monitoring (Langfuse)" },
       { id: "people", title: "People, storage and limits", hint: "Who can sign up, how much each member may store, and how much each member may ask a day.", scope: "workspace", open: false, has: () => true },
     ];
     const secs: Sec[] = defs.map((d) => ({ id: d.id, title: d.title, hint: d.hint, scope: d.scope, open: d.open, rows: [] }));
@@ -76,7 +77,12 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
         setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !(k in values))));  // saved: keep only what is still unsaved
       }
       setShown({}); setConfirm(null);
-      toast("ok", reindexed ? `Saved. Embedding ${reindexed} file${reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved"); onSaved();
+      // Langfuse saved and on: say whether it accepts the address and keys, instead of a plain "Saved"
+      const tracing = Object.keys(draft).some((k) => k.startsWith("langfuse_"));
+      const tracingOn = get(view?.workspace?.find((x) => x.key === "langfuse_enabled") ?? ({ key: "langfuse_enabled" } as SettingItem)) === true;
+      if (tracing && tracingOn) void checkLangfuse();
+      else toast("ok", reindexed ? `Saved. Embedding ${reindexed} file${reindexed > 1 ? "s" : ""} again: watch the Pipeline page.` : "Saved");
+      onSaved();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConfirm(e.message);
       else toast("bad", errText(e, "Could not save"));
@@ -85,6 +91,10 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
   async function reindexNow() {
     try { const r = await api<{ files: number }>("/api/settings/reindex", { method: "POST" }); toast("ok", `Embedding ${r.files} file${r.files === 1 ? "" : "s"} again`); void load(); }
     catch (e) { toast("bad", errText(e, "Could not start")); }
+  }
+  async function checkLangfuse() {
+    try { const r = await api<{ ok: boolean; message: string }>("/api/settings/langfuse/check", { method: "POST" }); toast(r.ok ? "ok" : "bad", r.message); }
+    catch (e) { toast("bad", errText(e, "Could not check the connection")); }
   }
   async function reveal(i: SettingItem) {
     if (i.key in shown) { setShown(({ [i.key]: _, ...rest }) => rest); return; }
@@ -211,6 +221,9 @@ export function SettingsPage({ me, onSaved }: { me: Me; onSaved: () => void }) {
       control = <select className={inputCls} value={String(v)} disabled={!i.editable} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })}>{i.choices.map((c) => <option key={c} value={c}>{i.labels[c] ?? PROVIDER_NAMES[c] ?? c[0].toUpperCase() + c.slice(1)}</option>)}</select>;
     } else if (i.kind === "bool") {
       control = <label className="inline-flex items-center gap-2 text-sm cursor-pointer"><input type="checkbox" className="switch" checked={Boolean(v)} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.checked })} />{Boolean(v) ? "On" : "Off"}</label>;
+      // Langfuse saved and on: one click asks Langfuse whether it accepts the saved address and keys
+      if (i.key === "langfuse_enabled" && i.value === true && !Object.keys(draft).some((k) => k.startsWith("langfuse_")))
+        control = <div className="flex items-center gap-2">{control}<Button size="icon" variant="ghost" title="Check the connection to Langfuse" aria-label="Check the connection to Langfuse" onClick={() => void checkLangfuse()}><PlugZap className="size-4" /></Button></div>;
     } else if (i.kind === "number") {
       control = <input type="number" className={`${inputCls} max-w-40 tabular`} min={i.lo ?? undefined} max={i.hi ?? undefined} step={i.integer ? 1 : "any"} placeholder={i.default == null ? "default" : String(i.default)} value={String(v ?? "")} onChange={(e) => setDraft({ ...draft, [i.key]: e.target.value })} />;
     } else {

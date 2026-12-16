@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from rag import credentials
 from rag.api.db import AppDB, User
+from rag.api.tracing import TraceSettings
 from rag.api.vault import SecretBox, VaultError, mask
 from rag.config import Settings
 from rag.discovery.classify import classify
@@ -261,6 +262,23 @@ SPECS: list[Spec] = [
          "What the model reads and writes for the member's answers over the last 24 hours (a stopped answer counts "
          "what it used). Once reached, new questions wait until older ones are a day old. Admins have no limit. "
          "0 = no limit.", "Accounts", lo=0, hi=1000000000, integer=True, default=0),
+    # ---- workspace: monitoring (Langfuse, to-do 23). One Langfuse project for the whole workspace; only chat answers
+    # are traced (tracing.py), never test runs.
+    Spec("langfuse_enabled", "workspace", "bool", "Trace chat answers in Langfuse",
+         "Sends a timeline of every chat answer (steps, model calls, tokens, time) to your Langfuse project, with the "
+         "person as their account id and the chat as the session. Off by default. Use Langfuse's hosted service only "
+         "for documents that may leave this server; host Langfuse yourself before private documents are traced.",
+         "Monitoring (Langfuse)", default=False),
+    Spec("langfuse_base_url", "workspace", "text", "Langfuse address",
+         "From your Langfuse project's API keys page, for example https://us.cloud.langfuse.com (US) or "
+         "https://cloud.langfuse.com (EU), or your own server's address.", "Monitoring (Langfuse)"),
+    Spec("langfuse_public_key", "workspace", "text", "Public key", "Starts with pk-lf-.", "Monitoring (Langfuse)"),
+    Spec("langfuse_secret_key", "workspace", "secret", "Secret key", "Starts with sk-lf-. Stored encrypted.",
+         "Monitoring (Langfuse)"),
+    Spec("langfuse_send_text", "workspace", "bool", "Send the question, passages and answer",
+         "Card, national ID and bank numbers and any secret are masked first, as they are for the assistant. Off: "
+         "Langfuse gets only the steps, timings, tokens and models, no text.", "Monitoring (Langfuse)",
+         default=True),
 ]
 BY_KEY = {(s.scope, s.key): s for s in SPECS}
 _URL_OK = {"http", "https"}
@@ -364,6 +382,8 @@ class SettingsService:
         spec = BY_KEY.get((scope, key))
         if spec is None or spec.kind != "secret":
             raise SettingsError("That is not a secret setting.")
+        if spec.scope == WORKSPACE and not user.is_admin:
+            raise SettingsError("Only admins can see workspace keys.")
         raw = self._raw(self._scope(spec, user), key)
         if raw is None:
             raise SettingsError("Nothing is saved here.")
@@ -397,6 +417,9 @@ class SettingsService:
         text = str(value).strip()
         if len(text) > 600 or re.search(r"[\r\n\0]", text):
             raise SettingsError(f"{label}: that value is not valid.")
+        prefix = {"langfuse_public_key": "pk-lf-", "langfuse_secret_key": "sk-lf-"}.get(spec.key)
+        if prefix and text and not text.startswith(prefix):
+            raise SettingsError(f"{label}: a Langfuse {label.lower()} starts with {prefix}.")
         if spec.key.endswith("base_url"):
             parts = urlsplit(text)
             if text and (parts.scheme not in _URL_OK or not parts.hostname):
@@ -501,6 +524,14 @@ class SettingsService:
         out.update(parser_default="llamaparse", parser_hard="", parser_fallback=[], parser_by_ext={}, parser_force={},
                    parser_hard_if_scanned=False)
         return out
+
+    def trace_settings(self) -> TraceSettings:
+        """The Langfuse connection as saved (tracing.py); not ready unless it is on and complete."""
+        return TraceSettings(enabled=bool(self.workspace_value("langfuse_enabled")),
+                             base_url=self._saved(WORKSPACE, "langfuse_base_url"),
+                             public_key=self._saved(WORKSPACE, "langfuse_public_key"),
+                             secret_key=self._saved(WORKSPACE, "langfuse_secret_key"),
+                             send_text=bool(self.workspace_value("langfuse_send_text")))
 
     def connection(self, user: User) -> tuple[str, str, str]:
         """(provider, key, server url) as saved, for listing models without sending the key back to the browser."""

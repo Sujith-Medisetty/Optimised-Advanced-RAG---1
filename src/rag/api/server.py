@@ -35,6 +35,7 @@ from rag.api.overview import BLUEPRINT
 from rag.api.passage import readable
 from rag.api.prompts import safe_name
 from rag.api.settings import ModelSetup, SettingsError, SettingsService
+from rag.api.tracing import Tracer
 from rag.api.uploads import BUSY, UploadError, UploadManager
 from rag.api.vault import load_box
 from rag.app import App, build_app, doc_id_for, embedding_identity
@@ -95,6 +96,7 @@ class Ctx:
     memory: MemoryService
     evals: EvalJobs
     runs: LiveRuns = field(default_factory=LiveRuns)  # answers being written now (they outlive the browser tab)
+    tracer: Tracer = field(default_factory=Tracer)  # Langfuse, when an admin turned it on (tracing.py)
 
 
 class RunBody(BaseModel):
@@ -205,6 +207,10 @@ class SettingsBody(BaseModel):
     confirm_reindex: bool = False  # the person agreed that every file will be embedded again
 
 
+class RatingBody(BaseModel):
+    good: bool | None = None  # True = thumbs up, False = thumbs down, None = take the rating back
+
+
 class RevealBody(BaseModel):
     scope: str
     key: str = Field(max_length=60)
@@ -287,10 +293,12 @@ def create_app(settings: Settings, *, rag: App | None = None, llm: BaseChatModel
                             auth.LoginLimiter(limit=SIGNUPS_PER_HOUR, window=3600.0),
                             MemoryService(db, load_box(settings.settings_key, settings.data_dir)),
                             EvalJobs(settings, eval_store_path(settings.data_dir)))
+        app.state.ctx.tracer.configure(prefs.trace_settings())
         mgr.start()
         try:
             yield
         finally:
+            app.state.ctx.tracer.close()  # sends the traces still waiting
             mgr.stop()
             db.close()
             if rag is None:
@@ -947,6 +955,21 @@ def register(api: FastAPI) -> None:
         live = c.runs.running(user.id)
         return {"conversations": [{**row, "running": row["id"] in live} for row in c.db.conversations(user.id)]}
 
+    @api.post("/api/conversations/{cid}/messages/{mid}/rating")
+    def rate_answer(cid: str, mid: int, body: RatingBody, request: Request, user: User = Depends(current_user),
+                    _: None = Depends(csrf)) -> dict[str, Any]:
+        """Thumbs up or down on one of the person's own answers: saved with it, and sent to Langfuse as a score on the
+        answer's trace when tracing is on (a change replaces the earlier score; taking it back is kept here only)."""
+        c = ctx_of(request)
+        if c.db.conversation(cid, user.id) is None:
+            raise HTTPException(404, "No such conversation.")
+        rating = None if body.good is None else ("good" if body.good else "bad")
+        saved = c.db.update_answer(cid, mid, {"rating": rating})
+        if saved is None:
+            raise HTTPException(404, "No such answer.")
+        sent = body.good is not None and c.tracer.score(str(saved.get("trace_id") or ""), body.good)
+        return {"rating": rating, "sent_to_langfuse": sent}
+
     @api.get("/api/conversations/{cid}")
     def conversation(cid: str, request: Request, user: User = Depends(current_user)) -> dict[str, Any]:
         c = ctx_of(request)
@@ -1093,10 +1116,11 @@ def register(api: FastAPI) -> None:
                 setup = c.prefs.user_model(user)
                 got = AnswerEvents(alert_usd=setup.cost_alert_usd if setup else None)
                 memory = c.memory.prompt_block(user.id)
+                trace = c.tracer.start(user.id, conv)
                 with usage.collecting() as spent:  # this answer's own Voyage tokens (search, rerank)
                     for ev in c.agent.run(body.message, history, tools_for(c, user), refs, files, note, setup=setup,
                                           summary=summary, creds=c.prefs.service_credentials(user.id), memory=memory,
-                                          late_tokens=partial(c.db.add_chat_tokens, use_id)):
+                                          late_tokens=partial(c.db.add_chat_tokens, use_id), trace=trace):
                         yield sse(got.take(ev, c, conv, spent))
                 if live.cancelled:  # stopped, or the chat was deleted meanwhile: write nothing more
                     return
@@ -1111,11 +1135,17 @@ def register(api: FastAPI) -> None:
                     reply = {"text": final["text"], "sources": final["sources"], "tools": list(got.trace.values()),
                              "usage": final["usage"], "mode": final["mode"],
                              **({"suggested_notes": [t for k, t in marks if k == "suggest"]} if marks else {}),
-                             "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior)}
+                             "tag": answer_tag(refs.sources, int(final["usage"].get("tool_calls", 0)), started, prior),
+                             **({"trace_id": trace.trace_id} if trace else {})}
                 elif got.failure:
-                    reply = {"text": "", "error": got.failure, "tools": list(got.trace.values())}
-                if (final or got.failure) and not live.reply(lambda: c.db.add_message(conv, "assistant", reply)):
+                    reply = {"text": "", "error": got.failure, "tools": list(got.trace.values()),
+                             **({"trace_id": trace.trace_id} if trace else {})}
+                saved: list[int] = []
+                if (final or got.failure) and not live.reply(
+                        lambda: saved.append(c.db.add_message(conv, "assistant", reply))):
                     return  # stopped, or the chat deleted, while the answer was being finished
+                if saved:  # its id, so the page can rate this answer
+                    yield sse({"type": "saved", "id": saved[0]})
                 answered = bool(final or got.failure)
                 yield sse({"type": "done"})
             except Exception as exc:  # never leave the browser hanging on a broken stream
@@ -1186,6 +1216,7 @@ def register(api: FastAPI) -> None:
         c.agent.cfg.first_search = effective.agent_first_search
         c.agent.cfg.check_citations = effective.agent_check_citations
         c.agent.cfg.mask_ids = effective.mask_personal_ids
+        c.tracer.configure(c.prefs.trace_settings())
         return switched
 
     @api.get("/api/settings")
@@ -1248,6 +1279,12 @@ def register(api: FastAPI) -> None:
         if c.uploads.busy():
             raise HTTPException(409, "Files are still being processed. Try again when they are done.")
         return {"files": c.uploads.reindex_all()}
+
+    @api.post("/api/settings/langfuse/check")
+    def check_langfuse(request: Request, _: User = Depends(admin_only), __: None = Depends(csrf)) -> dict[str, Any]:
+        """Whether Langfuse accepts the saved address and keys (one request to Langfuse)."""
+        problem = ctx_of(request).tracer.check()
+        return {"ok": not problem, "message": problem or "Connected: chat answers are traced in Langfuse."}
 
     @api.post("/api/settings/reveal")
     def reveal_secret(body: RevealBody, request: Request, user: User = Depends(current_user),

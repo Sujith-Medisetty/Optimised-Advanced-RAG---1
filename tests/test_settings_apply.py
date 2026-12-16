@@ -58,7 +58,9 @@ WORKSPACE: dict[str, tuple[Any, Any]] = {
 }
 # changing these re-embeds every file: asked first, so tested apart (see test_the_embedding_settings_...)
 REINDEX = {"embedder", "voyage_embed_model", "voyage_output_dimension", "hashing_dimension"}
-SEPARATE: set[str] = set()  # settings covered by their own tests instead (none at the moment)
+# settings covered by their own tests instead: Langfuse (test_tracing.py: saving it switches the tracer on and off)
+SEPARATE: set[str] = {"langfuse_enabled", "langfuse_base_url", "langfuse_public_key", "langfuse_secret_key",
+                      "langfuse_send_text"}
 
 
 def test_every_workspace_setting_has_a_check_here() -> None:
